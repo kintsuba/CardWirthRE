@@ -225,9 +225,9 @@ def classic_event(ignition, action):
     return number(1) + node(0, "Start", [action]) + number(1) + number(ignition) + number(0)
 
 
-def classic_combat_card(kind, name, target, motion, *, rarity=0, keycode=""):
+def classic_combat_card(kind, name, target, motion, *, card_id=1, rarity=0, keycode=""):
     no_sound = field("（なし）")
-    return (bytes([kind]) + number(0) + field(name) + number(40001) + field("")
+    return (bytes([kind]) + number(0) + field(name) + number(40000 + card_id) + field("")
             + number(0) + number(1) + bytes([0, 0, target, 4, 2]) + number(0)
             + b"\0" + number(1) + motion + bytes(12) + no_sound * 2
             + field(keycode) + field("") * 4 + bytes([rarity]) + field("") * 2 + number(0) + b"\0"
@@ -405,7 +405,12 @@ def verify_classic_item_grant(folder):
     to_selected = give(0, 2, hide)
     select = node(12, "", [node(0, "○", [to_selected])], b"\0\0")
     write_classic_area(folder, select)
-    to_enemy = give(0, 4, classic_message("戦闘中にも配布しました。"))
+    failed = classic_message("敵の道具を確認できませんでした。")
+    succeeded = classic_message("戦闘中にも配布しました。")
+    selected_item = number(1) * 2 + b"\0"
+    after_removal = classic_boolean(20, selected_item, failed, succeeded)
+    remove_enemy_items = node(34, "", [after_removal], number(1) + number(0) + b"\0")
+    to_enemy = give(0, 4, classic_boolean(20, selected_item, remove_enemy_items, failed))
     selected_enemy = node(25, "○", [node(0, "○", [to_enemy])], enemy_coupon + b"\0")
     find_enemy = node(25, "", [selected_enemy], enemy_coupon + b"\3")
     (folder / "Battle1.wid").write_bytes(
@@ -647,9 +652,28 @@ def write_classic_search_fixture(folder):
     items_only = classic_boolean(71, b"\2\2" + field("通行許可"), found, failed_keycode)
     skills_only = classic_boolean(71, b"\2\1" + field("通行許可"), failed_keycode, items_only)
     issue_pass = node(27, "", [skills_only], number(1) * 2 + b"\3")
+
+    item = classic_combat_card(3, "見回りの札", 1, bytes([2]) + bytes(7), card_id=2)
+    (folder / "Item2.wid").write_bytes(item[:1] + image + item[5:])
+    failed_item = classic_message("道具の所持・喪失の判定に失敗しました。")
+    done = classic_message("荷物袋と手札を調べ、見回りの札をすべて取り除きました。")
+
+    def item_payload(quantity, scope):
+        return number(2) + number(quantity) + bytes([scope])
+
+    confirm_none = classic_boolean(20, item_payload(1, 4), failed_item, done)
+    clear_bag = node(34, "", [confirm_none], item_payload(0, 3))
+    bag_still_has_one = classic_boolean(20, item_payload(1, 3), clear_bag, failed_item)
+    check_one_removed = classic_boolean(20, item_payload(2, 4), failed_item, bag_still_has_one)
+    remove_one = node(34, "", [check_one_removed], item_payload(1, 4))
+    confirm_both = classic_boolean(20, item_payload(2, 4), remove_one, failed_item)
+    to_bag = node(27, "", [confirm_both], item_payload(1, 3))
+    distribute = node(27, "", [to_bag], item_payload(1, 1))
+
     write_classic_area(folder, classic_message("選択と所持分岐を確認します。"), [
         classic_combat_menu("道案内人を選ぶ", join, 115, image),
-        classic_combat_menu("キーコードを調べる", issue_pass, 235, image),
+        classic_combat_menu("キーコード確認", issue_pass, 235, image),
+        classic_combat_menu("道具を確かめる", distribute, 355, image),
         classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
     ])
     return summary
@@ -661,6 +685,11 @@ def verify_classic_search_fixture(summary):
     assert selected["message"] == "眠っているレベル2の道案内人を選びました。", selected
     *_, found = engine_requests(start, CHOOSE, dict(command="click", id=1))
     assert found["message"] == "道具のキーコード「通行許可」が見つかりました。", found
+    click = dict(command="click", id=2)
+    *_, first, _, repeated = engine_requests(start, CHOOSE, click, CHOOSE, click)
+    for result in (first, repeated):
+        assert result["message"] == "荷物袋と手札を調べ、見回りの札をすべて取り除きました。", result
+        assert not result["backpack"] and not any(member.get("items") for member in result["members"]), result
 
 
 def verify_classic_information_cards(folder):

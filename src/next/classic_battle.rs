@@ -253,6 +253,38 @@ pub(crate) fn classic_area_keycode(
     Ok((found, state.selected))
 }
 
+pub(crate) fn classic_area_items(
+    directory: &Path,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    remove: bool,
+    id: u32,
+    quantity: u32,
+    scope: u8,
+) -> Result<(bool, Option<Selected>), String> {
+    let mut state = EventState::from_classic_scene(
+        directory,
+        Path::new(""),
+        "",
+        scene,
+        "",
+        inn_state.clone(),
+        status.to_vec(),
+    );
+    state.selected = selected;
+    let found = if remove {
+        state.remove_item(id, quantity, scope)?;
+        inn_state.party = state.inn_state.party;
+        scene.companions = state.classic_companions;
+        false
+    } else {
+        state.has_item(id, quantity, scope)?
+    };
+    Ok((found, state.selected))
+}
+
 pub(crate) fn select_classic_area_cast(
     party: &Party,
     status: &[MemberStatus],
@@ -1126,6 +1158,26 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             quantity: *quantity,
             scope: *scope,
         },
+        Kind::SearchItem {
+            remove,
+            id,
+            quantity,
+            scope,
+        } => {
+            if *remove {
+                Action::RemoveItem {
+                    id: *id,
+                    quantity: *quantity,
+                    scope: *scope,
+                }
+            } else {
+                Action::BranchItem {
+                    id: *id,
+                    quantity: *quantity,
+                    scope: *scope,
+                }
+            }
+        }
         _ => Action::Unsupported("classic battle event content"),
     };
     Rc::new(Node {

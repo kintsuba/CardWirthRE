@@ -25,6 +25,7 @@ mod card_play;
 mod classic_battle;
 pub(crate) use classic_battle::ClassicCompanions;
 pub(crate) use classic_battle::classic_area_keycode;
+pub(crate) use classic_battle::classic_area_items;
 pub(crate) use classic_battle::select_classic_area_cast;
 mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
@@ -4513,13 +4514,23 @@ impl EventState {
     }
 
     fn has_item(&mut self, id: u32, quantity: u32, scope: u8) -> Result<bool, String> {
-        let (name, description) = self.shared_card_identity(id, Header::Item)?;
+        if scope > if self.classic { 5 } else { 7 } {
+            return Err(format!("unsupported item branch scope {scope}"));
+        }
+        let Some((name, description)) = self.item_identity(id)? else {
+            return Ok(false);
+        };
         let selected = if scope == 0 {
-            match self.card_search_selection() {
+            let target = if self.classic {
+                self.classic_selected_member()
+            } else {
+                self.card_search_selection()
+            };
+            match target {
                 Some(Selected::Party(slot)) => Some(slot),
-                Some(Selected::Enemy(index)) => {
+                Some(cast) if self.classic || matches!(cast, Selected::Enemy(_)) => {
                     return Ok(self
-                        .enemy_state(index)?
+                        .cast_state(cast)?
                         .item_cards
                         .iter()
                         .filter(|card| card.matches_identity(&name, &description))
@@ -4535,7 +4546,21 @@ impl EventState {
         let mut remaining = quantity;
         if matches!(scope, 0..=2 | 4 | 5) {
             let mut first_holder = None;
-            for slot in self.member_candidates(true) {
+            let candidates = if self.classic {
+                selected.map_or_else(
+                    || {
+                        event::classic_member_candidates(
+                            &self.status,
+                            self.inn_state.party.members.as_deref(),
+                            true,
+                        )
+                    },
+                    |slot| vec![slot],
+                )
+            } else {
+                self.member_candidates(true)
+            };
+            for slot in candidates {
                 if selected.is_some_and(|selected| selected != slot) {
                     continue;
                 }
@@ -4567,7 +4592,16 @@ impl EventState {
                 }
             }
             if scope == 2 {
-                self.selected = self.random_party_member(None);
+                self.selected = if self.classic {
+                    event::classic_random_member(
+                        &self.status,
+                        self.inn_state.party.members.as_deref(),
+                    )
+                    .map(Selected::Party)
+                    .or(self.selected)
+                } else {
+                    self.random_party_member(None)
+                };
                 return Ok(true);
             }
             if let Some(holder) = first_holder {
@@ -4589,6 +4623,9 @@ impl EventState {
         }
         if scope == 5 && remaining != 0 {
             for index in self.visible_card_search_enemies()? {
+                if self.classic && self.fighter_reversed(Selected::Enemy(index)) {
+                    continue;
+                }
                 if self
                     .enemy_state(index)?
                     .item_cards
@@ -4837,13 +4874,30 @@ impl EventState {
         Ok((name, description))
     }
 
-    fn remove_item(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
-        if scope > 7 {
-            return Err(format!("unsupported NEXT item removal scope {scope}"));
+    fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
+        if self.classic {
+            crate::cards::find_item_optional(&self.directory, id as i32)?
+                .map(|(name, bytes)| Ok((name, crate::cards::classic_item_description(&bytes)?)))
+                .transpose()
+        } else {
+            self.shared_card_identity(id, Header::Item).map(Some)
         }
-        let (name, description) = self.shared_card_identity(id, Header::Item)?;
+    }
+
+    fn remove_item(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
+        if scope > if self.classic { 5 } else { 7 } {
+            return Err(format!("unsupported item removal scope {scope}"));
+        }
+        let Some((name, description)) = self.item_identity(id)? else {
+            return Ok(());
+        };
         let target = match scope {
+            0 if self.classic => self.classic_selected_member(),
             0 => self.card_search_selection(),
+            1 if self.classic => {
+                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                    .map(Selected::Party)
+            }
             1 => self.random_party_member(None),
             _ => None,
         };
@@ -4858,6 +4912,12 @@ impl EventState {
                 .enumerate()
             {
                 if target.is_some_and(|target| target != Selected::Party(slot as u8)) {
+                    continue;
+                }
+                if self.classic
+                    && (self.status.get(slot).is_none_or(|member| member.vanished)
+                        || (target.is_none() && scope != 5 && member.coupons.contains_key("：Ｒ")))
+                {
                     continue;
                 }
                 let mut index = 0;
@@ -4882,14 +4942,19 @@ impl EventState {
                 self.remove_from_shared_bag(&name, &description, remaining, Header::Item)?;
         }
         if remaining != Some(0) {
-            let enemies = match (scope, target) {
-                (5, _) => self.visible_card_search_enemies()?,
-                (0, Some(Selected::Enemy(index))) => vec![index],
+            let casts: Vec<_> = match (scope, target) {
+                (5, _) => self
+                    .visible_card_search_enemies()?
+                    .into_iter()
+                    .map(Selected::Enemy)
+                    .collect(),
+                (0, Some(target @ Selected::Enemy(_))) => vec![target],
+                (0, Some(target @ Selected::Companion(_))) if self.classic => vec![target],
                 _ => Vec::new(),
             };
-            for index in enemies {
+            for target in casts {
                 let matches: Vec<_> = self
-                    .enemy_state(index)?
+                    .cast_state(target)?
                     .item_cards
                     .iter()
                     .enumerate()
@@ -4898,13 +4963,16 @@ impl EventState {
                     .take(remaining.unwrap_or(u32::MAX) as usize)
                     .collect();
                 remaining = remaining.map(|count| count - matches.len() as u32);
-                let cast = self
-                    .enemy_states
-                    .get_mut(&index)
-                    .expect("enemy state was loaded");
+                let cast = match target {
+                    Selected::Enemy(index) => self
+                        .enemy_states
+                        .get_mut(&index)
+                        .expect("enemy state was loaded"),
+                    Selected::Companion(id) => self.classic_companions.state_mut(id)?,
+                    Selected::Party(_) => unreachable!("adventurers have separate storage"),
+                };
                 for slot in matches.into_iter().rev() {
-                    self.battle_round
-                        .remove_cast_item(cast, Selected::Enemy(index), slot);
+                    self.battle_round.remove_cast_item(cast, target, slot);
                 }
                 if remaining == Some(0) {
                     break;

@@ -12,6 +12,14 @@ pub struct Card {
 }
 
 pub(crate) fn find_item(directory: &Path, id: i32) -> Result<(String, Vec<u8>), String> {
+    find_item_optional(directory, id)?
+        .ok_or_else(|| format!("no readable classic item with ID {id}"))
+}
+
+pub(crate) fn find_item_optional(
+    directory: &Path,
+    id: i32,
+) -> Result<Option<(String, Vec<u8>)>, String> {
     let mut found = None;
     for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
         let path = entry.map_err(|error| error.to_string())?.path();
@@ -31,7 +39,7 @@ pub(crate) fn find_item(directory: &Path, id: i32) -> Result<(String, Vec<u8>), 
             }
         }
     }
-    found.ok_or_else(|| format!("no readable classic item with ID {id}"))
+    Ok(found)
 }
 
 // Classic ItemCard header, as documented by CardWirthPy Reboot cw/binary/item.py.
@@ -70,6 +78,11 @@ pub(crate) fn classic_item_matches(
     }
     let description = decode(read_field(&mut input, "item description")?)?;
     Ok(description.replace("\r\n", "\n") == expected_description)
+}
+
+pub(crate) fn classic_item_description(mut input: &[u8]) -> Result<String, String> {
+    read_item_header(&mut input)?.ok_or("unsupported classic item header")?;
+    decode(read_field(&mut input, "item description")?).map(|text| text.replace("\r\n", "\n"))
 }
 
 pub(crate) fn classic_item_has_keycode(mut input: &[u8], keycode: &str) -> Result<bool, String> {

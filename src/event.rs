@@ -402,6 +402,12 @@ pub(crate) enum Kind {
         quantity: i32,
         scope: u8,
     },
+    SearchItem {
+        remove: bool,
+        id: u32,
+        quantity: u32,
+        scope: u8,
+    },
     Message(String, String),
     Dialogue(DialogueSpeaker, Vec<DialogueLine>),
     End {
@@ -1311,6 +1317,28 @@ impl Conversation {
                         status,
                     )?;
                 }
+                Kind::SearchItem {
+                    remove,
+                    id,
+                    quantity,
+                    scope,
+                } => {
+                    let (found, selected) = next::classic_area_items(
+                        directory,
+                        scene,
+                        inn_state,
+                        status,
+                        self.selected,
+                        *remove,
+                        *id,
+                        *quantity,
+                        *scope,
+                    )?;
+                    self.selected = selected;
+                    if !remove {
+                        next = self.boolean_child(node, found, scene)?;
+                    }
+                }
                 Kind::Start | Kind::Message(_, _) => (),
                 Kind::ChangeArea(id) => {
                     self.area_change = Some(*id);
@@ -2125,6 +2153,22 @@ fn read_node(
             StepChange::Set(read_i32(input, "step value")?),
         ),
         19 => Kind::BranchCast(read_i32(input, "companion cast ID")?),
+        20 | 34 => {
+            let id = read_i32(input, "classic item ID")? as u32;
+            let (quantity, scope) = if version >= 4 {
+                let quantity = u32::try_from(read_i32(input, "classic item quantity")?)
+                    .map_err(|_| "invalid classic item quantity")?;
+                (quantity, take(input, 1, "classic item scope")?[0])
+            } else {
+                (1, 4)
+            };
+            Kind::SearchItem {
+                remove: opcode == 34,
+                id,
+                quantity,
+                scope,
+            }
+        }
         22 => Kind::BranchInfo(read_i32(input, "classic info card ID")? as u32),
         24 => Kind::BranchMoney(read_i32(input, "money threshold")?),
         25 => {
@@ -2331,7 +2375,7 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         12 => {
             take(input, 2, "content properties")?;
         }
-        20 | 21 | 23 | 28 | 30 | 34 | 35 | 37 => {
+        21 | 23 | 28 | 30 | 35 | 37 => {
             read_i32(input, "card ID")?;
             if version >= 4 {
                 read_i32(input, "card quantity")?;
