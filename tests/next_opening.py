@@ -41,6 +41,36 @@ def engine_replies(*requests):
     return replies
 
 
+def check_area_lookup_with_corrupt_wid(folder):
+    write_summary(folder, 70000, "破損したWIDがある場合のエリア検索を確認します。")
+    start = dict(command="start", path=str(folder / "Summary.wsm"), party_size=2)
+    area = folder / "Area1.wid"
+    corrupt = folder / "Area2.wid"
+    corrupt.write_bytes(b"\xff\x07" + next_text("途中で切れたエリア"))
+
+    write_next_area(folder, next_message("正常なエリアを開始しました。"))
+    assert engine_requests(start)[0]["message"] == "正常なエリアを開始しました。"
+
+    duplicate = folder / "Area3.wid"
+    duplicate.write_bytes(area.read_bytes())
+    error = engine_replies(start)[0]["error"]
+    assert "duplicate NEXT area ID 1" in error, error
+    duplicate.unlink()
+
+    area.write_bytes(b"\xff\x07" + next_text("本文のないエリア") + compact(1))
+    error = engine_replies(start)[0]["error"]
+    assert area.name in error, error
+
+    area.unlink()
+    error = engine_replies(start)[0]["error"]
+    assert "no readable NEXT v7 area with ID 1" in error, error
+    assert corrupt.name in error and "WID ID" in error, error
+
+    corrupt.unlink()
+    error = engine_replies(start)[0]["error"]
+    assert error == "no readable NEXT v7 area with ID 1", error
+
+
 def check_flag_branches(folder):
     write_summary(folder, 70000, "フラグ分岐を確認します。")
     summary = folder / "Summary.wsm"
@@ -2507,6 +2537,7 @@ def check_rated_dialogue(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
+        check_area_lookup_with_corrupt_wid(Path(folder) / "wid-lookup")
         check_flag_branches(Path(folder) / "flags")
         check_variable_comparison_fixture(Path(folder) / "variable-comparison")
         check_cast_and_background_fixture(Path(folder) / "cast-and-background")

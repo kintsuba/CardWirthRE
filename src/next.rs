@@ -2055,7 +2055,7 @@ fn find_wid(directory: &Path, id: u32, header: Header) -> Result<Wid, String> {
 
 fn find_wid_optional(directory: &Path, id: u32, header: Header) -> Result<Option<Wid>, String> {
     let mut found = None;
-    let mut unpack_error = None;
+    let mut invalid_candidate = None;
     for entry in fs::read_dir(directory).map_err(|error| at(directory, error))? {
         let path = entry.map_err(|error| at(directory, error))?.path();
         if !path
@@ -2089,16 +2089,20 @@ fn find_wid_optional(directory: &Path, id: u32, header: Header) -> Result<Option
         let bytes = match unpack_wid(bytes) {
             Ok(bytes) => bytes,
             Err(error) => {
-                unpack_error.get_or_insert_with(|| at(&path, error));
+                invalid_candidate.get_or_insert_with(|| at(&path, error));
                 continue;
             }
         };
         let Some(mut input) = bytes.strip_prefix(header.marker()) else {
             continue;
         };
-        let (name, file_id) = header
-            .identity(&mut input)
-            .map_err(|error| at(&path, error))?;
+        let (name, file_id) = match header.identity(&mut input) {
+            Ok(identity) => identity,
+            Err(error) => {
+                invalid_candidate.get_or_insert_with(|| at(&path, error));
+                continue;
+            }
+        };
         if file_id == id {
             if found.is_some() {
                 return Err(format!("duplicate NEXT {} ID {id}", header.label()));
@@ -2111,7 +2115,7 @@ fn find_wid_optional(directory: &Path, id: u32, header: Header) -> Result<Option
             });
         }
     }
-    if let (None, Some(error)) = (&found, unpack_error) {
+    if let (None, Some(error)) = (&found, invalid_candidate) {
         return Err(format!(
             "no readable NEXT v7 {} with ID {id}; {error}",
             header.label()
