@@ -568,11 +568,30 @@ def write_classic_condition_fixture(folder):
     status = classic_effect(1, [sleep], status_check(1, True, status_check(
         0, True, status_check(2, False, status_check(0, False, success)),
     )))
+
+    def check_round(comparison, reference, yes, no):
+        return classic_boolean(73, bytes([comparison]) + number(reference), yes, no)
+
+    failed = classic_message("ラウンドの判定に失敗しました。")
+    enter = check_round(0, 0, failed, node(2, "", [], number(1)))
+    first = check_round(0, 1, classic_message("第1ラウンドです。"), failed)
+    end = node(3, "", [], b"\0")
+    second_message = node(6, "", [end], field("") + classic_multiline("第2ラウンドです。"))
+    second = check_round(1, 1, check_round(2, 3, second_message, failed), failed)
     write_classic_area(folder, classic_message("条件分岐を確認します。"), [
         classic_combat_menu("平均レベル", level, 115, image),
         classic_combat_menu("状態を調べる", status, 235, image),
-        classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
+        classic_combat_menu("戦闘へ", enter, 355, image),
+        classic_combat_menu("宿へ戻る", end, 475, image),
     ])
+    enemy = classic_cast("眠っている的", 1, hp=1000, max_hp=1000, sleeping=True)
+    (folder / "Mate1.wid").write_bytes(enemy[:1] + image + enemy[5:])
+    (folder / "Battle1.wid").write_bytes(
+        b"\1" + bytes(4) + field("ラウンド確認") + number(40001)
+        + number(2) + classic_event(-1, first) + classic_event(-2, second)
+        + b"\1" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
+    )
     return summary
 
 
@@ -593,6 +612,17 @@ def verify_classic_status_branch(summary):
     *_, result, _, repeated = engine_requests(start, CHOOSE, click, CHOOSE, click)
     for view in (result, repeated):
         assert view["message"] == "眠っているのは一人だけです。", view
+
+
+def verify_classic_round_branch(summary):
+    start = dict(command="start", path=str(summary), member_levels=[2, 2])
+    play = dict(command="start_battle_round")
+    *_, first, _, second, returned = engine_requests(
+        start, CHOOSE, dict(command="click", id=2), play, CHOOSE, play, CHOOSE,
+    )
+    assert first["message"] == "第1ラウンドです。", first
+    assert second["message"] == "第2ラウンドです。", second
+    assert returned["finished"], returned
 
 
 def verify_classic_information_cards(folder):
@@ -1193,8 +1223,14 @@ if __name__ == "__main__":
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--event-end-fixture", type=Path)
     parser.add_argument("--classic-branch-fixture", type=Path)
+    parser.add_argument("--classic-condition-fixture", type=Path)
     args = parser.parse_args()
-    if args.classic_branch_fixture:
+    if args.classic_condition_fixture:
+        conditions = write_classic_condition_fixture(args.classic_condition_fixture)
+        verify_classic_level_branch(conditions)
+        verify_classic_status_branch(conditions)
+        verify_classic_round_branch(conditions)
+    elif args.classic_branch_fixture:
         verify_classic_branch_fixture(write_classic_branch_fixture(args.classic_branch_fixture))
     elif args.event_end_fixture:
         verify_event_end_fixture(write_event_end_fixture(args.event_end_fixture))
@@ -1213,6 +1249,7 @@ if __name__ == "__main__":
             conditions = write_classic_condition_fixture(Path(folder) / "クラシック条件分岐")
             verify_classic_level_branch(conditions)
             verify_classic_status_branch(conditions)
+            verify_classic_round_branch(conditions)
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")

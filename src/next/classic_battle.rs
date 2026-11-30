@@ -865,6 +865,10 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             minimum: *minimum,
         },
         Kind::BranchStatus(condition, target) => Action::BranchClassicStatus(*condition, *target),
+        Kind::BranchRound(reference, comparison) => Action::BranchRound {
+            reference: i64::from(*reference),
+            comparison: *comparison,
+        },
         Kind::BranchFlag(name) => Action::BranchFlag(name.clone()),
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
         Kind::BranchAbility(check) => Action::BranchAbility(*check),

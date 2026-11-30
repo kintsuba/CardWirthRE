@@ -202,7 +202,7 @@ enum Action {
         minimum: i32,
     },
     BranchRound {
-        reference: u32,
+        reference: i64,
         comparison: std::cmp::Ordering,
     },
     ChangeMoney(i64),
@@ -3049,14 +3049,9 @@ fn read_action(
             }
         }
         73 => {
-            let comparison = match byte(input, "round comparison")? {
-                0 => std::cmp::Ordering::Equal,
-                1 => std::cmp::Ordering::Less,
-                2 => std::cmp::Ordering::Greater,
-                other => return Err(format!("unsupported NEXT round comparison {other}")),
-            };
+            let comparison = event::read_round_comparison(byte(input, "round comparison")?)?;
             Action::BranchRound {
-                reference: number(input, "reference round")?,
+                reference: i64::from(number(input, "reference round")?),
                 comparison,
             }
         }
@@ -3831,7 +3826,7 @@ impl EventState {
                     comparison,
                 } => {
                     let matched = self.battle.is_some()
-                        && reference.cmp(&(self.battle_round.number as u32)) == *comparison;
+                        && reference.cmp(&i64::from(self.battle_round.number)) == *comparison;
                     frame.next = self.boolean_branch(&node, matched)?;
                 }
                 Action::ChangeMoney(amount) => self.inn_state.party.change_money(*amount),

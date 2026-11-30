@@ -406,6 +406,7 @@ pub(crate) enum Kind {
         minimum: i32,
     },
     BranchStatus(LifeStatus, StatusTarget),
+    BranchRound(i32, std::cmp::Ordering),
     Blocked(u8),
 }
 
@@ -446,6 +447,17 @@ impl StatusTarget {
             },
             decisive,
         )
+    }
+}
+
+pub(crate) fn read_round_comparison(value: u8) -> Result<std::cmp::Ordering, String> {
+    use std::cmp::Ordering;
+
+    match value {
+        0 => Ok(Ordering::Equal),
+        1 => Ok(Ordering::Less),
+        2 => Ok(Ordering::Greater),
+        _ => Err(format!("unsupported round comparison {value}")),
     }
 }
 
@@ -938,6 +950,7 @@ impl Conversation {
                     };
                     next = self.boolean_child(node, result, scene)?;
                 }
+                Kind::BranchRound(..) => next = self.boolean_child(node, false, scene)?,
                 Kind::BranchFlag(name) => {
                     if let Some(flag) = scene.flags.as_ref().map_err(Clone::clone)?.get(name) {
                         next = self.boolean_child(node, flag.value, scene)?;
@@ -2115,6 +2128,10 @@ fn read_node(
             read_i32(input, "step reference value")?,
             StepComparison::read(take(input, 1, "step comparison")?[0])?,
         ),
+        73 => {
+            let comparison = read_round_comparison(take(input, 1, "round comparison")?[0])?;
+            Kind::BranchRound(read_i32(input, "reference round")?, comparison)
+        }
         6 => {
             let portrait = decode(read_field(input, "message portrait")?)?;
             let text = decode(read_field(input, "message text")?)?.replace("\r\n", "\n");
@@ -2187,9 +2204,6 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         }
         32 | 39 => {
             read_field(input, "content text property")?;
-            take(input, 5, "content properties")?;
-        }
-        73 => {
             take(input, 5, "content properties")?;
         }
         70 => {
