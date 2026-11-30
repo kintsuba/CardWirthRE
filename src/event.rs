@@ -43,6 +43,7 @@ struct EventTree {
 
 #[derive(Clone)]
 pub(crate) struct Scene {
+    pub(crate) area_id: i32,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
@@ -98,6 +99,7 @@ impl ClassicVanishRules {
 impl Scene {
     pub(crate) fn new(flags: Result<HashMap<String, Flag>, String>) -> Self {
         Self {
+            area_id: 0,
             flags,
             steps: Ok(HashMap::new()),
             backgrounds: Vec::new(),
@@ -379,6 +381,8 @@ pub(crate) enum Kind {
     },
     BadEnd,
     BranchIsBattle,
+    BranchArea,
+    BranchBattle,
     Blocked(u8),
 }
 
@@ -820,6 +824,18 @@ impl Conversation {
                     self.selected = next::random_slot(&candidates);
                     next = self.boolean_child(node, self.selected.is_some(), scene)?;
                 }
+                Kind::BranchArea => {
+                    next = self.child(node, scene, |name| {
+                        classic_value_label(name) == Some(scene.area_id)
+                    })?;
+                    if next.is_none() {
+                        next =
+                            self.child(node, scene, |name| classic_value_label(name) == Some(-1))?;
+                    }
+                }
+                Kind::BranchBattle => {
+                    next = self.child(node, scene, |name| classic_value_label(name) == Some(-1))?;
+                }
                 Kind::BranchFlag(name) => {
                     if let Some(flag) = scene.flags.as_ref().map_err(Clone::clone)?.get(name) {
                         next = self.boolean_child(node, flag.value, scene)?;
@@ -885,11 +901,11 @@ impl Conversation {
                 Kind::BranchStep(name) => {
                     if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
                         next = self.child(node, scene, |label| {
-                            classic_step_label(label) == Some(step.value)
+                            classic_value_label(label) == Some(step.value)
                         })?;
                         if next.is_none() {
                             next = self.child(node, scene, |label| {
-                                classic_step_label(label) == Some(-1)
+                                classic_value_label(label) == Some(-1)
                             })?;
                         }
                     }
@@ -1627,6 +1643,7 @@ pub fn open_area(
     let mut input = bytes.as_slice();
     let conversation = read_entry(&mut input, expected_area_id)
         .map_err(|error| format!("{}: {error}", path.display()))?;
+    scene.area_id = expected_area_id;
     let cards = crate::cards::read_cards(&mut input)
         .map_err(|error| format!("{}: {error}", path.display()));
     scene.backgrounds = if cards.is_ok() && !input.is_empty() {
@@ -1687,7 +1704,7 @@ fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
     }
 }
 
-pub(crate) fn classic_step_label(name: &str) -> Option<i32> {
+pub(crate) fn classic_value_label(name: &str) -> Option<i32> {
     if name == "Default" {
         Some(-1)
     } else {
@@ -1940,6 +1957,8 @@ fn read_node(
             id: read_i32(input, "classic package ID")?,
             call: opcode == 54,
         },
+        55 => Kind::BranchArea,
+        56 => Kind::BranchBattle,
         57 => Kind::BranchCompletionStamp(decode(read_field(input, "completion stamp")?)?),
         58 | 59 => Kind::ChangeCompletionStamp {
             title: decode(read_field(input, "completion stamp")?)?,
@@ -2028,7 +2047,6 @@ fn read_dialogue(input: &mut &[u8]) -> Result<Kind, String> {
 
 fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), String> {
     match opcode {
-        55 | 56 => {}
         1 | 52 => {
             read_field(input, "content text property")?;
         }

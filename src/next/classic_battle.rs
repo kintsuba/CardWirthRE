@@ -100,7 +100,7 @@ impl ClassicCompanions {
 
 impl Session {
     pub(crate) fn classic_battle(
-        directory: &Path,
+        area_path: &Path,
         title: &str,
         id: u32,
         scene: &event::Scene,
@@ -108,12 +108,13 @@ impl Session {
         inn_state: InnState,
         status: Vec<MemberStatus>,
     ) -> Result<(Self, Value), String> {
+        let directory = area_path.parent().unwrap_or_else(|| Path::new("."));
         let wid = find_wid(directory, id, 1)?;
         let battle =
             Rc::new(read_battle(directory, id, &wid).map_err(|error| at(&wid.path, error))?);
         let opening = numeric_event(&battle.events, 5).unwrap_or_default();
         let mut session =
-            Self::classic_zone(&wid.path, title, scene, previous_music, inn_state, status)?;
+            Self::classic_zone(area_path, title, scene, previous_music, inn_state, status)?;
         let mut state = session.state.clone();
         if state.status.is_empty() {
             state.status.push(MemberStatus::new(default_member_level()));
@@ -178,17 +179,13 @@ impl Session {
             status,
         };
         let bytes = fs::read(path).map_err(|error| at(path, error))?;
-        let (id, events) = if bytes.first() == Some(&1) {
-            (0, Vec::new())
-        } else {
-            let mut input = bytes.as_slice();
-            take(&mut input, 5, "classic area header")?;
-            read_field(&mut input, "classic area name")?;
-            let id = unsigned(&mut input, "classic area ID")?.saturating_sub(40000);
-            (id, read_events(&mut input)?)
-        };
+        let mut input = bytes.as_slice();
+        take(&mut input, 5, "classic area header")?;
+        read_field(&mut input, "classic area name")?;
+        unsigned(&mut input, "classic area ID")?;
+        let events = read_events(&mut input)?;
         let area = Rc::new(Area {
-            id,
+            id: scene.area_id as u32,
             path: path.to_owned(),
             cards: Ok(Vec::new()),
             auto_arrange: true,
@@ -224,6 +221,7 @@ impl Session {
     pub(crate) fn classic_scene(&self) -> event::Scene {
         let flags = self.state.variables.as_ref().unwrap().flags.clone();
         event::Scene {
+            area_id: self.area.id as i32,
             flags: Ok(flags),
             steps: self.state.classic_steps.clone(),
             backgrounds: self.state.backgrounds.clone(),
@@ -860,6 +858,8 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             random: *random,
             classic: true,
         },
+        Kind::BranchArea => Action::BranchArea,
+        Kind::BranchBattle => Action::BranchBattle,
         Kind::BranchFlag(name) => Action::BranchFlag(name.clone()),
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
         Kind::BranchAbility(check) => Action::BranchAbility(*check),

@@ -432,6 +432,7 @@ def verify_classic_item_grant(folder):
 def write_classic_branch_fixture(folder):
     write_summary(folder, 40000, "ステップ・フラグ・現在地の分岐を確認します。")
     summary = folder / "Summary.wsm"
+    image = classic_image()
     source, destination = field("元のステップ"), field("先のステップ")
     steps = number(2) + b"".join(
         name + number(value) + field("") * 10
@@ -439,9 +440,9 @@ def write_classic_branch_fixture(folder):
     )
     on, copied = field("元のフラグ"), field("先のフラグ")
     flags = number(2) + on + b"\1" + field("") * 2 + copied + b"\0" + field("") * 2
-    summary.write_bytes(summary.read_bytes()[:-20] + steps + flags + bytes(8))
+    summary.write_bytes(image + summary.read_bytes()[4:-20] + steps + flags + bytes(8))
 
-    battle = node(2, "", [], number(1))
+    battle = node(2, "", [], number(3))
     done = node(3, "", [], b"\0")
     check = node(72, "=", [classic_message("ステップは2です。")],
                  destination + number(1) + b"\2")
@@ -450,6 +451,7 @@ def write_classic_branch_fixture(folder):
     copy = node(66, "○", [compare], source + destination)
     threshold = node(44, "", [copy, node(0, "×", [classic_message("上下分岐に失敗しました。")])],
                      source + number(2))
+
     def compare_flags(equal, child):
         expected, unexpected = ("○", "×") if equal else ("×", "○")
         return node(69, "", [
@@ -460,23 +462,51 @@ def write_classic_branch_fixture(folder):
     flag_check = node(65, "", [classic_message("フラグは両方オンです。")], copied)
     copy_flag = node(67, "", [flag_check], on + copied)
     flag_test = compare_flags(False, copy_flag)
+    def at(opcode, branches):
+        return node(opcode, "", [node(0, label, [child]) for label, child in branches])
+
+    failure = classic_message("場所の分岐に失敗しました。")
+    outside = at(55, [
+        ("2", failure),
+        ("1", at(56, [("3", failure), ("Default", classic_message("エリア1です。戦闘中ではありません。"))])),
+        ("Default", failure),
+    ])
     menu = [
-        classic_combat_menu("ステップ", threshold, 100, classic_image()),
-        classic_combat_menu("戦闘へ", battle, 200, classic_image()),
-        classic_combat_menu("宿へ戻る", done, 300, classic_image()),
-        classic_combat_menu("フラグ", flag_test, 400, classic_image()),
+        classic_combat_menu("ステップ", threshold, 100, image),
+        classic_combat_menu("戦闘へ", battle, 215, image),
+        classic_combat_menu("宿へ戻る", done, 330, image),
+        classic_combat_menu("フラグ", flag_test, 445, image),
     ]
-    write_classic_area(folder, node(0, "", []), menu)
-    (folder / "Mate1.wid").write_bytes(classic_cast("番人", 1, sleeping=True))
+    write_classic_area(folder, outside, menu)
+    after = at(55, [
+        ("1", failure),
+        ("Default", at(56, [("3", failure), ("-1", classic_message("移動先です。戦闘中ではありません。"))])),
+    ])
+    write_classic_area(folder, after, [menu[2]], area_id=2)
+
+    enemy = classic_cast("番人", 1, sleeping=True)
+    (folder / "Mate1.wid").write_bytes(enemy[:1] + image + enemy[5:])
+    attack = classic_combat_card(3, "試験の札", 3, life_motion(1, 50, 0))
+    (folder / "Item1.wid").write_bytes(attack[:1] + image + attack[5:])
     # A false CheckStep filters the first branch with the same label.
     fail = node(72, "○", [classic_message("判定に失敗しました。")],
                 destination + number(2) + b"\1")
     passed = node(72, "○", [classic_message("戦闘でもステップは2です。")],
                   destination + number(2) + b"\0")
-    opening = compare_flags(True, node(44, "", [fail, passed], destination + number(2)))
-    (folder / "Battle1.wid").write_bytes(
-        b"\1" + bytes(4) + field("分岐確認") + number(40001)
-        + number(1) + classic_event(5, opening)
+    opening_variables = compare_flags(True, node(44, "", [fail, passed], destination + number(2)))
+    battle_start = at(55, [
+        ("1", at(56, [("Default", failure), ("3", opening_variables)])),
+        ("Default", failure),
+    ])
+    opening = node(27, "", [battle_start], number(1) + number(1) + b"\2")
+    move = node(5, "", [], number(2))
+    victory = at(56, [
+        ("3", node(6, "", [move], field("") + classic_multiline("戦闘3に勝利しました。"))),
+        ("Default", failure),
+    ])
+    (folder / "Battle3.wid").write_bytes(
+        b"\1" + bytes(4) + field("分岐確認") + number(40003)
+        + number(2) + classic_event(5, opening) + classic_event(1, victory)
         + b"\1" + number(1) + number(1) + number(0)
         + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
     )
@@ -485,13 +515,24 @@ def write_classic_branch_fixture(folder):
 
 def verify_classic_branch_fixture(summary):
     start = dict(command="start", path=str(summary), member_levels=[2])
-    _, steps, _, flags, _, battle = engine_requests(
-        start, dict(command="click", id=0), CHOOSE, dict(command="click", id=3), CHOOSE,
-        dict(command="click", id=1),
+    requests = (
+        start, CHOOSE, dict(command="click", id=0), CHOOSE, dict(command="click", id=3), CHOOSE,
+        dict(command="click", id=1), CHOOSE,
     )
+    outside, _, steps, _, flags, _, battle, ready = engine_requests(*requests)
+    assert outside["message"] == "エリア1です。戦闘中ではありません。", outside
     assert steps["message"] == "ステップは2です。", steps
     assert flags["message"] == "フラグは両方オンです。", flags
     assert battle["message"] == "戦闘でもステップは2です。", battle
+    hand = next(i for i, card in enumerate(ready["battle_hands"][0]) if card["name"] == "試験の札")
+    order = dict(command="set_battle_action", member_slot=0, hand_index=hand, enemy_id=0)
+    *_, won, moved, _, returned = engine_requests(
+        *requests, order, dict(command="start_battle_round"), CHOOSE, CHOOSE,
+        dict(command="click", id=0),
+    )
+    assert won["message"] == "戦闘3に勝利しました。", won
+    assert moved["message"] == "移動先です。戦闘中ではありません。", moved
+    assert returned["finished"], returned
 
 
 def verify_classic_information_cards(folder):

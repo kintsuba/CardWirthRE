@@ -3471,6 +3471,9 @@ impl EventState {
                             .or(self.battle_round.result_battle_id)
                     };
                     let mut target = match id {
+                        Some(id) if self.classic => self.child(&node, |name| {
+                            event::classic_value_label(name) == i32::try_from(id).ok()
+                        })?,
                         Some(id) => {
                             self.child(&node, |name| name.parse::<u32>().ok() == Some(id))?
                         }
@@ -3793,12 +3796,13 @@ impl EventState {
                     if let Some(step) = self.classic_steps.as_ref().map_err(Clone::clone)?.get(name)
                     {
                         let value = step.value;
-                        let selected = self
-                            .child(&node, |name| event::classic_step_label(name) == Some(value))?;
+                        let selected = self.child(&node, |name| {
+                            event::classic_value_label(name) == Some(value)
+                        })?;
                         frame.next = match selected {
                             Some(child) => Some(Continuation::Node(child)),
                             None => self
-                                .child(&node, |name| event::classic_step_label(name) == Some(-1))?
+                                .child(&node, |name| event::classic_value_label(name) == Some(-1))?
                                 .map(Continuation::Node),
                         };
                     }

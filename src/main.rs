@@ -250,7 +250,7 @@ fn advance_classic_with_budget(
             .last()
             .map_or(session.music.as_str(), String::as_str);
         let (battle, result) = next::Session::classic_battle(
-            &session.directory,
+            &session.area_path,
             &session.title,
             id,
             &session.scene,
