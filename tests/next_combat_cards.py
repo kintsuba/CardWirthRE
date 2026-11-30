@@ -429,6 +429,69 @@ def verify_classic_item_grant(folder):
                for hand in hands["battle_hands"]), hands
 
 
+def verify_classic_information_cards(folder):
+    write_summary(folder, 40000, "情報カードを入手し、戦闘とエリアをまたいで確認します。")
+    (folder / "Info1.wid").write_bytes(
+        b"\4" + number(0) + field("道案内") + number(40001) + field("東の道へ。\r\n橋を渡る。")
+    )
+    (folder / "Info2.wid").write_bytes(
+        b"\6" + number(0) + field("合図") + number(20002) + field("鐘を鳴らす。")
+    )
+
+    def change(opcode, card_id, child):
+        return node(opcode, "", [child], number(card_id))
+
+    def branch(card_id, *, present, child):
+        expected, unexpected = ("○", "×") if present else ("×", "○")
+        failure = classic_message("予期しない所持判定です。")
+        return node(22, "", [node(0, expected, [child]), node(0, unexpected, [failure])], number(card_id))
+
+    empty = branch(1, present=False, child=classic_message("情報カードはまだありません。"))
+    entry = change(29, 99, branch(99, present=False, child=empty))
+    gain_directions = change(29, 1, classic_message("道案内を得ました。"))
+    write_classic_area(folder, entry, [
+        classic_combat_menu("情報を得る", gain_directions, 100, classic_image()),
+        classic_combat_menu("戦闘へ", node(2, "", [], number(1)), 200, classic_image()),
+    ])
+    no_directions = branch(1, present=False, child=classic_message("合図だけを引き継ぎました。"))
+    no_signal = branch(2, present=False, child=classic_message("合図を失いました。"))
+    return_with_directions = change(29, 1, node(3, "", [], b"\0"))
+    write_classic_area(folder, branch(2, present=True, child=no_directions), [
+        classic_combat_menu("合図を失う", change(36, 2, no_signal), 100, classic_image()),
+        classic_combat_menu("宿へ戻る", return_with_directions, 200, classic_image()),
+    ], area_id=2)
+    (folder / "Mate1.wid").write_bytes(classic_cast("番人", 1, sleeping=True))
+    battle_opening = branch(1, present=True, child=change(29, 2, change(
+        29, 1, classic_message("情報カードを並べ直しました。"),
+    )))
+    battle_round = change(36, 1, node(5, "", [], number(2)))
+    (folder / "Battle1.wid").write_bytes(
+        b"\1" + bytes(4) + field("情報カード確認") + number(40001)
+        + number(2) + classic_event(5, battle_opening) + classic_event(-1, battle_round)
+        + b"\1" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
+    )
+
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2],
+                 inn_path=str(folder / "inn.json"))
+    first, second = dict(command="click", id=0), dict(command="click", id=1)
+    opening, _, granted, _, battle, _, arrived, _, removed, _, ended, reopened = engine_requests(
+        start, CHOOSE, first, CHOOSE, second, CHOOSE, dict(command="start_battle_round"),
+        CHOOSE, first, CHOOSE, second, start,
+    )
+    directions = dict(id=1, name="道案内", description="東の道へ。\n橋を渡る。")
+    signal = dict(id=2, name="合図", description="鐘を鳴らす。")
+    assert opening["message"] == "情報カードはまだありません。" and opening["info_cards"] == []
+    assert granted["info_cards"] == [directions], granted
+    assert battle["message"] == "情報カードを並べ直しました。"
+    assert battle["info_cards"] == [directions, signal], battle
+    assert arrived["message"] == "合図だけを引き継ぎました。" and arrived["info_cards"] == [signal]
+    assert removed["message"] == "合図を失いました。" and removed["info_cards"] == []
+    assert ended["inn_saved"] and "info_cards" not in ended
+    assert reopened["message"] == opening["message"] and reopened["info_cards"] == []
+    assert "info_cards" not in (folder / "inn.json").read_text(encoding="utf-8")
+
+
 def verify_classic_area_summon(folder):
     write_summary(folder, 40000, "エリアと戦闘の間で召喚獣を引き継ぎます。")
     spirit = (classic_combat_card(6, "訓練の精霊", 3, life_motion(1, 4))[:-4]
@@ -976,6 +1039,7 @@ if __name__ == "__main__":
             verify_companion_fixture(write_companion_fixture(Path(folder) / COMPANION_TITLE))
             verify_classic_fixture(write_classic_fixture(Path(folder) / CLASSIC_TITLE, check_packages=True))
             verify_classic_item_grant(Path(folder) / "クラシック道具配布")
+            verify_classic_information_cards(Path(folder) / "クラシック情報カード")
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")

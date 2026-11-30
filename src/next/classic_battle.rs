@@ -173,7 +173,7 @@ impl Session {
             moved_menu_cards: HashMap::new(),
             restrictions: Restrictions::default(),
             party_visible: scene.party_visible,
-            info_cards: Vec::new(),
+            info_cards: scene.info_cards.clone(),
             inn_state,
             status,
         };
@@ -230,6 +230,7 @@ impl Session {
             party_visible: self.state.party_visible,
             companions: self.state.classic_companions.clone(),
             party_beasts: self.state.party_beasts.clone(),
+            info_cards: self.state.info_cards.clone(),
             vanish_rules: self.state.classic_vanish_rules,
         }
     }
@@ -289,7 +290,7 @@ fn find_wid(directory: &Path, id: u32, kind: u8) -> Result<Wid, String> {
         .ok_or_else(|| format!("no readable classic v4 WID kind {kind} with ID {id}"))
 }
 
-fn find_wid_optional(directory: &Path, id: u32, kind: u8) -> Result<Option<Wid>, String> {
+pub(super) fn find_wid_optional(directory: &Path, id: u32, kind: u8) -> Result<Option<Wid>, String> {
     let mut found = None;
     for entry in fs::read_dir(directory).map_err(|error| at(directory, error))? {
         let path = entry.map_err(|error| at(directory, error))?.path();
@@ -301,7 +302,22 @@ fn find_wid_optional(directory: &Path, id: u32, kind: u8) -> Result<Option<Wid>,
             continue;
         }
         let bytes = fs::read(&path).map_err(|error| at(&path, error))?;
-        if bytes.first() != Some(&kind) {
+        let matches_kind = if kind == 4 {
+            let name = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            // Classic type 4 also covers packages and cast cards in some scenarios.
+            match bytes.first() {
+                Some(4) => !name.starts_with("package") && !name.starts_with("mate"),
+                Some(6) => name.starts_with("info"),
+                _ => false,
+            }
+        } else {
+            bytes.first() == Some(&kind)
+        };
+        if !matches_kind {
             continue;
         }
         let mut input = &bytes[1..];
@@ -311,10 +327,16 @@ fn find_wid_optional(directory: &Path, id: u32, kind: u8) -> Result<Option<Wid>,
             }
             take(&mut input, 4, "classic battle header")?;
         } else {
-            read_field(&mut input, "classic cast image")?;
+            read_field(&mut input, "classic card image")?;
         }
         let name = classic_text(&mut input, "classic card name")?;
-        if unsigned(&mut input, "classic WID ID")? != id.saturating_add(40000) {
+        let stored_id = unsigned(&mut input, "classic WID ID")?;
+        let card_id = match stored_id {
+            0..=19999 if kind == 4 => Some(stored_id),
+            20000..=39999 if kind == 4 => Some(stored_id - 20000),
+            _ => stored_id.checked_sub(40000),
+        };
+        if card_id != Some(id) {
             continue;
         }
         if found.is_some() {
@@ -841,6 +863,9 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::CheckFlag(name) => Action::CheckFlag(name.clone()),
         Kind::BranchPartyNumber(minimum) => Action::BranchClassicPartyNumber(*minimum),
         Kind::BranchCast(id) => Action::BranchCast(u32::try_from(*id).ok()),
+        Kind::BranchInfo(id) => Action::BranchInfo(*id),
+        Kind::GiveInfo(id) => Action::GiveInfo(*id),
+        Kind::RemoveInfo(id) => Action::RemoveInfo(*id),
         Kind::ChangeCast { id, join } => Action::ChangeCast {
             id: u32::try_from(*id).ok(),
             join: *join,
@@ -903,7 +928,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
     })
 }
 
-fn classic_text(input: &mut &[u8], label: &str) -> Result<String, String> {
+pub(super) fn classic_text(input: &mut &[u8], label: &str) -> Result<String, String> {
     decode(read_field(input, label)?)
 }
 

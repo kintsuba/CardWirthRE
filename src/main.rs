@@ -161,6 +161,9 @@ fn view(session: &ClassicSession) -> Result<Value, String> {
     let mut result = classic_view(session)?;
     if !session.conversation.ends_scenario() {
         result["companions"] = json!(session.scene.companions);
+        if !session.conversation.game_over {
+            result["info_cards"] = json!(session.scene.info_cards.iter().rev().collect::<Vec<_>>());
+        }
     }
     result["party_visible"] = json!(session.scene.party_visible);
     next::write_background_view(&mut result, &session.scene.backgrounds, |_| true);

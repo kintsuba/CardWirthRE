@@ -1799,7 +1799,9 @@ impl Session {
                 state.inn_state.party.write_view(&mut view);
             }
         }
-        if !finished && (!state.info_cards.is_empty() || !self.state.info_cards.is_empty()) {
+        if !finished
+            && (state.classic || !state.info_cards.is_empty() || !self.state.info_cards.is_empty())
+        {
             view["info_cards"] = json!(state.info_cards.iter().rev().collect::<Vec<_>>());
         }
         if !finished
@@ -3169,10 +3171,45 @@ impl Restrictions {
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct InfoCard {
-    id: u32,
+pub(crate) struct InfoCard {
+    pub(crate) id: u32,
     name: String,
     description: String,
+}
+
+impl InfoCard {
+    pub(crate) fn grant(
+        cards: &mut Vec<Self>,
+        directory: &Path,
+        id: u32,
+        classic: bool,
+    ) -> Result<(), String> {
+        let wid = if classic {
+            classic_battle::find_wid_optional(directory, id, 4)?
+        } else {
+            find_wid_optional(directory, id, Header::Info)?
+        };
+        if let Some(wid) = wid {
+            let mut input = &wid.bytes[wid.offset..];
+            let description = if classic {
+                classic_battle::classic_text(&mut input, "classic info card description")
+            } else {
+                text(&mut input, "NEXT info card description")
+            }
+            .map_err(|error| at(&wid.path, error))?
+            .replace("\r\n", "\n");
+            if !classic && !input.is_empty() {
+                return Err(at(&wid.path, "unexpected data after NEXT info card"));
+            }
+            cards.retain(|card| card.id != id);
+            cards.push(Self {
+                id,
+                name: wid.name,
+                description,
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -3671,21 +3708,7 @@ impl EventState {
                     scope,
                 } => self.remove_item(*id, *quantity, *scope)?,
                 Action::GiveInfo(id) => {
-                    if let Some(wid) = find_wid_optional(&self.directory, *id, Header::Info)? {
-                        let mut input = &wid.bytes[wid.offset..];
-                        let description = text(&mut input, "NEXT info card description")
-                            .map_err(|error| at(&wid.path, error))?
-                            .replace("\r\n", "\n");
-                        if !input.is_empty() {
-                            return Err(at(&wid.path, "unexpected data after NEXT info card"));
-                        }
-                        self.info_cards.retain(|card| card.id != *id);
-                        self.info_cards.push(InfoCard {
-                            id: *id,
-                            name: wid.name,
-                            description,
-                        });
-                    }
+                    InfoCard::grant(&mut self.info_cards, &self.directory, *id, self.classic)?;
                 }
                 Action::BranchInfo(id) => {
                     let found = self.info_cards.iter().any(|card| card.id == *id);

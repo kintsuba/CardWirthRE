@@ -49,6 +49,7 @@ pub(crate) struct Scene {
     pub(crate) party_visible: bool,
     pub(crate) companions: next::ClassicCompanions,
     pub(crate) party_beasts: next::PartyBeasts,
+    pub(crate) info_cards: Vec<next::InfoCard>,
     pub(crate) vanish_rules: ClassicVanishRules,
 }
 
@@ -103,6 +104,7 @@ impl Scene {
             party_visible: true,
             companions: next::ClassicCompanions::default(),
             party_beasts: next::PartyBeasts::new(),
+            info_cards: Vec::new(),
             vanish_rules: ClassicVanishRules::default(),
         }
     }
@@ -317,6 +319,9 @@ pub(crate) enum Kind {
     ChangeFlag(String, Option<bool>),
     BranchPartyNumber(i32),
     BranchCast(i32),
+    BranchInfo(u32),
+    GiveInfo(u32),
+    RemoveInfo(u32),
     ChangeCast {
         id: i32,
         join: bool,
@@ -769,6 +774,14 @@ impl Conversation {
                     next = self.boolean_child(node, scene.companions.contains(*id), scene)?;
                 }
                 Kind::ChangeCast { id, join } => scene.companions.change(directory, *id, *join)?,
+                Kind::BranchInfo(id) => {
+                    let found = scene.info_cards.iter().any(|card| card.id == *id);
+                    next = self.boolean_child(node, found, scene)?;
+                }
+                Kind::GiveInfo(id) => {
+                    next::InfoCard::grant(&mut scene.info_cards, directory, *id, true)?;
+                }
+                Kind::RemoveInfo(id) => scene.info_cards.retain(|card| card.id != *id),
                 Kind::BranchStep(name) => {
                     if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
                         next = self.child(node, scene, |label| {
@@ -1730,6 +1743,7 @@ fn read_node(
             StepChange::Set(read_i32(input, "step value")?),
         ),
         19 => Kind::BranchCast(read_i32(input, "companion cast ID")?),
+        22 => Kind::BranchInfo(read_i32(input, "classic info card ID")? as u32),
         24 => Kind::BranchMoney(read_i32(input, "money threshold")?),
         25 => {
             let name = decode(read_field(input, "coupon name")?)?;
@@ -1753,6 +1767,8 @@ fn read_node(
                 scope,
             }
         }
+        29 => Kind::GiveInfo(read_i32(input, "classic info card ID")? as u32),
+        36 => Kind::RemoveInfo(read_i32(input, "classic info card ID")? as u32),
         32 | 39 => {
             let name = decode(read_field(input, "coupon name")?)?;
             let points = read_i32(input, "coupon value")?;
