@@ -459,9 +459,10 @@ def write_classic_branch_fixture(folder):
             node(0, unexpected, [classic_message("フラグの分岐に失敗しました。")]),
         ], on + copied)
 
-    flag_check = node(65, "", [classic_message("フラグは両方オンです。")], copied)
-    copy_flag = node(67, "", [flag_check], on + copied)
-    flag_test = compare_flags(False, copy_flag)
+    flag_result = compare_flags(True, classic_message("フラグは両方オンです。"))
+    copy_flag = node(67, "", [flag_result], on + copied)
+    flag_test = node(16, "", [compare_flags(False, copy_flag)], copied + b"\0")
+
     def at(opcode, branches):
         return node(opcode, "", [node(0, label, [child]) for label, child in branches])
 
@@ -523,6 +524,8 @@ def verify_classic_branch_fixture(summary):
     assert outside["message"] == "エリア1です。戦闘中ではありません。", outside
     assert steps["message"] == "ステップは2です。", steps
     assert flags["message"] == "フラグは両方オンです。", flags
+    repeated = engine_requests(*requests[:6], dict(command="click", id=3))[-1]
+    assert repeated["message"] == flags["message"], repeated
     assert battle["message"] == "戦闘でもステップは2です。", battle
     hand = next(i for i, card in enumerate(ready["battle_hands"][0]) if card["name"] == "試験の札")
     order = dict(command="set_battle_action", member_slot=0, hand_index=hand, enemy_id=0)
