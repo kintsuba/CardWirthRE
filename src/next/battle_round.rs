@@ -1,0 +1,1594 @@
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct BattleProfile {
+    dexterity: i32,
+    agility: i32,
+    strength: i32,
+    mind: i32,
+    intelligence: i32,
+    vitality: i32,
+    aggressive: i32,
+    cheerful: i32,
+    brave: i32,
+    cautious: i32,
+    trickish: i32,
+    avoidance: i32,
+    resistance: i32,
+    defense: i32,
+    traits: u8,
+    elemental_weaknesses: u8,
+}
+
+impl Default for BattleProfile {
+    fn default() -> Self {
+        Self {
+            dexterity: 6,
+            agility: 6,
+            strength: 6,
+            mind: 6,
+            intelligence: 6,
+            vitality: 6,
+            aggressive: 0,
+            cheerful: 0,
+            brave: 0,
+            cautious: 0,
+            trickish: 0,
+            avoidance: 0,
+            resistance: 0,
+            defense: 0,
+            traits: 0,
+            elemental_weaknesses: 0,
+        }
+    }
+}
+
+impl BattleProfile {
+    pub(super) fn read(input: &mut &[u8], traits: [u8; 2]) -> Result<Self, String> {
+        Self::read_numbers(input, traits, signed_number, number)
+    }
+
+    pub(super) fn read_numbers(
+        input: &mut &[u8],
+        traits: [u8; 2],
+        signed: fn(&mut &[u8], &str) -> Result<i32, String>,
+        unsigned: fn(&mut &[u8], &str) -> Result<u32, String>,
+    ) -> Result<Self, String> {
+        let avoidance = signed(input, "cast avoidance")?.clamp(-10, 10);
+        let resistance = signed(input, "cast resistance")?.clamp(-10, 10);
+        let defense = signed(input, "cast defense")?.clamp(-10, 10);
+        let mut physical = [0; 6];
+        for value in &mut physical {
+            *value = unsigned(input, "cast physical aptitude")?.min(65536) as i32;
+        }
+        let mut mental = [0; 5];
+        for value in &mut mental {
+            *value = signed(input, "cast mental aptitude")?.clamp(-65536, 65536);
+        }
+        Ok(Self {
+            dexterity: physical[0],
+            agility: physical[1],
+            strength: physical[3],
+            mind: physical[5],
+            intelligence: physical[2],
+            vitality: physical[4],
+            aggressive: mental[0],
+            cheerful: mental[1],
+            brave: mental[2],
+            cautious: mental[3],
+            trickish: mental[4],
+            avoidance,
+            resistance,
+            defense,
+            traits: traits[0],
+            elemental_weaknesses: traits[1],
+        })
+    }
+
+    pub(super) fn for_member(member: Option<&event::Member>) -> Self {
+        let Some(aptitudes) = member.and_then(|member| member.aptitudes.as_ref()) else {
+            return Self::default();
+        };
+        let [dexterity, agility, intelligence, strength, vitality, mind] =
+            aptitudes.physical.map(|value| value.clamp(0, 65536));
+        let [aggressive, cheerful, brave, cautious, trickish] =
+            aptitudes.mental.map(|value| value.clamp(-65536, 65536));
+        Self {
+            dexterity,
+            agility,
+            intelligence,
+            strength,
+            vitality,
+            mind,
+            aggressive,
+            cheerful,
+            brave,
+            cautious,
+            trickish,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn aptitude(self, physical: i32, mental: i32) -> i32 {
+        let base = match physical {
+            0 => self.dexterity,
+            1 => self.agility,
+            2 => self.intelligence,
+            3 => self.strength,
+            4 => self.vitality,
+            5 => self.mind,
+            _ => 6,
+        };
+        let trait_value = match mental.unsigned_abs() {
+            1 => self.aggressive,
+            2 => self.cheerful,
+            3 => self.brave,
+            4 => self.cautious,
+            5 => self.trickish,
+            _ => 0,
+        };
+        (base + trait_value * mental.signum()).clamp(-65536, 65536)
+    }
+
+    fn attack(self, id: i8) -> (i32, i32, i32) {
+        match id {
+            1 => (self.strength + self.brave, 0, 2),
+            2 => (self.strength + self.aggressive, -2, 4),
+            3 => (self.dexterity + self.brave, 2, 3),
+            4 => (self.dexterity + self.trickish, 2, 0),
+            _ => unreachable!("only offensive action cards have attack parameters"),
+        }
+    }
+
+    fn initiative(self) -> i32 {
+        (self.agility - self.cautious + 1) * 14 / 10 + roll_2d6()
+    }
+
+    fn avoidance(self, status: &MemberStatus, cards: &[[i32; 3]]) -> i32 {
+        combine_check_bonuses(
+            [self.avoidance, status.enhancement(Enhancement::Avoidance)]
+                .into_iter()
+                .chain(cards.iter().map(|bonuses| bonuses[0])),
+        )
+    }
+
+    pub(super) fn blocks_effect(self, effect: EffectAttribute, status: &MemberStatus) -> bool {
+        let weapon_immunity = self.traits & 0x01 != 0;
+        let innate_magic_immunity = self.traits & 0x02 != 0;
+        let blocks_magic =
+            innate_magic_immunity || status.condition_turns(TimedCondition::AntiMagic) > 0;
+        match effect {
+            EffectAttribute::Physical => weapon_immunity,
+            EffectAttribute::Magic => blocks_magic,
+            EffectAttribute::MagicalPhysical => weapon_immunity && innate_magic_immunity,
+            EffectAttribute::PhysicalMagic => weapon_immunity || blocks_magic,
+            EffectAttribute::None => false,
+        }
+    }
+
+    pub(super) fn blocks_element(self, element: MotionElement) -> bool {
+        match element {
+            MotionElement::All => false,
+            MotionElement::Health => self.traits & 0x04 != 0,
+            MotionElement::Mind => self.traits & 0x08 != 0,
+            MotionElement::Miracle => self.traits & 0x10 == 0,
+            MotionElement::Arcane => self.traits & 0x20 == 0,
+            MotionElement::Fire => self.traits & 0x40 != 0,
+            MotionElement::Ice => self.traits & 0x80 != 0,
+        }
+    }
+
+    pub(super) fn weak_to(self, element: MotionElement) -> bool {
+        match element {
+            MotionElement::Fire => self.elemental_weaknesses & 1 != 0,
+            MotionElement::Ice => self.elemental_weaknesses & 2 != 0,
+            _ => false,
+        }
+    }
+
+    pub(super) fn defense(self, status: &MemberStatus, cards: &[[i32; 3]]) -> f64 {
+        let values = [self.defense, status.enhancement(Enhancement::Defense)]
+            .into_iter()
+            .chain(cards.iter().map(|bonuses| bonuses[2]));
+        let (strongest, bonus, penalty) =
+            values.fold((0, 1.0, 1.0), |(strongest, bonus, penalty), value| {
+                let factor = 1.0 - f64::from(value) / 10.0;
+                if value > 0 {
+                    (strongest.max(value), bonus * factor, penalty)
+                } else {
+                    (strongest, bonus, penalty * factor)
+                }
+            });
+        if strongest == 10 {
+            let partial_penalty = [self.defense, status.enhancement(Enhancement::Defense)]
+                .into_iter()
+                .chain(cards.iter().map(|bonuses| bonuses[2]))
+                .filter(|&value| value < 0)
+                .map(|value| 1.0 + f64::from(value) / 10.0)
+                .product::<f64>();
+            (partial_penalty * 10.0).trunc()
+        } else {
+            ((2.0 - bonus - penalty) * 10.0_f64).clamp(-10.0, 9.9)
+        }
+    }
+}
+
+fn combine_check_bonuses(values: impl IntoIterator<Item = i32>) -> i32 {
+    let (bonus, penalty, full_bonuses) =
+        values
+            .into_iter()
+            .fold((1.0, 1.0, 0), |(bonus, penalty, full), value| {
+                let positive = f64::from(value.max(0)) / 10.0;
+                let negative = f64::from(value.min(0)) / 10.0;
+                (
+                    bonus * (1.0 - positive),
+                    penalty * (1.0 + negative),
+                    full + i32::from(value == 10),
+                )
+            });
+    ((penalty - bonus) * 10.0_f64).mul_add(1000.0, 0.0).round() as i32 / 1000
+        + 5 * (full_bonuses - 1).max(0)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EffectCheck {
+    pub(super) resistance: bool,
+    pub(super) level: i32,
+    pub(super) success_rate: i32,
+    pub(super) aptitude: i32,
+}
+
+pub(super) enum EffectOutcome {
+    Applied,
+    Avoided,
+    Resisted,
+}
+
+pub(super) fn checked_effect(
+    check: Option<EffectCheck>,
+    profile: BattleProfile,
+    status: &MemberStatus,
+    cards: &[[i32; 3]],
+) -> EffectOutcome {
+    let Some(check) = check else {
+        return EffectOutcome::Applied;
+    };
+    let (can_defend, bonus, aptitude, defended) = if check.resistance {
+        (
+            status.matches_life_status(LifeStatus::Alive)
+                && !status.matches_life_status(LifeStatus::Mentality(Mentality::Sleep)),
+            combine_check_bonuses(
+                [
+                    profile.resistance,
+                    status.enhancement(Enhancement::Resistance),
+                ]
+                .into_iter()
+                .chain(cards.iter().map(|bonuses| bonuses[1])),
+            ),
+            profile.mind + profile.brave,
+            EffectOutcome::Resisted,
+        )
+    } else {
+        (
+            active(status),
+            profile.avoidance(status, cards),
+            profile.agility + profile.cautious,
+            EffectOutcome::Avoided,
+        )
+    };
+    if !can_defend || check.success_rate >= 5 || bonus <= -10 {
+        return EffectOutcome::Applied;
+    }
+    let level = check.level.clamp(-65536, 65536);
+    if check.success_rate <= -5
+        || bonus >= 10
+        || wins_check(
+            i32::from(status.level) + half_aptitude(aptitude + bonus),
+            level + half_aptitude(check.aptitude) + check.success_rate,
+        )
+    {
+        defended
+    } else {
+        EffectOutcome::Applied
+    }
+}
+
+#[derive(Clone)]
+struct Order {
+    hand_index: usize,
+    target: Option<Selected>,
+}
+
+impl Order {
+    fn view(&self) -> Value {
+        let mut view = json!({"hand_index": self.hand_index, "enemy_id": null});
+        match self.target {
+            Some(Selected::Enemy(index)) => view["enemy_id"] = json!(index),
+            Some(Selected::Party(slot)) => view["target_member_slot"] = json!(slot),
+            Some(Selected::Companion(_)) | None => {}
+        }
+        view
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct BattleRound {
+    pub(super) number: i32,
+    pub(super) resolving: bool,
+    pub(super) result: Option<bool>,
+    pub(super) result_battle_id: Option<u32>,
+    pub(super) ending_defeat: bool,
+    pub(super) previous_music: Option<String>,
+    orders: Vec<Option<Order>>,
+    companions: Vec<u32>,
+    actions: Vec<Value>,
+    escape: Option<bool>,
+    escape_event_running: bool,
+    queue: Option<std::collections::VecDeque<QueuedAction>>,
+    time_elapsed: bool,
+    enhancements: HashMap<Selected, [i32; 3]>,
+    dead_enemies: std::collections::HashSet<usize>,
+    cancelled: std::collections::HashSet<Selected>,
+}
+
+impl BattleRound {
+    pub(super) fn remove_companion(&mut self, id: u32) {
+        self.companions.retain(|&member| member != id);
+        let actor = Selected::Companion(id);
+        self.enhancements.remove(&actor);
+        if let Some(queue) = &mut self.queue {
+            queue.retain(|action| action.actor != actor);
+        }
+    }
+
+    pub(super) fn remove_vanished_orders(&mut self, fighter: Selected) {
+        self.enhancements.remove(&fighter);
+        for (slot, order) in self.orders.iter_mut().enumerate() {
+            if fighter == Selected::Party(slot as u8)
+                || order
+                    .as_ref()
+                    .is_some_and(|order| order.target == Some(fighter))
+            {
+                *order = None;
+            }
+        }
+    }
+
+    pub(super) fn cancel_action(&mut self, target: Selected) {
+        if self.resolving {
+            self.cancelled.insert(target);
+            self.enhancements.remove(&target);
+        }
+    }
+    pub(super) fn push_action(&mut self, log: Value) {
+        self.actions.push(log);
+    }
+    pub(super) fn remove_item(&mut self, deck: &mut BattleDeck, member: usize, index: usize) {
+        self.remove_party_pocket_card(deck, member, index, true);
+    }
+
+    pub(super) fn remove_party_pocket_card(
+        &mut self,
+        deck: &mut BattleDeck,
+        member: usize,
+        index: usize,
+        item: bool,
+    ) {
+        let removed = deck.remove_pocket_card(index, item);
+        if let Some(order @ Some(_)) = self.orders.get_mut(member) {
+            let action = order.as_mut().unwrap();
+            match removed.binary_search(&action.hand_index) {
+                Ok(_) => {
+                    *order = None;
+                    self.enhancements.remove(&Selected::Party(member as u8));
+                }
+                Err(before) => action.hand_index -= before,
+            }
+        }
+    }
+
+    pub(super) fn remove_cast_item(&mut self, cast: &mut CastState, actor: Selected, index: usize) {
+        cast.item_cards.remove(index);
+        cast.items.remove(index);
+        for (index, card) in cast.items.iter_mut().enumerate() {
+            if let BattleCard::Item { slot, .. } = card {
+                *slot = index as u32;
+            }
+        }
+        self.remove_cast_pocket_card(cast, actor, index, true);
+    }
+
+    pub(super) fn remove_cast_pocket_card(
+        &mut self,
+        cast: &mut CastState,
+        actor: Selected,
+        index: usize,
+        item: bool,
+    ) {
+        let removed = cast.deck.remove_pocket_card(index, item);
+        if let Some(queue) = &mut self.queue {
+            queue.retain_mut(|action| {
+                if action.actor != actor || matches!(action.card, BattleCard::Beast { .. }) {
+                    return true;
+                }
+                if !action.card.keep_after_pocket_removal(index, item) {
+                    self.enhancements.remove(&actor);
+                    return false;
+                }
+                action.index -= removed.partition_point(|&position| position < action.index);
+                true
+            });
+        }
+    }
+
+    pub(super) fn write_updates(&mut self, view: &mut Value) {
+        if !self.actions.is_empty() {
+            view["battle_actions"] = Value::Array(std::mem::take(&mut self.actions));
+        }
+        if let Some(won) = self.result.take() {
+            view["battle_result"] = json!(if won { "victory" } else { "defeat" });
+        }
+        if let Some(escaped) = self.escape.take() {
+            view["battle_escape"] = json!(if escaped { "success" } else { "failure" });
+        }
+    }
+}
+
+impl Battle {
+    fn event(&self, ignition: i32) -> Option<Roots> {
+        numeric_event(&self.events, ignition)
+    }
+
+    fn round_event(&self, round: i32) -> Roots {
+        self.events
+            .iter()
+            .find(|event| event.triggers.contains(&4) || event.triggers.contains(&-round))
+            .map_or_else(Roots::default, |event| event.roots.clone())
+    }
+
+    pub(super) fn result_event(&self, won: bool) -> Option<Roots> {
+        let id = if won { 1 } else { 3 };
+        self.event(id)
+    }
+}
+
+impl Session {
+    fn battle_input(&self) -> Result<EventState, String> {
+        if self.pending.is_some()
+            || self.finished
+            || self.state.battle.is_none()
+            || self.state.battle_round.number == 0
+            || self.state.battle_round.resolving
+        {
+            return Err("battle is not ready for input".into());
+        }
+        Ok(self.state.clone())
+    }
+
+    pub(crate) fn set_battle_action(
+        &mut self,
+        slot: usize,
+        hand_index: usize,
+        target: Option<Selected>,
+    ) -> Result<Value, String> {
+        let mut state = self.battle_input()?;
+        let battle = state.battle.clone().unwrap();
+        let card = state
+            .battle_decks
+            .get(slot)
+            .and_then(|deck| deck.hand.get(hand_index))
+            .ok_or("unknown battle card")?
+            .clone();
+        if !active(&state.status[slot]) || state.fighter_reversed(Selected::Party(slot as u8)) {
+            return Err("member cannot act".into());
+        }
+        if let BattleCard::Action(_) = card {
+            match (state.battle_card_target(slot, &card)?, target) {
+                ("enemy", Some(Selected::Enemy(id)))
+                    if state.living_enemies(&battle)?.contains(&id) => {}
+                ("none", None) => {}
+                _ => return Err("invalid battle target".into()),
+            }
+        } else {
+            let selection = state.party_battle_card(slot, &card)?;
+            state
+                .card_targets(Selected::Party(slot as u8), &selection.effect, target)
+                .map_err(|error| {
+                    if error == "invalid card target" {
+                        "invalid battle target".into()
+                    } else {
+                        error
+                    }
+                })?;
+        }
+        state.battle_round.orders[slot] = Some(Order { hand_index, target });
+        self.advance(state, Vec::new())
+    }
+
+    pub(crate) fn start_battle_round(&mut self) -> Result<Value, String> {
+        let mut state = self.battle_input()?;
+        let battle = state.battle.clone().unwrap();
+        state.battle_round.resolving = true;
+        state.battle_round.queue = None;
+        state.battle_round.time_elapsed = false;
+        state.selected = None;
+        let roots = if state.battle_result(&battle)?.is_none() {
+            battle.round_event(state.battle_round.number)
+        } else {
+            Roots::default()
+        };
+        self.advance(state, vec![Frame::entry(roots)])
+    }
+
+    pub(crate) fn escape_battle(&mut self) -> Result<Value, String> {
+        let mut state = self.battle_input()?;
+        let battle = state.battle.clone().unwrap();
+        state.selected = None;
+        state.battle_round.orders.fill(None);
+        if let Some(roots) = battle.event(2) {
+            state.battle_round.escape_event_running = true;
+            return self.advance(state, vec![Frame::entry(roots)]);
+        }
+        let mut levels = Vec::new();
+        for enemy in state.living_enemies(&battle)? {
+            let status = &state.enemy_state(enemy)?.status;
+            if active(status) {
+                levels.push(i32::from(status.level));
+            }
+        }
+        let count = levels.len() as i32;
+        let level = levels.into_iter().sum::<i32>() / count.max(1);
+        let party = state
+            .status
+            .iter()
+            .enumerate()
+            .filter(|(_, status)| active(status));
+        let eligible = party.clone().count();
+        let successes = party
+            .filter(|(slot, status)| {
+                let profile = state.fighter_profile(Selected::Party(*slot as u8));
+                wins_check(
+                    i32::from(status.level) + half_aptitude(profile.aptitude(1, 5)),
+                    level + half_aptitude(count + 3),
+                )
+            })
+            .count();
+        let escaped = successes > eligible / 2;
+        state.battle_round.escape = Some(escaped);
+        if escaped {
+            state.leave_battle();
+            return self.advance(state, Vec::new());
+        }
+        state.battle_round.resolving = true;
+        state.battle_round.queue = None;
+        state.battle_round.time_elapsed = false;
+        let roots = battle.round_event(state.battle_round.number);
+        self.advance(state, vec![Frame::entry(roots)])
+    }
+}
+
+fn item_bonus(profile: BattleProfile, effect: &CardEffect, values: [i32; 3]) -> [i32; 3] {
+    let aptitude = profile.aptitude(effect.physical, effect.mental);
+    values.map(|value| match value {
+        1..=9 if aptitude < 3 => (value / 2).max(1),
+        1..=9 if aptitude < 9 => (value * 4 / 5).max(1),
+        -9..=-1 if aptitude < 3 => (value * 6 / 5).max(-9),
+        -9..=-1 if aptitude >= 15 => (value * 4 / 5).min(-1),
+        _ => value,
+    })
+}
+
+pub(super) fn equipped_item_bonus(profile: BattleProfile, item: &EquippedItem) -> Option<[i32; 3]> {
+    let item = ItemUse::for_equipped(item).ok()?;
+    Some(item_bonus(profile, &item.effect, item.owner_enhancements))
+}
+
+impl EventState {
+    pub(super) fn defense_cards(&mut self, target: Selected) -> Result<Vec<[i32; 3]>, String> {
+        let profile = self.fighter_profile(target);
+        let mut bonuses = Vec::new();
+        if let Some(used) = self.battle_round.enhancements.get(&target) {
+            bonuses.push(*used);
+        }
+        match target {
+            Selected::Party(slot) => {
+                if let Some(members) = &self.inn_state.party.members {
+                    bonuses.extend(
+                        members[usize::from(slot)]
+                            .items
+                            .iter()
+                            .filter_map(|item| equipped_item_bonus(profile, item)),
+                    );
+                }
+            }
+            Selected::Enemy(_) | Selected::Companion(_) => {
+                for item in &self.cast_state(target)?.item_cards {
+                    if item.uses != Some(0)
+                        || item
+                            .selection
+                            .effect
+                            .keycodes
+                            .iter()
+                            .any(|key| key == RECYCLE_KEYCODE)
+                    {
+                        bonuses.push(item_bonus(
+                            profile,
+                            &item.selection.effect,
+                            item.owner_enhancements,
+                        ));
+                    }
+                }
+            }
+        }
+        bonuses.extend(
+            self.beasts_mut(target)?
+                .iter()
+                .filter(|beast| beast.uses != Some(0))
+                .map(|beast| beast.owner_enhancements),
+        );
+        Ok(bonuses)
+    }
+
+    pub(super) fn initialize_death_events(&mut self, battle: &Battle) {
+        self.battle_round.dead_enemies = battle
+            .enemies
+            .iter()
+            .enumerate()
+            .filter_map(|(index, enemy)| {
+                enemy
+                    .initial_status
+                    .matches_life_status(LifeStatus::Dead)
+                    .then_some(index)
+            })
+            .collect();
+    }
+
+    pub(super) fn enemy_death_event(&mut self, suppress: bool) -> Result<Option<Roots>, String> {
+        let Some(battle) = self.battle.clone() else {
+            return Ok(None);
+        };
+        for (index, enemy) in battle.enemies.iter().enumerate() {
+            let status = self
+                .enemy_states
+                .get(&index)
+                .map_or(&enemy.initial_status, |state| &state.status);
+            if !status.matches_life_status(LifeStatus::Dead) {
+                self.battle_round.dead_enemies.remove(&index);
+                continue;
+            }
+            if self.enemy_visible(index, enemy)?
+                && self.battle_round.dead_enemies.insert(index)
+                && !suppress
+            {
+                if let Some(roots) = numeric_event(&enemy.events, 1) {
+                    self.selected = Some(Selected::Enemy(index));
+                    return Ok(Some(roots));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn resume_after_escape_event(&mut self, battle: &Battle) -> Option<Roots> {
+        if !std::mem::take(&mut self.battle_round.escape_event_running) {
+            return None;
+        }
+        self.battle_round.resolving = true;
+        self.battle_round.queue = None;
+        self.battle_round.time_elapsed = false;
+        Some(battle.round_event(self.battle_round.number))
+    }
+
+    pub(super) fn leave_battle(&mut self) {
+        if self.battle.take().is_none() {
+            return;
+        }
+        if let Some(track) = self.battle_round.previous_music.take() {
+            self.play_music(&track);
+        }
+        if let Some(members) = &mut self.inn_state.party.members {
+            for member in members {
+                member.coupons.retain(|name, _| !name.starts_with('；'));
+            }
+        }
+        for companion in &mut self.classic_companions.0 {
+            companion.state.deck = BattleDeck::default();
+            companion
+                .state
+                .coupons
+                .retain(|name, _| !name.starts_with('；'));
+        }
+        self.enemy_states.clear();
+        self.battle_decks.clear();
+        self.battle_round.number = 0;
+        self.battle_round.resolving = false;
+        self.battle_round.orders.clear();
+        self.battle_round.companions.clear();
+        self.battle_round.queue = None;
+        self.battle_round.enhancements.clear();
+        self.battle_round.escape_event_running = false;
+        self.battle_round.dead_enemies.clear();
+        if matches!(
+            self.selected,
+            Some(Selected::Enemy(_) | Selected::Companion(_))
+        ) {
+            self.selected = None;
+        }
+    }
+
+    pub(super) fn play_music(&mut self, track: &str) {
+        self.music = track.to_owned();
+        self.bgm.push(track.to_owned());
+    }
+
+    pub(super) fn elapse_party_time(&mut self) {
+        let beasts = self.classic.then_some(&mut self.party_beasts);
+        self.inn_state.party.elapse_time(&mut self.status, beasts);
+    }
+
+    fn party_battle_card(&self, slot: usize, card: &BattleCard) -> Result<CardSelection, String> {
+        match card {
+            BattleCard::Item { slot: index, .. } => self.item_card(slot, *index as usize),
+            BattleCard::Skill { slot: index, .. } => self.skill_card(slot, *index as usize),
+            _ => Err("not an equipped card".into()),
+        }
+    }
+
+    fn battle_card_target(&self, slot: usize, card: &BattleCard) -> Result<&'static str, String> {
+        match card {
+            BattleCard::Action(1..=4) => Ok("enemy"),
+            BattleCard::Action(-1 | 0 | 5 | 6) => Ok("none"),
+            BattleCard::Item { .. } | BattleCard::Skill { .. } => {
+                self.party_battle_card(slot, card)?.effect.target(true)
+            }
+            _ => Err("unsupported NEXT battle card".into()),
+        }
+    }
+
+    fn battle_item(&self, member: usize, index: u32) -> Option<&EquippedItem> {
+        self.inn_state
+            .party
+            .members
+            .as_ref()?
+            .get(member)?
+            .items
+            .get(index as usize)
+    }
+
+    fn battle_card_view(&self, member: usize, card: &BattleCard) -> Value {
+        let mut view = card.view();
+        if let BattleCard::Item { slot, .. } = card {
+            if let Some((definition, item)) = self.battle_item(member, *slot).and_then(|item| {
+                ItemUse::for_equipped(item)
+                    .ok()
+                    .map(|definition| (definition, item))
+            }) {
+                view["remaining_uses"] = json!(definition.remaining(item.remaining_uses()));
+            }
+        }
+        if let Ok(target) = self.battle_card_target(member, card) {
+            view["target"] = json!(target);
+        }
+        view
+    }
+
+    fn living_enemies(&mut self, battle: &Battle) -> Result<Vec<usize>, String> {
+        let mut enemies = Vec::new();
+        for (index, enemy) in battle.enemies.iter().enumerate() {
+            let status = self
+                .enemy_states
+                .get(&index)
+                .map_or(&enemy.initial_status, |state| &state.status);
+            if status.matches_life_status(LifeStatus::Alive)
+                && !self.fighter_reversed(Selected::Enemy(index))
+                && self.enemy_visible(index, enemy)?
+            {
+                enemies.push(index);
+            }
+        }
+        Ok(enemies)
+    }
+
+    pub(super) fn party_can_fight(&self) -> bool {
+        self.status.iter().enumerate().any(|(slot, status)| {
+            !self.fighter_reversed(Selected::Party(slot as u8))
+                && status.matches_life_status(LifeStatus::Alive)
+        })
+    }
+
+    pub(super) fn battle_result(&mut self, battle: &Battle) -> Result<Option<bool>, String> {
+        if !self.party_can_fight() {
+            return Ok(Some(false));
+        }
+        Ok(self.living_enemies(battle)?.is_empty().then_some(true))
+    }
+
+    pub(super) fn ready_battle_round(&mut self, battle: &Battle) -> Result<(), String> {
+        self.battle_round.enhancements.clear();
+        self.battle_round.cancelled.clear();
+        for beasts in self.party_beasts.values_mut() {
+            beasts.retain(|card| !card.exhausted_beast());
+        }
+        for enemy in self.enemy_states.values_mut() {
+            enemy.beasts.retain(|card| !card.exhausted_beast());
+        }
+        // Classic recruits can appear in event branches immediately. Their first
+        // action is in the next round prepared after the recruitment.
+        self.battle_round.companions.clear();
+        for companion in &mut self.classic_companions.0 {
+            let state = &mut companion.state;
+            state.beasts.retain(|card| !card.exhausted_beast());
+            let reversed = state.coupons.contains_key("：Ｒ");
+            if !state.withdrawn && !reversed && state.status.matches_life_status(LifeStatus::Alive)
+            {
+                self.battle_round.companions.push(companion.id);
+            }
+            if !reversed && active(&state.status) {
+                state.draw();
+            } else {
+                state.deck.discard_hand = true;
+            }
+        }
+        if self.battle_round.number == 0 {
+            self.prepare_battle_hands()?;
+        } else {
+            for (slot, (deck, status)) in self.battle_decks.iter_mut().zip(&self.status).enumerate()
+            {
+                if active(status) {
+                    let member = self
+                        .inn_state
+                        .party
+                        .members
+                        .as_ref()
+                        .map(|members| &members[slot]);
+                    let items = equipped_battle_items(member);
+                    let previous_count = deck
+                        .hand
+                        .iter()
+                        .filter(|card| matches!(card, BattleCard::Item { .. }))
+                        .count();
+                    // An event can give a new item during the round. It enters play on the redraw.
+                    deck.discard_hand |= items.len() > previous_count;
+                    deck.sync_skills(
+                        member
+                            .into_iter()
+                            .flat_map(|member| &member.skills)
+                            .enumerate()
+                            .map(|(index, card)| {
+                                (
+                                    index,
+                                    card.name.as_str(),
+                                    u32::from(card.remaining_uses.unwrap_or(0)),
+                                )
+                            }),
+                    );
+                    deck.draw(status.level, &items);
+                } else {
+                    deck.discard_hand = true;
+                }
+            }
+            for index in self.living_enemies(battle)? {
+                if let Some(enemy) = self.enemy_states.get_mut(&index) {
+                    if active(&enemy.status) {
+                        enemy.draw();
+                    } else {
+                        enemy.deck.discard_hand = true;
+                    }
+                }
+            }
+        }
+        let enemies = self.living_enemies(battle)?;
+        self.battle_round.orders = self
+            .battle_decks
+            .iter()
+            .zip(&self.status)
+            .enumerate()
+            .map(|(slot, (deck, status))| {
+                (active(status)
+                    && !(self.classic && self.inn_state.party.member_reversed(slot as u8)))
+                .then(|| auto_order(deck, &enemies, Selected::Enemy))
+                .flatten()
+            })
+            .collect();
+        self.battle_round.number = self.battle_round.number % 999999 + 1;
+        self.battle_round.resolving = false;
+        Ok(())
+    }
+
+    pub(super) fn round_view(&self) -> Value {
+        let hands: Vec<Vec<Value>> = self
+            .battle_decks
+            .iter()
+            .zip(&self.status)
+            .enumerate()
+            .map(|(slot, (deck, status))| {
+                if !active(status) || self.fighter_reversed(Selected::Party(slot as u8)) {
+                    return Vec::new();
+                }
+                deck.hand
+                    .iter()
+                    .map(|card| self.battle_card_view(slot, card))
+                    .collect()
+            })
+            .collect();
+        let orders: Vec<_> = self
+            .battle_round
+            .orders
+            .iter()
+            .enumerate()
+            .map(|(slot, order)| {
+                order
+                    .as_ref()
+                    .filter(|_| !self.fighter_reversed(Selected::Party(slot as u8)))
+                    .map(Order::view)
+            })
+            .collect();
+        json!({
+            "phase": "battle", "finished": false,
+            "bgm": self.bgm, "sounds": self.sounds,
+            "battle_hands": hands, "battle_orders": orders, "battle_round": self.battle_round.number,
+            "can_escape": true,
+        })
+    }
+
+    fn queue_battle_round(&mut self, battle: &Battle) -> Result<(), String> {
+        let enemies = self.living_enemies(battle)?;
+        let living_party: Vec<_> = self
+            .status
+            .iter()
+            .enumerate()
+            .filter_map(|(index, status)| {
+                (status.matches_life_status(LifeStatus::Alive)
+                    && !self.fighter_reversed(Selected::Party(index as u8)))
+                .then_some(index)
+            })
+            .collect();
+        let mut actions = Vec::new();
+        let mut initiatives = HashMap::new();
+        for &slot in &living_party {
+            let actor = Selected::Party(slot as u8);
+            let initiative = self.fighter_profile(actor).initiative();
+            initiatives.insert(actor, initiative);
+            if !active(&self.status[slot]) {
+                continue;
+            }
+            if let Some(order) = &self.battle_round.orders[slot] {
+                let card = self.battle_decks[slot].hand[order.hand_index].clone();
+                actions.push((
+                    initiative,
+                    QueuedAction {
+                        actor: Selected::Party(slot as u8),
+                        target: order.target,
+                        index: order.hand_index,
+                        card,
+                    },
+                ));
+            }
+        }
+        let companions = self.battle_round.companions.clone();
+        let cast_members = enemies
+            .iter()
+            .copied()
+            .map(Selected::Enemy)
+            .chain(companions.iter().copied().map(Selected::Companion));
+        for actor in cast_members {
+            let initiative = self.fighter_profile(actor).initiative();
+            initiatives.insert(actor, initiative);
+            let cast = self.cast_state(actor)?;
+            if !active(&cast.status) {
+                continue;
+            }
+            if cast.deck.hand.is_empty() {
+                cast.draw();
+            }
+            let fallback = if matches!(actor, Selected::Enemy(_)) {
+                auto_order(&cast.deck, &living_party, |slot| {
+                    Selected::Party(slot as u8)
+                })
+            } else {
+                auto_order(&cast.deck, &enemies, Selected::Enemy)
+            };
+            let equipped: Vec<_> = cast
+                .deck
+                .hand
+                .iter()
+                .enumerate()
+                .filter_map(|(index, card)| {
+                    cast.card(card)
+                        .filter(|card| card.available())
+                        .map(|card| (index, card.selection.clone()))
+                })
+                .collect();
+            let mut order = None;
+            for (hand_index, card) in equipped {
+                if let Some(target) = self.auto_card_target(actor, &card)? {
+                    order = Some(Order { hand_index, target });
+                    break;
+                }
+            }
+            if let Some(order) = order.or(fallback) {
+                actions.push((
+                    initiative,
+                    QueuedAction {
+                        actor,
+                        target: order.target,
+                        index: order.hand_index,
+                        card: self.cast_state(actor)?.deck.hand[order.hand_index].clone(),
+                    },
+                ));
+            }
+        }
+        for (actor, initiative) in initiatives {
+            let beasts = self.beasts_mut(actor)?.clone();
+            for (index, beast) in beasts.into_iter().enumerate() {
+                if !beast.available() {
+                    continue;
+                }
+                if let Some(target) = self.auto_card_target(actor, &beast.selection)? {
+                    actions.push((
+                        initiative,
+                        QueuedAction {
+                            actor,
+                            target,
+                            index,
+                            card: BattleCard::Beast {
+                                slot: index as u32,
+                                name: beast.selection.name.into(),
+                            },
+                        },
+                    ));
+                }
+            }
+        }
+        // On equal initiative Reboot takes the later fighter first and uses their beasts first.
+        actions.sort_by_key(|(initiative, action)| {
+            let fighter_order = match action.actor {
+                Selected::Party(slot) => usize::from(slot),
+                Selected::Enemy(index) => usize::from(self.party_size) + index,
+                Selected::Companion(id) => {
+                    usize::from(self.party_size)
+                        + battle.enemies.len()
+                        + companions.iter().position(|&member| member == id).unwrap()
+                }
+            };
+            (
+                std::cmp::Reverse(*initiative),
+                std::cmp::Reverse(fighter_order),
+                !matches!(action.card, BattleCard::Beast { .. }),
+                action.index,
+            )
+        });
+        self.battle_round.enhancements.clear();
+        for (_, action) in &actions {
+            let bonuses = match action.card {
+                BattleCard::Action(5) => Some([0, 0, 5]),
+                BattleCard::Action(6) => Some([5, 0, 0]),
+                BattleCard::Item { .. } | BattleCard::Skill { .. } => match action.actor {
+                    Selected::Party(slot) => self
+                        .party_battle_card(usize::from(slot), &action.card)
+                        .ok()
+                        .map(|card| card.effect.enhancements),
+                    Selected::Enemy(_) | Selected::Companion(_) => self
+                        .cast_state(action.actor)?
+                        .card(&action.card)
+                        .map(|card| card.selection.effect.enhancements),
+                },
+                _ => None,
+            };
+            if let Some(bonuses) = bonuses {
+                self.battle_round.enhancements.insert(action.actor, bonuses);
+            }
+        }
+        self.battle_round.queue = Some(actions.into_iter().map(|(_, action)| action).collect());
+        Ok(())
+    }
+
+    pub(super) fn resolve_battle_round(
+        &mut self,
+        battle: &Battle,
+    ) -> Result<(Option<bool>, Option<Roots>), String> {
+        if let Some(won) = self.battle_result(battle)? {
+            return Ok((Some(won), None));
+        }
+        if self.battle_round.queue.is_none() {
+            self.queue_battle_round(battle)?;
+        }
+        while let Some(mut action) = self.battle_round.queue.as_mut().unwrap().pop_front() {
+            let beast = matches!(action.card, BattleCard::Beast { .. });
+            if !beast && self.battle_round.cancelled.contains(&action.actor) {
+                continue;
+            }
+            let condition = if beast {
+                LifeStatus::Alive
+            } else {
+                LifeStatus::Active
+            };
+            if !self.fighter_matches(action.actor, battle, condition)? {
+                continue;
+            }
+            if let (Selected::Party(slot), false) = (action.actor, beast) {
+                let slot = usize::from(slot);
+                let Some(order) = &self.battle_round.orders[slot] else {
+                    continue;
+                };
+                action.index = order.hand_index;
+                action.card = self.battle_decks[slot].hand[action.index].clone();
+            }
+            if let Some(event) = self.execute_battle_action(action, battle)? {
+                return Ok((None, Some(event)));
+            }
+            if let Some(event) = self.enemy_death_event(false)? {
+                return Ok((None, Some(event)));
+            }
+            if let Some(won) = self.battle_result(battle)? {
+                return Ok((Some(won), None));
+            }
+        }
+        if !std::mem::replace(&mut self.battle_round.time_elapsed, true) {
+            self.elapse_party_time();
+            for companion in &mut self.classic_companions.0 {
+                if !companion.state.status.vanished && !companion.state.withdrawn {
+                    companion.state.elapse_time(Some(companion.profile));
+                }
+            }
+            for (index, enemy) in battle.enemies.iter().enumerate() {
+                if self.enemy_visible(index, enemy)? {
+                    let profile = self.classic.then_some(enemy.profile);
+                    self.enemy_state(index)?.elapse_time(profile);
+                }
+            }
+        }
+        if let Some(event) = self.enemy_death_event(false)? {
+            return Ok((None, Some(event)));
+        }
+        Ok((self.battle_result(battle)?, None))
+    }
+
+    fn fighter_matches(
+        &mut self,
+        fighter: Selected,
+        battle: &Battle,
+        condition: LifeStatus,
+    ) -> Result<bool, String> {
+        if self.fighter_reversed(fighter) {
+            return Ok(false);
+        }
+        Ok(match fighter {
+            Selected::Party(slot) => self.status[usize::from(slot)].matches_life_status(condition),
+            Selected::Enemy(index) => {
+                self.enemy_visible(index, &battle.enemies[index])?
+                    && self
+                        .enemy_state(index)?
+                        .status
+                        .matches_life_status(condition)
+            }
+            Selected::Companion(id) => self.classic_companions.get(id).is_some_and(|cast| {
+                !cast.state.withdrawn && cast.state.status.matches_life_status(condition)
+            }),
+        })
+    }
+
+    fn fighter_mut(
+        &mut self,
+        fighter: Selected,
+    ) -> Result<(&mut MemberStatus, &mut BattleDeck), String> {
+        Ok(match fighter {
+            Selected::Party(slot) => {
+                let slot = usize::from(slot);
+                (&mut self.status[slot], &mut self.battle_decks[slot])
+            }
+            Selected::Enemy(_) | Selected::Companion(_) => {
+                let cast = self.cast_state(fighter)?;
+                (&mut cast.status, &mut cast.deck)
+            }
+        })
+    }
+
+    fn execute_battle_action(
+        &mut self,
+        action: QueuedAction,
+        battle: &Battle,
+    ) -> Result<Option<Roots>, String> {
+        let card = &action.card;
+        let mut log = json!({"actor": fighter_view(action.actor), "card": card.view()});
+        if let Selected::Companion(id) = action.actor {
+            if let Some(companion) = self.classic_companions.get(id) {
+                log["actor"]["name"] = json!(companion.name);
+            }
+        }
+        if let BattleCard::Beast { slot, .. } = card {
+            let index = *slot as usize;
+            let Some(selection) = self
+                .beasts_mut(action.actor)?
+                .get(index)
+                .filter(|beast| beast.available())
+                .map(|beast| beast.selection.clone())
+            else {
+                return Ok(None);
+            };
+            let Ok(targets) = self.card_targets(action.actor, &selection.effect, action.target)
+            else {
+                return Ok(None);
+            };
+            self.beasts_mut(action.actor)?[index].spend();
+            return self
+                .begin_card(action.actor, selection, targets, log, None)
+                .map(Some);
+        }
+        if let Selected::Party(slot) = action.actor {
+            let slot = usize::from(slot);
+            if let BattleCard::Item { slot: index, .. } | BattleCard::Skill { slot: index, .. } =
+                card
+            {
+                let item = matches!(card, BattleCard::Item { .. });
+                let Ok(selection) = self.party_battle_card(slot, card) else {
+                    return Ok(None);
+                };
+                let Ok(targets) = self.card_targets(action.actor, &selection.effect, action.target)
+                else {
+                    return Ok(None);
+                };
+                self.battle_round.orders[slot] = None;
+                if !item {
+                    self.battle_decks[slot].hand.remove(action.index);
+                }
+                let roots = self.begin_card(action.actor, selection, targets, log, None)?;
+                self.card_activation
+                    .as_mut()
+                    .unwrap()
+                    .charge_to(slot, *index as usize, item);
+                return Ok(Some(roots));
+            }
+        }
+        if matches!(action.actor, Selected::Enemy(_) | Selected::Companion(_)) {
+            if let BattleCard::Item { .. } | BattleCard::Skill { .. } = card {
+                let Some(selection) = self
+                    .cast_state(action.actor)?
+                    .card(card)
+                    .filter(|card| card.available())
+                    .map(|card| card.selection.clone())
+                else {
+                    return Ok(None);
+                };
+                let Ok(targets) = self.card_targets(action.actor, &selection.effect, action.target)
+                else {
+                    return Ok(None);
+                };
+                let cast = self.cast_state(action.actor)?;
+                let stored = match card {
+                    BattleCard::Item { slot, .. } => &mut cast.item_cards[*slot as usize],
+                    BattleCard::Skill { slot, .. } => &mut cast.skill_cards[*slot as usize],
+                    _ => unreachable!(),
+                };
+                stored.spend();
+                if matches!(card, BattleCard::Skill { .. }) || stored.uses == Some(0) {
+                    cast.deck.hand.remove(action.index);
+                }
+                let roots = self.begin_card(action.actor, selection, targets, log, None)?;
+                return Ok(Some(roots));
+            }
+        } else if let Selected::Party(slot) = action.actor {
+            self.battle_round.orders[usize::from(slot)] = None;
+        }
+        let (actor_status, deck) = self.fighter_mut(action.actor)?;
+        let actor_level = i32::from(actor_status.level);
+        let action_bonus = actor_status.enhancement(Enhancement::Action);
+        if !matches!(card, BattleCard::Action(0) | BattleCard::Item { .. }) {
+            let used = deck.hand.remove(action.index);
+            if matches!(used, BattleCard::Action(1..)) {
+                deck.talon.insert(0, used);
+            }
+        }
+        if matches!(card, BattleCard::Action(0)) {
+            deck.discard_hand = true;
+        }
+        if let (BattleCard::Action(id @ 1..=4), Some(target)) = (card, action.target) {
+            log["target"] = fighter_view(target);
+            if self.fighter_matches(target, battle, LifeStatus::Alive)? {
+                let actor = self.fighter_profile(action.actor);
+                let defender = self.fighter_profile(target);
+                let bonuses = self.defense_cards(target)?;
+                let (status, deck) = self.fighter_mut(target)?;
+                let (aptitude, accuracy, power) = actor.attack(*id);
+                let aptitude = aptitude + action_bonus;
+                let avoid = defender.avoidance(status, &bonuses);
+                let immune = defender.blocks_effect(EffectAttribute::Physical, status)
+                    || (power == 0 && defender.blocks_element(MotionElement::Mind));
+                let defended = active(status)
+                    && match avoid {
+                        10.. => true,
+                        ..=-10 => false,
+                        _ => wins_check(
+                            i32::from(status.level)
+                                + half_aptitude(defender.agility + defender.cautious + avoid),
+                            actor_level + half_aptitude(aptitude) + accuracy,
+                        ),
+                    };
+                if immune {
+                    log["effect"] = json!("immune");
+                } else if defended {
+                    log["effect"] = json!("avoided");
+                } else if power == 0 {
+                    deck.next_cards.push_back(NextDraw::Action(-1));
+                    log["effect"] = json!("confusion");
+                } else {
+                    let bonus = (aptitude + 1).div_euclid(2);
+                    let amount = ((power * (actor_level + bonus) + 1) / 2).max(1);
+                    log["damage"] = json!(status.damage_with_defense(
+                        amount as u32,
+                        defender.defense(status, &bonuses),
+                        false,
+                    ));
+                }
+            } else {
+                log["effect"] = json!("target_inactive");
+            }
+        }
+        self.battle_round.actions.push(log);
+        Ok(None)
+    }
+
+    fn beasts_mut(&mut self, actor: Selected) -> Result<&mut Vec<CombatCard>, String> {
+        Ok(match actor {
+            Selected::Party(slot) => self.party_beasts.entry(slot).or_default(),
+            Selected::Enemy(_) | Selected::Companion(_) => &mut self.cast_state(actor)?.beasts,
+        })
+    }
+
+    pub(super) fn fighter_profile(&self, fighter: Selected) -> BattleProfile {
+        match fighter {
+            Selected::Party(slot) if self.classic => BattleProfile::for_member(
+                self.inn_state
+                    .party
+                    .members
+                    .as_ref()
+                    .and_then(|members| members.get(usize::from(slot))),
+            ),
+            Selected::Party(_) => BattleProfile::default(),
+            Selected::Enemy(index) => self
+                .battle
+                .as_ref()
+                .map_or_else(BattleProfile::default, |battle| {
+                    battle.enemies[index].profile
+                }),
+            Selected::Companion(id) => self
+                .classic_companions
+                .get(id)
+                .map_or_else(BattleProfile::default, |cast| cast.profile),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct QueuedAction {
+    actor: Selected,
+    target: Option<Selected>,
+    index: usize,
+    card: BattleCard,
+}
+
+impl CastState {
+    fn elapse_time(&mut self, classic_profile: Option<BattleProfile>) {
+        if classic_profile.is_some() && self.coupons.contains_key("：Ｒ") {
+            return;
+        }
+        self.status
+            .elapse_turn(classic_profile.map_or(6, |profile| profile.aptitude(4, 1)));
+        event::elapse_timed_coupons(&mut self.coupons);
+        if classic_profile.is_some() {
+            dismiss_unconscious_summons(&mut self.beasts, &self.status);
+        }
+    }
+
+    fn card(&self, card: &BattleCard) -> Option<&CombatCard> {
+        match card {
+            BattleCard::Item { slot, .. } => self.item_cards.get(*slot as usize),
+            BattleCard::Skill { slot, .. } => self.skill_cards.get(*slot as usize),
+            _ => None,
+        }
+    }
+
+    pub(super) fn deck_skills(&self) -> Vec<BattleCard> {
+        self.skill_cards
+            .iter()
+            .enumerate()
+            .flat_map(|(slot, card)| {
+                std::iter::repeat_n(
+                    BattleCard::Skill {
+                        slot: slot as u32,
+                        name: card.selection.name.as_str().into(),
+                    },
+                    card.uses.unwrap_or(0) as usize,
+                )
+            })
+            .collect()
+    }
+
+    fn draw(&mut self) {
+        let items: Vec<_> = self
+            .items
+            .iter()
+            .filter(|card| self.card(card).is_some_and(|card| card.uses != Some(0)))
+            .cloned()
+            .collect();
+        if self.deck.talon.is_empty() && self.deck.hand.is_empty() {
+            self.deck
+                .prepare(self.status.level, &items, self.deck_skills());
+        } else {
+            self.deck.sync_skills(
+                self.skill_cards.iter().enumerate().map(|(slot, card)| {
+                    (slot, card.selection.name.as_str(), card.uses.unwrap_or(0))
+                }),
+            );
+            self.deck.draw(self.status.level, &items);
+        }
+    }
+}
+
+fn active(status: &MemberStatus) -> bool {
+    status.matches_life_status(LifeStatus::Active)
+}
+
+fn auto_order(
+    deck: &BattleDeck,
+    targets: &[usize],
+    fighter: impl Fn(usize) -> Selected,
+) -> Option<Order> {
+    if !targets.is_empty() {
+        if let Some(hand_index) = deck
+            .hand
+            .iter()
+            .position(|card| matches!(card, BattleCard::Action(1..=3)))
+        {
+            let enemy = targets[random_below(targets.len() as u32) as usize];
+            return Some(Order {
+                hand_index,
+                target: Some(fighter(enemy)),
+            });
+        }
+    }
+    deck.hand
+        .iter()
+        .position(|card| matches!(card, BattleCard::Action(0)))
+        .map(|hand_index| Order {
+            hand_index,
+            target: None,
+        })
+}
+
+pub(super) fn fighter_view(fighter: Selected) -> Value {
+    match fighter {
+        Selected::Party(slot) => json!({"side": "party", "id": slot}),
+        Selected::Enemy(index) => json!({"side": "enemy", "id": index}),
+        Selected::Companion(id) => json!({"side": "companion", "id": id}),
+    }
+}
+
+fn roll_2d6() -> i32 {
+    (random_below(6) + random_below(6) + 2) as i32
+}
+
+fn wins_check(defender: i32, attacker: i32) -> bool {
+    let roll = roll_2d6();
+    roll == 12 || (roll != 2 && defender + roll >= attacker + roll_2d6())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classic_member_profile_uses_saved_combat_aptitudes() {
+        let member: event::Member = serde_json::from_value(json!({
+            "name": "冒険者",
+            "coupons": {},
+            "aptitudes": {
+                "physical": [3, 22, 5, 10, 8, 7],
+                "mental": [-2, 1, 4, -3, 5],
+            },
+        }))
+        .unwrap();
+        let profile = BattleProfile::for_member(Some(&member));
+        assert_eq!(profile.attack(1).0, 14);
+        assert_eq!(profile.aptitude(1, 5), 27);
+        assert!(profile.initiative() > BattleProfile::default().initiative());
+    }
+
+    #[test]
+    fn removing_skill_clears_all_draws_and_reindexes_a_different_order() {
+        let skill = |slot| BattleCard::Skill {
+            slot,
+            name: "技能".into(),
+        };
+        let mut deck = BattleDeck {
+            hand: vec![skill(0), BattleCard::Action(1), skill(0), skill(1)],
+            talon: vec![skill(1), skill(0), skill(0)],
+            ..BattleDeck::default()
+        };
+        let mut round = BattleRound {
+            orders: vec![Some(Order {
+                target: None,
+                hand_index: 3,
+            })],
+            ..BattleRound::default()
+        };
+        round.remove_party_pocket_card(&mut deck, 0, 0, false);
+        assert_eq!(round.orders[0].as_ref().unwrap().hand_index, 1);
+        assert!(deck.hand == [BattleCard::Action(1), skill(0)]);
+        assert!(deck.talon == [skill(0)]);
+        round.remove_party_pocket_card(&mut deck, 0, 0, false);
+        assert!(round.orders[0].is_none());
+        assert!(deck.hand == [BattleCard::Action(1)]);
+        assert!(deck.talon.is_empty());
+    }
+
+    #[test]
+    fn removing_cast_items_updates_pending_action_and_hand() {
+        let effect = read_card_effect(&mut [0; 16].as_slice(), 0).unwrap();
+        let cards: Vec<_> = ["木札", "傷薬"]
+            .into_iter()
+            .enumerate()
+            .map(|(slot, name)| BattleCard::Item {
+                slot: slot as u32,
+                name: name.into(),
+            })
+            .collect();
+        let mut cast = CastState {
+            coupons: BTreeMap::new(),
+            status: MemberStatus::for_cast(1, 10, 10, 0),
+            withdrawn: false,
+            deck: BattleDeck {
+                hand: cards.clone(),
+                ..BattleDeck::default()
+            },
+            items: cards.clone(),
+            item_cards: ["木札", "傷薬"]
+                .map(|name| CombatCard {
+                    selection: CardSelection {
+                        effect: effect.clone(),
+                        events: Vec::new(),
+                        level: 0,
+                        skill: false,
+                        name: name.into(),
+                    },
+                    description: String::new(),
+                    uses: None,
+                    limit: None,
+                    attached: false,
+                    saved_attachment: None,
+                    checkpoint_source: None,
+                    premium: false,
+                    owner_enhancements: [0; 3],
+                })
+                .into(),
+            skill_cards: Vec::new(),
+            beasts: Vec::new(),
+        };
+        let actor = Selected::Enemy(0);
+        let mut round = BattleRound {
+            queue: Some(
+                [QueuedAction {
+                    actor,
+                    target: None,
+                    index: 1,
+                    card: cards[1].clone(),
+                }]
+                .into(),
+            ),
+            ..BattleRound::default()
+        };
+        round.remove_cast_item(&mut cast, actor, 0);
+        let queued = &round.queue.as_ref().unwrap()[0];
+        assert_eq!(queued.index, 0);
+        assert!(
+            matches!(&queued.card, BattleCard::Item { slot: 0, name } if name.as_ref() == "傷薬")
+        );
+        assert!(queued.card == cast.deck.hand[0]);
+        assert_eq!(cast.card(&queued.card).unwrap().selection.name, "傷薬");
+
+        round.remove_cast_item(&mut cast, actor, 0);
+        assert!(round.queue.unwrap().is_empty());
+        assert!(cast.deck.hand.is_empty());
+        assert!(cast.item_cards.is_empty());
+    }
+}

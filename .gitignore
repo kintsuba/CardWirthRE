@@ -1,0 +1,31 @@
+/target/
+/references/
+/.codex/
+/docs/
+*.[mM][dD]
+*.[rR][sS][tT]
+*.[tT][xX][tT]
+
+# Local comparisons against third-party scenarios.
+/tests/classic_shop.py
+/tests/next_opening_local.py
+/tests/next_members.json
+/tests/shared_inn.py
+
+# Scenarios, saves, downloads and generated files.
+*.[wW][iI][dD]
+*.[wW][sS][mM]
+*.[wW][sS][nN]
+*.[wW][pP][tT]
+*.[wW][cC][pP]
+*.[wW][yY][dD]
+*.[wW][pP][lL]
+*.zip
+*.lzh
+*.7z
+*.exe
+*.dll
+/inn.json
+/.env
+/.env.*
+__pycache__/

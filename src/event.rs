@@ -1,0 +1,2080 @@
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use encoding_rs::SHIFT_JIS;
+use serde::{Deserialize, Serialize};
+
+use crate::inn::InnState;
+use crate::next::{self, BackgroundCell};
+use crate::scenario::{ClassicStep, Flag};
+use crate::skill::{half_aptitude, Enhancement, LifeStatus, MemberStatus, TimedCondition};
+
+#[derive(Clone)]
+pub struct Conversation {
+    tree: Arc<EventTree>,
+    current: Option<usize>,
+    returns: Vec<EventReturn>,
+    jump_depth: usize,
+    selected: Option<u8>,
+    dialogue_line: Option<(u8, usize)>,
+    member_selection: Option<Vec<u8>>,
+    pub bgm: Vec<String>,
+    pub sounds: Vec<String>,
+    pub(crate) waits_ms: Vec<u64>,
+    completion: Option<bool>,
+    pub(crate) game_over: bool,
+    pub(crate) area_change: Option<i32>,
+}
+
+#[derive(Clone)]
+struct EventReturn {
+    tree: Arc<EventTree>,
+    next: usize,
+    depth: usize,
+}
+
+struct EventTree {
+    nodes: Vec<Node>,
+    roots: Vec<usize>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Scene {
+    pub(crate) flags: Result<HashMap<String, Flag>, String>,
+    pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
+    pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
+    pub(crate) party_visible: bool,
+    pub(crate) companions: next::ClassicCompanions,
+    pub(crate) party_beasts: next::PartyBeasts,
+    pub(crate) vanish_rules: ClassicVanishRules,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ClassicVanishRules {
+    pub(crate) cancel_before_redisposition: bool,
+    pub(crate) keep_companions: bool,
+}
+
+impl ClassicVanishRules {
+    pub(crate) fn load(directory: &Path) -> Self {
+        let Ok(bytes) = fs::read(directory.join("mode.ini")) else {
+            return Self::default();
+        };
+        let Ok(text) = std::str::from_utf8(&bytes)
+            .map(str::to_owned)
+            .or_else(|_| decode(&bytes))
+        else {
+            return Self::default();
+        };
+        let mut rules = Self::default();
+        let mut compatibility = false;
+        for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+            if let Some(section) = line.strip_prefix('[').and_then(|line| line.split_once(']')) {
+                compatibility = section.0 == "Compatibility";
+            } else if compatibility {
+                if let Some((key, value)) = line.split_once(['=', ':']) {
+                    let value = value.trim();
+                    if key.trim().eq_ignore_ascii_case("engine") {
+                        rules.keep_companions =
+                            value.parse::<f32>().is_ok_and(|version| version <= 1.50);
+                    } else if key
+                        .trim()
+                        .eq_ignore_ascii_case("enableVanishMemberCancellation")
+                    {
+                        rules.cancel_before_redisposition =
+                            value == "1" || value.eq_ignore_ascii_case("true");
+                    }
+                }
+            }
+        }
+        rules
+    }
+}
+
+impl Scene {
+    pub(crate) fn new(flags: Result<HashMap<String, Flag>, String>) -> Self {
+        Self {
+            flags,
+            steps: Ok(HashMap::new()),
+            backgrounds: Vec::new(),
+            party_visible: true,
+            companions: next::ClassicCompanions::default(),
+            party_beasts: next::PartyBeasts::new(),
+            vanish_rules: ClassicVanishRules::default(),
+        }
+    }
+
+    pub(crate) fn redisplay(
+        &mut self,
+        inn: &InnState,
+        status: &[MemberStatus],
+        selected: Option<u8>,
+    ) {
+        next::redisplay_classic_backgrounds(
+            &mut self.backgrounds,
+            self.steps.as_ref().ok(),
+            self.flags.as_ref().ok(),
+            |text| {
+                next::classic_background_names(
+                    text,
+                    inn,
+                    status,
+                    selected,
+                    selected.and_then(|slot| inn.party.member_name(slot)),
+                    None,
+                )
+            },
+        );
+    }
+}
+
+pub const MAX_PARTY_MONEY: u32 = 9_999_999;
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Party {
+    pub money: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub backpack: Vec<BackpackCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<Vec<Member>>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Member {
+    pub name: Option<String>,
+    pub coupons: BTreeMap<String, i32>,
+    #[serde(skip)]
+    pub(crate) classic_slot_coupons: [Option<bool>; 6],
+    #[serde(
+        default = "default_member_level",
+        skip_serializing_if = "is_default_member_level"
+    )]
+    pub level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) aptitudes: Option<MemberAptitudes>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) classic_attachments: Vec<Rc<[u8]>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) next_attachments: Vec<Rc<[u8]>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<BackpackSkill>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<EquippedItem>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct MemberAptitudes {
+    // Binary order: dexterity, agility, intelligence, strength, vitality, mind.
+    pub(crate) physical: [i32; 6],
+    // Aggressive, cheerful, brave, cautious, trickish.
+    pub(crate) mental: [i32; 5],
+}
+
+impl MemberAptitudes {
+    pub(crate) fn aptitude(&self, physical: i32, mental: i32) -> i32 {
+        let base = self.physical[physical as usize].clamp(0, 65536);
+        let modifier = self.mental[mental.unsigned_abs() as usize - 1].clamp(-65536, 65536);
+        (base + modifier * mental.signum()).clamp(-65536, 65536)
+    }
+}
+
+pub(crate) fn default_member_level() -> u8 {
+    1
+}
+
+fn is_default_member_level(level: &u8) -> bool {
+    *level == default_member_level()
+}
+
+impl Member {
+    pub(crate) fn reversed(&self) -> bool {
+        self.coupons.contains_key("：Ｒ")
+    }
+
+    pub(crate) fn change_coupon(&mut self, name: &str, value: Option<i32>) {
+        if let Some(index) = SLOT_COUPONS.iter().position(|coupon| *coupon == name) {
+            self.classic_slot_coupons[index] = Some(value.is_some());
+        } else {
+            change_classic_coupon(&mut self.coupons, name, value);
+        }
+    }
+
+    pub(crate) fn equipped_card_count(&self) -> usize {
+        self.skills.iter().filter(|card| !card.learned).count()
+    }
+
+    pub(crate) fn pocket_capacity(&self) -> usize {
+        item_pocket_capacity(self.level)
+    }
+}
+
+pub(crate) fn item_pocket_capacity(level: u8) -> usize {
+    (usize::from(level).div_ceil(2) + 2).min(10)
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct BackpackItem {
+    pub id: i32,
+    pub name: String,
+    pub quantity: u32,
+    pub origin: PathBuf,
+    pub classic_wid: Arc<[u8]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) remaining_uses: Option<u32>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum EquippedItem {
+    Next(NextCardStack),
+    Classic(BackpackItem),
+}
+
+impl EquippedItem {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Next(card) => &card.name,
+            Self::Classic(card) => &card.name,
+        }
+    }
+
+    pub(crate) fn remaining_uses(&self) -> Option<u32> {
+        match self {
+            Self::Next(card) => card.remaining_uses,
+            Self::Classic(card) => card.remaining_uses,
+        }
+    }
+
+    pub(crate) fn set_remaining_uses(&mut self, uses: u32) {
+        match self {
+            Self::Next(card) => card.remaining_uses = Some(uses),
+            Self::Classic(card) => card.remaining_uses = Some(uses),
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BackpackCard {
+    ClassicItem(BackpackItem),
+    NextSkill(BackpackSkill),
+    NextItem(NextCardStack),
+    NextBeast(NextCardStack),
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct NextCardStack {
+    pub id: u32,
+    pub name: String,
+    pub quantity: u32,
+    pub origin: PathBuf,
+    pub next_wid: Arc<[u8]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) remaining_uses: Option<u32>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct BackpackSkill {
+    pub id: u32,
+    pub name: String,
+    pub origin: PathBuf,
+    pub next_wid: Arc<[u8]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) learned: bool,
+    #[serde(skip)]
+    pub(crate) remaining_uses: Option<u8>,
+    #[serde(skip)]
+    pub(crate) return_uses: Option<(usize, u8)>,
+}
+
+pub(crate) struct Node {
+    pub(crate) name: String,
+    pub(crate) kind: Kind,
+    pub(crate) children: Vec<usize>,
+}
+
+pub(crate) enum Kind {
+    Start,
+    Battle(u32),
+    ChangeArea(i32),
+    BreakEffect,
+    Music(String),
+    Sound(String),
+    Wait(i32),
+    ElapseTime,
+    SelectMember {
+        all: bool,
+        random: bool,
+    },
+    BranchFlag(String),
+    BranchRandom(u32),
+    BranchAbility(AbilityCheck),
+    CheckFlag(String),
+    ChangeFlag(String, Option<bool>),
+    BranchPartyNumber(i32),
+    BranchCast(i32),
+    ChangeCast {
+        id: i32,
+        join: bool,
+    },
+    BranchStep(String),
+    ChangeStep(String, StepChange),
+    Local {
+        target: String,
+        call: bool,
+    },
+    Package {
+        id: i32,
+        call: bool,
+    },
+    ChangeBackground(Vec<Rc<BackgroundCell>>),
+    Redisplay,
+    PartyVisibility(bool),
+    BranchMoney(i32),
+    BranchCoupon {
+        name: String,
+        scope: u8,
+    },
+    ChangeCoupon {
+        name: String,
+        value: Option<i32>,
+        scope: u8,
+    },
+    BranchGossip(String),
+    ChangeGossip {
+        name: String,
+        add: bool,
+    },
+    BranchCompletionStamp(String),
+    ChangeCompletionStamp {
+        title: String,
+        add: bool,
+    },
+    ChangeMoney(i64),
+    Effect(next::ClassicEffect),
+    GetItem {
+        id: i32,
+        quantity: i32,
+        scope: u8,
+    },
+    Message(String, String),
+    Dialogue(DialogueSpeaker, Vec<DialogueLine>),
+    End {
+        complete: bool,
+    },
+    BadEnd,
+    BranchIsBattle,
+    Blocked(u8),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AbilityCheck {
+    level: i32,
+    target: u8,
+    pub(crate) physical: i32,
+    pub(crate) mental: i32,
+}
+
+impl AbilityCheck {
+    pub(crate) fn new(level: i32, target: u8, physical: i32, mental: i32) -> Self {
+        Self {
+            level,
+            target,
+            physical,
+            mental,
+        }
+    }
+
+    pub(crate) fn uses_selected(self) -> bool {
+        matches!(self.target, 0 | 3)
+    }
+
+    pub(crate) fn roll(self, member: &MemberStatus, aptitude: i32) -> Option<bool> {
+        let condition = if matches!(self.target, 3..=5) {
+            LifeStatus::Alive
+        } else {
+            LifeStatus::Active
+        };
+        if !member.matches_life_status(condition) {
+            return None;
+        }
+        let dice = || i64::from(2 + next::random_below(6) + next::random_below(6));
+        let rolled = dice();
+        Some(match rolled {
+            12 => true,
+            2 => false,
+            _ => {
+                let aptitude = aptitude + member.enhancement(Enhancement::Action);
+                let bonus = i64::from(half_aptitude(aptitude));
+                i64::from(member.level) + rolled + bonus >= i64::from(self.level) + dice() + 3
+            }
+        })
+    }
+
+    pub(crate) fn party(
+        self,
+        status: &[MemberStatus],
+        members: Option<&[Member]>,
+        selected: &mut Option<u8>,
+    ) -> bool {
+        let roll = |slot: u8| {
+            let index = usize::from(slot);
+            let aptitude = members
+                .and_then(|members| members.get(index))
+                .and_then(|member| member.aptitudes.as_ref())
+                .map_or(6, |aptitudes| {
+                    aptitudes.aptitude(self.physical, self.mental)
+                });
+            self.roll(status.get(index)?, aptitude)
+        };
+        if self.uses_selected() {
+            *selected = selected.or_else(|| classic_random_member(status, members));
+            return selected
+                .filter(|&slot| {
+                    !members
+                        .and_then(|members| members.get(usize::from(slot)))
+                        .is_some_and(|member| member.coupons.contains_key("：Ｒ"))
+                })
+                .and_then(roll)
+                .unwrap_or(false);
+        }
+        let any = matches!(self.target, 1 | 4);
+        let mut tested = false;
+        *selected = None;
+        for slot in classic_member_candidates(status, members, true) {
+            if let Some(success) = roll(slot) {
+                tested = true;
+                if success == any {
+                    *selected = Some(slot);
+                    return success;
+                }
+            }
+        }
+        tested && !any
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StepChange {
+    Set(i32),
+    Up,
+    Down,
+}
+
+impl StepChange {
+    pub(crate) fn apply(self, steps: &mut HashMap<String, ClassicStep>, name: &str) {
+        if let Some(step) = steps.get_mut(name) {
+            let value = &mut step.value;
+            let next = match self {
+                Self::Set(next) => next,
+                Self::Up if *value < 9 => value.saturating_add(1),
+                Self::Down if *value > 0 => value.saturating_sub(1),
+                _ => return,
+            };
+            *value = next.clamp(0, 9);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum DialogueSpeaker {
+    Selected,
+    Random,
+    Unselected,
+    Rated {
+        initial: i32,
+        weights: Vec<(String, i32)>,
+    },
+}
+
+#[derive(Clone)]
+pub(crate) struct DialogueLine {
+    pub(crate) coupons: Vec<String>,
+    pub(crate) text: String,
+}
+
+impl DialogueLine {
+    pub(crate) fn new(coupons: &str, text: String) -> Self {
+        Self {
+            coupons: coupons
+                .lines()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            text: text.replace("\r\n", "\n"),
+        }
+    }
+}
+
+impl Conversation {
+    pub(crate) fn battle(&self) -> Option<u32> {
+        match self.tree.nodes.get(self.current?).map(|node| &node.kind) {
+            Some(Kind::Battle(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn finish_battle(&mut self) {
+        self.current = None;
+        self.returns.clear();
+        self.jump_depth = 0;
+        self.bgm.clear();
+        self.sounds.clear();
+    }
+
+    pub(crate) fn roots(&self) -> impl Iterator<Item = (&[Node], usize)> {
+        self.tree
+            .roots
+            .iter()
+            .map(|&root| (self.tree.nodes.as_slice(), root))
+    }
+
+    pub fn start(
+        &mut self,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        self.seek(self.current, inn_state, status, directory, scene)
+    }
+
+    pub fn ends_scenario(&self) -> bool {
+        self.completion.is_some()
+    }
+
+    pub(crate) fn end_without_completion(&mut self) {
+        self.completion = Some(false);
+    }
+
+    pub fn completes_scenario(&self) -> bool {
+        self.completion == Some(true)
+    }
+
+    pub fn message(&self) -> Option<(&str, &str)> {
+        let node = &self.tree.nodes[self.current?];
+        match &node.kind {
+            Kind::Message(text, portrait) => Some((text, portrait)),
+            Kind::Dialogue(_, lines) => {
+                let (_, line) = self.dialogue_line?;
+                Some((&lines[line].text, ""))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn speaker_slot(&self) -> Option<u8> {
+        self.dialogue_line.map(|(slot, _)| slot)
+    }
+
+    pub(crate) fn selected_slot(&self) -> Option<u8> {
+        self.selected
+    }
+
+    pub(crate) fn set_selected_slot(&mut self, selected: Option<u8>) {
+        self.selected = selected;
+    }
+
+    pub(crate) fn member_selection(&self) -> Option<&[u8]> {
+        self.member_selection.as_deref()
+    }
+
+    pub(crate) fn awaits_choice(&self) -> bool {
+        self.member_selection.is_some() || self.message().is_some()
+    }
+
+    pub(crate) fn choices(
+        &self,
+        scene: &Scene,
+    ) -> Result<Vec<(usize, &str, Option<usize>)>, String> {
+        let Some(id) = self.current else {
+            return Ok(Vec::new());
+        };
+        let mut choices = Vec::new();
+        let mut first = None;
+        for (index, &child) in self.tree.nodes[id].children.iter().enumerate() {
+            if !self.check(child, scene)? {
+                continue;
+            }
+            first.get_or_insert(child);
+            let label = self.tree.nodes[child].name.as_str();
+            if !label.is_empty() {
+                choices.push((index, label, Some(child)));
+            }
+        }
+        if choices.is_empty() {
+            choices.push((0, "OK", first));
+        }
+        Ok(choices)
+    }
+
+    pub fn choose(
+        &mut self,
+        choice: usize,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        if let Some(candidates) = &self.member_selection {
+            let confirmed = choice != status.len();
+            if confirmed {
+                let slot = u8::try_from(choice).map_err(|_| "unknown party member")?;
+                if !candidates.contains(&slot) {
+                    return Err("unknown party member".into());
+                }
+                self.selected = Some(slot);
+            }
+            let node = &self.tree.nodes[self.current.ok_or("event finished")?];
+            return self.seek(
+                self.boolean_child(node, confirmed, scene)?,
+                inn_state,
+                status,
+                directory,
+                scene,
+            );
+        }
+        let (_, _, next) = self
+            .choices(scene)?
+            .into_iter()
+            .find(|(id, _, _)| *id == choice)
+            .ok_or("invalid choice")?;
+        self.seek(next, inn_state, status, directory, scene)
+    }
+
+    fn seek(
+        &mut self,
+        mut next: Option<usize>,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        self.bgm.clear();
+        self.sounds.clear();
+        self.waits_ms.clear();
+        self.current = None;
+        self.dialogue_line = None;
+        self.member_selection = None;
+        loop {
+            let Some(id) = next else {
+                let Some(return_to) = self.returns.pop() else {
+                    break;
+                };
+                self.tree = return_to.tree;
+                self.jump_depth = return_to.depth;
+                next = Some(return_to.next);
+                continue;
+            };
+            let node = &self.tree.nodes[id];
+            next = self.child(node, scene, |_| true)?;
+            match &node.kind {
+                Kind::Message(text, _) if self.shows_message(node, text, scene)? => {
+                    self.current = Some(id);
+                    return Ok(());
+                }
+                Kind::Dialogue(speaker, lines) => {
+                    let Some(members) = inn_state.party.members.as_deref() else {
+                        continue;
+                    };
+                    let Some(slot) =
+                        Self::dialogue_speaker(&mut self.selected, speaker, members, status)
+                    else {
+                        continue;
+                    };
+                    let line = lines.iter().position(|line| {
+                        line.coupons
+                            .iter()
+                            .all(|coupon| has_party_coupon(members, slot, coupon))
+                    });
+                    if let Some(line) = line {
+                        if self.shows_message(node, &lines[line].text, scene)? {
+                            self.current = Some(id);
+                            self.dialogue_line = Some((slot, line));
+                            return Ok(());
+                        }
+                    }
+                }
+                Kind::Music(track) => self.bgm.push(track.clone()),
+                Kind::Battle(_) => {
+                    self.current = Some(id);
+                    return Ok(());
+                }
+                Kind::BadEnd => {
+                    self.game_over = true;
+                    return Ok(());
+                }
+                Kind::BranchIsBattle => next = self.boolean_child(node, false, scene)?,
+                Kind::BreakEffect => break,
+                Kind::Sound(path) => self.sounds.push(path.clone()),
+                Kind::Wait(tenths) => self.waits_ms.push(classic_wait_ms(*tenths)),
+                Kind::ElapseTime => {
+                    inn_state
+                        .party
+                        .elapse_time(status, Some(&mut scene.party_beasts));
+                    if inn_state.party.classic_game_over(status) {
+                        self.game_over = true;
+                        return Ok(());
+                    }
+                }
+                Kind::SelectMember { all, random } => {
+                    let candidates =
+                        classic_member_candidates(status, inn_state.party.members.as_deref(), *all);
+                    if !random {
+                        self.current = Some(id);
+                        self.member_selection = Some(candidates);
+                        return Ok(());
+                    }
+                    self.selected = next::random_slot(&candidates);
+                    next = self.boolean_child(node, self.selected.is_some(), scene)?;
+                }
+                Kind::BranchFlag(name) => {
+                    if let Some(flag) = scene.flags.as_ref().map_err(Clone::clone)?.get(name) {
+                        next = self.boolean_child(node, flag.value, scene)?;
+                    }
+                }
+                Kind::BranchRandom(percent) => {
+                    next = self.boolean_child(node, next::random_below(100) < *percent, scene)?;
+                }
+                Kind::BranchAbility(check) => {
+                    let result = check.party(
+                        status,
+                        inn_state.party.members.as_deref(),
+                        &mut self.selected,
+                    );
+                    next = self.boolean_child(node, result, scene)?;
+                }
+                Kind::ChangeFlag(name, value) => {
+                    if let Some(current) = scene
+                        .flags
+                        .as_mut()
+                        .map_err(|error| error.clone())?
+                        .get_mut(name)
+                    {
+                        current.value = value.unwrap_or(!current.value);
+                    }
+                    next = self.child(node, scene, |_| true)?;
+                }
+                Kind::CheckFlag(_) if !self.check(id, scene)? => next = None,
+                Kind::CheckFlag(_) => {}
+                Kind::BranchPartyNumber(minimum) => {
+                    let count = inn_state.party.members.as_ref().map_or(0, Vec::len) as i32;
+                    next = self.boolean_child(node, count >= *minimum, scene)?;
+                }
+                Kind::BranchCast(id) => {
+                    next = self.boolean_child(node, scene.companions.contains(*id), scene)?;
+                }
+                Kind::ChangeCast { id, join } => scene.companions.change(directory, *id, *join)?,
+                Kind::BranchStep(name) => {
+                    if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
+                        next = self.child(node, scene, |label| {
+                            classic_step_label(label) == Some(step.value)
+                        })?;
+                        if next.is_none() {
+                            next = self.child(node, scene, |label| {
+                                classic_step_label(label) == Some(-1)
+                            })?;
+                        }
+                    }
+                }
+                Kind::ChangeStep(name, change) => {
+                    change.apply(scene.steps.as_mut().map_err(|error| error.clone())?, name);
+                }
+                Kind::Local { target, call } => {
+                    let start = self
+                        .tree
+                        .roots
+                        .iter()
+                        .copied()
+                        .find(|&root| self.tree.nodes[root].name == *target);
+                    if let Some(start) = start {
+                        self.jump(if *call { next } else { None })?;
+                        next = Some(start);
+                    }
+                }
+                Kind::Package { id, call } => {
+                    if let Some(package) = read_classic_package(directory, *id)? {
+                        // Reboot gives package links a continuation inside an active call.
+                        let returns = *call || !self.returns.is_empty();
+                        self.jump(if returns { next } else { None })?;
+                        self.tree = package.tree;
+                        next = package.current;
+                    }
+                }
+                Kind::ChangeBackground(cells) => {
+                    next::change_classic_background(&mut scene.backgrounds, cells);
+                    scene.redisplay(inn_state, status, self.selected);
+                }
+                Kind::Redisplay => scene.redisplay(inn_state, status, self.selected),
+                Kind::PartyVisibility(visible) => scene.party_visible = *visible,
+                Kind::BranchMoney(amount) => {
+                    next = self.boolean_child(
+                        node,
+                        i64::from(inn_state.party.money) >= i64::from(*amount),
+                        scene,
+                    )?;
+                }
+                Kind::BranchCoupon { name, scope } => {
+                    let members = inn_state.party.members.as_deref();
+                    let passes = match scope {
+                        _ if name.is_empty() => false,
+                        0 => {
+                            self.selected = self
+                                .selected
+                                .or_else(|| classic_random_member(status, members));
+                            self.selected.is_some_and(|slot| {
+                                name == CLASSIC_MP3_COUPON
+                                    || has_party_coupon(members.unwrap_or(&[]), slot, name)
+                            })
+                        }
+                        1..=3 => {
+                            let any = *scope != 2;
+                            let slots = if any {
+                                member_candidates(status, true)
+                            } else {
+                                classic_member_candidates(status, members, true)
+                            };
+                            if name == CLASSIC_MP3_COUPON && !slots.is_empty() {
+                                true
+                            } else {
+                                self.selected = slots.iter().copied().find(|&slot| {
+                                    has_party_coupon(members.unwrap_or(&[]), slot, name) == any
+                                });
+                                slots.is_empty() || (self.selected.is_some() == any)
+                            }
+                        }
+                        _ => {
+                            return Err(format!(
+                                "unsupported classic coupon scope {scope} ({})",
+                                node.name
+                            ))
+                        }
+                    };
+                    next = self.boolean_child(node, passes, scene)?;
+                }
+                Kind::ChangeCoupon { name, value, scope } => {
+                    if classic_coupon_change_allowed(name, *scope)? {
+                        let members = inn_state.party.members.as_deref_mut().unwrap_or(&mut []);
+                        let random = || classic_random_member(status, Some(members));
+                        let slot = match scope {
+                            0 => {
+                                self.selected = self.selected.or_else(random);
+                                self.selected
+                            }
+                            1 => random(),
+                            _ => None,
+                        };
+                        for (index, member) in members.iter_mut().enumerate() {
+                            if !status[index].vanished
+                                && (matches!(scope, 2 | 4 | 5) || slot == Some(index as u8))
+                            {
+                                member.change_coupon(name, *value);
+                            }
+                        }
+                    }
+                }
+                Kind::BranchGossip(name) => {
+                    next = self.boolean_child(node, inn_state.gossips.contains(name), scene)?;
+                }
+                Kind::ChangeGossip { name, add } => {
+                    inn_state.change_gossip(name, *add);
+                }
+                Kind::BranchCompletionStamp(title) => {
+                    next = self.boolean_child(
+                        node,
+                        inn_state.completion_stamps.contains(title),
+                        scene,
+                    )?;
+                }
+                Kind::ChangeCompletionStamp { title, add } => {
+                    inn_state.change_completion_stamp(title, *add);
+                }
+                Kind::Effect(effect) => {
+                    let vanished = effect.apply_in_area(
+                        &mut self.selected,
+                        status,
+                        inn_state.party.members.as_deref_mut(),
+                        &mut scene.party_beasts,
+                        &mut self.sounds,
+                        scene.vanish_rules.cancel_before_redisposition,
+                    )?;
+                    for slot in vanished.iter().copied() {
+                        let slot = usize::from(slot);
+                        if !status[slot].vanish_pending {
+                            next::recover_vanished_items(&mut inn_state.party, slot)?;
+                        }
+                    }
+                    if !vanished.is_empty() && inn_state.party.classic_game_over(status) {
+                        self.game_over = true;
+                        return Ok(());
+                    }
+                }
+                Kind::ChangeMoney(amount) => {
+                    inn_state.party.change_money(*amount);
+                }
+                Kind::GetItem {
+                    id,
+                    quantity,
+                    scope,
+                } => {
+                    if *scope == 0 && *quantity > 0 {
+                        self.selected = self.selected.or_else(|| {
+                            classic_random_member(status, inn_state.party.members.as_deref())
+                        });
+                    }
+                    inn_state.party.grant_classic_item(
+                        directory,
+                        *id,
+                        *quantity,
+                        *scope,
+                        self.selected,
+                        status,
+                    )?;
+                }
+                Kind::Start | Kind::Message(_, _) => (),
+                Kind::ChangeArea(id) => {
+                    self.area_change = Some(*id);
+                    return Ok(());
+                }
+                Kind::End { complete } => {
+                    self.returns.clear();
+                    self.completion = Some(*complete);
+                    return Ok(());
+                }
+                Kind::Blocked(opcode) => {
+                    return Err(format!(
+                        "unsupported content opcode {opcode} ({})",
+                        node.name
+                    ));
+                }
+            }
+        }
+        self.returns.clear();
+        self.jump_depth = 0;
+        scene.party_visible = true;
+        Ok(())
+    }
+
+    fn jump(&mut self, next: Option<usize>) -> Result<(), String> {
+        if self.jump_depth >= 63 {
+            return Err("classic event jumps exceed supported depth".into());
+        }
+        if let Some(next) = next {
+            self.returns.push(EventReturn {
+                tree: self.tree.clone(),
+                next,
+                depth: self.jump_depth,
+            });
+        }
+        self.jump_depth += 1;
+        Ok(())
+    }
+
+    fn shows_message(&self, node: &Node, text: &str, scene: &Scene) -> Result<bool, String> {
+        if !text.is_empty() {
+            return Ok(true);
+        }
+        let mut named = 0;
+        for &child in &node.children {
+            if !self.tree.nodes[child].name.is_empty() && self.check(child, scene)? {
+                named += 1;
+            }
+        }
+        Ok(named > 1)
+    }
+
+    fn dialogue_speaker(
+        selected: &mut Option<u8>,
+        speaker: &DialogueSpeaker,
+        members: &[Member],
+        status: &[MemberStatus],
+    ) -> Option<u8> {
+        use crate::next::random_slot;
+        let random = |except| {
+            [false, true].into_iter().find_map(|all| {
+                let mut slots = member_candidates(status, all);
+                slots.retain(|slot| Some(*slot) != except);
+                random_slot(&slots)
+            })
+        };
+        match speaker {
+            DialogueSpeaker::Selected => {
+                *selected = selected.or_else(|| random(None));
+                *selected
+            }
+            DialogueSpeaker::Random => random(None),
+            DialogueSpeaker::Unselected => random(*selected),
+            DialogueSpeaker::Rated { initial, weights } => {
+                let candidates = (0..status.len() as u8)
+                    .filter_map(|slot| {
+                        let member = &status[usize::from(slot)];
+                        if !member.matches_life_status(LifeStatus::Active)
+                            || member.condition_turns(TimedCondition::Silence) > 0
+                        {
+                            return None;
+                        }
+                        let score = if weights.is_empty() {
+                            1
+                        } else {
+                            i64::from(*initial)
+                                + weights
+                                    .iter()
+                                    .filter(|(coupon, _)| has_party_coupon(members, slot, coupon))
+                                    .map(|(_, weight)| i64::from(*weight))
+                                    .sum::<i64>()
+                        };
+                        (score > 0).then_some((score, slot))
+                    })
+                    .collect::<Vec<_>>();
+                let best = candidates.iter().map(|&(score, _)| score).max()?;
+                let slots: Vec<_> = candidates
+                    .into_iter()
+                    .filter_map(|(score, slot)| (score == best).then_some(slot))
+                    .collect();
+                random_slot(&slots)
+            }
+        }
+    }
+
+    fn boolean_child(
+        &self,
+        node: &Node,
+        passes: bool,
+        scene: &Scene,
+    ) -> Result<Option<usize>, String> {
+        let label = if passes { "○" } else { "×" };
+        self.child(node, scene, |name| name == label)
+    }
+
+    fn child(
+        &self,
+        node: &Node,
+        scene: &Scene,
+        matches: impl Fn(&str) -> bool,
+    ) -> Result<Option<usize>, String> {
+        for &id in &node.children {
+            if matches(&self.tree.nodes[id].name) && self.check(id, scene)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    fn check(&self, node: usize, scene: &Scene) -> Result<bool, String> {
+        match &self.tree.nodes[node].kind {
+            Kind::CheckFlag(name) => Ok(scene
+                .flags
+                .as_ref()
+                .map_err(Clone::clone)?
+                .get(name)
+                .is_some_and(|flag| flag.value)),
+            _ => Ok(true),
+        }
+    }
+}
+
+pub(crate) fn classic_wait_ms(tenths: i32) -> u64 {
+    tenths.max(0) as u64 * 100
+}
+
+pub(crate) fn member_candidates(status: &[MemberStatus], all: bool) -> Vec<u8> {
+    status
+        .iter()
+        .enumerate()
+        .filter(|(_, member)| {
+            !member.vanished && (all || member.matches_life_status(LifeStatus::Active))
+        })
+        .map(|(slot, _)| slot as u8)
+        .collect()
+}
+
+pub(crate) fn classic_member_candidates(
+    status: &[MemberStatus],
+    members: Option<&[Member]>,
+    all: bool,
+) -> Vec<u8> {
+    let mut candidates = member_candidates(status, all);
+    if let Some(members) = members {
+        candidates.retain(|&slot| !members[usize::from(slot)].coupons.contains_key("：Ｒ"));
+    }
+    candidates
+}
+
+pub(crate) fn classic_coupon_change_allowed(name: &str, scope: u8) -> Result<bool, String> {
+    if scope > 5 {
+        return Err(format!("unsupported classic coupon change scope {scope}"));
+    }
+    Ok(!name.is_empty() && !name.starts_with('＠'))
+}
+
+pub(crate) fn change_classic_coupon(
+    coupons: &mut BTreeMap<String, i32>,
+    name: &str,
+    value: Option<i32>,
+) {
+    if let Some(value) = value {
+        coupons.insert(name.to_owned(), value.clamp(-9999, 9999));
+    } else {
+        coupons.remove(name);
+    }
+}
+
+pub(crate) fn classic_random_member(
+    status: &[MemberStatus],
+    members: Option<&[Member]>,
+) -> Option<u8> {
+    [false, true]
+        .into_iter()
+        .find_map(|all| next::random_slot(&classic_member_candidates(status, members, all)))
+}
+
+pub(crate) const SLOT_COUPONS: [&str; 6] = ["＿１", "＿２", "＿３", "＿４", "＿５", "＿６"];
+pub(crate) const CLASSIC_MP3_COUPON: &str = "＠ＭＰ３";
+
+pub(crate) fn has_party_coupon(members: &[Member], slot: u8, coupon: &str) -> bool {
+    let slot = usize::from(slot);
+    if let Some(index) = SLOT_COUPONS.iter().position(|name| *name == coupon) {
+        return members
+            .get(slot)
+            .and_then(|member| member.classic_slot_coupons[index])
+            .unwrap_or(slot == index);
+    }
+    members
+        .get(slot)
+        .is_some_and(|member| member.coupons.contains_key(coupon))
+}
+
+impl Party {
+    pub(crate) fn member_name(&self, slot: u8) -> Option<&str> {
+        self.members
+            .as_ref()?
+            .get(usize::from(slot))?
+            .name
+            .as_deref()
+    }
+
+    pub(crate) fn member_reversed(&self, slot: u8) -> bool {
+        self.members
+            .as_ref()
+            .and_then(|members| members.get(usize::from(slot)))
+            .is_some_and(Member::reversed)
+    }
+
+    pub(crate) fn classic_game_over(&self, status: &[MemberStatus]) -> bool {
+        !status.is_empty()
+            && !status.iter().enumerate().any(|(slot, status)| {
+                !self.member_reversed(slot as u8) && status.matches_life_status(LifeStatus::Alive)
+            })
+    }
+
+    pub fn new(money: u32) -> Self {
+        Self {
+            money,
+            name: None,
+            backpack: Vec::new(),
+            members: None,
+        }
+    }
+
+    pub(crate) fn remove_vanished_members(&mut self, status: &[MemberStatus]) {
+        if let Some(members) = &mut self.members {
+            let mut statuses = status.iter();
+            members.retain(|_| !statuses.next().is_some_and(|status| status.vanished));
+            if members.is_empty() {
+                self.members = None;
+            }
+        }
+    }
+
+    pub fn remove_timed_coupons(&mut self) {
+        if let Some(members) = &mut self.members {
+            for member in members {
+                member
+                    .coupons
+                    .retain(|name, _| !name.starts_with(['：', '；']));
+            }
+        }
+    }
+
+    pub(crate) fn elapse_time(
+        &mut self,
+        status: &mut [MemberStatus],
+        mut classic_beasts: Option<&mut next::PartyBeasts>,
+    ) {
+        let mut remaining = status.iter_mut();
+        if let Some(members) = &mut self.members {
+            for (slot, member) in members.iter_mut().enumerate() {
+                let member_status = remaining.next();
+                if classic_beasts.is_some()
+                    && (member.coupons.contains_key("：Ｒ")
+                        || member_status.as_ref().is_some_and(|status| status.vanished))
+                {
+                    continue;
+                }
+                elapse_timed_coupons(&mut member.coupons);
+                if let Some(member_status) = member_status {
+                    let recovery_aptitude = member
+                        .aptitudes
+                        .as_ref()
+                        .map_or(6, |aptitudes| aptitudes.aptitude(4, 1));
+                    member_status.elapse_turn(recovery_aptitude);
+                    if let Some(beasts) = classic_beasts
+                        .as_deref_mut()
+                        .and_then(|beasts| beasts.get_mut(&(slot as u8)))
+                    {
+                        next::dismiss_unconscious_summons(beasts, member_status);
+                    }
+                }
+            }
+        }
+        let offset = self.members.as_ref().map_or(0, Vec::len);
+        for (index, member_status) in remaining.enumerate() {
+            if member_status.vanished {
+                continue;
+            }
+            member_status.elapse_turn(6);
+            if let Some(beasts) = classic_beasts
+                .as_deref_mut()
+                .and_then(|beasts| beasts.get_mut(&((index + offset) as u8)))
+            {
+                next::dismiss_unconscious_summons(beasts, member_status);
+            }
+        }
+    }
+
+    pub fn change_money(&mut self, amount: i64) {
+        self.money = (i64::from(self.money) + amount).clamp(0, i64::from(MAX_PARTY_MONEY)) as u32;
+    }
+
+    pub(crate) fn write_classic_view(&self, view: &mut serde_json::Value, status: &[MemberStatus]) {
+        self.write_view(view);
+        if let Some(members) = view
+            .get_mut("members")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for (member, status) in members.iter_mut().zip(status) {
+                if status.vanished {
+                    *member = serde_json::json!({"vanished": true});
+                }
+            }
+        }
+    }
+
+    pub fn write_view(&self, result: &mut serde_json::Value) {
+        use serde_json::{json, Value};
+
+        result["money"] = json!(self.money);
+        result["backpack"] = Value::Array(
+            self.backpack
+                .iter()
+                .map(|card| match card {
+                    BackpackCard::ClassicItem(item) => {
+                        json!({"id":item.id,"name":item.name,"quantity":item.quantity})
+                    }
+                    BackpackCard::NextItem(item) => {
+                        let mut view = crate::next::item_view(item);
+                        view["quantity"] = json!(item.quantity);
+                        view
+                    }
+                    BackpackCard::NextBeast(beast) => json!({
+                        "kind":"beast", "id":beast.id, "name":beast.name,
+                        "quantity":beast.quantity,
+                    }),
+                    BackpackCard::NextSkill(skill) => json!({
+                        "kind":"skill", "id":skill.id, "name":skill.name,
+                        "quantity":1,
+                    }),
+                })
+                .collect(),
+        );
+        let classic_items: Vec<_> = self
+            .backpack
+            .iter()
+            .enumerate()
+            .filter_map(|(index, card)| {
+                let BackpackCard::ClassicItem(item) = card else {
+                    return None;
+                };
+                let mut card = crate::next::classic_item_view(item);
+                if card["kind"] != "item" {
+                    return None;
+                }
+                card["backpack_index"] = json!(index);
+                Some(card)
+            })
+            .collect();
+        if !classic_items.is_empty() {
+            result["backpack_items"] = json!(classic_items);
+        }
+        if let Some(members) = &self.members {
+            result["members"] = Value::Array(
+                members
+                    .iter()
+                    .map(|member| {
+                        let mut view = json!({
+                            "name": member.name, "coupons": member.coupons,
+                        });
+                        if !member.items.is_empty() {
+                            view["items"] = json!(member
+                                .items
+                                .iter()
+                                .map(crate::next::equipped_item_view)
+                                .collect::<Vec<_>>());
+                        }
+                        view
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    pub(crate) fn grant_classic_item(
+        &mut self,
+        directory: &Path,
+        id: i32,
+        quantity: i32,
+        scope: u8,
+        selected: Option<u8>,
+        status: &[MemberStatus],
+    ) -> Result<(), String> {
+        let quantity = u32::try_from(quantity).map_err(|_| "invalid classic item quantity")?;
+        if scope > 5 {
+            return Err(format!("unsupported classic item grant scope {scope}"));
+        }
+        if quantity == 0 {
+            return Ok(());
+        }
+        let mut overflow = quantity;
+        let mut placements = Vec::new();
+        if scope < 3 {
+            let Some(members) = self.members.as_deref() else {
+                return Ok(());
+            };
+            let slots = match scope {
+                0 => selected
+                    .filter(|&slot| {
+                        status
+                            .get(usize::from(slot))
+                            .is_some_and(|status| !status.vanished)
+                    })
+                    .into_iter()
+                    .collect(),
+                1 => {
+                    let active = classic_member_candidates(status, Some(members), false);
+                    if active.is_empty() {
+                        classic_member_candidates(status, Some(members), true)
+                    } else {
+                        active
+                    }
+                }
+                _ => classic_member_candidates(status, Some(members), true),
+            };
+            if slots.is_empty() {
+                return Ok(());
+            }
+            let mut available: Vec<_> = slots
+                .into_iter()
+                .map(|slot| {
+                    let slot = usize::from(slot);
+                    let member = &members[slot];
+                    let space = member.pocket_capacity().saturating_sub(member.items.len());
+                    (slot, space as u32)
+                })
+                .collect();
+            overflow = 0;
+            if scope == 1 {
+                let mut remaining = quantity;
+                while remaining > 0 && available.iter().any(|&(_, space)| space > 0) {
+                    let pick = next::random_below(available.len() as u32) as usize;
+                    let (slot, space) = &mut available[pick];
+                    if *space == 0 {
+                        overflow += 1;
+                    } else {
+                        *space -= 1;
+                        placements.push((*slot, 1));
+                    }
+                    remaining -= 1;
+                }
+                overflow += remaining;
+            } else {
+                for (slot, space) in available {
+                    let equipped = quantity.min(space);
+                    placements.push((slot, equipped));
+                    overflow = overflow
+                        .checked_add(quantity - equipped)
+                        .ok_or("classic item quantity overflow")?;
+                }
+            }
+        }
+        let mut item = BackpackItem::load(directory, id)?;
+        if overflow > 0 {
+            item.quantity = overflow;
+            self.store_classic_item(item.clone())?;
+            item.quantity = 1;
+        }
+        if let Some(members) = &mut self.members {
+            for (slot, count) in placements {
+                members[slot].items.extend(std::iter::repeat_n(
+                    EquippedItem::Classic(item.clone()),
+                    count as usize,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn store_classic_item(&mut self, incoming: BackpackItem) -> Result<(), String> {
+        if let Some(item) = self.backpack.iter_mut().find_map(|card| match card {
+            BackpackCard::ClassicItem(item)
+                if item.id == incoming.id
+                    && item.origin == incoming.origin
+                    && item.classic_wid == incoming.classic_wid
+                    && item.remaining_uses == incoming.remaining_uses =>
+            {
+                Some(item)
+            }
+            _ => None,
+        }) {
+            item.quantity = item
+                .quantity
+                .checked_add(incoming.quantity)
+                .ok_or("item quantity overflow")?;
+        } else {
+            self.backpack.push(BackpackCard::ClassicItem(incoming));
+        }
+        Ok(())
+    }
+}
+
+impl BackpackItem {
+    pub(crate) fn load(directory: &Path, id: i32) -> Result<Self, String> {
+        let (name, bytes) = crate::cards::find_item(directory, id)?;
+        Ok(Self {
+            id,
+            name,
+            quantity: 1,
+            origin: directory.to_owned(),
+            classic_wid: bytes.into(),
+            remaining_uses: None,
+        })
+    }
+}
+
+pub(crate) fn elapse_timed_coupons(coupons: &mut BTreeMap<String, i32>) {
+    coupons.retain(|name, value| {
+        if name.starts_with(['：', '；']) && *value != 0 {
+            *value = value.saturating_sub(1).clamp(0, 999);
+            return *value > 0;
+        }
+        true
+    });
+}
+
+pub fn open_area(
+    path: &Path,
+    expected_area_id: i32,
+    scene: &mut Scene,
+) -> Result<(Conversation, Result<Vec<crate::cards::Card>, String>), String> {
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut input = bytes.as_slice();
+    let conversation = read_entry(&mut input, expected_area_id)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let cards = crate::cards::read_cards(&mut input)
+        .map_err(|error| format!("{}: {error}", path.display()));
+    scene.backgrounds = if cards.is_ok() && !input.is_empty() {
+        next::read_classic_backgrounds(&mut input)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+    } else {
+        Vec::new()
+    };
+    Ok((conversation, cards))
+}
+pub fn area_id(path: &Path) -> Result<i32, String> {
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    read_area_id(&mut bytes.as_slice()).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn read_area_id(input: &mut &[u8]) -> Result<i32, String> {
+    // CardWirthPy Reboot reads the WID type and header before the area name,
+    // area ID and event count. The older 'B' header has a different layout.
+    // https://bitbucket.org/k4nagatsuki/cardwirthpy-reboot/src/master/cw/binary/area.py
+    let header = take(input, 5, "area header")?;
+    if header[0] != 0 || header[1] == b'B' {
+        return Err("unsupported WID header (expected classic v4 area)".into());
+    }
+    read_field(input, "area name")?;
+    let raw_area_id = read_i32(input, "area ID")?;
+    if !(40_000..50_000).contains(&raw_area_id) {
+        return Err("unsupported WID area ID encoding (expected classic v4)".into());
+    }
+    Ok(raw_area_id - 40_000)
+}
+
+fn read_entry(input: &mut &[u8], expected_area_id: i32) -> Result<Conversation, String> {
+    let area_id = read_area_id(input)?;
+    if area_id != expected_area_id {
+        return Err(format!(
+            "expected area ID {expected_area_id}, found {area_id}"
+        ));
+    }
+    // Key number 1 is the area-entry trigger (cw/thread.py).
+    Ok(read_triggered(input, 1)?.unwrap_or_else(|| conversation(Vec::new(), Vec::new())))
+}
+
+fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
+    Conversation {
+        current: roots.first().copied(),
+        tree: Arc::new(EventTree { nodes, roots }),
+        returns: Vec::new(),
+        jump_depth: 0,
+        selected: None,
+        dialogue_line: None,
+        member_selection: None,
+        bgm: Vec::new(),
+        sounds: Vec::new(),
+        waits_ms: Vec::new(),
+        completion: None,
+        game_over: false,
+        area_change: None,
+    }
+}
+
+pub(crate) fn classic_step_label(name: &str) -> Option<i32> {
+    if name == "Default" {
+        Some(-1)
+    } else {
+        name.trim().parse().ok()
+    }
+}
+
+pub(crate) fn read_classic_package(
+    directory: &Path,
+    id: i32,
+) -> Result<Option<Conversation>, String> {
+    for entry in
+        fs::read_dir(directory).map_err(|error| format!("{}: {error}", directory.display()))?
+    {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wid"))
+            || !path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.to_ascii_lowercase().starts_with("package"))
+            || !path.is_file()
+        {
+            continue;
+        }
+        let read = || -> Result<Option<Conversation>, String> {
+            let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+            let mut input = bytes.as_slice();
+            read_i32(&mut input, "classic package header")?;
+            read_field(&mut input, "classic package name")?;
+            if read_i32(&mut input, "classic package ID")? != id
+                || read_count(&mut input, "classic package event count")? == 0
+            {
+                return Ok(None);
+            }
+            let package = read_simple_event(&mut input)?;
+            Ok(package.current.is_some().then_some(package))
+        };
+        if let Some(package) = read().map_err(|error| format!("{}: {error}", path.display()))? {
+            return Ok(Some(package));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn read_triggered(
+    input: &mut &[u8],
+    trigger: i32,
+) -> Result<Option<Conversation>, String> {
+    let mut matching_event = None;
+    for _ in 0..read_count(input, "event count")? {
+        let event = read_simple_event(input)?;
+        let mut matches = false;
+        for _ in 0..read_count(input, "event ignition count")? {
+            matches |= read_i32(input, "event ignition number")? == trigger;
+        }
+        read_field(input, "event keycodes")?;
+        if matches && matching_event.is_none() {
+            matching_event = Some(event);
+        }
+    }
+    Ok(matching_event)
+}
+
+pub(crate) fn read_battle_events(
+    input: &mut &[u8],
+) -> Result<Vec<(Conversation, Vec<i32>, String)>, String> {
+    (0..read_count(input, "event count")?)
+        .map(|_| {
+            let event = read_simple_event(input)?;
+            let triggers = (0..read_count(input, "event ignition count")?)
+                .map(|_| read_i32(input, "event ignition number"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let keycodes = decode(read_field(input, "event keycodes")?)?;
+            Ok((event, triggers, keycodes))
+        })
+        .collect()
+}
+
+fn read_simple_event(input: &mut &[u8]) -> Result<Conversation, String> {
+    read_card_event(input, 0, 0)
+}
+
+pub(crate) fn read_card_event(
+    input: &mut &[u8],
+    tree_depth: usize,
+    embedded_depth: u8,
+) -> Result<Conversation, String> {
+    let mut nodes = Vec::new();
+    let roots = (0..read_count(input, "event root count")?)
+        .map(|_| read_node(input, &mut nodes, tree_depth, embedded_depth))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(conversation(nodes, roots))
+}
+
+fn read_count(input: &mut &[u8], label: &str) -> Result<usize, String> {
+    let count = usize::try_from(read_i32(input, label)?).map_err(|_| format!("invalid {label}"))?;
+    if count > input.len() {
+        return Err(format!("truncated WID at {label}"));
+    }
+    Ok(count)
+}
+
+fn read_node(
+    input: &mut &[u8],
+    nodes: &mut Vec<Node>,
+    depth: usize,
+    embedded_depth: u8,
+) -> Result<usize, String> {
+    if depth >= 128 {
+        return Err("event tree exceeds supported depth".into());
+    }
+    let opcode = take(input, 1, "content opcode")?[0];
+    let name = decode(read_field(input, "content name")?)?;
+    let (version, count) = match read_i32(input, "content child count")? {
+        n @ 0..=39_999 => (2, n),
+        n @ 40_000..=49_999 => (4, n - 40_000),
+        n @ 50_000..=59_999 => (5, n - 50_000),
+        n => return Err(format!("unsupported content count/version {n}")),
+    };
+    let mut children = Vec::new();
+    for _ in 0..count {
+        children.push(read_node(input, nodes, depth + 1, embedded_depth)?);
+    }
+    if version == 5 {
+        read_i32(input, "version 5 content marker")?;
+    }
+    // Properties follow the child trees in classic content.
+    // https://bitbucket.org/k4nagatsuki/cardwirthpy-reboot/src/master/cw/binary/content.py
+    let kind = match opcode {
+        0 => Kind::Start,
+        1 | 52 => Kind::Local {
+            target: decode(read_field(input, "classic start target")?)?,
+            call: opcode == 52,
+        },
+        2 => Kind::Battle(
+            u32::try_from(read_i32(input, "battle ID")?).map_err(|_| "invalid battle ID")?,
+        ),
+        3 => Kind::End {
+            complete: take(input, 1, "scenario completion flag")?[0] != 0,
+        },
+        4 => Kind::BadEnd,
+        5 => Kind::ChangeArea(read_i32(input, "area destination")?),
+        7 => Kind::Music(decode(read_field(input, "BGM path")?)?),
+        8 => Kind::ChangeBackground(next::read_classic_backgrounds(input)?),
+        9 => Kind::Sound(decode(read_field(input, "sound path")?)?),
+        10 => Kind::Wait(read_i32(input, "wait duration")?),
+        11 if version >= 4 => next::read_classic_effect(input, depth + 1, embedded_depth)?
+            .map(Kind::Effect)
+            .unwrap_or(Kind::Blocked(opcode)),
+        12 => Kind::SelectMember {
+            all: take(input, 1, "member selection scope")?[0] != 0,
+            random: take(input, 1, "random member selection")?[0] != 0,
+        },
+        13 => {
+            let level = read_i32(input, "ability check level")?;
+            let target = take(input, 1, "ability check target")?[0];
+            let physical = read_i32(input, "ability check physical trait")?;
+            let mental = read_i32(input, "ability check mental trait")?;
+            if target <= 6
+                && (0..=5).contains(&physical)
+                && (1..=5).contains(&mental.unsigned_abs())
+            {
+                Kind::BranchAbility(AbilityCheck {
+                    level,
+                    target,
+                    physical,
+                    mental,
+                })
+            } else {
+                Kind::Blocked(opcode)
+            }
+        }
+        14 => Kind::BranchRandom(read_i32(input, "random branch percentage")?.clamp(0, 100) as u32),
+        15 => Kind::BranchFlag(decode(read_field(input, "flag name")?)?),
+        16 => Kind::ChangeFlag(
+            decode(read_field(input, "flag name")?)?,
+            Some(take(input, 1, "flag value")?[0] != 0),
+        ),
+        17 => Kind::BranchStep(decode(read_field(input, "step name")?)?),
+        18 => Kind::ChangeStep(
+            decode(read_field(input, "step name")?)?,
+            StepChange::Set(read_i32(input, "step value")?),
+        ),
+        19 => Kind::BranchCast(read_i32(input, "companion cast ID")?),
+        24 => Kind::BranchMoney(read_i32(input, "money threshold")?),
+        25 => {
+            let name = decode(read_field(input, "coupon name")?)?;
+            read_i32(input, "coupon value")?;
+            let scope = take(input, 1, "coupon scope")?[0];
+            Kind::BranchCoupon { name, scope }
+        }
+        27 => {
+            let id = read_i32(input, "item ID")?;
+            let (quantity, scope) = if version >= 4 {
+                (
+                    read_i32(input, "item quantity")?,
+                    take(input, 1, "item scope")?[0],
+                )
+            } else {
+                (1, 4)
+            };
+            Kind::GetItem {
+                id,
+                quantity,
+                scope,
+            }
+        }
+        32 | 39 => {
+            let name = decode(read_field(input, "coupon name")?)?;
+            let points = read_i32(input, "coupon value")?;
+            let scope = take(input, 1, "coupon scope")?[0];
+            Kind::ChangeCoupon {
+                name,
+                value: (opcode == 32).then_some(points),
+                scope,
+            }
+        }
+        26 | 33 => Kind::ChangeCast {
+            id: read_i32(input, "companion cast ID")?,
+            join: opcode == 26,
+        },
+        31 | 38 => {
+            let amount = i64::from(read_i32(input, "money change")?);
+            Kind::ChangeMoney(if opcode == 31 { amount } else { -amount })
+        }
+        40 => read_dialogue(input)?,
+        41 | 42 => Kind::ChangeStep(
+            decode(read_field(input, "step name")?)?,
+            if opcode == 41 {
+                StepChange::Up
+            } else {
+                StepChange::Down
+            },
+        ),
+        43 => Kind::ChangeFlag(decode(read_field(input, "flag name")?)?, None),
+        45 => Kind::ElapseTime,
+        48 => Kind::BranchPartyNumber(read_i32(input, "minimum party size")?),
+        49 | 50 => Kind::PartyVisibility(opcode == 49),
+        51 => Kind::BreakEffect,
+        53 | 54 => Kind::Package {
+            id: read_i32(input, "classic package ID")?,
+            call: opcode == 54,
+        },
+        57 => Kind::BranchCompletionStamp(decode(read_field(input, "completion stamp")?)?),
+        58 | 59 => Kind::ChangeCompletionStamp {
+            title: decode(read_field(input, "completion stamp")?)?,
+            add: opcode == 58,
+        },
+        60 => Kind::BranchGossip(decode(read_field(input, "gossip name")?)?),
+        61 | 62 => Kind::ChangeGossip {
+            name: decode(read_field(input, "gossip name")?)?,
+            add: opcode == 61,
+        },
+        63 => Kind::BranchIsBattle,
+        64 => Kind::Redisplay,
+        65 => Kind::CheckFlag(decode(read_field(input, "check flag name")?)?),
+        6 => {
+            let portrait = decode(read_field(input, "message portrait")?)?;
+            let text = decode(read_field(input, "message text")?)?.replace("\r\n", "\n");
+            Kind::Message(text, portrait)
+        }
+        _ => {
+            read_unsupported(input, opcode, version)?;
+            Kind::Blocked(opcode)
+        }
+    };
+    let id = nodes.len();
+    nodes.push(Node {
+        name,
+        kind,
+        children,
+    });
+    Ok(id)
+}
+
+fn read_dialogue(input: &mut &[u8]) -> Result<Kind, String> {
+    let speaker = match take(input, 1, "dialogue speaker")?[0] {
+        0 | 255 => DialogueSpeaker::Selected,
+        1 => DialogueSpeaker::Random,
+        2 => DialogueSpeaker::Unselected,
+        3 => {
+            let mut initial = 0;
+            let mut weights = BTreeMap::new();
+            for index in 0..read_count(input, "dialogue speaker coupon count")? {
+                let name = decode(read_field(input, "dialogue speaker coupon")?)?;
+                let weight = read_i32(input, "dialogue speaker coupon weight")?;
+                if index == 0 && name.is_empty() {
+                    initial = weight;
+                } else {
+                    weights.insert(name, weight);
+                }
+            }
+            DialogueSpeaker::Rated {
+                initial,
+                weights: weights.into_iter().collect(),
+            }
+        }
+        value => return Err(format!("unsupported classic dialogue speaker {value}")),
+    };
+    let mut lines = Vec::new();
+    for _ in 0..read_count(input, "dialogue line count")? {
+        let coupons = decode(read_field(input, "dialogue required coupons")?)?;
+        let text = decode(read_field(input, "dialogue text")?)?;
+        lines.push(DialogueLine::new(&coupons, text));
+    }
+    Ok(Kind::Dialogue(speaker, lines))
+}
+
+fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), String> {
+    match opcode {
+        55 | 56 => {}
+        1 | 52 => {
+            read_field(input, "content text property")?;
+        }
+        2 | 5 | 10 | 22 | 29 | 36 | 53 => {
+            read_i32(input, "content numeric property")?;
+        }
+        12 | 47 => {
+            take(input, 2, "content properties")?;
+        }
+        44 => {
+            read_field(input, "step name")?;
+            read_i32(input, "step value")?;
+        }
+        20 | 21 | 23 | 28 | 30 | 34 | 35 | 37 => {
+            read_i32(input, "card ID")?;
+            if version >= 4 {
+                read_i32(input, "card quantity")?;
+                take(input, 1, "card scope")?;
+            }
+        }
+        32 | 39 | 72 => {
+            read_field(input, "content text property")?;
+            take(input, 5, "content properties")?;
+        }
+        46 | 73 => {
+            take(input, 5, "content properties")?;
+        }
+        66..=69 => {
+            read_field(input, "first content text property")?;
+            read_field(input, "second content text property")?;
+        }
+        70 => {
+            let options = take(input, 2, "random selection properties")?[1];
+            if options & 1 != 0 {
+                take(input, 8, "random selection level bounds")?;
+            }
+            if options & 2 != 0 {
+                take(input, 1, "random selection status")?;
+            }
+        }
+        71 => {
+            take(input, 2, "keycode properties")?;
+            read_field(input, "keycode")?;
+        }
+        _ => return Err(format!("unsupported content opcode {opcode}")),
+    }
+    Ok(())
+}
+pub(crate) fn decode(bytes: &[u8]) -> Result<String, String> {
+    SHIFT_JIS
+        .decode_without_bom_handling_and_without_replacement(bytes)
+        .map(|s| s.into_owned())
+        .ok_or_else(|| "invalid Windows-31J text in event".into())
+}
+pub(crate) fn read_field<'a>(input: &mut &'a [u8], label: &str) -> Result<&'a [u8], String> {
+    let size = usize::try_from(read_i32(input, label)?)
+        .map_err(|_| format!("invalid length for {label}"))?;
+    let field = take(input, size, label)?;
+    Ok(field.strip_suffix(&[0]).unwrap_or(field))
+}
+
+pub(crate) fn read_i32(input: &mut &[u8], label: &str) -> Result<i32, String> {
+    let (value, remaining) = input
+        .split_first_chunk::<4>()
+        .ok_or_else(|| format!("truncated WID at {label}"))?;
+    *input = remaining;
+    Ok(i32::from_le_bytes(*value))
+}
+
+pub(crate) fn take<'a>(input: &mut &'a [u8], size: usize, label: &str) -> Result<&'a [u8], String> {
+    let (field, remaining) = input
+        .split_at_checked(size)
+        .ok_or_else(|| format!("truncated WID at {label}"))?;
+    *input = remaining;
+    Ok(field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_member_aptitude_adds_or_subtracts_mental_trait() {
+        let aptitudes = MemberAptitudes {
+            physical: [1, 2, 3, 4, 9, 7],
+            mental: [3, -2, 0, 0, 0],
+        };
+        assert_eq!(aptitudes.aptitude(4, 1), 12);
+        assert_eq!(aptitudes.aptitude(4, -1), 6);
+        assert_eq!(aptitudes.aptitude(2, -2), 5);
+        assert_eq!(half_aptitude(aptitudes.aptitude(0, 2)), 0);
+    }
+
+    fn parse_event(mut input: &[u8], area_id: i32) -> Result<Conversation, String> {
+        let mut event = read_entry(&mut input, area_id)?;
+        event.start(
+            &mut InnState::new(0),
+            &mut [],
+            Path::new("."),
+            &mut Scene::new(Ok(HashMap::new())),
+        )?;
+        Ok(event)
+    }
+
+    fn fixture(opcode: u8, ignition: i32) -> Vec<u8> {
+        fn number(bytes: &mut Vec<u8>, value: i32) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        fn field(bytes: &mut Vec<u8>, value: &[u8]) {
+            number(bytes, value.len() as i32);
+            bytes.extend_from_slice(value);
+        }
+
+        let mut bytes = vec![0; 5];
+        field(&mut bytes, b"Area\0");
+        number(&mut bytes, 40_002);
+        number(&mut bytes, 1); // event count
+        number(&mut bytes, 1); // root count
+        bytes.push(0);
+        field(&mut bytes, b"Start\0");
+        number(&mut bytes, 40_001);
+        bytes.push(opcode);
+        field(&mut bytes, b"Message\0");
+        number(&mut bytes, 40_000);
+        field(&mut bytes, b"\0");
+        field(&mut bytes, b"\x93\xfa\x96\x7b\r\n\x87\x40\0");
+        number(&mut bytes, 1);
+        number(&mut bytes, ignition);
+        field(&mut bytes, b"");
+        bytes
+    }
+
+    #[test]
+    fn reads_single_area_entry_message() {
+        assert_eq!(
+            parse_event(&fixture(6, 1), 2).unwrap().message().unwrap().0,
+            "日本\n①"
+        );
+    }
+
+    #[test]
+    fn reads_message_after_bgm_and_consumes_its_path_before_ignition() {
+        let mut bytes = fixture(6, 1);
+        let child = bytes.windows(8).position(|b| b == b"Message\0").unwrap() - 5;
+        let ignition = bytes.len() - 12;
+        bytes.splice(ignition..ignition, [2, 0, 0, 0, b'a', 0]);
+        bytes.splice(child..child, [7, 0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(
+            parse_event(&bytes, 2).unwrap().message().unwrap().0,
+            "日本\n①"
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_area_and_opcode_and_ignores_unmatched_ignition() {
+        assert!(parse_event(&fixture(6, 1), 1).is_err());
+        assert!(parse_event(&fixture(99, 1), 2).is_err());
+        assert!(parse_event(&fixture(6, 2), 2).unwrap().message().is_none());
+    }
+
+    #[test]
+    fn reads_all_roots_and_events_and_runs_the_first_matching_tree() {
+        let first = fixture(6, 2);
+        let second = fixture(6, 1);
+        let event_offset = 5 + 4 + 5 + 4 + 4;
+        let ignition_offset = first.len() - 12;
+        let mut bytes = first[..ignition_offset].to_vec();
+        bytes[event_offset - 4..event_offset].copy_from_slice(&2_i32.to_le_bytes());
+        bytes[event_offset..event_offset + 4].copy_from_slice(&2_i32.to_le_bytes());
+        bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(&first[ignition_offset..]);
+        bytes.extend_from_slice(&second[event_offset..]);
+        bytes.push(42);
+
+        let mut input = bytes.as_slice();
+        let mut event = read_entry(&mut input, 2).unwrap();
+        event
+            .start(
+                &mut InnState::new(0),
+                &mut [],
+                Path::new("."),
+                &mut Scene::new(Ok(HashMap::new())),
+            )
+            .unwrap();
+        assert_eq!(event.message().unwrap().0, "日本\n①");
+        assert_eq!(input, &[42]);
+    }
+
+    #[test]
+    fn money_branch_without_a_matching_child_ends_the_event() {
+        let mut bytes = fixture(6, 1);
+        let message = bytes.windows(8).position(|b| b == b"Message\0").unwrap();
+        bytes[message + 8..message + 12].copy_from_slice(&40_001_i32.to_le_bytes());
+        let branch: [u8; 13] = [24, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0];
+        bytes.splice(message + 12..message + 12, branch);
+
+        let mut event = parse_event(&bytes, 2).unwrap();
+        assert_eq!(event.message().unwrap().0, "日本\n①");
+        let mut inn_state = InnState::new(50);
+        event
+            .choose(
+                0,
+                &mut inn_state,
+                &mut [],
+                Path::new("."),
+                &mut Scene::new(Ok(HashMap::new())),
+            )
+            .unwrap();
+        assert!(event.message().is_none());
+        assert_eq!(inn_state.party.money, 50);
+        assert!(!event.ends_scenario());
+    }
+
+    #[test]
+    fn rejects_truncated_event_data() {
+        let data = fixture(6, 1);
+        for length in 0..data.len() {
+            assert!(parse_event(&data[..length], 2).is_err());
+        }
+    }
+}

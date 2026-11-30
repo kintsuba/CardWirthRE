@@ -1,0 +1,989 @@
+"""Exercise targeted cards, event continuation, summons, enemy items and escape."""
+
+import argparse
+import json
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+from coupon_roundtrip import CHOOSE, compact, next_message, next_node, next_text, write_classic_area, write_next_area, write_summary
+from dialogue import classic_cast, classic_effect, field, node, number
+from next_opening import ENGINE, engine_replies, engine_requests
+from skill_roundtrip import next_menu, skill_wid
+
+
+TITLE = "NEXT戦闘とカード"
+CLASSIC_TITLE = "クラシック戦闘・再検証"
+COMPANION_TITLE = "NEXT同行キャスト"
+HEAL = "仲間の傷薬"
+ATTACK = "一斉攻撃の札"
+BEAST = "灯火の精"
+ENEMY_ITEM = "番人の小石"
+
+
+def tree(action):
+    return number(0x07000001) + next_node(0, "Start", [action])
+
+
+def event(action, *, ignition=None, keycode=None):
+    return (tree(action) + (b"\0" if ignition is None else b"\1" + compact(ignition))
+            + b"\0" + next_text(keycode or ""))
+
+
+def life_motion(action, value, mode=1):
+    return bytes([0, 8, 4, 0, 0, 0, 0, action, mode]) + number(value)
+
+
+def effect(scope, motion, *children):
+    return next_node(11, children=children, payload=bytes([0, scope, 4, 2, 0, 0, 0, 1]) + motion)
+
+
+def card(folder, kind, card_id, name, target, motion, *, uses=1, all_targets=False, events=(), keycodes=()):
+    body = (bytes([128, 7, kind]) + number(0) + next_text(name) + compact(card_id)
+            + next_text("TEXT\r\n戦闘カードの確認用です。")
+            + bytes([0, 2, 0, all_targets, target, 4, 2, 0, 0, 1]) + motion + bytes(5)
+            + compact(len(keycodes)) + b"".join(map(next_text, keycodes))
+            + bytes(2) + next_text(folder.name) + next_text("令和版CardWirth")
+            + compact(len(events)) + b"".join(map(tree, events)))
+    if kind == 6:
+        return body + bytes([0, uses, 1])
+    return body + bytes([0, uses, uses, 0, 0, 0, 0])
+
+
+def enemy(cast_id, x, events=()):
+    return (compact(cast_id) + number(len(events)) + b"".join(events)
+            + number(1) + b"\0" + number(100) + number(x) + number(100) + b"\0")
+
+
+def cast(name, cast_id, sleeping, items=()):
+    return (b"\x80\7\2" + number(0) + next_text(name) + compact(cast_id)
+            + bytes(2) + b"\1" + next_text("TEXT\r\n戦闘の確認用です。")
+            + bytes([20, 20, 0, 0, 0, 0, 0]) + bytes([6] * 6) + bytes(5)
+            + bytes([sleeping, 20 if sleeping else 0, 0, 0, 0, 0]) + bytes(8)
+            + compact(len(items)) + b"".join(items) + bytes(4))
+
+
+def battle(name, battle_id, events, enemies):
+    return (b"\xff\7" + next_text(name) + compact(battle_id) + compact(len(events))
+            + b"".join(events) + bytes([1, len(enemies)]) + b"".join(enemies)
+            + next_text("DefBattle.mid"))
+
+
+def write_companion_fixture(folder):
+    write_summary(folder, 70000, "同行キャストの加入・選択・離脱を確認します。")
+    (folder / "Mate1.wid").write_bytes(cast("道案内人", 1, False))
+
+    def branch(opcode, payload, success, failure):
+        return next_node(opcode, children=[success, failure], payload=payload)
+
+    def unexpected(name):
+        return next_message("予期しない分岐です。", name=name)
+
+    gone = branch(70, b"\4\0", unexpected("○"),
+                  next_message("離脱後は同行者を選べません。", name="×"))
+    absent = branch(19, b"\1", unexpected("○"),
+                    next_message("道案内人が離脱しました。", gone, name="×"))
+    leave = next_node(33, children=[absent], payload=b"\1")
+    speech = next_node(6, "○", payload=b"\1" + next_text("??Selected")
+                       + next_text("選ばれたのは #I です。"))
+    select = branch(70, b"\4\1\1\1", speech, unexpected("×"))
+    filtered = branch(70, b"\4\1\2\2", unexpected("○"),
+                      next_message("レベル2の同行者はいません。", select, name="×"))
+    present = branch(19, b"\1", next_message("道案内人が加わりました。", filtered, name="○"),
+                     unexpected("×"))
+    join = next_node(26, children=[present], payload=b"\1")
+    write_next_area(folder, next_node(0), [
+        next_menu("同行を頼む", join, 150),
+        next_menu("別れる", leave, 300),
+        next_menu("宿へ戻る", next_node(3, payload=b"\0"), 450),
+    ])
+    return folder / "Summary.wsm"
+
+
+def verify_companion_fixture(summary):
+    start = dict(command="start", path=str(summary), party_size=2)
+    join = dict(command="click", id=0)
+    leave = dict(command="click", id=1)
+    opened, present, filtered, selected, _, repeated, _, _, _, absent, gone = engine_requests(
+        start, join, CHOOSE, CHOOSE, CHOOSE, join, CHOOSE, CHOOSE, CHOOSE, leave, CHOOSE,
+    )
+    assert opened.get("companions", []) == []
+    assert present["companions"] == repeated["companions"] == [dict(id=1, name="道案内人")]
+    assert present["message"] == "道案内人が加わりました。"
+    assert filtered["message"] == "レベル2の同行者はいません。"
+    assert selected["speaker_companion_id"] == 1
+    assert selected["spans"] == [{"color": "white", "text": "選ばれたのは 道案内人 です。"}]
+    assert absent["companions"] == []
+    assert absent["message"] == "道案内人が離脱しました。"
+    assert gone["message"] == "離脱後は同行者を選べません。"
+
+
+def write_fixture(folder):
+    write_summary(folder, 70000, "仲間への回復、全体攻撃、使用時・死亡時イベント、召喚獣、逃走を確認します。")
+    (folder / "Item1.wid").write_bytes(card(folder, 3, 1, HEAL, 2, life_motion(0, 0, 2)))
+    (folder / "Item2.wid").write_bytes(card(
+        folder, 3, 2, ATTACK, 3, life_motion(1, 500), all_targets=True,
+        events=[next_message("攻撃札の使用時イベントです。")], keycodes=["訓練攻撃"],
+    ))
+    pending = next_message("全員が負傷しています。傷薬で仲間一人を治し、一斉攻撃の札を戦闘で使ってください。")
+    pending = effect(2, life_motion(1, 8), pending)
+    for item_id in (2, 1):
+        pending = next_node(27, children=[pending], payload=bytes([item_id, 1, 2]))
+    write_next_area(folder, pending, [
+        next_menu("カードの訓練", next_node(2, payload=b"\1"), 110),
+        next_menu("召喚と逃走の訓練", next_node(2, payload=b"\2"), 230),
+        next_menu("宿に戻る", next_node(3, payload=b"\0"), 350),
+    ])
+    write_next_area(folder, next_message("逃走イベントで訓練場を出ました。"),
+                    [next_menu("宿に戻る", next_node(3, payload=b"\0"), 250)], area_id=2)
+    on_hit = event(next_message("番人が攻撃のキーコードに反応しました。"), keycode="訓練攻撃")
+    on_death = event(next_message("番人の死亡時イベントです。"), ignition=1)
+    (folder / "Battle1.wid").write_bytes(battle("カードの訓練", 1, [
+        event(next_message("戦闘が攻撃のキーコードに反応しました。"), keycode="訓練攻撃"),
+        event(next_message("カードの訓練に勝利しました。"), ignition=1),
+    ], [enemy(1, 200, [on_hit, on_death]), enemy(1, 320, [on_death])]))
+    (folder / "Mate1.wid").write_bytes(cast("眠る番人", 1, True))
+    spirit = card(folder, 6, 1, BEAST, 3, life_motion(1, 1), all_targets=True)
+    summon = bytes([8, 8, 4, 0, 0, 0, 0]) + number(1) + spirit
+    (folder / "Battle2.wid").write_bytes(battle("召喚と逃走の訓練", 2, [
+        event(effect(2, summon, next_message("灯火の精が付きました。ラウンドを開始してから逃走してください。")), ignition=5),
+        event(next_message("逃走イベントです。", next_node(5, payload=b"\2")), ignition=2),
+    ], [enemy(2, 250)]))
+    rock = card(folder, 3, 1, ENEMY_ITEM, 3, life_motion(1, 1), all_targets=True)
+    (folder / "Mate2.wid").write_bytes(cast("小石を持つ番人", 2, False, [rock]))
+    return folder / "Summary.wsm"
+
+
+def verify_fixture(summary):
+    start = dict(command="start", path=str(summary), party_size=2, member_levels=[2, 2],
+                 member_names=["先頭", "二人目"])
+    use = dict(command="use_item", member_slot=0, item_index=0)
+    enter = dict(command="click", id=0)
+    select = dict(command="set_battle_action", member_slot=0, hand_index=1)
+    exchange_first = dict(select, hand_index=0)
+    exchange_second = dict(exchange_first, member_slot=1)
+    round_start = dict(command="start_battle_round")
+    replies = engine_replies(start, CHOOSE, use, dict(use, target_member_slot=1), enter,
+                             select, exchange_second, round_start, *([CHOOSE] * 6))
+    assert "invalid card target" in replies[2]["error"], replies
+    results = [reply["result"] for reply in replies if "result" in reply]
+    ready, healed, combat = results[1:4]
+    assert ready["members"][0]["items"][0]["target"] == "ally", ready
+    assert healed["skill_members"][0]["hp"] == ready["skill_members"][0]["hp"], healed
+    assert healed["skill_members"][1]["hp"] == healed["skill_members"][1]["max_hp"], healed
+    assert combat["battle_hands"][0][1]["name"] == ATTACK, combat
+    assert len(results) == len(replies) - 1, [r["error"] for r in replies if "error" in r]
+    assert [result["message"] for result in results[6:-1]] == [
+        "攻撃札の使用時イベントです。", "戦闘が攻撃のキーコードに反応しました。",
+        "番人が攻撃のキーコードに反応しました。", "番人の死亡時イベントです。",
+        "番人の死亡時イベントです。", "カードの訓練に勝利しました。",
+    ], results
+    assert results[6]["members"][0]["items"][0]["remaining_uses"] == 1
+    won = results[-2]
+    assert won["battle_result"] == "victory", won
+    assert not won["members"][0].get("items"), won
+    assert any(action["card"]["name"] == ATTACK and len(action["targets"]) == 2
+               for result in results for action in result.get("battle_actions", [])), results
+
+    *_, after_round, escape, arrival, area = engine_requests(
+        start, CHOOSE, dict(enter, id=1), CHOOSE, exchange_first, exchange_second,
+        round_start, dict(command="escape_battle"),
+        CHOOSE, CHOOSE,
+    )
+    logged = [action["card"]["name"] for action in after_round["battle_actions"]]
+    assert logged.count(BEAST) == 2 and logged.count(ENEMY_ITEM) == 1, logged
+    assert escape["message"] == "逃走イベントです。", escape
+    assert arrival["message"] == "逃走イベントで訓練場を出ました。", arrival
+    assert area["phase"] == "area" and "battle" not in area, area
+
+
+def classic_image():
+    width, height, stride = 74, 94, 76
+    palette = bytes([54, 48, 36, 0, 176, 161, 115, 0]) + bytes(254 * 4)
+    pixels = b"".join(
+        bytes(int(5 <= x < width - 5 and 5 <= y < height - 5) for x in range(stride))
+        for y in range(height)
+    )
+    offset = 14 + 40 + len(palette)
+    size = offset + len(pixels)
+    header = struct.pack("<2sIHHI", b"BM", size, 0, 0, offset)
+    info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 8, 0, len(pixels), 0, 0, 256, 0)
+    return number(size) + header + info + palette + pixels
+
+
+def classic_multiline(text):
+    data = text.encode("cp932")
+    return number(len(data)) + data
+
+
+def classic_message(text):
+    return node(6, "", [], field("") + classic_multiline(text))
+
+
+def classic_event(ignition, action):
+    return number(1) + node(0, "Start", [action]) + number(1) + number(ignition) + number(0)
+
+
+def classic_combat_card(kind, name, target, motion, *, rarity=0):
+    no_sound = field("（なし）")
+    return (bytes([kind]) + number(0) + field(name) + number(40001) + field("")
+            + number(0) + number(1) + bytes([0, 0, target, 4, 2]) + number(0)
+            + b"\0" + number(1) + motion + bytes(12) + no_sound * 2
+            + field("") * 5 + bytes([rarity]) + field("") * 2 + number(0) + b"\0"
+            + (number(1) * 2 + bytes(16) if kind == 3 else number(0)))
+
+
+def classic_combat_menu(name, action, x, image):
+    return (b"\0" + image + field(name) + number(40000) + field("")
+            + number(1) + classic_event(1, action) + field("") + number(100)
+            + number(x) + number(140) + field(""))
+
+
+def write_classic_fixture(folder, *, check_packages=False):
+    write_summary(folder, 40000, "クラシックの戦闘と勝利後のイベント、帰宿を確認します。")
+    summary = folder / "Summary.wsm"
+    image = classic_image()
+    summary.write_bytes(image + summary.read_bytes()[4:])
+
+    begin_training = classic_message("訓練を始めます。")
+    battle_start = node(2, "", [], number(1))
+    return_to_inn = node(3, "", [], b"\1")
+    victory = classic_message("番人に勝利しました。")
+    if check_packages:
+        step = field("訓練")
+        steps = number(1) + step + number(0) + field("") * 10 + number(0)
+        summary.write_bytes(summary.read_bytes()[:-20] + steps)
+        set_step = node(18, "", [], step + number(1))
+        (folder / "Package1.wid").write_bytes(
+            number(0) + field("訓練記録") + number(1) + number(1) + number(2)
+            + node(0, "Start", [node(1, "", [], field("記録"))])
+            + node(0, "記録", [set_step])
+        )
+        begin_training = node(48, "", [
+            node(54, "○", [begin_training], number(1)),
+        ], number(2))
+        silence = b"\4" + bytes(6) + b"\2" + number(10)
+        begin_training = classic_effect(0, [silence], begin_training, sound="開始.wav")
+        selected_coupon = field("一時の相棒") + number(1) + b"\0"
+        remove = node(39, "○", [begin_training], selected_coupon)
+        branch = node(25, "", [remove, node(3, "×", [], b"\0")], selected_coupon)
+        give = node(32, "", [branch], selected_coupon)
+        award = node(32, "○", [give], field("訓練の相棒") + number(2) + b"\0")
+        begin_training = node(10, "", [node(12, "", [award], b"\1\1")], number(2))
+        change_companion = node(33, "○", [node(26, "", [begin_training], number(1))], number(2))
+        begin_training = node(19, "", [change_companion], number(2))
+        battle_start = node(26, "", [battle_start], number(2))
+        (folder / "Mate2.wid").write_bytes(classic_cast("訓練案内人", 2))
+        return_to_inn = node(17, "", [node(3, "1", [], b"\1")], step)
+        select_departure = node(12, "", [node(5, "○", [], number(2))], b"\1\0")
+        victory = node(6, "", [select_departure],
+                       field("") + classic_multiline("番人に勝利しました。"))
+        face_up = b"\4" + bytes(6) + b"\4" + number(7)
+        arrival = classic_effect(0, [face_up], classic_message("訓練場の外へ出ました。"))
+        write_classic_area(folder, arrival, [
+            classic_combat_menu("宿へ戻る", return_to_inn, 350, image),
+        ], area_id=2)
+
+    no_sound = field("（なし）")
+    damage = (number(1) + bytes([2, 4, 2]) + number(5) + no_sound
+              + b"\0" + number(1) + life_motion(1, 5))
+    opening = node(11, "", [classic_message("荷物袋の傷薬を先頭に渡し、仲間一人を回復してから番人と戦ってください。")], damage)
+    give = node(27, "", [opening], number(1) + number(1) + b"\3")
+    write_classic_area(folder, classic_message("「傷薬を受け取る」を選んで準備してください。"), [
+        classic_combat_menu("訓練を始める", battle_start, 120, image),
+        classic_combat_menu("宿へ戻る", return_to_inn, 350, image),
+        classic_combat_menu("傷薬を受け取る", give, 235, image),
+    ])
+
+    body = (b"\1" + bytes(4) + field("眠る番人との戦闘") + number(40001)
+            + number(2) + classic_event(5, begin_training)
+            + classic_event(1, victory)
+            + b"\1" + number(1) + number(1) + number(1)
+            + classic_event(1, classic_message("番人が倒れました。"))
+            + field("") + number(100) + number(250) + number(100) + b"\0" + field("DefBattle.mid"))
+    (folder / "Battle1.wid").write_bytes(body)
+    body = (b"\2" + image + field("眠る番人") + number(40001) + bytes(10)
+            + number(1) + number(0) + classic_multiline("TEXT\r\n訓練用の番人です。")
+            + number(1) + number(17) + bytes(20)
+            + number(6) * 6 + bytes(20) + b"\1" + number(40) + bytes(64))
+    (folder / "Mate1.wid").write_bytes(body)
+    potion = (b"\3" + image + field(HEAL) + number(40001) + field("仲間一人の生命点を回復します。")
+              + number(0) + number(1) + bytes([0, 0, 2, 4, 2])
+              + number(0) + b"\0" + number(1) + life_motion(0, 0, 2)
+              + bytes(12) + no_sound * 2 + field("") * 5 + b"\0" + field(folder.name) + field("令和版CardWirth")
+              + number(0) + b"\0" + number(2) * 2 + bytes(16))
+    (folder / "Item1.wid").write_bytes(potion)
+    return summary
+
+
+def verify_classic_fixture(summary):
+    save = summary.parent.parent / "combat-inn.json"
+    start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save))
+    enter = dict(command="click", id=0)
+    with subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as process:
+        def request(data):
+            process.stdin.write(json.dumps(dict(version=1, **data)) + "\n")
+            process.stdin.flush()
+            reply = json.loads(process.stdout.readline())
+            assert "error" not in reply, reply
+            return reply["result"]
+
+        assert request(start)["message"] == "「傷薬を受け取る」を選んで準備してください。"
+        assert not request(CHOOSE)["backpack"]
+        preparation = request(dict(enter, id=2))
+        assert preparation["backpack_items"][0]["max_uses"] == 2, preparation
+        initial = request(CHOOSE)
+        assert initial["backpack_items"][0]["max_uses"] == 2, initial
+        equip = request(dict(command="equip_item", member_slot=0, backpack_index=0))
+        assert equip["members"][0]["items"][0]["target"] == "ally", equip
+        healed = request(dict(command="use_item", member_slot=0, item_index=0, target_member_slot=1))
+        assert healed["members"][0]["items"][0]["remaining_uses"] == 1, healed
+        assert healed["skill_members"][1]["hp"] == healed["skill_members"][1]["max_hp"], healed
+        opening = request(enter)
+        assert opening["message"] == "訓練を始めます。", opening
+        assert opening["companions"] == [dict(id=1, name="眠る番人")], opening
+        assert opening["waits_ms"] == [200], opening
+        assert opening["sounds"] == ["開始.wav"], opening
+        assert sorted(member["coupons"].get("訓練の相棒", 0) for member in opening["members"]) == [0, 2]
+        assert all("一時の相棒" not in member["coupons"] for member in opening["members"])
+        assert opening["background_layers"] == healed["background_layers"]
+        battle = request(CHOOSE)
+        assert len(battle["members"]) == len(battle["skill_members"]) == 2
+        for member, status in zip(battle["members"], battle["skill_members"]):
+            assert status.get("silence_turns", 0) == (10 if "訓練の相棒" in member["coupons"] else 0)
+        for _ in range(20):
+            previous = battle
+            battle = request(dict(command="start_battle_round"))
+            if battle.get("message") == "番人が倒れました。":
+                break
+            assert battle["phase"] == "battle", battle
+        else:
+            raise AssertionError("No attack hit the sleeping enemy in 20 rounds")
+        victory = request(CHOOSE)
+        assert request(CHOOSE)["phase"] == "member_selection"
+        arrival = request(dict(CHOOSE, id=1))
+        assert arrival["message"] == "訓練場の外へ出ました。", arrival
+        assert arrival["companions"] == opening["companions"], arrival
+        area = request(CHOOSE)
+        assert [card["label"] for card in area["cards"]] == ["宿へ戻る"], area
+        assert [status.get("face_up_turns", 0) for status in area["skill_members"]] == [0, 7], area
+        assert [member.get("silence_turns") for member in area["skill_members"]] == [
+            member.get("silence_turns") for member in previous["skill_members"]
+        ], area
+        saved = request(dict(enter, id=0))
+        assert victory["message"] == "番人に勝利しました。" and victory["battle_result"] == "victory", victory
+        assert area["phase"] == "area" and saved["finished"] and saved["inn_saved"], (area, saved)
+        assert area["background_layers"] == opening["background_layers"] and area["party_visible"]
+        process.stdin.close()
+        assert process.wait(timeout=5) == 0
+    reloaded, = engine_requests(start)
+    assert reloaded["members"][0]["items"][0]["remaining_uses"] == 1, reloaded
+
+
+def verify_classic_item_grant(folder):
+    write_summary(folder, 40000, "道具の配布先と手札上限を確認します。")
+    item_name = "渡された傷薬"
+    (folder / "Item1.wid").write_bytes(
+        classic_combat_card(3, item_name, 2, life_motion(0, 0, 2))
+    )
+    enemy_coupon = field("番人の印") + number(0)
+    (folder / "Mate1.wid").write_bytes(
+        classic_cast("番人", 1)[:-4] + number(1) + enemy_coupon
+    )
+
+    def give(scope, quantity, child):
+        return node(27, "", [child], number(1) + number(quantity) + bytes([scope]))
+
+    start_battle = node(2, "", [], number(1))
+    received = node(6, "", [start_battle], field("") + classic_multiline("配布しました。"))
+    to_bag = give(4, 2, received)
+    to_party = give(2, 2, to_bag)
+    unhide = node(39, "", [to_party], field("：Ｒ") + number(0) + b"\0")
+    to_random = give(1, 1, unhide)
+    hide = node(32, "", [to_random], field("：Ｒ") + number(0) + b"\0")
+    to_selected = give(0, 2, hide)
+    select = node(12, "", [node(0, "○", [to_selected])], b"\0\0")
+    write_classic_area(folder, select)
+    to_enemy = give(0, 4, classic_message("戦闘中にも配布しました。"))
+    selected_enemy = node(25, "○", [node(0, "○", [to_enemy])], enemy_coupon + b"\0")
+    find_enemy = node(25, "", [selected_enemy], enemy_coupon + b"\3")
+    (folder / "Battle1.wid").write_bytes(
+        b"\1" + bytes(4) + field("配布確認") + number(40001)
+        + number(1) + classic_event(5, give(2, 1, find_enemy))
+        + b"\1" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
+    )
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2, 2])
+    select_first = dict(command="choose", id=0)
+    opening, area, battle, hands = engine_requests(start, select_first, CHOOSE, CHOOSE)
+    assert opening["phase"] == "member_selection"
+    assert area["message"] == "配布しました。"
+    assert battle["message"] == "戦闘中にも配布しました。"
+    for view, bag_count in [(area, 3), (battle, 6)]:
+        assert [[item["name"] for item in member["items"]] for member in view["members"]] == [
+            [item_name] * 3, [item_name] * 3,
+        ]
+        assert view["backpack"][0]["quantity"] == bag_count
+    assert all(sum(card["kind"] == "item" for card in hand) == 3
+               for hand in hands["battle_hands"]), hands
+
+
+def verify_classic_area_summon(folder):
+    write_summary(folder, 40000, "エリアと戦闘の間で召喚獣を引き継ぎます。")
+    spirit = (classic_combat_card(6, "訓練の精霊", 3, life_motion(1, 4))[:-4]
+              + number(3))
+    summon = b"\x08" + bytes(6) + number(1) + spirit
+    dismiss = b"\x06" + bytes(6) + b"\x02"
+    write_classic_area(folder, classic_effect(0, [summon]), [
+        classic_combat_menu("訓練を始める", node(2, "", [], number(1)), 120, classic_image()),
+    ])
+    paralysis = b"\1" + bytes(6) + b"\0\1" + number(4)
+    extra_summon = classic_effect(0, [paralysis, summon, summon])
+    loss = classic_effect(0, [life_motion(1, 0, 2)],
+                          classic_effect(0, [life_motion(0, 0, 2)]))
+    write_classic_area(folder, node(0, "", []), [
+        classic_combat_menu("召喚を解除", classic_effect(0, [dismiss]), 120, classic_image()),
+        classic_combat_menu("追加召喚", extra_summon, 220, classic_image()),
+        classic_combat_menu("意識不明と回復", loss, 320, classic_image()),
+    ], area_id=2)
+    (folder / "Mate1.wid").write_bytes(
+        classic_cast("眠っている的", 1, hp=1000, max_hp=1000, sleeping=True)
+    )
+    (folder / "Battle1.wid").write_bytes(
+        b"\x01" + bytes(4) + field("召喚獣との戦闘") + number(40001)
+        + number(1) + classic_event(-2, node(5, "", [], number(2)))
+        + b"\x01" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\x00" + field("")
+    )
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2])
+    play = dict(command="start_battle_round")
+    click = dict(command="click", id=0)
+    area, battle, acted, returned, dismissed = engine_requests(start, click, play, play, click)
+    for view, remaining in ((area, 3), (battle, 3), (acted, 2), (returned, 2)):
+        assert view["skill_members"][0]["beasts"] == [
+            dict(name="訓練の精霊", remaining_uses=remaining)
+        ], view
+    assert "beasts" not in dismissed["skill_members"][0], dismissed
+
+    # A paralyzed level 4 owner can fill both slots, then loses both when knocked out.
+    start["member_levels"] = [4]
+    _, _, _, _, added, recovered = engine_requests(
+        start, click, play, play, dict(click, id=1), dict(click, id=2)
+    )
+    member = added["skill_members"][0]
+    assert member["paralysis"] == 4, member
+    assert [beast["remaining_uses"] for beast in member["beasts"]] == [2, 3], member
+    member = recovered["skill_members"][0]
+    assert member["hp"] == member["max_hp"] and "beasts" not in member, member
+
+
+def verify_classic_companion_rounds(folder):
+    write_summary(folder, 40000, "同行者の戦闘行動を確認します。")
+    write_classic_area(folder, node(2, "", [], number(1)))
+    (folder / "Mate1.wid").write_bytes(
+        classic_cast("眠っている的", 1, hp=1000, max_hp=1000, sleeping=True)
+    )
+    (folder / "Mate2.wid").write_bytes(classic_cast(
+        "案内人", 2, hp=5, items=[
+            classic_combat_card(3, "一度きりの投石", 3, life_motion(1, 4)),
+        ], beasts=[
+            classic_combat_card(6, "自分の傷を治す精霊", 1, life_motion(0, 0, 2)),
+        ],
+    ))
+    presence = node(19, "", [
+        node(6, "○", [], field("") + classic_multiline("案内人が同行しました。")),
+    ], number(2))
+    join = node(26, "", [presence], number(2))
+    rejoin = node(33, "", [join], number(2))
+    (folder / "Battle1.wid").write_bytes(
+        b"\1" + bytes(4) + field("同行者との戦闘") + number(40001)
+        + number(2) + classic_event(-1, join) + classic_event(-4, rejoin)
+        + b"\1" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
+    )
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2, 2])
+    play = dict(command="start_battle_round")
+    initial, joined, first, second, third, rejoined, fourth, fifth = engine_requests(
+        start, play, CHOOSE, play, play, play, CHOOSE, play
+    )
+    assert initial["phase"] == "battle" and initial["companions"] == [], initial
+    assert joined["message"] == rejoined["message"] == "案内人が同行しました。"
+    assert joined["companions"] == rejoined["companions"] == [dict(id=2, name="案内人")]
+
+    def companion_actions(view):
+        return [action for action in view.get("battle_actions", [])
+                if action["actor"]["side"] == "companion"]
+
+    assert not companion_actions(first) and not companion_actions(fourth), (first, fourth)
+    for view in (second, fifth):
+        heal, attack = companion_actions(view)
+        assert heal["actor"] == dict(side="companion", id=2, name="案内人"), heal
+        assert heal["target"] == dict(side="companion", id=2) and heal["hp_recovered"] == 12, heal
+        assert attack["card"]["name"] == "一度きりの投石", attack
+        assert attack["target"] == dict(side="enemy", id=0) and attack["damage"] > 0, attack
+        assert len(view["skill_members"]) == 2
+    assert all(action["card"]["name"] not in ("一度きりの投石", "自分の傷を治す精霊")
+               for action in companion_actions(third)), third
+
+
+def verify_classic_party_profiles(folder):
+    write_summary(folder, 40000, "クラシックの適性と付帯召喚を取り込みます。")
+    dismiss = b"\x06" + bytes(6) + b"\x02"
+    bind = b"\x04" + bytes(6) + b"\x00" + number(3)
+    status_change = classic_effect(
+        6, [dismiss, life_motion(1, 0, 2), bind, life_motion(0, 0, 2)],
+    )
+    write_classic_area(folder, status_change, [
+        classic_combat_menu("帰宿", node(3, "", [], b"\x00"), 120, classic_image()),
+    ])
+
+    def beast(name, attached, uses, *, recycle=False):
+        old = classic_combat_card(6, name, 3, life_motion(1, 1))
+        if recycle:
+            old = old.replace(field("") * 5 + b"\0" + field("") * 2,
+                              field("リサイクル") + field("") * 4 + b"\0" + field("") * 2)
+        return (b"\x00" + old[1:5 + len(field(name))] + number(50001)
+                + old[9 + len(field(name)):-4] + number(4)
+                + number(uses) + bytes([not attached]))
+
+    def adventurer(name, stats, beasts):
+        return (number(0) + field(name) + number(50000) + bytes(10) + number(2)
+                + field("") + bytes(7 * 4) + b"".join(map(number, stats)) + bytes(1 + 13 * 4)
+                + number(0) * 2 + number(len(beasts)) + b"".join(beasts)
+                + number(1) + field("確認済み") + number(5) + b"\x00")
+
+    traits = [6, 6, 6, 6, 9, 7, -3, 0, 1, 2, 3]
+    source = folder / "試験隊.wpt"
+    raw = (b" \x00\x00\x00\x05" + adventurer("案内役", traits, [
+        beast("付帯する精霊", True, 0), beast("一時召喚", False, 2),
+        beast("二度きりの精霊", True, 2), beast("使い切った精霊", True, 1, recycle=True),
+    ]) + adventurer("同行者", [6] * 6 + [0] * 5, []) + bytes(3)
+        + field("試験隊") + number(0) * 3 + b"\x00")
+    source.write_bytes(raw)
+    save = folder / "inn.json"
+    start = dict(command="start", path=str(folder / "Summary.wsm"), inn_path=str(save))
+    click = dict(command="click", id=0)
+    view, returned, reloaded = engine_requests(
+        dict(start, classic_party_profiles_path=str(source)), click, start,
+    )
+    assert returned["inn_saved"] and source.read_bytes() == raw
+    for result in (view, reloaded):
+        first, second = result["skill_members"]
+        assert (first["max_hp"], second["max_hp"]) == (29, 24), result
+        assert "bind_turns" not in first and "bind_turns" not in second, result
+        assert first["beasts"] == [
+            dict(name="付帯する精霊", remaining_uses=None),
+            dict(name="二度きりの精霊", remaining_uses=2),
+            dict(name="使い切った精霊", remaining_uses=1),
+        ], first
+        assert "beasts" not in second
+    members = json.loads(save.read_text(encoding="utf-8"))["party"]["members"]
+    assert members[0]["aptitudes"] == dict(physical=traits[:6], mental=traits[6:])
+    assert members[0]["coupons"] == {"確認済み": 5}
+
+    write_classic_area(folder, status_change, [
+        classic_combat_menu("訓練", node(2, "", [], number(1)), 120, classic_image()),
+        classic_combat_menu("帰宿", node(3, "", [], b"\x00"), 220, classic_image()),
+    ])
+    write_classic_area(folder, node(0, "", []), [
+        classic_combat_menu("帰宿", node(3, "", [], b"\x00"), 120, classic_image()),
+    ], area_id=2)
+    (folder / "Mate1.wid").write_bytes(classic_cast("的", 1, hp=1000, max_hp=1000, sleeping=True))
+    (folder / "Battle1.wid").write_bytes(
+        b"\x01" + bytes(4) + field("付帯召喚の訓練") + number(40001)
+        + number(1) + classic_event(-2, node(5, "", [], number(2)))
+        + b"\x01" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\x00" + field("")
+    )
+    play = dict(command="start_battle_round")
+    leave = play
+    return_to_inn = click
+    _, _, used, _, _, reloaded = engine_requests(start, click, play, leave, return_to_inn, start)
+    assert used["skill_members"][0]["beasts"] == reloaded["skill_members"][0]["beasts"] == [
+        dict(name="付帯する精霊", remaining_uses=None),
+        dict(name="二度きりの精霊", remaining_uses=1),
+        dict(name="使い切った精霊", remaining_uses=0),
+    ], (used, reloaded)
+    _, _, spent, _, _, reloaded = engine_requests(start, click, play, leave, return_to_inn, start)
+    assert spent["skill_members"][0]["beasts"] == reloaded["skill_members"][0]["beasts"] == [
+        dict(name="付帯する精霊", remaining_uses=None),
+        dict(name="使い切った精霊", remaining_uses=0),
+    ], (spent, reloaded)
+    summoned = {action["card"]["name"] for action in spent["battle_actions"]
+                if action["card"]["kind"] == "beast"}
+    assert summoned == {"付帯する精霊", "二度きりの精霊"}, spent
+
+
+def verify_classic_vanish_target(folder):
+    write_summary(folder, 40000, "対象消去と帰宿時の保存を確認します。")
+    vanish = b"\x06" + bytes(7)
+    end = node(3, "", [], b"\x01")
+    def select_member(child):
+        return node(12, "", [node(0, "○", [child])], b"\x01\x00")
+    remove = classic_effect(0, [life_motion(1, 0, 2), vanish])
+    write_classic_area(folder, node(0, "", []), [
+        classic_combat_menu("消去", select_member(remove), 120, classic_image()),
+        classic_combat_menu("帰宿", end, 220, classic_image()),
+        classic_combat_menu("消去して帰宿", select_member(classic_effect(0, [vanish], end)),
+                            320, classic_image()),
+        classic_combat_menu("戦闘", node(2, "", [], number(1)), 420, classic_image()),
+        classic_combat_menu("全員消去", classic_effect(6, [vanish], end), 520, classic_image()),
+    ])
+    names = ["隊長", "消える人", "三人目"]
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2, 2, 2])
+    click = dict(command="click", id=0)
+    choose_second = dict(command="choose", id=1)
+    end_click = dict(click, id=1)
+    save = folder / "inn.json"
+    saved_start = dict(start, inn_path=str(save))
+    initial_save = json.dumps({
+        "format": "reiwa-cardwirth-inn", "version": 6,
+        "party": {"money": 0, "backpack": [], "members": [
+            {"name": name, "level": 2, "coupons": {}} for name in names
+        ]},
+    }).encode("utf-8")
+    save.write_bytes(initial_save)
+    _, menu, removed, returned = engine_requests(saved_start, click, choose_second, end_click)
+    assert any(choice["id"] == 1 for choice in menu["choices"]), menu
+    assert [member.get("name") for member in removed["skill_members"]] == ["隊長", None, "三人目"], removed
+    assert removed["skill_members"][1]["vanished"] and removed["members"][1] == {"vanished": True}
+    assert returned["inn_saved"]
+    def saved_members():
+        return [member["name"] for member in json.loads(save.read_text(encoding="utf-8"))["party"]["members"]]
+    assert saved_members() == ["隊長", "三人目"]
+    _, reopened = engine_requests(dict(command="start", path=start["path"], inn_path=str(save)), click)
+    assert [choice["label"] for choice in reopened["choices"][:2]] == ["隊長", "三人目"], reopened
+
+    save.write_bytes(initial_save)
+    (folder / "mode.ini").write_text(
+        "[Compatibility]\nenableVanishMemberCancellation=True\n", encoding="ascii",
+    )
+    _, _, returned = engine_requests(saved_start, dict(click, id=2), choose_second)
+    assert returned["inn_saved"] and saved_members() == names
+    _, _, _, returned = engine_requests(saved_start, click, choose_second, end_click)
+    assert returned["inn_saved"] and saved_members() == ["隊長", "三人目"]
+    previous_save = save.read_bytes()
+    _, over = engine_requests(dict(command="start", path=start["path"], inn_path=str(save)), dict(click, id=4))
+    assert over["phase"] == "game_over" and save.read_bytes() == previous_save, over
+
+    (folder / "mode.ini").unlink()
+    (folder / "Mate1.wid").write_bytes(classic_cast("消える的", 1))
+    (folder / "Mate2.wid").write_bytes(
+        classic_cast("残る的", 2, hp=1000, max_hp=1000, sleeping=True),
+    )
+    blade = classic_combat_card(3, "消去の札", 3, vanish)
+    (folder / "Item1.wid").write_bytes(blade)
+    death = classic_event(1, classic_message("消えた敵の死亡イベント"))
+    (folder / "Battle1.wid").write_bytes(
+        b"\x01" + bytes(4) + field("対象消去") + number(40001)
+        + number(1) + classic_event(5, node(27, "", [], number(1) + number(1) + b"\x02"))
+        + b"\x01" + number(2)
+        + number(1) + number(1) + death + field("") + number(100) + number(250) + number(100) + b"\x00"
+        + number(2) + number(0) + field("") + number(100) + number(350) + number(100) + b"\x00"
+        + field("")
+    )
+    begin = dict(click, id=3)
+    _, battle = engine_requests(start, begin)
+    hand = next(index for index, card in enumerate(battle["battle_hands"][0])
+                if card["name"] == "消去の札")
+    order = dict(command="set_battle_action", member_slot=0, hand_index=hand, enemy_id=0)
+    _, _, _, death_message, after = engine_requests(
+        start, begin, order, dict(command="start_battle_round"), CHOOSE,
+    )
+    assert death_message["message"] == "消えた敵の死亡イベント", death_message
+    assert [enemy["id"] for enemy in after["battle"]["enemies"]] == [1], after
+
+    (folder / "Battle1.wid").write_bytes(
+        b"\x01" + bytes(4) + field("対象消去による敗北") + number(40001)
+        + number(2) + classic_event(5, classic_effect(6, [vanish]))
+        + classic_event(3, node(6, "", [end], field("") + classic_multiline("敗北イベント")))
+        + b"\x01" + number(1) + number(2) + number(0)
+        + field("") + number(100) + number(350) + number(100) + b"\x00" + field("")
+    )
+    _, defeated, over = engine_requests(
+        dict(command="start", path=start["path"], inn_path=str(save)), begin, CHOOSE,
+    )
+    assert defeated["message"] == "敗北イベント", defeated
+    assert over["phase"] == "game_over" and save.read_bytes() == previous_save, over
+
+
+def verify_classic_vanished_card_owner(folder):
+    write_summary(folder, 40000, "カードの使用者が消去されたときの使用回数を確認します。")
+    vanish = b"\x06" + bytes(7)
+    for index, (name, rarity, motion) in enumerate([
+        ("消去するプレミア札", 2, vanish),
+        ("残るプレミア札", 2, life_motion(0, 1)),
+        ("レア札", 1, life_motion(0, 1)),
+    ], 1):
+        card = classic_combat_card(3, name, 1, motion, rarity=rarity)
+        offset = 5 + len(field(name))
+        card = card[:offset] + number(40000 + index) + card[offset + 4:]
+        (folder / f"Item{index}.wid").write_bytes(card)
+    gifts = node(0, "", [])
+    for item in reversed(range(1, 4)):
+        gifts = node(27, "", [gifts], number(item) + number(1) + b"\x02")
+    write_classic_area(folder, gifts)
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2, 2])
+    use = dict(command="use_item", member_slot=0, item_index=0)
+    use_other = dict(use, member_slot=1, item_index=1)
+    initial, after, refused, other = engine_replies(start, use, use, use_other)
+    assert all("result" in reply for reply in (initial, after, other)), (initial, after, other)
+    assert "error" in refused, refused
+    assert after["result"]["skill_members"][0]["vanished"]
+    assert [card["name"] for card in after["result"]["backpack"]] == ["残るプレミア札"]
+    assert other["result"]["item_used"]["member_slot"] == 1
+
+
+def verify_classic_companion_vanish(folder):
+    write_summary(folder, 40000, "同行者の対象消去を確認します。")
+    write_classic_area(folder, node(26, "", [node(2, "", [], number(1))], number(2)))
+    (folder / "Mate1.wid").write_bytes(classic_cast("的", 1, hp=1000, max_hp=1000, sleeping=True))
+    (folder / "Mate2.wid").write_bytes(classic_cast("案内人", 2, beasts=[
+        classic_combat_card(6, "姿を消す精霊", 1, b"\x06" + bytes(7)),
+    ]))
+    (folder / "Battle1.wid").write_bytes(
+        b"\x01" + bytes(4) + field("同行者の対象消去") + number(40001)
+        + number(0) + b"\x01" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\x00" + field("")
+    )
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2, 2])
+    play = dict(command="start_battle_round")
+    opening, after, following = engine_requests(start, play, play)
+    assert opening["companions"] == [dict(id=2, name="案内人")], opening
+    assert after["companions"] == following["companions"] == [], (after, following)
+    (folder / "mode.ini").write_text("[Compatibility]\nengine=1.50\n", encoding="ascii")
+    _, after, following = engine_requests(start, play, play)
+    assert after["companions"] == following["companions"] == opening["companions"]
+    assert all(action["actor"]["side"] != "companion" for action in following.get("battle_actions", []))
+
+
+def verify_classic_time_defeat(folder):
+    write_summary(folder, 40000, "戦闘イベントの時間経過による敗北を確かめます。")
+    write_classic_area(folder, node(2, "", [], number(1)))
+    (folder / "Mate1.wid").write_bytes(classic_cast("番人", 1, hp=1000, max_hp=1000))
+    reverse = node(32, "", [
+        node(45, "", [classic_message("敗北処理で中断される会話")]),
+    ], field("：Ｒ") + number(0) + b"\x02")
+    (folder / "Battle1.wid").write_bytes(
+        b"\x01" + bytes(4) + field("敗北確認") + number(40001)
+        + number(2) + classic_event(5, reverse) + classic_event(3, classic_message("敗北イベント"))
+        + b"\x01" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\x00" + field("")
+    )
+    save = folder / "inn.json"
+    start = dict(command="start", path=str(folder / "Summary.wsm"), inn_path=str(save), member_levels=[2])
+    message, defeat = engine_requests(start, CHOOSE)
+    assert message["message"] == "敗北イベント", message
+    assert defeat["phase"] == "battle_defeat" and defeat["finished"], defeat
+    assert not save.exists()
+
+
+def write_event_end_fixture(folder):
+    write_summary(folder, 70000, "技能喪失、戦闘判定、ゲームオーバーを確認します。")
+    (folder / "Skill1.wid").write_bytes(skill_wid(folder.name))
+
+    def in_battle(yes, no):
+        return next_node(63, children=[next_node(0, "○", [yes]), next_node(0, "×", [no])])
+
+    def lose_skill(count, scope, child):
+        return next_node(35, children=[child], payload=bytes([1, count, scope]))
+
+    absent = next_node(21, children=[
+        next_message("技能が残っています。", name="○"),
+        next_message("技能をすべて失いました。", name="×"),
+    ], payload=b"\1\1\4")
+    grant = next_node(28, children=[
+        next_message("全員に技能を2枚ずつ配りました。"),
+    ], payload=b"\1\2\2")
+    write_next_area(folder, in_battle(
+        next_message("開始時の判定エラーです。"), next_message("探索中です。"),
+    ), [
+        next_menu("技能を配る", grant, 35),
+        next_menu("技能を1枚失う", lose_skill(1, 2, next_message("全員が技能を1枚ずつ失いました。")), 145),
+        next_menu("技能をすべて失う", lose_skill(0, 2, absent), 245),
+        next_menu("戦闘中に終了", next_node(2, payload=b"\1"), 365),
+        next_menu("ゲームオーバー", next_node(4), 465),
+        next_menu("敗北イベントなし", next_node(2, payload=b"\2"), 530),
+    ])
+    opening = in_battle(
+        next_message("戦闘中です。", next_node(4)), next_message("戦闘中の判定エラーです。"),
+    )
+    defeat = in_battle(
+        next_message("敗北時の判定エラーです。"),
+        next_message("ゲームオーバー後に敗北イベントへ進みました。"),
+    )
+    (folder / "Mate1.wid").write_bytes(cast("番人", 1, False))
+    (folder / "Battle1.wid").write_bytes(battle("敗北確認", 1, [
+        event(opening, ignition=5), event(defeat, ignition=3),
+    ], [enemy(1, 250)]))
+    (folder / "Battle2.wid").write_bytes(battle("強制敗北", 2, [
+        event(next_node(4), ignition=5),
+    ], [enemy(1, 250)]))
+    return folder / "Summary.wsm"
+
+
+def verify_event_end_fixture(summary):
+    start = dict(command="start", path=str(summary), party_size=2, member_levels=[2, 2])
+
+    def click(index):
+        return dict(command="click", id=index)
+
+    def skill_counts(view):
+        return [len(member["skills"]) for member in view["skill_members"]]
+
+    opening, _, _, granted, _, removed, cleared_msg, cleared, combat, game_over = engine_requests(
+        start, CHOOSE, click(0), CHOOSE, click(1), CHOOSE, click(2), CHOOSE,
+        click(3), CHOOSE,
+    )
+    assert opening["message"] == "探索中です。"
+    assert skill_counts(granted) == [2, 2]
+    assert skill_counts(removed) == [1, 1]
+    assert skill_counts(cleared) == [0, 0] and cleared_msg["message"] == "技能をすべて失いました。"
+    assert combat["message"] == "戦闘中です。"
+    assert game_over["phase"] == "game_over" and game_over["finished"]
+    _, _, exploration_game_over = engine_requests(start, CHOOSE, click(4))
+    assert exploration_game_over["phase"] == "game_over" and exploration_game_over["finished"]
+    _, _, terminal = engine_requests(start, CHOOSE, click(5))
+    assert terminal["phase"] == "game_over" and terminal["finished"]
+
+
+def verify_classic_event_end(folder):
+    write_summary(folder, 40000, "戦闘中かどうかと強制敗北を確認します。")
+    start = dict(command="start", path=str(folder / "Summary.wsm"), member_levels=[2])
+    battle_start = node(2, "", [], number(1))
+    write_classic_area(folder, node(63, "", [
+        classic_message("開始時の判定エラーです。"),
+        node(0, "×", [battle_start]),
+    ]))
+    (folder / "Mate1.wid").write_bytes(classic_cast("番人", 1, hp=1000, max_hp=1000))
+    in_battle = node(63, "", [
+        node(0, "○", [node(4, "", [])]),
+        node(0, "×", [classic_message("戦闘中の判定エラーです。")]),
+    ])
+    (folder / "Battle1.wid").write_bytes(
+        b"\x01" + bytes(4) + field("敗北確認") + number(40001)
+        + number(2) + classic_event(5, in_battle) + classic_event(3, classic_message("敗北イベント"))
+        + b"\x01" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\x00" + field("")
+    )
+    message, returned = engine_requests(start, CHOOSE)
+    assert message["message"] == "敗北イベント" and returned["phase"] == "area"
+    write_classic_area(folder, node(4, "", []))
+    end, = engine_requests(start)
+    assert end["phase"] == "game_over" and end["finished"]
+
+
+def verify_checkpoint(folder):
+    write_summary(folder, 70000, "NEXTの保存と再開を確認します。")
+    summary = folder / "Summary.wsm"
+    (folder / "Skill1.wid").write_bytes(skill_wid(folder.name)[:-1] + b"\0")
+    (folder / "Beast1.wid").write_bytes(
+        card(folder, 6, 1, BEAST, 3, life_motion(1, 1), uses=3)
+    )
+    item = card(folder, 3, 1, ENEMY_ITEM, 3, life_motion(1, 1), uses=2)
+    (folder / "Mate1.wid").write_bytes(cast("案内人", 1, False, [item]))
+    writes = next_node(31, children=[next_node(28, payload=b"\1\1\3")], payload=b"\5")
+    damage = effect(2, life_motion(0, 7), writes)
+    join = next_node(26, children=[damage], payload=b"\1")
+    opening = next_node(7, children=[join], payload=next_text("DefInn.mid"))
+    to_area = next_node(5, payload=b"\2")
+    write_next_area(folder, next_node(31, payload=b"\7"), [next_menu("奥へ", to_area, 120)])
+    group = "移動組"
+    unlock = next_node(78, payload=b"\0")
+    lock = next_node(78, payload=b"\2")
+    move = next_node(77, children=[unlock],
+                     payload=next_text(group) + b"\0\1\1" + compact(60) + compact(0))
+    select = next_node(70, payload=b"\4\0", children=[
+        next_node(0, "○", children=[next_node(28, payload=b"\1\1\0")]),
+        next_message("同行者が見つかりません。", name="×"),
+    ])
+    prepare = next_node(30, children=[select], payload=b"\1\1\2")
+    speaker = next_node(6, payload=b"\1" + next_text("??Selected") + next_text("#I です。"))
+    talk = next_node(70, payload=b"\4\0", children=[
+        next_node(0, "○", children=[speaker]),
+        next_message("同行者が見つかりません。", name="×"),
+    ])
+    write_next_area(folder, opening, [
+        next_menu("保存を禁止", lock, 40),
+        next_menu("解除して移動", move, 130, group=group),
+        next_menu("召喚して同行者を選ぶ", prepare, 230),
+        next_menu("話者を調べる", talk, 340),
+        next_menu("宿へ戻る", next_node(3, payload=b"\0"), 460),
+    ], area_id=2, auto_arrange=False)
+
+    inn = folder / "inn.json"
+    start = dict(command="start", path=str(summary), inn_path=str(inn), party_size=1)
+    save = dict(command="save_adventure")
+    suspend = dict(command="suspend")
+    resume = dict(command="resume", inn_path=str(inn))
+
+    def click(index):
+        return dict(command="click", id=index)
+
+    use = dict(command="use_skill", member_slot=0, skill_index=0)
+    first, learning, denied, ready, used, locked, no_save, no_suspend = engine_replies(
+        start, click(0), save, CHOOSE, use, click(0), save, suspend,
+    )
+    assert first["result"]["money"] == 7 and learning["result"]["phase"] == "skill_learning"
+    assert "idle area" in denied["error"] and not inn.exists()
+    assert locked["result"]["can_save"] is False
+    assert all("disabled saving" in reply["error"] for reply in (no_save, no_suspend))
+    assert used["result"]["skill_members"][0]["skills"][0]["remaining_uses"] == (
+        ready["result"]["skill_members"][0]["skills"][0]["remaining_uses"] - 1
+    )
+
+    *_, prepared, camp, saved, suspended = engine_requests(
+        start, click(0), CHOOSE, use, click(0), click(1), click(2),
+        dict(command="open_camp"), save, suspend,
+    )
+    assert camp["camp_open"] and camp["can_save"]
+    assert saved["adventure_saved"] and suspended["phase"] == "suspended"
+    snapshot = json.loads(inn.read_bytes())
+    assert snapshot["party"]["money"] == 0
+    guide, = snapshot["next_checkpoint"]["companions"]
+    assert len(guide["items"]) == len(guide["skills"]) == 1
+    assert prepared["skill_members"][0]["beasts"] == [{"name": BEAST, "remaining_uses": 3}]
+    assert "use resume" in engine_replies(start)[0]["error"]
+
+    resumed, closed, spoken, _, returned = engine_requests(
+        resume, dict(command="close_camp"), click(3), CHOOSE, click(4),
+    )
+    for field in ("cards", "companions", "skill_members", "members", "money"):
+        assert resumed[field] == prepared[field], field
+    assert resumed["cards"][1]["x"] == 160 and resumed["money"] == 12
+    assert resumed["bgm"] == ["DefInn.mid"] and resumed["camp_open"] and not closed["camp_open"]
+    assert spoken["speaker_companion_id"] == 1 and returned["inn_saved"]
+    snapshot = json.loads(inn.read_bytes())
+    assert snapshot["party"]["money"] == 12 and "next_checkpoint" not in snapshot
+    assert "no saved NEXT adventure" in engine_replies(resume)[0]["error"]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixtures", type=Path)
+    parser.add_argument("--event-end-fixture", type=Path)
+    args = parser.parse_args()
+    if args.event_end_fixture:
+        verify_event_end_fixture(write_event_end_fixture(args.event_end_fixture))
+    elif args.fixtures:
+        verify_fixture(write_fixture(args.fixtures / TITLE))
+        write_classic_fixture(args.fixtures / CLASSIC_TITLE)
+        verify_companion_fixture(write_companion_fixture(args.fixtures / COMPANION_TITLE))
+    else:
+        with tempfile.TemporaryDirectory() as folder:
+            verify_fixture(write_fixture(Path(folder) / TITLE))
+            verify_companion_fixture(write_companion_fixture(Path(folder) / COMPANION_TITLE))
+            verify_classic_fixture(write_classic_fixture(Path(folder) / CLASSIC_TITLE, check_packages=True))
+            verify_classic_item_grant(Path(folder) / "クラシック道具配布")
+            verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
+            verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
+            verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")
+            verify_classic_time_defeat(Path(folder) / "クラシック時間経過と敗北")
+            verify_classic_event_end(Path(folder) / "クラシック戦闘判定と敗北")
+            verify_event_end_fixture(write_event_end_fixture(Path(folder) / "NEXT技能喪失と戦闘判定"))
+            verify_classic_vanish_target(Path(folder) / "クラシック対象消去")
+            verify_classic_vanished_card_owner(Path(folder) / "対象消去と使用中の道具")
+            verify_classic_companion_vanish(Path(folder) / "同行者の対象消去")
+            verify_checkpoint(Path(folder) / "NEXT中断再開")
+    print("Classic and NEXT combat cards, battle events, summons and escape passed")

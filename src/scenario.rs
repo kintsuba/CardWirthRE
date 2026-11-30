@@ -1,0 +1,325 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+use encoding_rs::SHIFT_JIS;
+
+/// Reads the title from a classic scenario's Summary.wsm file.
+#[derive(Debug)]
+pub struct Summary {
+    pub title: String,
+    pub start_area: i32,
+    pub is_next: bool,
+    pub next_variables: Result<NextVariables, String>,
+    pub flags: Result<HashMap<String, Flag>, String>,
+    pub steps: Result<HashMap<String, ClassicStep>, String>,
+}
+
+pub fn inspect(path: &Path) -> Result<Summary, String> {
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    parse_summary(&bytes).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
+    // The classic summary stores the image and four text fields before the
+    // coupon count and the starting area ID combined with the data version.
+    // https://github.com/shiwano/cwpy/blob/master/cw/binary/summary.py#L9-L21
+    read_field(&mut input, "image")?;
+    let title = read_field(&mut input, "title")?;
+    read_field(&mut input, "description")?;
+    read_field(&mut input, "author")?;
+    read_field(&mut input, "required coupons")?;
+    read_i32(&mut input, "required coupon count")?;
+    let area_and_version = read_i32(&mut input, "starting area and version")?;
+    if area_and_version < 0 {
+        return Err("invalid starting area and version".into());
+    }
+    let start_area = match area_and_version {
+        0..=19_999 => area_and_version,
+        20_000..=39_999 => area_and_version - 20_000,
+        40_000..=49_999 => area_and_version - 40_000,
+        70_000..=79_999 => area_and_version - 70_000,
+        _ => {
+            return Err(format!(
+                "unsupported starting area and version: {area_and_version}"
+            ))
+        }
+    };
+    let title = SHIFT_JIS
+        .decode_without_bom_handling_and_without_replacement(title)
+        .ok_or("title is not valid Windows-31J")?;
+    let is_next = area_and_version >= 70_000;
+    let (flags, steps, next_variables) = if is_next {
+        (
+            Ok(HashMap::new()),
+            Ok(HashMap::new()),
+            read_next_defaults(input),
+        )
+    } else {
+        let steps = read_steps(&mut input);
+        let flags = steps
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|_| read_flags(input));
+        (flags, steps, Ok(NextVariables::default()))
+    };
+    Ok(Summary {
+        title: title.trim_end_matches('\0').to_owned(),
+        start_area,
+        is_next,
+        flags,
+        steps,
+        next_variables,
+    })
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct NextVariables {
+    pub flags: HashMap<String, Flag>,
+    pub steps: HashMap<String, NextStep>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Flag {
+    pub value: bool,
+    pub on: String,
+    pub off: String,
+}
+
+impl Flag {
+    pub(crate) fn label(&self) -> &str {
+        if self.value {
+            &self.on
+        } else {
+            &self.off
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct NextStep {
+    pub value: u32,
+    pub count: u32,
+    pub labels: Option<Vec<String>>,
+    pub expand_label: bool,
+}
+
+// NEXT v7 places variable-length step and flag definitions after 20 reserved bytes.
+// CWXEditor core/cwx/cwl.d: loadSummary.
+fn read_next_defaults(mut input: &[u8]) -> Result<NextVariables, String> {
+    use crate::event::take;
+    use crate::next::{number, text};
+
+    take(&mut input, 20, "NEXT summary reserved bytes")?;
+    let mut steps = HashMap::new();
+    for _ in 0..number(&mut input, "step count")? {
+        let name = text(&mut input, "step name")?;
+        let kind = take(&mut input, 1, "step type")?[0];
+        let expand_label = kind & 0x80 != 0;
+        if expand_label {
+            take(&mut input, 1, "step text expansion")?;
+        }
+        let count = number(&mut input, "step values")?;
+        let labels = match kind & 0x7f {
+            1 => Some(
+                (0..count)
+                    .map(|_| text(&mut input, "step value label"))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            2 => None,
+            other => return Err(format!("unsupported NEXT step type {other}")),
+        };
+        let value = number(&mut input, "step default")?.min(count.saturating_sub(1));
+        let step = NextStep {
+            value,
+            count,
+            labels,
+            expand_label,
+        };
+        if steps.insert(name, step).is_some() {
+            return Err("duplicate NEXT step name".into());
+        }
+    }
+    let mut flags = std::collections::HashMap::new();
+    for _ in 0..number(&mut input, "flag count")? {
+        let name = text(&mut input, "flag name")?;
+        let value = take(&mut input, 1, "flag default")?[0] != 0;
+        let on = text(&mut input, "on label")?;
+        let off = text(&mut input, "off label")?;
+        if flags.insert(name, Flag { value, on, off }).is_some() {
+            return Err("duplicate NEXT flag name".into());
+        }
+    }
+    Ok(NextVariables { flags, steps })
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ClassicStep {
+    pub value: i32,
+    labels: Vec<String>,
+}
+
+impl ClassicStep {
+    pub(crate) fn label(&self) -> &str {
+        &self.labels[self.value.clamp(0, 9) as usize]
+    }
+}
+
+pub(crate) fn expand_classic_steps<'a>(
+    text: &'a str,
+    steps: Option<&HashMap<String, ClassicStep>>,
+) -> Cow<'a, str> {
+    match steps {
+        Some(steps) if !steps.is_empty() && text.contains('$') => {
+            Cow::Owned(expand_variables(text, &['$'], |_, name| {
+                let step = steps.get(name)?;
+                Some(Cow::Borrowed(step.label()))
+            }))
+        }
+        _ => Cow::Borrowed(text),
+    }
+}
+
+pub(crate) fn expand_variables<'a>(
+    mut text: &str,
+    markers: &[char],
+    mut lookup: impl FnMut(char, &str) -> Option<Cow<'a, str>>,
+) -> String {
+    let mut output = String::new();
+    while let Some(start) = text.find(markers) {
+        output.push_str(&text[..start]);
+        let marker = text.as_bytes()[start] as char;
+        let tail = &text[start + 1..];
+        if marker == '#' {
+            if let Some(letter) = tail.get(..1) {
+                if let Some(value) = lookup(marker, letter) {
+                    output.push_str(&value);
+                    text = &tail[1..];
+                    continue;
+                }
+            }
+        } else if let Some(end) = tail.find(marker) {
+            if let Some(value) = lookup(marker, &tail[..end]) {
+                output.push_str(&value);
+                text = &tail[end + 1..];
+                continue;
+            }
+        }
+        output.push(marker);
+        text = tail;
+    }
+    output.push_str(text);
+    output
+}
+
+fn read_steps(input: &mut &[u8]) -> Result<HashMap<String, ClassicStep>, String> {
+    let mut steps = HashMap::new();
+    let count = u32::try_from(read_i32(input, "step count")?).map_err(|_| "negative step count")?;
+    for _ in 0..count {
+        let name = crate::event::decode(read_field(input, "step name")?)?;
+        let value = read_i32(input, "step default")?;
+        let labels = (0..10)
+            .map(|_| {
+                let raw = read_field(input, "step value name")?;
+                let label = SHIFT_JIS.decode_without_bom_handling(raw).0;
+                Ok(label.trim_end_matches('\0').to_owned())
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        steps.insert(
+            name.trim_end_matches('\0').to_owned(),
+            ClassicStep { value, labels },
+        );
+    }
+    Ok(steps)
+}
+
+fn read_flags(mut input: &[u8]) -> Result<HashMap<String, Flag>, String> {
+    let mut flags = HashMap::new();
+    let count =
+        u32::try_from(read_i32(&mut input, "flag count")?).map_err(|_| "negative flag count")?;
+    for _ in 0..count {
+        let name = read_field(&mut input, "flag name")?;
+        let name = SHIFT_JIS
+            .decode_without_bom_handling_and_without_replacement(name)
+            .ok_or("invalid flag name")?;
+        let (value, rest) = input.split_first().ok_or("missing flag default")?;
+        input = rest;
+        let mut label = |what| {
+            let raw = read_field(&mut input, what)?;
+            let (text, _) = SHIFT_JIS.decode_without_bom_handling(raw);
+            Ok::<_, String>(text.trim_end_matches('\0').to_owned())
+        };
+        let on = label("true label")?;
+        let off = label("false label")?;
+        flags.insert(
+            name.trim_end_matches('\0').to_owned(),
+            Flag {
+                value: *value != 0,
+                on,
+                off,
+            },
+        );
+    }
+    Ok(flags)
+}
+
+fn read_field<'a>(input: &mut &'a [u8], label: &str) -> Result<&'a [u8], String> {
+    let size = read_i32(input, label)?;
+    let size = usize::try_from(size).map_err(|_| format!("invalid length for {label}"))?;
+    let (field, rest) = input
+        .split_at_checked(size)
+        .ok_or_else(|| format!("truncated {label}"))?;
+    *input = rest;
+    Ok(field)
+}
+
+fn read_i32(input: &mut &[u8], label: &str) -> Result<i32, String> {
+    let (value, rest) = input
+        .split_first_chunk::<4>()
+        .ok_or_else(|| format!("truncated Summary.wsm at {label}"))?;
+    *input = rest;
+    Ok(i32::from_le_bytes(*value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(title: &[u8], area_and_version: i32) -> Vec<u8> {
+        let mut data = Vec::new();
+        for field in [b"BM\0".as_slice(), title, b"\0", b"author\0", b""] {
+            data.extend_from_slice(&(field.len() as i32).to_le_bytes());
+            data.extend_from_slice(field);
+        }
+        data.extend_from_slice(&0_i32.to_le_bytes());
+        data.extend_from_slice(&area_and_version.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn reads_japanese_title_with_cp932_extension() {
+        let data = fixture(b"\x93\xfa\x96\x7b\x87\x40\0", 40_001);
+        assert_eq!(parse_summary(&data).unwrap().title, "日本①");
+    }
+
+    #[test]
+    fn identifies_next_data_version() {
+        let data = fixture(b"next\0", 70_001);
+        let summary = parse_summary(&data).unwrap();
+        assert!(summary.is_next);
+        assert_eq!(summary.start_area, 1);
+        assert_eq!(summary.title, "next");
+    }
+
+    #[test]
+    fn rejects_invalid_lengths_and_truncated_summary() {
+        assert!(parse_summary(&(-1_i32).to_le_bytes()).is_err());
+        assert!(parse_summary(&i32::MAX.to_le_bytes()).is_err());
+
+        let data = fixture(b"title\0", 40_001);
+        for length in 0..data.len() {
+            assert!(parse_summary(&data[..length]).is_err());
+        }
+    }
+}

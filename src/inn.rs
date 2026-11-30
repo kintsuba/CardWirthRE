@@ -1,0 +1,363 @@
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+
+use crate::event::{BackpackCard, BackpackItem, BackpackSkill, Member, Party, MAX_PARTY_MONEY};
+
+const FORMAT: &str = "reiwa-cardwirth-inn";
+const VERSION: u32 = 6;
+static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+pub struct Inn {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+    baseline: InnState,
+    checkpoint: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Save<T, C> {
+    format: String,
+    version: u32,
+    party: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    gossips: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    completion_stamps: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_checkpoint: Option<C>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct InnState {
+    pub party: Party,
+    pub name: Option<String>,
+    pub gossips: BTreeSet<String>,
+    pub completion_stamps: BTreeSet<String>,
+}
+
+impl InnState {
+    pub fn new(money: u32) -> Self {
+        Self {
+            party: Party::new(money),
+            name: None,
+            gossips: BTreeSet::new(),
+            completion_stamps: BTreeSet::new(),
+        }
+    }
+
+    pub fn change_gossip(&mut self, name: &str, add: bool) {
+        if name.is_empty() {
+            return;
+        }
+        if add {
+            self.gossips.insert(name.to_owned());
+        } else {
+            self.gossips.remove(name);
+        }
+    }
+
+    pub fn change_completion_stamp(&mut self, title: &str, add: bool) {
+        if title.is_empty() {
+            return;
+        }
+        if add {
+            self.completion_stamps.insert(title.to_owned());
+        } else {
+            self.completion_stamps.remove(title);
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LegacyParty {
+    money: u32,
+    backpack: Vec<BackpackItem>,
+    #[serde(default)]
+    members: Option<Vec<Member>>,
+}
+
+impl From<LegacyParty> for Party {
+    fn from(party: LegacyParty) -> Self {
+        Self {
+            money: party.money,
+            name: None,
+            backpack: party
+                .backpack
+                .into_iter()
+                .map(BackpackCard::ClassicItem)
+                .collect(),
+            members: party.members,
+        }
+    }
+}
+
+impl Inn {
+    pub fn open(path: &Path, money: Option<u32>) -> Result<(Self, InnState), String> {
+        let name = path.file_name().ok_or("inn path must name a file")?;
+        let parent = path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let path = parent
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", parent.display()))?
+            .join(name);
+        let original = read_save(&path)?;
+        let mut checkpoint = None;
+        let state = if let Some(bytes) = &original {
+            if money.is_some() {
+                return Err("money can only be set when creating a new inn".into());
+            }
+            let save: Save<serde_json::Value, serde_json::Value> = serde_json::from_slice(bytes)
+                .map_err(|error| format!("{}: invalid inn save: {error}", path.display()))?;
+            if save.format != FORMAT || !(1..=VERSION).contains(&save.version) {
+                return Err(format!(
+                    "{}: unsupported inn save format or version",
+                    path.display()
+                ));
+            }
+            checkpoint = save.next_checkpoint;
+            let party = if save.version == 1 {
+                serde_json::from_value::<LegacyParty>(save.party).map(Party::from)
+            } else {
+                serde_json::from_value(save.party)
+            }
+            .map_err(|error| format!("{}: invalid inn party: {error}", path.display()))?;
+            validate_party(&party).map_err(|error| format!("{}: {error}", path.display()))?;
+            if save
+                .name
+                .as_ref()
+                .is_some_and(|name| name.trim().is_empty())
+            {
+                return Err(format!("{}: inn has an empty name", path.display()));
+            }
+            if save.gossips.contains("") {
+                return Err(format!("{}: inn has an empty gossip name", path.display()));
+            }
+            if save.completion_stamps.contains("") {
+                return Err(format!(
+                    "{}: inn has an empty completion stamp",
+                    path.display()
+                ));
+            }
+            InnState {
+                party,
+                name: save.name,
+                gossips: save.gossips,
+                completion_stamps: save.completion_stamps,
+            }
+        } else {
+            InnState::new(money.unwrap_or(0))
+        };
+        Ok((
+            Self {
+                path,
+                original,
+                baseline: state.clone(),
+                checkpoint,
+            },
+            state,
+        ))
+    }
+
+    pub fn save(&self, state: &InnState) -> Result<(), String> {
+        self.write(state, None).map(|_| ())
+    }
+
+    pub(crate) fn checkpoint(&self) -> Option<&serde_json::Value> {
+        self.checkpoint.as_ref()
+    }
+
+    pub(crate) fn save_checkpoint(&mut self, checkpoint: serde_json::Value) -> Result<(), String> {
+        let bytes = self.write(&self.baseline, Some(&checkpoint))?;
+        self.original = Some(bytes);
+        self.checkpoint = Some(checkpoint);
+        Ok(())
+    }
+
+    fn write(
+        &self,
+        state: &InnState,
+        next_checkpoint: Option<&serde_json::Value>,
+    ) -> Result<Vec<u8>, String> {
+        let mut bytes = serde_json::to_vec(&Save {
+            format: FORMAT.to_owned(),
+            version: VERSION,
+            party: &state.party,
+            gossips: state.gossips.clone(),
+            completion_stamps: state.completion_stamps.clone(),
+            name: state.name.clone(),
+            next_checkpoint,
+        })
+        .map_err(|error| error.to_string())?;
+        bytes.push(b'\n');
+        // Hold the lock around the comparison and replacement. Other sessions
+        // may play concurrently, but cannot overwrite a newer return to the inn.
+        let lock_path = self.sibling(".lock");
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|error| format!("{}: {error}", lock_path.display()))?;
+        lock.try_lock()
+            .map_err(|error| format!("{}: cannot lock inn: {error}", self.path.display()))?;
+        if read_save(&self.path)? != self.original {
+            return Err(format!(
+                "{}: inn was changed by another session",
+                self.path.display()
+            ));
+        }
+        self.write_snapshot(&bytes)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        Ok(bytes)
+    }
+
+    fn sibling(&self, suffix: &str) -> PathBuf {
+        let mut name = OsString::from(".");
+        name.push(self.path.file_name().unwrap());
+        name.push(suffix);
+        self.path.with_file_name(name)
+    }
+
+    fn create_stage(&self) -> io::Result<(PathBuf, File)> {
+        loop {
+            let serial = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = self.sibling(&format!(".{}.{serial}.tmp", std::process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok((path, file)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn write_snapshot(&self, bytes: &[u8]) -> io::Result<()> {
+        let (stage, mut file) = self.create_stage()?;
+        let result = (|| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&stage, &self.path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(stage);
+        }
+        result
+    }
+}
+
+fn read_save(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(info) if info.is_file() => fs::read(path)
+            .map(Some)
+            .map_err(|error| format!("{}: {error}", path.display())),
+        Ok(_) => Err(format!(
+            "{}: inn save must be a regular file",
+            path.display()
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+pub(crate) fn validate_party(party: &Party) -> Result<(), String> {
+    if party.money > MAX_PARTY_MONEY {
+        return Err("inn has invalid party money".into());
+    }
+    if let Some(members) = &party.members {
+        if !(1..=6).contains(&members.len())
+            || members.iter().any(|member| {
+                member
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.trim().is_empty())
+                    || member.coupons.keys().any(|name| name.is_empty())
+                    || member.level == 0
+                    || member.equipped_card_count() > member.pocket_capacity()
+                    || member.items.len() > member.pocket_capacity()
+            })
+        {
+            return Err("inn has invalid party members".into());
+        }
+        for skill in members.iter().flat_map(|member| &member.skills) {
+            validate_skill(skill)?;
+        }
+        for item in members.iter().flat_map(|member| &member.items) {
+            match item {
+                crate::event::EquippedItem::Next(item) if item.quantity == 1 => {
+                    validate_next_item(item)?
+                }
+                crate::event::EquippedItem::Classic(item) if item.quantity == 1 => {
+                    validate_classic_item(item)?
+                }
+                _ => return Err("inn has an invalid equipped item quantity".into()),
+            }
+        }
+    }
+    for card in &party.backpack {
+        match card {
+            BackpackCard::ClassicItem(item) => validate_classic_item(item)?,
+            BackpackCard::NextSkill(skill) => {
+                if skill.learned {
+                    return Err("inn has a learned skill in the backpack".into());
+                }
+                validate_skill(skill)?;
+            }
+            BackpackCard::NextBeast(beast) => {
+                let (name, id) = crate::next::read_beast(&beast.next_wid)?;
+                if !beast.origin.is_absolute()
+                    || beast.quantity == 0
+                    || beast.remaining_uses.is_some()
+                    || beast.name != name
+                    || beast.id != id
+                {
+                    return Err("inn has an invalid NEXT backpack beast".into());
+                }
+            }
+            BackpackCard::NextItem(item) => validate_next_item(item)?,
+        }
+    }
+    Ok(())
+}
+
+fn validate_classic_item(item: &BackpackItem) -> Result<(), String> {
+    let identity = crate::cards::read_item_identity(&item.classic_wid)?;
+    if !item.origin.is_absolute()
+        || item.quantity == 0
+        || !identity.is_some_and(|(id, name)| id == item.id && name == item.name)
+    {
+        return Err("inn has an invalid classic item".into());
+    }
+    crate::next::validate_classic_item_uses(item)
+}
+
+fn validate_next_item(item: &crate::event::NextCardStack) -> Result<(), String> {
+    let (name, id, _) = crate::next::read_item(&item.next_wid)?;
+    if !item.origin.is_absolute() || item.quantity == 0 || item.name != name || item.id != id {
+        return Err("inn has an invalid NEXT item".into());
+    }
+    crate::next::validate_item_uses(item)
+}
+
+fn validate_skill(skill: &BackpackSkill) -> Result<(), String> {
+    let definition = crate::next::read_skill(&skill.next_wid)?;
+    if !skill.origin.is_absolute()
+        || definition.id != skill.id
+        || definition.name != skill.name
+        || !(skill.learned || definition.backpack_compatible)
+    {
+        return Err("inn has an invalid NEXT skill".into());
+    }
+    Ok(())
+}

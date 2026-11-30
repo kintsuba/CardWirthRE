@@ -1,0 +1,1018 @@
+mod cards;
+mod event;
+mod inn;
+mod next;
+mod scenario;
+mod skill;
+
+use serde_json::{json, Value};
+use skill::PocketAction;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+
+fn scan(directory: &Path) -> Result<Value, String> {
+    let entries = fs::read_dir(directory).map_err(|e| e.to_string())?;
+    let mut summaries = Vec::new();
+    let mut pending = vec![entries];
+    while let Some(entries) = pending.pop() {
+        for item in entries {
+            let item = item.map_err(|e| e.to_string())?;
+            let kind = item.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                pending.push(fs::read_dir(item.path()).map_err(|e| e.to_string())?);
+            } else if kind.is_file()
+                && item
+                    .file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("summary.wsm")
+            {
+                summaries.push(item.path());
+            }
+        }
+    }
+    summaries.sort();
+    let scenarios: Vec<_> = summaries
+        .into_iter()
+        .map(|path| match scenario::inspect(&path) {
+            Ok(summary) => {
+                let format = if summary.is_next { "NEXT" } else { "Classic" };
+                json!({"path":path,"title":summary.title, "start_area":summary.start_area, "format":format})
+            }
+            Err(reason) => json!({"path":path,"error":reason}),
+        })
+        .collect();
+    Ok(json!({"scenarios":scenarios}))
+}
+
+enum Session {
+    Classic(ClassicSession),
+    Next {
+        title: String,
+        session: next::Session,
+    },
+}
+
+#[derive(Clone)]
+struct ClassicSession {
+    title: String,
+    conversation: event::Conversation,
+    cards: Result<Vec<cards::Card>, String>,
+    scene: event::Scene,
+    directory: PathBuf,
+    area_path: PathBuf,
+    inn_state: inn::InnState,
+    status: Vec<skill::MemberStatus>,
+    inn: Option<inn::Inn>,
+    battle: Option<next::Session>,
+    terminal: bool,
+    music: String,
+}
+
+fn open_event(
+    summary_path: &Path,
+    summary: scenario::Summary,
+    mut inn_state: inn::InnState,
+    inn: Option<inn::Inn>,
+) -> Result<ClassicSession, String> {
+    let directory = summary_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let directory = directory
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    let path = find_classic_area(&directory, summary.start_area)?
+        .ok_or_else(|| format!("no readable area with ID {}", summary.start_area))?;
+    let mut scene = event::Scene::new(summary.flags);
+    scene.steps = summary.steps;
+    scene.vanish_rules = event::ClassicVanishRules::load(&directory);
+    scene.party_beasts = next::load_party_beasts(&inn_state.party)?;
+    let (mut conversation, cards) = event::open_area(&path, summary.start_area, &mut scene)?;
+    let mut status = inn_state
+        .party
+        .members
+        .iter_mut()
+        .flatten()
+        .map(skill::MemberStatus::for_member)
+        .collect::<Result<Vec<_>, _>>()?;
+    scene.redisplay(&inn_state, &status, None);
+    conversation.start(&mut inn_state, &mut status, &directory, &mut scene)?;
+    Ok(ClassicSession {
+        title: summary.title,
+        conversation,
+        cards,
+        scene,
+        directory,
+        area_path: path,
+        inn_state,
+        status,
+        inn,
+        battle: None,
+        terminal: false,
+        music: String::new(),
+    })
+}
+
+fn find_classic_area(directory: &Path, id: i32) -> Result<Option<PathBuf>, String> {
+    if !(0..10_000).contains(&id) {
+        return Ok(None);
+    }
+    let mut found = None;
+    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wid"))
+            && event::area_id(&path).ok() == Some(id)
+            && found.replace(path).is_some()
+        {
+            return Err(format!("duplicate area ID {id}"));
+        }
+    }
+    Ok(found)
+}
+
+fn visible_cards(session: &ClassicSession) -> Result<Vec<(usize, &cards::Card)>, String> {
+    let mut visible = Vec::new();
+    for (id, card) in session
+        .cards
+        .as_ref()
+        .map_err(Clone::clone)?
+        .iter()
+        .enumerate()
+    {
+        if card.flag.is_empty()
+            || session
+                .scene
+                .flags
+                .as_ref()
+                .map_err(Clone::clone)?
+                .get(&card.flag)
+                .is_none_or(|flag| flag.value)
+        {
+            visible.push((id, card));
+        }
+    }
+    Ok(visible)
+}
+
+fn view(session: &ClassicSession) -> Result<Value, String> {
+    let mut result = classic_view(session)?;
+    if !session.conversation.ends_scenario() {
+        result["companions"] = json!(session.scene.companions);
+    }
+    result["party_visible"] = json!(session.scene.party_visible);
+    next::write_background_view(&mut result, &session.scene.backgrounds, |_| true);
+    if session.conversation.ends_scenario() {
+        session.inn_state.party.write_view(&mut result);
+    } else {
+        session
+            .inn_state
+            .party
+            .write_classic_view(&mut result, &session.status);
+    }
+    result["sounds"] = json!(session.conversation.sounds);
+    if result["phase"] == "area" && !session.status.is_empty() {
+        let members = session.inn_state.party.members.as_ref().unwrap();
+        result["skill_members"] = Value::Array(
+            session
+                .status
+                .iter()
+                .zip(members)
+                .enumerate()
+                .map(|(slot, (status, member))| {
+                    let mut view = next::skill_status_view(status, Some(member), None);
+                    if member.reversed() {
+                        view["reversed"] = json!(true);
+                    }
+                    next::write_summons(&mut view, &session.scene.party_beasts, slot as u8);
+                    view
+                })
+                .collect(),
+        );
+    }
+    Ok(result)
+}
+
+fn advance_classic(session: &mut ClassicSession) -> Result<Value, String> {
+    advance_classic_with_budget(session, &mut 64)
+}
+
+fn advance_classic_with_budget(
+    session: &mut ClassicSession,
+    area_budget: &mut usize,
+) -> Result<Value, String> {
+    let mut bgm = Vec::new();
+    let mut sounds = Vec::new();
+    let mut waits = Vec::new();
+    while let Some(id) = session.conversation.area_change.take() {
+        *area_budget = area_budget
+            .checked_sub(1)
+            .ok_or("too many consecutive classic area changes")?;
+        let Some(path) = find_classic_area(&session.directory, id)? else {
+            session.conversation.end_without_completion();
+            break;
+        };
+        bgm.append(&mut session.conversation.bgm);
+        sounds.append(&mut session.conversation.sounds);
+        waits.append(&mut session.conversation.waits_ms);
+        let (mut conversation, cards) = event::open_area(&path, id, &mut session.scene)?;
+        conversation.set_selected_slot(session.conversation.selected_slot());
+        session.scene.party_visible = true;
+        session.scene.redisplay(
+            &session.inn_state,
+            &session.status,
+            conversation.selected_slot(),
+        );
+        conversation.start(
+            &mut session.inn_state,
+            &mut session.status,
+            &session.directory,
+            &mut session.scene,
+        )?;
+        session.conversation = conversation;
+        session.cards = cards;
+        session.area_path = path;
+    }
+    bgm.append(&mut session.conversation.bgm);
+    session.conversation.bgm = bgm;
+    sounds.append(&mut session.conversation.sounds);
+    session.conversation.sounds = sounds;
+    waits.append(&mut session.conversation.waits_ms);
+    if let Some(id) = session.conversation.battle() {
+        let previous_music = session
+            .conversation
+            .bgm
+            .last()
+            .map_or(session.music.as_str(), String::as_str);
+        let (battle, result) = next::Session::classic_battle(
+            &session.directory,
+            &session.title,
+            id,
+            &session.scene,
+            previous_music,
+            session.inn_state.clone(),
+            session.status.clone(),
+        )?;
+        let bgm = std::mem::take(&mut session.conversation.bgm);
+        let sounds = std::mem::take(&mut session.conversation.sounds);
+        let mut result =
+            finish_classic_battle_with_budget(session, battle, result, false, area_budget)?;
+        for (key, signals) in [
+            ("bgm", json!(bgm)),
+            ("sounds", json!(sounds)),
+            ("waits_ms", json!(waits)),
+        ] {
+            prepend_classic_signals(&mut result, key, &signals);
+        }
+        return Ok(result);
+    }
+    if session.conversation.ends_scenario() {
+        for status in &mut session.status {
+            status.cancel_pending_vanish();
+        }
+        next::save_party_beasts(&mut session.inn_state.party, &session.scene.party_beasts);
+        session
+            .inn_state
+            .party
+            .remove_vanished_members(&session.status);
+        session.inn_state.party.remove_timed_coupons();
+    } else if !session.conversation.awaits_choice() && !session.conversation.game_over {
+        next::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
+    }
+    let mut result = view(session)?;
+    if !waits.is_empty() {
+        result["waits_ms"] = json!(waits);
+    }
+    if session.conversation.game_over {
+        session.terminal = true;
+    }
+    if session.conversation.ends_scenario() {
+        if session.conversation.completes_scenario() {
+            session
+                .inn_state
+                .change_completion_stamp(&session.title, true);
+        }
+        if let Some(inn) = &session.inn {
+            inn.save(&session.inn_state)?;
+            result["inn_saved"] = json!(true);
+        }
+    }
+    if let Some(track) = session.conversation.bgm.last() {
+        session.music.clone_from(track);
+    }
+    Ok(result)
+}
+
+fn finish_classic_battle(
+    session: &mut ClassicSession,
+    battle: next::Session,
+    result: Value,
+    resume: bool,
+) -> Result<Value, String> {
+    finish_classic_battle_with_budget(session, battle, result, resume, &mut 64)
+}
+
+fn finish_classic_battle_with_budget(
+    session: &mut ClassicSession,
+    battle: next::Session,
+    result: Value,
+    resume: bool,
+    area_budget: &mut usize,
+) -> Result<Value, String> {
+    let mut result = next_view(&session.title, result, &battle);
+    if result["finished"] == true {
+        let (inn_state, status) = battle.battle_party();
+        if !matches!(
+            result["phase"].as_str(),
+            Some("battle_defeat" | "game_over")
+        ) {
+            if let Some(inn) = &session.inn {
+                inn.save(&inn_state)?;
+                result["inn_saved"] = json!(true);
+            }
+        }
+        session.inn_state = inn_state;
+        session.status = status;
+        session.battle = None;
+        session.terminal = true;
+        return Ok(result);
+    }
+    if result["phase"] != "area" {
+        session.battle = Some(battle);
+        return Ok(result);
+    }
+    let (inn_state, mut status) = battle.battle_party();
+    if inn_state.party.members.is_none() {
+        status.clear();
+    }
+    let area_change = result["classic_area_change"].as_i64().map(|id| id as i32);
+    let mut updated = session.clone();
+    updated.conversation.finish_battle();
+    let selected = if area_change.is_some() {
+        battle.classic_selected_slot()
+    } else {
+        updated.conversation.selected_slot()
+    };
+    updated
+        .conversation
+        .set_selected_slot(selected.filter(|&slot| {
+            status
+                .get(usize::from(slot))
+                .is_some_and(|status| !status.vanished)
+        }));
+    updated.conversation.area_change = area_change;
+    updated.inn_state = inn_state;
+    updated.status = status;
+    updated.scene = battle.classic_scene();
+    updated.battle = None;
+    let mut next = advance_classic_with_budget(&mut updated, area_budget)?;
+    *session = updated;
+    for key in [
+        "battle_actions",
+        "battle_escape",
+        "battle_result",
+        "item_used",
+        "skill_used",
+    ] {
+        if let Some(value) = result.get(key) {
+            next[key] = value.clone();
+        }
+    }
+    if resume || area_change.is_some() {
+        for key in ["bgm", "sounds"] {
+            prepend_classic_signals(&mut next, key, &result[key]);
+        }
+    }
+    prepend_classic_signals(&mut next, "waits_ms", &result["waits_ms"]);
+    Ok(next)
+}
+
+fn prepend_classic_signals(result: &mut Value, key: &str, signals: &Value) {
+    if let Some(signals) = signals.as_array().filter(|signals| !signals.is_empty()) {
+        let mut combined = signals.clone();
+        if let Some(more) = result[key].as_array() {
+            combined.extend(more.iter().cloned());
+        }
+        result[key] = json!(combined);
+    }
+}
+
+fn classic_skill_action(
+    session: &mut ClassicSession,
+    slot: usize,
+    index: usize,
+    action: PocketAction,
+) -> Result<Value, String> {
+    if session.battle.is_some() || session.terminal {
+        return Err("not in area".into());
+    }
+    let mut result = view(session)?;
+    if result["phase"] != "area" || result["finished"] == true {
+        return Err("not in area".into());
+    }
+    let status = session
+        .status
+        .get_mut(slot)
+        .filter(|status| !status.vanished)
+        .ok_or("unknown party member")?;
+    let healed =
+        status.apply_skill_action(&mut session.inn_state.party, slot, index, action, true)?;
+    session
+        .inn_state
+        .party
+        .write_classic_view(&mut result, &session.status);
+    let member = &session.inn_state.party.members.as_ref().unwrap()[slot];
+    result["skill_members"][slot] =
+        next::skill_status_view(&session.status[slot], Some(member), None);
+    result["bgm"] = json!([]);
+    result["sounds"] = json!([]);
+    if let Some(healed) = healed {
+        session.inn_state.party.finish_skill_moves();
+        result["skill_used"] =
+            json!({"member_slot": slot, "skill_index": index, "hp_recovered": healed});
+    } else {
+        result["skill_moves_open"] = json!(true);
+    }
+    Ok(result)
+}
+
+fn classic_card_action(
+    session: &mut ClassicSession,
+    slot: usize,
+    index: usize,
+    action: PocketAction,
+    item: bool,
+    target: Option<next::Selected>,
+) -> Result<Value, String> {
+    if session.battle.is_some()
+        || session.terminal
+        || session.conversation.awaits_choice()
+        || session.conversation.ends_scenario()
+    {
+        return Err("not in area".into());
+    }
+    let mut inn = session.inn_state.clone();
+    if action == PocketAction::Use {
+        inn.party.finish_skill_moves();
+    }
+    let mut zone = next::Session::classic_zone(
+        &session.area_path,
+        &session.title,
+        &session.scene,
+        &session.music,
+        inn,
+        session.status.clone(),
+    )?;
+    let result = if item {
+        zone.item_action(slot, index, action, target)?
+    } else {
+        zone.skill_action(slot, index, action, target)?
+    };
+    finish_classic_battle(session, zone, result, true)
+}
+
+fn classic_view(session: &ClassicSession) -> Result<Value, String> {
+    let title = &session.title;
+    let conversation = &session.conversation;
+    if conversation.game_over {
+        return Ok(json!({
+            "title": title, "phase": "game_over", "finished": true,
+            "message": "パーティーは全滅しました。", "bgm": conversation.bgm,
+        }));
+    }
+    let member_name = |slot: u8| {
+        session
+            .inn_state
+            .party
+            .members
+            .as_ref()?
+            .get(usize::from(slot))?
+            .name
+            .as_deref()
+    };
+    if let Some(candidates) = conversation.member_selection() {
+        let mut choices: Vec<_> = candidates
+            .iter()
+            .map(|&slot| {
+                let label = member_name(slot)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("冒険者 {}", slot + 1));
+                json!({"id":slot,"label":label})
+            })
+            .collect();
+        choices.push(json!({"id":session.status.len(),"label":"キャンセル"}));
+        return Ok(
+            json!({"title":title,"phase":"member_selection","finished":false,
+            "message":"冒険者を選んでください。","bgm":conversation.bgm,"choices":choices}),
+        );
+    }
+    let Some((message, portrait)) = conversation.message() else {
+        if conversation.ends_scenario() {
+            return Ok(json!({"title":title,"finished":true,"bgm":conversation.bgm}));
+        }
+        let cards: Vec<_> = visible_cards(session)?.into_iter()
+            .map(|(id,c)| json!({"id":id,"label":c.name,"description":c.description,"image_path":c.image_path})).collect();
+        let has_skill = session
+            .inn_state
+            .party
+            .members
+            .as_ref()
+            .is_some_and(|members| {
+                members.iter().any(|member| !member.skills.is_empty())
+                    || session
+                        .inn_state
+                        .party
+                        .backpack
+                        .iter()
+                        .any(|card| matches!(card, event::BackpackCard::NextSkill(_)))
+            });
+        return Ok(
+            json!({"title":title,"finished":cards.is_empty() && !has_skill,"phase":"area","cards":cards,"bgm":conversation.bgm}),
+        );
+    };
+    let choices: Vec<_> = conversation
+        .choices(&session.scene)?
+        .into_iter()
+        .map(|(id, label, _)| json!({"id":id,"label":label}))
+        .collect();
+    let speaker = conversation.speaker_slot();
+    let selected_name = conversation.selected_slot().and_then(member_name);
+    let speaker_name = speaker.and_then(member_name);
+    let message = scenario::expand_classic_steps(message, session.scene.steps.as_ref().ok());
+    let mut result = json!({"title":title,"phase":"message","finished":false,"message":message,
+        "spans":message_spans(&message, false, selected_name, speaker_name, session.inn_state.name.as_deref()),
+        "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
+    if let Some(speaker) = speaker {
+        result["speaker_slot"] = json!(speaker);
+    }
+    Ok(result)
+}
+fn message_spans(
+    text: &str,
+    next: bool,
+    selected_name: Option<&str>,
+    speaker_name: Option<&str>,
+    inn_name: Option<&str>,
+) -> Vec<Value> {
+    let mut chars = text.chars().peekable();
+    let mut color = "white";
+    let mut buffer = String::new();
+    let mut spans = Vec::new();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            let next_color = match chars.peek().map(char::to_ascii_lowercase) {
+                Some('g') => Some("green"),
+                Some('w') => Some("white"),
+                Some('b') => Some("cyan"),
+                Some('y') => Some("yellow"),
+                Some('r') => Some("red"),
+                Some('p') if next => Some("purple"),
+                Some('o') if next => Some("orange"),
+                _ => None,
+            };
+            if let Some(next_color) = next_color {
+                if !buffer.is_empty() {
+                    spans.push(json!({"color":color,"text":buffer}));
+                    buffer.clear();
+                }
+                chars.next();
+                color = next_color;
+                continue;
+            }
+        }
+        if c == '#' {
+            let replacement = match chars.peek().map(char::to_ascii_lowercase) {
+                Some('d') if next => Some("♦"),
+                Some('m') => selected_name,
+                Some('i') => speaker_name,
+                Some('y') => Some(inn_name.unwrap_or("宿")),
+                _ => None,
+            };
+            if let Some(text) = replacement {
+                chars.next();
+                buffer.push_str(text);
+                continue;
+            }
+        }
+        buffer.push(c);
+    }
+    if !buffer.is_empty() {
+        spans.push(json!({"color":color,"text":buffer}));
+    }
+    spans
+}
+
+fn next_view(title: &str, mut result: Value, session: &next::Session) -> Value {
+    result["title"] = json!(title);
+    if let Some(text) = result["message"]
+        .as_str()
+        .filter(|_| result["phase"] == "message")
+    {
+        let speaker_name = result["speaker_slot"]
+            .as_u64()
+            .and_then(|slot| session.member_name(slot as usize))
+            .or_else(|| {
+                result["speaker_enemy_id"]
+                    .as_u64()
+                    .and_then(|id| session.enemy_name(id as usize))
+            })
+            .or_else(|| {
+                result["speaker_companion_id"]
+                    .as_u64()
+                    .and_then(|id| session.companion_name(id as u32))
+            });
+        result["spans"] = json!(message_spans(
+            text,
+            true,
+            session.selected_name(),
+            speaker_name,
+            session.inn_name()
+        ));
+    }
+    result
+}
+
+fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
+    let req: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    if req["version"].as_u64() != Some(1) {
+        return Err("unsupported protocol version".into());
+    }
+    match req["command"].as_str() {
+        Some("list") => scan(Path::new(
+            req["directory"].as_str().ok_or("missing directory")?,
+        )),
+        Some("resume") => {
+            let path = Path::new(
+                req["inn_path"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("missing inn_path")?,
+            );
+            let (inn, _) = inn::Inn::open(path, None)?;
+            let (opened, title, result) = next::resume(inn)?;
+            let result = next_view(&title, result, &opened);
+            *session = Some(Session::Next {
+                title,
+                session: opened,
+            });
+            Ok(result)
+        }
+        Some(command @ ("save_adventure" | "suspend")) => {
+            let Some(Session::Next {
+                session: adventure, ..
+            }) = session.as_mut()
+            else {
+                return Err("no active NEXT session".into());
+            };
+            adventure.save_adventure()?;
+            if command == "suspend" {
+                *session = None;
+                Ok(json!({"adventure_saved": true, "finished": true, "phase": "suspended"}))
+            } else {
+                Ok(json!({"adventure_saved": true}))
+            }
+        }
+        Some(command @ ("start" | "preview")) => {
+            let path = Path::new(req["path"].as_str().ok_or("missing summary path")?);
+            let summary = scenario::inspect(path)?;
+            let inn_path = req
+                .get("inn_path")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|path| !path.is_empty())
+                        .ok_or("invalid inn_path")
+                })
+                .transpose()?;
+            if inn_path.is_some() && command != "start" {
+                return Err("inn_path requires a play session".into());
+            }
+            let money = req
+                .get("money")
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .filter(|&n| n <= u64::from(event::MAX_PARTY_MONEY))
+                        .map(|n| n as u32)
+                        .ok_or("money must be an integer from 0 to 9999999")
+                })
+                .transpose()?;
+            let member_levels: Option<Vec<u8>> = req
+                .get("member_levels")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()
+                .map_err(|_| "member_levels must be an array of integers from 1 to 255")?;
+            let inn_name = req
+                .get("inn_name")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|name| !name.trim().is_empty())
+                        .ok_or("inn_name must be a nonempty string")
+                })
+                .transpose()?;
+            if summary.is_next && money.is_some() && inn_path.is_none() {
+                return Err("NEXT requires inn_path to set initial money".into());
+            }
+            let (inn, mut inn_state) = if let Some(path) = inn_path {
+                let (inn, state) = inn::Inn::open(Path::new(path), money)?;
+                if inn.checkpoint().is_some() {
+                    return Err("this inn has a saved NEXT adventure; use resume".into());
+                }
+                (Some(inn), state)
+            } else {
+                (None, inn::InnState::new(money.unwrap_or(0)))
+            };
+            if let Some(name) = inn_name {
+                inn_state.name = Some(name.to_owned());
+            }
+            if let Some(source) = req.get("classic_party_profiles_path") {
+                if summary.is_next || command != "start" {
+                    return Err("classic_party_profiles_path requires classic play".into());
+                }
+                let path = source
+                    .as_str()
+                    .filter(|path| !path.is_empty())
+                    .ok_or("invalid classic_party_profiles_path")?;
+                next::import_classic_party_profiles(Path::new(path), &mut inn_state.party)?;
+            }
+            if summary.is_next {
+                let size = req
+                    .get("party_size")
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .and_then(|n| u8::try_from(n).ok())
+                            .ok_or("invalid NEXT party_size")
+                    })
+                    .transpose()?;
+                let members: Option<Vec<Vec<String>>> = req
+                    .get("member_coupons")
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .transpose()
+                    .map_err(|_| "member_coupons must be an array of string arrays")?;
+                let member_names: Option<Vec<String>> = req
+                    .get("member_names")
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .transpose()
+                    .map_err(|_| "member_names must be an array of strings")?;
+                let (opened, result) = next::open(
+                    path,
+                    &summary,
+                    size,
+                    members.as_deref(),
+                    member_names,
+                    member_levels,
+                    (inn, inn_state),
+                    req["visual_playback"].as_bool().unwrap_or(false),
+                )?;
+                let result = next_view(&summary.title, result, &opened);
+                if command == "start" {
+                    *session = Some(Session::Next {
+                        title: summary.title,
+                        session: opened,
+                    });
+                }
+                return Ok(result);
+            }
+            if let Some(levels) = member_levels {
+                if !(1..=6).contains(&levels.len()) || levels.contains(&0) {
+                    return Err("classic member_levels requires 1 to 6 positive levels".into());
+                }
+                if let Some(members) = &inn_state.party.members {
+                    if members
+                        .iter()
+                        .map(|member| member.level)
+                        .ne(levels.iter().copied())
+                    {
+                        return Err("classic member levels must match the saved inn party".into());
+                    }
+                } else {
+                    inn_state.party.members = Some(
+                        levels
+                            .into_iter()
+                            .map(|level| event::Member {
+                                classic_slot_coupons: Default::default(),
+                                classic_attachments: Vec::new(),
+                                next_attachments: Vec::new(),
+                                name: None,
+                                coupons: Default::default(),
+                                level,
+                                aptitudes: None,
+                                skills: Vec::new(),
+                                items: Vec::new(),
+                            })
+                            .collect(),
+                    );
+                }
+            }
+            let mut opened = open_event(path, summary, inn_state, inn)?;
+            let result = advance_classic(&mut opened)?;
+            if command == "preview"
+                && !matches!(
+                    result["phase"].as_str(),
+                    Some("message" | "member_selection")
+                )
+            {
+                return Err("no opening message".into());
+            }
+            if command == "start" {
+                *session = Some(Session::Classic(opened));
+            }
+            Ok(result)
+        }
+        Some(command @ ("set_battle_action" | "start_battle_round" | "escape_battle")) => {
+            let run = |session: &mut next::Session| {
+                if command == "set_battle_action" {
+                    let index = |key: &str| {
+                        req[key]
+                            .as_u64()
+                            .and_then(|n| usize::try_from(n).ok())
+                            .ok_or_else(|| format!("invalid {key}"))
+                    };
+                    let target = match (
+                        req["enemy_id"].is_null(),
+                        req["target_member_slot"].is_null(),
+                    ) {
+                        (true, true) => None,
+                        (false, true) => Some(next::Selected::Enemy(index("enemy_id")?)),
+                        (true, false) => Some(next::Selected::Party(
+                            u8::try_from(index("target_member_slot")?)
+                                .map_err(|_| "invalid target_member_slot")?,
+                        )),
+                        _ => return Err("choose only one card target".into()),
+                    };
+                    session.set_battle_action(index("member_slot")?, index("hand_index")?, target)
+                } else if command == "escape_battle" {
+                    session.escape_battle()
+                } else {
+                    session.start_battle_round()
+                }
+            };
+            match session.as_mut().ok_or("no active session")? {
+                Session::Next { title, session } => Ok(next_view(title, run(session)?, session)),
+                Session::Classic(session) => {
+                    let mut battle = session.battle.clone().ok_or("no active classic battle")?;
+                    let result = run(&mut battle)?;
+                    finish_classic_battle(session, battle, result, true)
+                }
+            }
+        }
+        Some(
+            command @ ("equip_skill" | "unequip_skill" | "use_skill" | "equip_item"
+            | "unequip_item" | "use_item"),
+        ) => {
+            let index = |key: &str| {
+                req[key]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| format!("invalid {key}"))
+            };
+            let slot = index("member_slot")?;
+            let (action, key) = match command {
+                "equip_skill" | "equip_item" => (PocketAction::Equip, "backpack_index"),
+                "unequip_skill" => (PocketAction::Unequip, "skill_index"),
+                "unequip_item" => (PocketAction::Unequip, "item_index"),
+                "use_item" => (PocketAction::Use, "item_index"),
+                _ => (PocketAction::Use, "skill_index"),
+            };
+            let item = command.ends_with("_item");
+            let target = if req["target_member_slot"].is_null() {
+                None
+            } else {
+                if action != PocketAction::Use {
+                    return Err("only card use can have a target".into());
+                }
+                Some(next::Selected::Party(
+                    u8::try_from(index("target_member_slot")?)
+                        .map_err(|_| "invalid target_member_slot")?,
+                ))
+            };
+            let index = index(key)?;
+            match session.as_mut().ok_or("no active session")? {
+                Session::Classic(session) if item || action == PocketAction::Use => {
+                    classic_card_action(session, slot, index, action, item, target)
+                }
+                Session::Classic(session) => classic_skill_action(session, slot, index, action),
+                Session::Next { title, session } => {
+                    let result = if item {
+                        session.item_action(slot, index, action, target)?
+                    } else {
+                        session.skill_action(slot, index, action, target)?
+                    };
+                    Ok(next_view(title, result, session))
+                }
+            }
+        }
+        Some(command @ ("open_camp" | "close_camp")) => {
+            let Some(Session::Next { title, session }) = session.as_mut() else {
+                return Err("no active NEXT session".into());
+            };
+            let result = session.set_camp(command == "open_camp")?;
+            Ok(next_view(title, result, session))
+        }
+        Some("finish_skill_moves") => {
+            let Some(Session::Classic(session)) = session.as_mut() else {
+                return Err("no active classic session".into());
+            };
+            if session.battle.is_some() || session.terminal {
+                return Err("not in area".into());
+            }
+            let mut result = view(session)?;
+            if result["phase"] != "area" || result["finished"] == true {
+                return Err("not in area".into());
+            }
+            session.inn_state.party.finish_skill_moves();
+            result["bgm"] = json!([]);
+            result["sounds"] = json!([]);
+            Ok(result)
+        }
+        Some(command @ ("choose" | "click")) => {
+            let session = session.as_mut().ok_or("no active session")?;
+            let id = req["id"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("invalid ID")?;
+            let session = match session {
+                Session::Classic(session) => session,
+                Session::Next { title, session } => {
+                    let result = if command == "click" {
+                        session.click(id)?
+                    } else {
+                        session.choose(id)?
+                    };
+                    return Ok(next_view(title, result, session));
+                }
+            };
+            if session.terminal {
+                return Err("scenario already finished".into());
+            }
+            if let Some(mut battle) = session.battle.clone() {
+                if command == "click" {
+                    return Err("not in area".into());
+                }
+                let result = battle.choose(id)?;
+                return finish_classic_battle(session, battle, result, true);
+            }
+            let mut updated = session.clone();
+            let next = if command == "click" {
+                if session.conversation.awaits_choice() || session.conversation.ends_scenario() {
+                    return Err("not in area".into());
+                }
+                let (_, card) = visible_cards(session)?
+                    .into_iter()
+                    .find(|(i, _)| *i == id)
+                    .ok_or("unknown or hidden card")?;
+                updated.inn_state.party.finish_skill_moves();
+                match &card.click {
+                    Some(click) => {
+                        let mut next = click.clone();
+                        next.start(
+                            &mut updated.inn_state,
+                            &mut updated.status,
+                            &session.directory,
+                            &mut updated.scene,
+                        )?;
+                        next
+                    }
+                    None => {
+                        let result = view(session)?;
+                        session.inn_state = updated.inn_state;
+                        return Ok(result);
+                    }
+                }
+            } else {
+                let mut next = session.conversation.clone();
+                next.choose(
+                    id,
+                    &mut updated.inn_state,
+                    &mut updated.status,
+                    &session.directory,
+                    &mut updated.scene,
+                )?;
+                next
+            };
+            updated.conversation = next;
+            let result = advance_classic(&mut updated)?;
+            *session = updated;
+            Ok(result)
+        }
+        _ => Err("unknown command".into()),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    let mut session = None;
+    for line in io::stdin().lock().lines() {
+        let reply = match handle(&line?, &mut session) {
+            Ok(result) => json!({"version":1,"result":result}),
+            Err(error) => json!({"version":1,"error":error}),
+        };
+        writeln!(output, "{reply}")?;
+        output.flush()?;
+    }
+    Ok(())
+}
