@@ -327,6 +327,10 @@ pub(crate) enum Kind {
         join: bool,
     },
     BranchStep(String),
+    BranchStepThreshold(String, i32),
+    SubstituteStep(String, String),
+    CompareSteps(String, String),
+    CheckStep(String, i32, StepComparison),
     ChangeStep(String, StepChange),
     Local {
         target: String,
@@ -461,6 +465,72 @@ impl AbilityCheck {
         }
         tested && !any
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StepComparison {
+    Equal,
+    NotEqual,
+    Less,
+    Greater,
+}
+
+impl StepComparison {
+    pub(crate) fn read(code: u8) -> Result<Self, String> {
+        match code {
+            0 => Ok(Self::Equal),
+            1 => Ok(Self::NotEqual),
+            2 => Ok(Self::Less),
+            3 => Ok(Self::Greater),
+            _ => Err(format!("unsupported step comparison {code}")),
+        }
+    }
+
+    pub(crate) fn matches(self, reference: i32, current: impl Into<i64>) -> bool {
+        let reference = i64::from(reference);
+        let current = current.into();
+        match self {
+            Self::Equal => reference == current,
+            Self::NotEqual => reference != current,
+            Self::Less => reference < current,
+            Self::Greater => reference > current,
+        }
+    }
+}
+
+pub(crate) fn substitute_classic_step(
+    steps: &mut HashMap<String, ClassicStep>,
+    source: &str,
+    destination: &str,
+    selected: Option<u8>,
+) {
+    if !steps.contains_key(destination) {
+        return;
+    }
+    let value = if let Some(step) = steps.get(source) {
+        step.value
+    } else if source.eq_ignore_ascii_case("??Random") {
+        next::random_below(10) as i32
+    } else if source.eq_ignore_ascii_case("??SelectedPlayer") {
+        selected.map_or(0, |slot| i32::from(slot) + 1)
+    } else {
+        return;
+    };
+    StepChange::Set(value).apply(steps, destination);
+}
+
+pub(crate) fn compare_classic_steps(
+    steps: &HashMap<String, ClassicStep>,
+    first: &str,
+    second: &str,
+) -> Option<&'static str> {
+    Some(
+        match steps.get(first)?.value.cmp(&steps.get(second)?.value) {
+            std::cmp::Ordering::Less => "<",
+            std::cmp::Ordering::Equal => "=",
+            std::cmp::Ordering::Greater => ">",
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -794,8 +864,33 @@ impl Conversation {
                         }
                     }
                 }
+                Kind::BranchStepThreshold(name, minimum) => {
+                    if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
+                        next = self.boolean_child(node, step.value >= *minimum, scene)?;
+                    }
+                }
+                Kind::SubstituteStep(source, destination) => {
+                    substitute_classic_step(
+                        scene.steps.as_mut().map_err(|error| error.clone())?,
+                        source,
+                        destination,
+                        self.selected,
+                    );
+                    next = self.child(node, scene, |_| true)?;
+                }
+                Kind::CompareSteps(first, second) => {
+                    let label = compare_classic_steps(
+                        scene.steps.as_ref().map_err(Clone::clone)?,
+                        first,
+                        second,
+                    );
+                    next = self.child(node, scene, |name| Some(name) == label)?;
+                }
+                Kind::CheckStep(..) if !self.check(id, scene)? => next = None,
+                Kind::CheckStep(..) => {}
                 Kind::ChangeStep(name, change) => {
                     change.apply(scene.steps.as_mut().map_err(|error| error.clone())?, name);
+                    next = self.child(node, scene, |_| true)?;
                 }
                 Kind::Local { target, call } => {
                     let start = self
@@ -1085,6 +1180,12 @@ impl Conversation {
                 .map_err(Clone::clone)?
                 .get(name)
                 .is_some_and(|flag| flag.value)),
+            Kind::CheckStep(name, reference, comparison) => Ok(scene
+                .steps
+                .as_ref()
+                .map_err(Clone::clone)?
+                .get(name)
+                .is_some_and(|step| comparison.matches(*reference, step.value))),
             _ => Ok(true),
         }
     }
@@ -1797,6 +1898,10 @@ fn read_node(
             },
         ),
         43 => Kind::ChangeFlag(decode(read_field(input, "flag name")?)?, None),
+        44 => Kind::BranchStepThreshold(
+            decode(read_field(input, "step name")?)?,
+            read_i32(input, "step threshold")?,
+        ),
         45 => Kind::ElapseTime,
         48 => Kind::BranchPartyNumber(read_i32(input, "minimum party size")?),
         49 | 50 => Kind::PartyVisibility(opcode == 49),
@@ -1818,6 +1923,19 @@ fn read_node(
         63 => Kind::BranchIsBattle,
         64 => Kind::Redisplay,
         65 => Kind::CheckFlag(decode(read_field(input, "check flag name")?)?),
+        66 => Kind::SubstituteStep(
+            decode(read_field(input, "source step name")?)?,
+            decode(read_field(input, "destination step name")?)?,
+        ),
+        68 => Kind::CompareSteps(
+            decode(read_field(input, "first step name")?)?,
+            decode(read_field(input, "second step name")?)?,
+        ),
+        72 => Kind::CheckStep(
+            decode(read_field(input, "step name")?)?,
+            read_i32(input, "step reference value")?,
+            StepComparison::read(take(input, 1, "step comparison")?[0])?,
+        ),
         6 => {
             let portrait = decode(read_field(input, "message portrait")?)?;
             let text = decode(read_field(input, "message text")?)?.replace("\r\n", "\n");
@@ -1882,10 +2000,6 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         12 | 47 => {
             take(input, 2, "content properties")?;
         }
-        44 => {
-            read_field(input, "step name")?;
-            read_i32(input, "step value")?;
-        }
         20 | 21 | 23 | 28 | 30 | 34 | 35 | 37 => {
             read_i32(input, "card ID")?;
             if version >= 4 {
@@ -1893,14 +2007,14 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
                 take(input, 1, "card scope")?;
             }
         }
-        32 | 39 | 72 => {
+        32 | 39 => {
             read_field(input, "content text property")?;
             take(input, 5, "content properties")?;
         }
         46 | 73 => {
             take(input, 5, "content properties")?;
         }
-        66..=69 => {
+        67 | 69 => {
             read_field(input, "first content text property")?;
             read_field(input, "second content text property")?;
         }

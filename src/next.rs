@@ -210,6 +210,10 @@ enum Action {
         call: bool,
     },
     BranchStepThreshold(String, i32),
+    BranchClassicStepThreshold(String, i32),
+    SubstituteClassicStep(String, String),
+    CompareClassicSteps(String, String),
+    CheckClassicStep(String, i32, event::StepComparison),
     BranchGossip(String),
     ChangeGossip {
         name: String,
@@ -242,7 +246,7 @@ enum Action {
     CheckStep {
         name: String,
         value: i32,
-        comparison: StepComparison,
+        comparison: event::StepComparison,
     },
     SetFlag(String, bool),
     ToggleFlag(String),
@@ -263,13 +267,6 @@ enum BeastCardOperation {
     Grant,
     Branch,
     Remove,
-}
-
-enum StepComparison {
-    Equal,
-    NotEqual,
-    Less,
-    Greater,
 }
 
 #[derive(Clone, Copy)]
@@ -3039,13 +3036,7 @@ fn read_action(
         72 => {
             let name = text(input, "step name")?;
             let value = signed_number(input, "step value")?;
-            let comparison = match byte(input, "step comparison")? {
-                0 => StepComparison::Equal,
-                1 => StepComparison::NotEqual,
-                2 => StepComparison::Less,
-                3 => StepComparison::Greater,
-                other => return Err(format!("unsupported NEXT step comparison {other}")),
-            };
+            let comparison = event::StepComparison::read(byte(input, "step comparison")?)?;
             Action::CheckStep {
                 name,
                 value,
@@ -3843,6 +3834,34 @@ impl EventState {
                         .unwrap_or(0)
                         .min(step.count.saturating_sub(1));
                 }
+                Action::BranchClassicStepThreshold(name, minimum) => {
+                    if let Some(step) = self.classic_steps.as_ref().map_err(Clone::clone)?.get(name)
+                    {
+                        frame.next = self.boolean_branch(&node, step.value >= *minimum)?;
+                    }
+                }
+                Action::SubstituteClassicStep(source, destination) => {
+                    let selected = match self.selected {
+                        Some(Selected::Party(slot)) => Some(slot),
+                        _ => None,
+                    };
+                    event::substitute_classic_step(
+                        self.classic_steps.as_mut().map_err(|error| error.clone())?,
+                        source,
+                        destination,
+                        selected,
+                    );
+                }
+                Action::CompareClassicSteps(first, second) => {
+                    let label = event::compare_classic_steps(
+                        self.classic_steps.as_ref().map_err(Clone::clone)?,
+                        first,
+                        second,
+                    );
+                    frame.next = self
+                        .child(&node, |name| Some(name) == label)?
+                        .map(Continuation::Node);
+                }
                 Action::BranchStepThreshold(name, minimum) => {
                     if let Some(step) = self.variables()?.steps.get(name) {
                         let meets_threshold = i64::from(step.value) >= i64::from(*minimum);
@@ -3932,7 +3951,7 @@ impl EventState {
                         frame.next = self.boolean_branch(&node, found)?;
                     }
                 }
-                Action::CheckFlag(_) | Action::CheckStep { .. } => {
+                Action::CheckFlag(_) | Action::CheckStep { .. } | Action::CheckClassicStep(..) => {
                     if !self.check(&node.action)? {
                         frame.next = None;
                     }
@@ -4073,16 +4092,17 @@ impl EventState {
                 name,
                 value,
                 comparison,
-            } => Ok(self.variables()?.steps.get(name).is_some_and(|step| {
-                let expected = i64::from(*value);
-                let current = i64::from(step.value);
-                match comparison {
-                    StepComparison::Equal => expected == current,
-                    StepComparison::NotEqual => expected != current,
-                    StepComparison::Less => expected < current,
-                    StepComparison::Greater => expected > current,
-                }
-            })),
+            } => Ok(self
+                .variables()?
+                .steps
+                .get(name)
+                .is_some_and(|step| comparison.matches(*value, step.value))),
+            Action::CheckClassicStep(name, value, comparison) => Ok(self
+                .classic_steps
+                .as_ref()
+                .map_err(Clone::clone)?
+                .get(name)
+                .is_some_and(|step| comparison.matches(*value, step.value))),
             _ => Ok(true),
         }
     }

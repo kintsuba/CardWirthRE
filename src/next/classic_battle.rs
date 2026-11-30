@@ -290,7 +290,11 @@ fn find_wid(directory: &Path, id: u32, kind: u8) -> Result<Wid, String> {
         .ok_or_else(|| format!("no readable classic v4 WID kind {kind} with ID {id}"))
 }
 
-pub(super) fn find_wid_optional(directory: &Path, id: u32, kind: u8) -> Result<Option<Wid>, String> {
+pub(super) fn find_wid_optional(
+    directory: &Path,
+    id: u32,
+    kind: u8,
+) -> Result<Option<Wid>, String> {
     let mut found = None;
     for entry in fs::read_dir(directory).map_err(|error| at(directory, error))? {
         let path = entry.map_err(|error| at(directory, error))?.path();
@@ -871,6 +875,18 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             join: *join,
         },
         Kind::BranchStep(name) => Action::BranchClassicStep(name.clone()),
+        Kind::BranchStepThreshold(name, minimum) => {
+            Action::BranchClassicStepThreshold(name.clone(), *minimum)
+        }
+        Kind::SubstituteStep(source, destination) => {
+            Action::SubstituteClassicStep(source.clone(), destination.clone())
+        }
+        Kind::CompareSteps(first, second) => {
+            Action::CompareClassicSteps(first.clone(), second.clone())
+        }
+        Kind::CheckStep(name, value, comparison) => {
+            Action::CheckClassicStep(name.clone(), *value, *comparison)
+        }
         Kind::ChangeStep(name, change) => Action::ChangeClassicStep(name.clone(), *change),
         Kind::Local { target, call } => Action::Local {
             target: target.clone(),

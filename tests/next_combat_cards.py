@@ -429,6 +429,56 @@ def verify_classic_item_grant(folder):
                for hand in hands["battle_hands"]), hands
 
 
+def write_classic_branch_fixture(folder):
+    write_summary(folder, 40000, "ステップ・フラグ・現在地の分岐を確認します。")
+    summary = folder / "Summary.wsm"
+    source, destination = field("元のステップ"), field("先のステップ")
+    steps = number(2) + b"".join(
+        name + number(value) + field("") * 10
+        for name, value in ((source, 2), (destination, 0))
+    )
+    summary.write_bytes(summary.read_bytes()[:-20] + steps + number(0) + bytes(8))
+
+    battle = node(2, "", [], number(1))
+    done = node(3, "", [], b"\0")
+    check = node(72, "=", [classic_message("ステップは2です。")],
+                 destination + number(1) + b"\2")
+    compare = node(68, "", [check, node(0, ">", [classic_message("代入に失敗しました。")])],
+                   source + destination)
+    copy = node(66, "○", [compare], source + destination)
+    threshold = node(44, "", [copy, node(0, "×", [classic_message("上下分岐に失敗しました。")])],
+                     source + number(2))
+    menu = [
+        classic_combat_menu("ステップ", threshold, 100, classic_image()),
+        classic_combat_menu("戦闘へ", battle, 200, classic_image()),
+        classic_combat_menu("宿へ戻る", done, 300, classic_image()),
+    ]
+    write_classic_area(folder, node(0, "", []), menu)
+    (folder / "Mate1.wid").write_bytes(classic_cast("番人", 1, sleeping=True))
+    # A false CheckStep filters the first branch with the same label.
+    fail = node(72, "○", [classic_message("判定に失敗しました。")],
+                destination + number(2) + b"\1")
+    passed = node(72, "○", [classic_message("戦闘でもステップは2です。")],
+                  destination + number(2) + b"\0")
+    opening = node(44, "", [fail, passed], destination + number(2))
+    (folder / "Battle1.wid").write_bytes(
+        b"\1" + bytes(4) + field("分岐確認") + number(40001)
+        + number(1) + classic_event(5, opening)
+        + b"\1" + number(1) + number(1) + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
+    )
+    return summary
+
+
+def verify_classic_branch_fixture(summary):
+    start = dict(command="start", path=str(summary), member_levels=[2])
+    _, steps, _, battle = engine_requests(
+        start, dict(command="click", id=0), CHOOSE, dict(command="click", id=1),
+    )
+    assert steps["message"] == "ステップは2です。", steps
+    assert battle["message"] == "戦闘でもステップは2です。", battle
+
+
 def verify_classic_information_cards(folder):
     write_summary(folder, 40000, "情報カードを入手し、戦闘とエリアをまたいで確認します。")
     (folder / "Info1.wid").write_bytes(
@@ -1026,8 +1076,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--event-end-fixture", type=Path)
+    parser.add_argument("--classic-branch-fixture", type=Path)
     args = parser.parse_args()
-    if args.event_end_fixture:
+    if args.classic_branch_fixture:
+        verify_classic_branch_fixture(write_classic_branch_fixture(args.classic_branch_fixture))
+    elif args.event_end_fixture:
         verify_event_end_fixture(write_event_end_fixture(args.event_end_fixture))
     elif args.fixtures:
         verify_fixture(write_fixture(args.fixtures / TITLE))
@@ -1040,6 +1093,7 @@ if __name__ == "__main__":
             verify_classic_fixture(write_classic_fixture(Path(folder) / CLASSIC_TITLE, check_packages=True))
             verify_classic_item_grant(Path(folder) / "クラシック道具配布")
             verify_classic_information_cards(Path(folder) / "クラシック情報カード")
+            verify_classic_branch_fixture(write_classic_branch_fixture(Path(folder) / "クラシック分岐"))
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")
