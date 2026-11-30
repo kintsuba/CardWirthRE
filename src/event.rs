@@ -383,6 +383,10 @@ pub(crate) enum Kind {
     BranchIsBattle,
     BranchArea,
     BranchBattle,
+    BranchLevel {
+        average: bool,
+        minimum: i32,
+    },
     Blocked(u8),
 }
 
@@ -835,6 +839,24 @@ impl Conversation {
                 }
                 Kind::BranchBattle => {
                     next = self.child(node, scene, |name| classic_value_label(name) == Some(-1))?;
+                }
+                Kind::BranchLevel { average, minimum } => {
+                    let members = inn_state.party.members.as_deref();
+                    let level = if *average {
+                        classic_average_level(status, members)
+                    } else {
+                        self.selected = self
+                            .selected
+                            .filter(|&slot| !status[usize::from(slot)].vanished)
+                            .or_else(|| classic_random_member(status, members));
+                        self.selected
+                            .map(|slot| i32::from(status[usize::from(slot)].level))
+                    };
+                    next = self.boolean_child(
+                        node,
+                        level.is_some_and(|level| level >= *minimum),
+                        scene,
+                    )?;
                 }
                 Kind::BranchFlag(name) => {
                     if let Some(flag) = scene.flags.as_ref().map_err(Clone::clone)?.get(name) {
@@ -1290,6 +1312,18 @@ pub(crate) fn classic_random_member(
     [false, true]
         .into_iter()
         .find_map(|all| next::random_slot(&classic_member_candidates(status, members, all)))
+}
+
+pub(crate) fn classic_average_level(
+    status: &[MemberStatus],
+    members: Option<&[Member]>,
+) -> Option<i32> {
+    let candidates = classic_member_candidates(status, members, true);
+    candidates
+        .iter()
+        .map(|&slot| i32::from(status[usize::from(slot)].level))
+        .sum::<i32>()
+        .checked_div(candidates.len() as i32)
 }
 
 pub(crate) const SLOT_COUPONS: [&str; 6] = ["＿１", "＿２", "＿３", "＿４", "＿５", "＿６"];
@@ -1950,6 +1984,10 @@ fn read_node(
             read_i32(input, "step threshold")?,
         ),
         45 => Kind::ElapseTime,
+        46 => Kind::BranchLevel {
+            average: take(input, 1, "party average level")?[0] != 0,
+            minimum: read_i32(input, "level threshold")?,
+        },
         48 => Kind::BranchPartyNumber(read_i32(input, "minimum party size")?),
         49 | 50 => Kind::PartyVisibility(opcode == 49),
         51 => Kind::BreakEffect,
@@ -2067,7 +2105,7 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
             read_field(input, "content text property")?;
             take(input, 5, "content properties")?;
         }
-        46 | 73 => {
+        73 => {
             take(input, 5, "content properties")?;
         }
         70 => {

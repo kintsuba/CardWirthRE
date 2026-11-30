@@ -860,6 +860,10 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         },
         Kind::BranchArea => Action::BranchArea,
         Kind::BranchBattle => Action::BranchBattle,
+        Kind::BranchLevel { average, minimum } => Action::BranchClassicLevel {
+            average: *average,
+            minimum: *minimum,
+        },
         Kind::BranchFlag(name) => Action::BranchFlag(name.clone()),
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
         Kind::BranchAbility(check) => Action::BranchAbility(*check),

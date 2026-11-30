@@ -197,6 +197,10 @@ enum Action {
         average: bool,
         minimum: u32,
     },
+    BranchClassicLevel {
+        average: bool,
+        minimum: i32,
+    },
     BranchRound {
         reference: u32,
         comparison: std::cmp::Ordering,
@@ -3779,6 +3783,24 @@ impl EventState {
                     frame.next =
                         self.boolean_branch(&node, level.is_some_and(|level| level >= *minimum))?;
                 }
+                Action::BranchClassicLevel { average, minimum } => {
+                    let level = if *average {
+                        event::classic_average_level(
+                            &self.status,
+                            self.inn_state.party.members.as_deref(),
+                        )
+                    } else {
+                        match self.classic_selected_member() {
+                            Some(Selected::Party(slot)) => {
+                                Some(i32::from(self.status[usize::from(slot)].level))
+                            }
+                            Some(cast) => Some(i32::from(self.cast_state(cast)?.status.level)),
+                            None => None,
+                        }
+                    };
+                    frame.next =
+                        self.boolean_branch(&node, level.is_some_and(|level| level >= *minimum))?;
+                }
                 Action::BranchRound {
                     reference,
                     comparison,
@@ -5496,6 +5518,17 @@ impl EventState {
             }
             _ => Err(format!("unsupported NEXT status scope {scope}")),
         }
+    }
+
+    fn classic_selected_member(&mut self) -> Option<Selected> {
+        self.selected = self
+            .selected
+            .filter(|&fighter| !self.fighter_vanished(fighter))
+            .or_else(|| {
+                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                    .map(Selected::Party)
+            });
+        self.selected
     }
 
     fn selected_or_random(&mut self) -> Result<Option<u8>, String> {

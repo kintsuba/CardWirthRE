@@ -543,6 +543,37 @@ def verify_classic_branch_fixture(summary):
     assert returned["finished"], returned
 
 
+def classic_boolean(opcode, payload, yes, no):
+    return node(opcode, "", [node(0, "○", [yes]), node(0, "×", [no])], payload)
+
+
+def write_classic_condition_fixture(folder):
+    write_summary(folder, 40000, "冒険者と戦闘の条件分岐を確認します。")
+    summary = folder / "Summary.wsm"
+    image = classic_image()
+    summary.write_bytes(image + summary.read_bytes()[4:])
+    level = classic_boolean(
+        46, b"\1" + number(2), classic_message("平均レベルは2以上です。"),
+        classic_message("平均レベルは2未満です。"),
+    )
+    write_classic_area(folder, classic_message("条件分岐を確認します。"), [
+        classic_combat_menu("平均レベル", level, 115, image),
+        classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
+    ])
+    return summary
+
+
+def verify_classic_level_branch(summary):
+    start = dict(command="start", path=str(summary), party_size=2)
+    click = dict(command="click", id=0)
+    for levels, expected in (
+        ([1, 3], "平均レベルは2以上です。"),
+        ([1, 2], "平均レベルは2未満です。"),
+    ):
+        *_, result = engine_requests(dict(start, member_levels=levels), CHOOSE, click)
+        assert result["message"] == expected, result
+
+
 def verify_classic_information_cards(folder):
     write_summary(folder, 40000, "情報カードを入手し、戦闘とエリアをまたいで確認します。")
     (folder / "Info1.wid").write_bytes(
@@ -1158,6 +1189,7 @@ if __name__ == "__main__":
             verify_classic_item_grant(Path(folder) / "クラシック道具配布")
             verify_classic_information_cards(Path(folder) / "クラシック情報カード")
             verify_classic_branch_fixture(write_classic_branch_fixture(Path(folder) / "クラシック分岐"))
+            verify_classic_level_branch(write_classic_condition_fixture(Path(folder) / "クラシック条件分岐"))
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")
