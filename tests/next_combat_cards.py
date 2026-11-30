@@ -645,7 +645,7 @@ def write_classic_search_fixture(folder):
     (folder / "Mate1.wid").write_bytes(
         companion[:1] + image + companion[5:-4] + number(1) + field("道案内") + number(0)
     )
-    item = classic_combat_card(3, "通行証", 1, bytes([2]) + bytes(7), keycode="通行許可")
+    item = classic_combat_card(3, "通行証", 1, life_motion(0, 0, 2), keycode="通行許可")
     (folder / "Item1.wid").write_bytes(item[:1] + image + item[5:])
     failed_keycode = classic_message("キーコードの判定に失敗しました。")
     found = classic_message("道具のキーコード「通行許可」が見つかりました。")
@@ -653,7 +653,7 @@ def write_classic_search_fixture(folder):
     skills_only = classic_boolean(71, b"\2\1" + field("通行許可"), failed_keycode, items_only)
     issue_pass = node(27, "", [skills_only], number(1) * 2 + b"\3")
 
-    item = classic_combat_card(3, "見回りの札", 1, bytes([2]) + bytes(7), card_id=2)
+    item = classic_combat_card(3, "見回りの札", 1, life_motion(0, 0, 2), card_id=2)
     (folder / "Item2.wid").write_bytes(item[:1] + image + item[5:])
     failed_item = classic_message("道具の所持・喪失の判定に失敗しました。")
     done = classic_message("荷物袋と手札を調べ、見回りの札をすべて取り除きました。")
