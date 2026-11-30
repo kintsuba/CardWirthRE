@@ -162,7 +162,7 @@ impl Session {
             variables: Some(variables),
             classic: true,
             classic_steps: scene.steps.clone(),
-            classic_vanish_rules: scene.vanish_rules,
+            classic_compatibility: scene.compatibility,
             classic_companions: scene.companions.clone(),
             bgm: Vec::new(),
             sounds: Vec::new(),
@@ -229,7 +229,7 @@ impl Session {
             companions: self.state.classic_companions.clone(),
             party_beasts: self.state.party_beasts.clone(),
             info_cards: self.state.info_cards.clone(),
-            vanish_rules: self.state.classic_vanish_rules,
+            compatibility: self.state.classic_compatibility,
         }
     }
 }
@@ -864,6 +864,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             average: *average,
             minimum: *minimum,
         },
+        Kind::BranchStatus(condition, target) => Action::BranchClassicStatus(*condition, *target),
         Kind::BranchFlag(name) => Action::BranchFlag(name.clone()),
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
         Kind::BranchAbility(check) => Action::BranchAbility(*check),

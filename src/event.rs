@@ -51,16 +51,17 @@ pub(crate) struct Scene {
     pub(crate) companions: next::ClassicCompanions,
     pub(crate) party_beasts: next::PartyBeasts,
     pub(crate) info_cards: Vec<next::InfoCard>,
-    pub(crate) vanish_rules: ClassicVanishRules,
+    pub(crate) compatibility: ClassicCompatibility,
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct ClassicVanishRules {
+pub(crate) struct ClassicCompatibility {
     pub(crate) cancel_before_redisposition: bool,
     pub(crate) keep_companions: bool,
+    legacy_status_order: bool,
 }
 
-impl ClassicVanishRules {
+impl ClassicCompatibility {
     pub(crate) fn load(directory: &Path) -> Self {
         let Ok(bytes) = fs::read(directory.join("mode.ini")) else {
             return Self::default();
@@ -80,8 +81,10 @@ impl ClassicVanishRules {
                 if let Some((key, value)) = line.split_once(['=', ':']) {
                     let value = value.trim();
                     if key.trim().eq_ignore_ascii_case("engine") {
-                        rules.keep_companions =
-                            value.parse::<f32>().is_ok_and(|version| version <= 1.50);
+                        if let Ok(version) = value.parse::<f32>() {
+                            rules.keep_companions = version <= 1.50;
+                            rules.legacy_status_order = version <= 1.20;
+                        }
                     } else if key
                         .trim()
                         .eq_ignore_ascii_case("enableVanishMemberCancellation")
@@ -93,6 +96,21 @@ impl ClassicVanishRules {
             }
         }
         rules
+    }
+
+    pub(crate) fn status(self, condition: LifeStatus) -> LifeStatus {
+        use crate::skill::Mentality::Sleep;
+
+        if !self.legacy_status_order {
+            return condition;
+        }
+        match condition {
+            LifeStatus::Poisoned => LifeStatus::Mentality(Sleep),
+            LifeStatus::Mentality(Sleep) => LifeStatus::Timed(TimedCondition::Bind),
+            LifeStatus::Timed(TimedCondition::Bind) => LifeStatus::Paralyzed,
+            LifeStatus::Paralyzed => LifeStatus::Poisoned,
+            _ => condition,
+        }
     }
 }
 
@@ -107,7 +125,7 @@ impl Scene {
             companions: next::ClassicCompanions::default(),
             party_beasts: next::PartyBeasts::new(),
             info_cards: Vec::new(),
-            vanish_rules: ClassicVanishRules::default(),
+            compatibility: ClassicCompatibility::default(),
         }
     }
 
@@ -387,7 +405,48 @@ pub(crate) enum Kind {
         average: bool,
         minimum: i32,
     },
+    BranchStatus(LifeStatus, StatusTarget),
     Blocked(u8),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StatusTarget {
+    Selected,
+    AnyPartyMember,
+    AllPartyMembers,
+}
+
+impl StatusTarget {
+    fn read(scope: u8) -> Result<Self, String> {
+        match scope {
+            0 | 3 => Ok(Self::Selected),
+            1 | 4 => Ok(Self::AnyPartyMember),
+            2 | 5 | 6 => Ok(Self::AllPartyMembers),
+            _ => Err(format!("unsupported classic status scope {scope}")),
+        }
+    }
+
+    pub(crate) fn party_result(
+        self,
+        condition: LifeStatus,
+        status: &[MemberStatus],
+        members: Option<&[Member]>,
+    ) -> (bool, Option<u8>) {
+        let candidates = classic_member_candidates(status, members, true);
+        let any = matches!(self, Self::AnyPartyMember);
+        let decisive = candidates
+            .iter()
+            .copied()
+            .find(|&slot| status[usize::from(slot)].matches_life_status(condition) == any);
+        (
+            if decisive.is_some() {
+                any
+            } else {
+                !any && !candidates.is_empty()
+            },
+            decisive,
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -858,6 +917,27 @@ impl Conversation {
                         scene,
                     )?;
                 }
+                Kind::BranchStatus(condition, target) => {
+                    let condition = scene.compatibility.status(*condition);
+                    let members = inn_state.party.members.as_deref();
+                    let result = if matches!(target, StatusTarget::Selected) {
+                        self.selected = self
+                            .selected
+                            .filter(|&slot| !status[usize::from(slot)].vanished)
+                            .or_else(|| classic_random_member(status, members));
+                        self.selected.is_some_and(|slot| {
+                            status[usize::from(slot)].matches_classic_life_status(
+                                condition,
+                                inn_state.party.member_reversed(slot),
+                            )
+                        })
+                    } else {
+                        let (result, decisive) = target.party_result(condition, status, members);
+                        self.selected = decisive.or(self.selected);
+                        result
+                    };
+                    next = self.boolean_child(node, result, scene)?;
+                }
                 Kind::BranchFlag(name) => {
                     if let Some(flag) = scene.flags.as_ref().map_err(Clone::clone)?.get(name) {
                         next = self.boolean_child(node, flag.value, scene)?;
@@ -1076,7 +1156,7 @@ impl Conversation {
                         inn_state.party.members.as_deref_mut(),
                         &mut scene.party_beasts,
                         &mut self.sounds,
-                        scene.vanish_rules.cancel_before_redisposition,
+                        scene.compatibility.cancel_before_redisposition,
                     )?;
                     for slot in vanished.iter().copied() {
                         let slot = usize::from(slot);
@@ -1988,6 +2068,10 @@ fn read_node(
             average: take(input, 1, "party average level")?[0] != 0,
             minimum: read_i32(input, "level threshold")?,
         },
+        47 => Kind::BranchStatus(
+            LifeStatus::read(take(input, 1, "branch status")?[0])?,
+            StatusTarget::read(take(input, 1, "status scope")?[0])?,
+        ),
         48 => Kind::BranchPartyNumber(read_i32(input, "minimum party size")?),
         49 | 50 => Kind::PartyVisibility(opcode == 49),
         51 => Kind::BreakEffect,
@@ -2091,7 +2175,7 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         2 | 5 | 10 | 22 | 29 | 36 | 53 => {
             read_i32(input, "content numeric property")?;
         }
-        12 | 47 => {
+        12 => {
             take(input, 2, "content properties")?;
         }
         20 | 21 | 23 | 28 | 30 | 34 | 35 | 37 => {

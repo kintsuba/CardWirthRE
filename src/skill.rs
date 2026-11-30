@@ -36,6 +36,36 @@ pub(crate) enum LifeStatus {
     Enhanced(Enhancement, bool),
 }
 
+impl LifeStatus {
+    pub(crate) fn read(status: u8) -> Result<LifeStatus, String> {
+        Ok(match status {
+            0 => LifeStatus::Active,
+            1 => LifeStatus::Inactive,
+            2 => LifeStatus::Alive,
+            3 => LifeStatus::Dead,
+            4 => LifeStatus::Fine,
+            5 => LifeStatus::Injured,
+            6 => LifeStatus::HeavyInjured,
+            7 => LifeStatus::Unconscious,
+            8 => LifeStatus::Poisoned,
+            9 => LifeStatus::Mentality(Mentality::Sleep),
+            10 => LifeStatus::Timed(TimedCondition::Bind),
+            11 => LifeStatus::Paralyzed,
+            12 => LifeStatus::Mentality(Mentality::Confuse),
+            13 => LifeStatus::Mentality(Mentality::Overheat),
+            14 => LifeStatus::Mentality(Mentality::Brave),
+            15 => LifeStatus::Mentality(Mentality::Panic),
+            16 => LifeStatus::Timed(TimedCondition::Silence),
+            17 => LifeStatus::Timed(TimedCondition::FaceUp),
+            18 => LifeStatus::Timed(TimedCondition::AntiMagic),
+            19..=26 => {
+                LifeStatus::Enhanced(Enhancement::ALL[(status as usize - 19) % 4], status < 23)
+            }
+            _ => return Err(format!("unsupported branch status {status}")),
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Enhancement {
     Action,
@@ -78,6 +108,18 @@ pub(crate) enum PocketAction {
 }
 
 impl MemberStatus {
+    pub(crate) fn matches_classic_life_status(
+        &self,
+        condition: LifeStatus,
+        reversed: bool,
+    ) -> bool {
+        match condition {
+            LifeStatus::Active | LifeStatus::Alive if reversed => false,
+            LifeStatus::Inactive | LifeStatus::Dead if reversed => !self.vanished,
+            _ => self.matches_life_status(condition),
+        }
+    }
+
     pub(crate) fn matches_life_status(&self, condition: LifeStatus) -> bool {
         if self.vanished {
             return false;

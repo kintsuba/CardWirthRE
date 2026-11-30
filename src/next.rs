@@ -227,6 +227,7 @@ enum Action {
         status: u8,
         scope: u8,
     },
+    BranchClassicStatus(LifeStatus, event::StatusTarget),
     SetStep(String, i32),
     BranchCompletionStamp(String),
     ChangeCompletionStamp {
@@ -3112,7 +3113,7 @@ struct EventState {
     variables: Option<NextVariables>,
     classic: bool,
     classic_steps: Result<HashMap<String, ClassicStep>, String>,
-    classic_vanish_rules: event::ClassicVanishRules,
+    classic_compatibility: event::ClassicCompatibility,
     classic_companions: ClassicCompanions,
     music: String,
     bgm: Vec<String>,
@@ -3263,7 +3264,7 @@ impl EventState {
             variables: None,
             classic: false,
             classic_steps: Ok(HashMap::new()),
-            classic_vanish_rules: event::ClassicVanishRules::default(),
+            classic_compatibility: event::ClassicCompatibility::default(),
             classic_companions: ClassicCompanions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),
@@ -3751,6 +3752,30 @@ impl EventState {
                 }
                 Action::BranchStatus { status, scope } => {
                     let result = self.branch_status(*status, *scope)?;
+                    frame.next = self.boolean_branch(&node, result)?;
+                }
+                Action::BranchClassicStatus(condition, target) => {
+                    let condition = self.classic_compatibility.status(*condition);
+                    let result = if matches!(target, event::StatusTarget::Selected) {
+                        if let Some(fighter) = self.classic_selected_member() {
+                            let reversed = self.fighter_reversed(fighter);
+                            let status = match fighter {
+                                Selected::Party(slot) => &self.status[usize::from(slot)],
+                                cast => &self.cast_state(cast)?.status,
+                            };
+                            status.matches_classic_life_status(condition, reversed)
+                        } else {
+                            false
+                        }
+                    } else {
+                        let (result, decisive) = target.party_result(
+                            condition,
+                            &self.status,
+                            self.inn_state.party.members.as_deref(),
+                        );
+                        self.selected = decisive.map(Selected::Party).or(self.selected);
+                        result
+                    };
                     frame.next = self.boolean_branch(&node, result)?;
                 }
                 Action::BranchRandom(percent) => {
@@ -5456,36 +5481,8 @@ impl EventState {
         }
     }
 
-    fn life_status(status: u8) -> Result<LifeStatus, String> {
-        Ok(match status {
-            0 => LifeStatus::Active,
-            1 => LifeStatus::Inactive,
-            2 => LifeStatus::Alive,
-            3 => LifeStatus::Dead,
-            4 => LifeStatus::Fine,
-            5 => LifeStatus::Injured,
-            6 => LifeStatus::HeavyInjured,
-            7 => LifeStatus::Unconscious,
-            8 => LifeStatus::Poisoned,
-            9 => LifeStatus::Mentality(Mentality::Sleep),
-            10 => LifeStatus::Timed(TimedCondition::Bind),
-            11 => LifeStatus::Paralyzed,
-            12 => LifeStatus::Mentality(Mentality::Confuse),
-            13 => LifeStatus::Mentality(Mentality::Overheat),
-            14 => LifeStatus::Mentality(Mentality::Brave),
-            15 => LifeStatus::Mentality(Mentality::Panic),
-            16 => LifeStatus::Timed(TimedCondition::Silence),
-            17 => LifeStatus::Timed(TimedCondition::FaceUp),
-            18 => LifeStatus::Timed(TimedCondition::AntiMagic),
-            19..=26 => {
-                LifeStatus::Enhanced(Enhancement::ALL[(status as usize - 19) % 4], status < 23)
-            }
-            _ => return Err(format!("unsupported NEXT branch status {status}")),
-        })
-    }
-
     fn branch_status(&mut self, status: u8, scope: u8) -> Result<bool, String> {
-        let condition = Self::life_status(status)?;
+        let condition = LifeStatus::read(status)?;
         let matches = |member: &MemberStatus| member.matches_life_status(condition);
         let remaining = || {
             self.status
@@ -5563,7 +5560,7 @@ impl EventState {
         levels: Option<(u32, u32)>,
         status: Option<u8>,
     ) -> Result<bool, String> {
-        let condition = status.map(Self::life_status).transpose()?;
+        let condition = status.map(LifeStatus::read).transpose()?;
         let eligible = |member: &MemberStatus| {
             let level = u32::from(member.level);
             !member.vanished
@@ -5932,7 +5929,7 @@ impl EventState {
     ) -> Result<Option<(bool, u32)>, String> {
         let bonuses = self.defense_cards(target)?;
         let classic = self.classic;
-        let vanish_rules = self.classic_vanish_rules;
+        let compatibility = self.classic_compatibility;
         let reversed = self.fighter_reversed(target);
         let profile = self.fighter_profile(target);
         let (status, deck, party_member, enemy_skills, beasts) = match target {
@@ -6012,11 +6009,11 @@ impl EventState {
                 CharacterMotion::VanishTarget => {
                     vanished = true;
                     changed = true;
-                    if matches!(target, Selected::Companion(_)) && vanish_rules.keep_companions {
+                    if matches!(target, Selected::Companion(_)) && compatibility.keep_companions {
                         continue;
                     }
                     let pending = matches!(target, Selected::Party(_))
-                        && vanish_rules.cancel_before_redisposition;
+                        && compatibility.cancel_before_redisposition;
                     status.vanish(pending);
                     break;
                 }
@@ -7406,7 +7403,7 @@ mod tests {
                 music: String::new(),
                 classic: false,
                 classic_steps: Ok(HashMap::new()),
-                classic_vanish_rules: event::ClassicVanishRules::default(),
+                classic_compatibility: event::ClassicCompatibility::default(),
                 classic_companions: ClassicCompanions::default(),
                 variables: Some(crate::scenario::NextVariables {
                     flags: HashMap::from([(
@@ -7489,7 +7486,7 @@ mod tests {
             variables: None,
             classic: false,
             classic_steps: Ok(HashMap::new()),
-            classic_vanish_rules: event::ClassicVanishRules::default(),
+            classic_compatibility: event::ClassicCompatibility::default(),
             classic_companions: ClassicCompanions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),
@@ -7555,7 +7552,7 @@ mod tests {
             variables: None,
             classic: false,
             classic_steps: Ok(HashMap::new()),
-            classic_vanish_rules: event::ClassicVanishRules::default(),
+            classic_compatibility: event::ClassicCompatibility::default(),
             classic_companions: ClassicCompanions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),

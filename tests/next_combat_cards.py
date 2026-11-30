@@ -556,8 +556,21 @@ def write_classic_condition_fixture(folder):
         46, b"\1" + number(2), classic_message("平均レベルは2以上です。"),
         classic_message("平均レベルは2未満です。"),
     )
+    sleep = bytes([3, 8, 4, 0, 0, 0, 0, 0]) + number(8)
+    wake = bytes([3, 8, 4, 0, 0, 0, 0, 5]) + number(0)
+
+    def status_check(scope, expected, child):
+        failed = classic_effect(2, [wake], classic_message("睡眠の判定に失敗しました。"))
+        yes, no = (child, failed) if expected else (failed, child)
+        return classic_boolean(47, bytes([9, scope]), yes, no)
+
+    success = classic_effect(2, [wake], classic_message("眠っているのは一人だけです。"))
+    status = classic_effect(1, [sleep], status_check(1, True, status_check(
+        0, True, status_check(2, False, status_check(0, False, success)),
+    )))
     write_classic_area(folder, classic_message("条件分岐を確認します。"), [
         classic_combat_menu("平均レベル", level, 115, image),
+        classic_combat_menu("状態を調べる", status, 235, image),
         classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
     ])
     return summary
@@ -572,6 +585,14 @@ def verify_classic_level_branch(summary):
     ):
         *_, result = engine_requests(dict(start, member_levels=levels), CHOOSE, click)
         assert result["message"] == expected, result
+
+
+def verify_classic_status_branch(summary):
+    start = dict(command="start", path=str(summary), member_levels=[2, 2])
+    click = dict(command="click", id=1)
+    *_, result, _, repeated = engine_requests(start, CHOOSE, click, CHOOSE, click)
+    for view in (result, repeated):
+        assert view["message"] == "眠っているのは一人だけです。", view
 
 
 def verify_classic_information_cards(folder):
@@ -1189,7 +1210,9 @@ if __name__ == "__main__":
             verify_classic_item_grant(Path(folder) / "クラシック道具配布")
             verify_classic_information_cards(Path(folder) / "クラシック情報カード")
             verify_classic_branch_fixture(write_classic_branch_fixture(Path(folder) / "クラシック分岐"))
-            verify_classic_level_branch(write_classic_condition_fixture(Path(folder) / "クラシック条件分岐"))
+            conditions = write_classic_condition_fixture(Path(folder) / "クラシック条件分岐")
+            verify_classic_level_branch(conditions)
+            verify_classic_status_branch(conditions)
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")

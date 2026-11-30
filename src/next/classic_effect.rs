@@ -300,7 +300,7 @@ impl EventState {
     pub(super) fn vanish_fighter(&mut self, fighter: Selected) -> Result<(), String> {
         if let Selected::Companion(id) = fighter {
             self.battle_round.remove_companion(id);
-            if self.classic_vanish_rules.keep_companions {
+            if self.classic_compatibility.keep_companions {
                 self.classic_companions.state_mut(id)?.withdrawn = true;
                 return Ok(());
             }

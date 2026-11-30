@@ -86,7 +86,7 @@ fn open_event(
         .ok_or_else(|| format!("no readable area with ID {}", summary.start_area))?;
     let mut scene = event::Scene::new(summary.flags);
     scene.steps = summary.steps;
-    scene.vanish_rules = event::ClassicVanishRules::load(&directory);
+    scene.compatibility = event::ClassicCompatibility::load(&directory);
     scene.party_beasts = next::load_party_beasts(&inn_state.party)?;
     let (mut conversation, cards) = event::open_area(&path, summary.start_area, &mut scene)?;
     let mut status = inn_state
