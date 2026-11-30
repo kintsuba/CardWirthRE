@@ -221,7 +221,7 @@ fn advance_classic_with_budget(
         sounds.append(&mut session.conversation.sounds);
         waits.append(&mut session.conversation.waits_ms);
         let (mut conversation, cards) = event::open_area(&path, id, &mut session.scene)?;
-        conversation.set_selected_slot(session.conversation.selected_slot());
+        conversation.set_selection(session.conversation.selection());
         session.scene.party_visible = true;
         session.scene.redisplay(
             &session.inn_state,
@@ -257,6 +257,7 @@ fn advance_classic_with_budget(
             previous_music,
             session.inn_state.clone(),
             session.status.clone(),
+            session.conversation.selection(),
         )?;
         let bgm = std::mem::take(&mut session.conversation.bgm);
         let sounds = std::mem::take(&mut session.conversation.sounds);
@@ -354,21 +355,24 @@ fn finish_classic_battle_with_budget(
     let mut updated = session.clone();
     updated.conversation.finish_battle();
     let selected = if area_change.is_some() {
-        battle.classic_selected_slot()
+        battle.classic_selection()
     } else {
-        updated.conversation.selected_slot()
+        updated.conversation.selection()
     };
-    updated
-        .conversation
-        .set_selected_slot(selected.filter(|&slot| {
-            status
+    let scene = battle.classic_scene();
+    updated.conversation.set_selection(selected.filter(|&cast| {
+        match cast {
+            next::Selected::Party(slot) => status
                 .get(usize::from(slot))
-                .is_some_and(|status| !status.vanished)
-        }));
+                .is_some_and(|status| !status.vanished),
+            next::Selected::Companion(id) => scene.companions.selected_status(id).is_some(),
+            next::Selected::Enemy(_) => false,
+        }
+    }));
     updated.conversation.area_change = area_change;
     updated.inn_state = inn_state;
     updated.status = status;
-    updated.scene = battle.classic_scene();
+    updated.scene = scene;
     updated.battle = None;
     let mut next = advance_classic_with_budget(&mut updated, area_budget)?;
     *session = updated;

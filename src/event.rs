@@ -18,7 +18,7 @@ pub struct Conversation {
     current: Option<usize>,
     returns: Vec<EventReturn>,
     jump_depth: usize,
-    selected: Option<u8>,
+    selected: Option<next::Selected>,
     dialogue_line: Option<(u8, usize)>,
     member_selection: Option<Vec<u8>>,
     pub bgm: Vec<String>,
@@ -334,6 +334,11 @@ pub(crate) enum Kind {
     },
     BranchFlag(String),
     BranchRandom(u32),
+    SelectRandomCast {
+        ranges: u8,
+        levels: Option<(i32, i32)>,
+        status: Option<LifeStatus>,
+    },
     BranchAbility(AbilityCheck),
     CheckFlag(String),
     ChangeFlag(String, Option<bool>),
@@ -739,11 +744,58 @@ impl Conversation {
     }
 
     pub(crate) fn selected_slot(&self) -> Option<u8> {
+        match self.selected {
+            Some(next::Selected::Party(slot)) => Some(slot),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn selection(&self) -> Option<next::Selected> {
         self.selected
     }
 
-    pub(crate) fn set_selected_slot(&mut self, selected: Option<u8>) {
+    pub(crate) fn set_selection(&mut self, selected: Option<next::Selected>) {
         self.selected = selected;
+    }
+
+    fn selected_companion(&self) -> Option<u32> {
+        match self.selected {
+            Some(next::Selected::Companion(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn update_party_selection<T>(&mut self, update: impl FnOnce(&mut Option<u8>) -> T) -> T {
+        let previous = self.selected_slot();
+        let mut slot = previous;
+        let result = update(&mut slot);
+        if slot != previous {
+            self.selected = slot.map(next::Selected::Party);
+        }
+        result
+    }
+
+    fn selected_status<'a>(
+        &mut self,
+        status: &'a [MemberStatus],
+        party: &Party,
+        scene: &'a Scene,
+    ) -> Option<(&'a MemberStatus, bool)> {
+        if let Some(next::Selected::Companion(id)) = self.selected {
+            if let Some(found) = scene.companions.selected_status(id) {
+                return Some(found);
+            }
+        }
+        let slot = self
+            .selected_slot()
+            .filter(|&slot| {
+                status
+                    .get(usize::from(slot))
+                    .is_some_and(|member| !member.vanished)
+            })
+            .or_else(|| classic_random_member(status, party.members.as_deref()));
+        self.selected = slot.map(next::Selected::Party);
+        slot.map(|slot| (&status[usize::from(slot)], party.member_reversed(slot)))
     }
 
     pub(crate) fn member_selection(&self) -> Option<&[u8]> {
@@ -794,7 +846,7 @@ impl Conversation {
                 if !candidates.contains(&slot) {
                     return Err("unknown party member".into());
                 }
-                self.selected = Some(slot);
+                self.selected = Some(next::Selected::Party(slot));
             }
             let node = &self.tree.nodes[self.current.ok_or("event finished")?];
             return self.seek(
@@ -837,7 +889,8 @@ impl Conversation {
                 next = Some(return_to.next);
                 continue;
             };
-            let node = &self.tree.nodes[id];
+            let tree = Arc::clone(&self.tree);
+            let node = &tree.nodes[id];
             next = self.child(node, scene, |_| true)?;
             match &node.kind {
                 Kind::Message(text, _) if self.shows_message(node, text, scene)? => {
@@ -848,9 +901,10 @@ impl Conversation {
                     let Some(members) = inn_state.party.members.as_deref() else {
                         continue;
                     };
-                    let Some(slot) =
-                        Self::dialogue_speaker(&mut self.selected, speaker, members, status)
-                    else {
+                    let speaker_slot = self.update_party_selection(|selection| {
+                        Self::dialogue_speaker(selection, speaker, members, status)
+                    });
+                    let Some(slot) = speaker_slot else {
                         continue;
                     };
                     let line = lines.iter().position(|line| {
@@ -896,7 +950,7 @@ impl Conversation {
                         self.member_selection = Some(candidates);
                         return Ok(());
                     }
-                    self.selected = next::random_slot(&candidates);
+                    self.selected = next::random_slot(&candidates).map(next::Selected::Party);
                     next = self.boolean_child(node, self.selected.is_some(), scene)?;
                 }
                 Kind::BranchArea => {
@@ -916,12 +970,8 @@ impl Conversation {
                     let level = if *average {
                         classic_average_level(status, members)
                     } else {
-                        self.selected = self
-                            .selected
-                            .filter(|&slot| !status[usize::from(slot)].vanished)
-                            .or_else(|| classic_random_member(status, members));
-                        self.selected
-                            .map(|slot| i32::from(status[usize::from(slot)].level))
+                        self.selected_status(status, &inn_state.party, scene)
+                            .map(|(member, _)| i32::from(member.level))
                     };
                     next = self.boolean_child(
                         node,
@@ -933,19 +983,13 @@ impl Conversation {
                     let condition = scene.compatibility.status(*condition);
                     let members = inn_state.party.members.as_deref();
                     let result = if matches!(target, StatusTarget::Selected) {
-                        self.selected = self
-                            .selected
-                            .filter(|&slot| !status[usize::from(slot)].vanished)
-                            .or_else(|| classic_random_member(status, members));
-                        self.selected.is_some_and(|slot| {
-                            status[usize::from(slot)].matches_classic_life_status(
-                                condition,
-                                inn_state.party.member_reversed(slot),
-                            )
-                        })
+                        self.selected_status(status, &inn_state.party, scene)
+                            .is_some_and(|(member, reversed)| {
+                                member.matches_classic_life_status(condition, reversed)
+                            })
                     } else {
                         let (result, decisive) = target.party_result(condition, status, members);
-                        self.selected = decisive.or(self.selected);
+                        self.selected = decisive.map(next::Selected::Party).or(self.selected);
                         result
                     };
                     next = self.boolean_child(node, result, scene)?;
@@ -959,12 +1003,26 @@ impl Conversation {
                 Kind::BranchRandom(percent) => {
                     next = self.boolean_child(node, next::random_below(100) < *percent, scene)?;
                 }
-                Kind::BranchAbility(check) => {
-                    let result = check.party(
+                Kind::SelectRandomCast {
+                    ranges,
+                    levels,
+                    status: condition,
+                } => {
+                    let candidate = next::select_classic_area_cast(
+                        &inn_state.party,
                         status,
-                        inn_state.party.members.as_deref(),
-                        &mut self.selected,
+                        scene,
+                        *ranges,
+                        *levels,
+                        *condition,
                     );
+                    self.selected = candidate.or(self.selected);
+                    next = self.boolean_child(node, candidate.is_some(), scene)?;
+                }
+                Kind::BranchAbility(check) => {
+                    let result = self.update_party_selection(|selection| {
+                        check.party(status, inn_state.party.members.as_deref(), selection)
+                    });
                     next = self.boolean_child(node, result, scene)?;
                 }
                 Kind::ChangeFlag(name, value) => {
@@ -1035,7 +1093,7 @@ impl Conversation {
                         scene.steps.as_mut().map_err(|error| error.clone())?,
                         source,
                         destination,
-                        self.selected,
+                        self.selected_slot(),
                     );
                     next = self.child(node, scene, |_| true)?;
                 }
@@ -1076,9 +1134,9 @@ impl Conversation {
                 }
                 Kind::ChangeBackground(cells) => {
                     next::change_classic_background(&mut scene.backgrounds, cells);
-                    scene.redisplay(inn_state, status, self.selected);
+                    scene.redisplay(inn_state, status, self.selected_slot());
                 }
-                Kind::Redisplay => scene.redisplay(inn_state, status, self.selected),
+                Kind::Redisplay => scene.redisplay(inn_state, status, self.selected_slot()),
                 Kind::PartyVisibility(visible) => scene.party_visible = *visible,
                 Kind::BranchMoney(amount) => {
                     next = self.boolean_child(
@@ -1092,13 +1150,21 @@ impl Conversation {
                     let passes = match scope {
                         _ if name.is_empty() => false,
                         0 => {
-                            self.selected = self
-                                .selected
-                                .or_else(|| classic_random_member(status, members));
-                            self.selected.is_some_and(|slot| {
+                            if let Some(found) = self
+                                .selected_companion()
+                                .and_then(|id| scene.companions.has_coupon(id, name))
+                            {
+                                found
+                            } else {
+                                self.selected = self
+                                    .selected_slot()
+                                    .or_else(|| classic_random_member(status, members))
+                                    .map(next::Selected::Party);
+                                self.selected_slot().is_some_and(|slot| {
                                 name == CLASSIC_MP3_COUPON
                                     || has_party_coupon(members.unwrap_or(&[]), slot, name)
-                            })
+                                })
+                            }
                         }
                         1..=3 => {
                             let any = *scope != 2;
@@ -1110,9 +1176,13 @@ impl Conversation {
                             if name == CLASSIC_MP3_COUPON && !slots.is_empty() {
                                 true
                             } else {
-                                self.selected = slots.iter().copied().find(|&slot| {
-                                    has_party_coupon(members.unwrap_or(&[]), slot, name) == any
-                                });
+                                self.selected = slots
+                                    .iter()
+                                    .copied()
+                                    .find(|&slot| {
+                                        has_party_coupon(members.unwrap_or(&[]), slot, name) == any
+                                    })
+                                    .map(next::Selected::Party);
                                 slots.is_empty() || (self.selected.is_some() == any)
                             }
                         }
@@ -1126,13 +1196,19 @@ impl Conversation {
                     next = self.boolean_child(node, passes, scene)?;
                 }
                 Kind::ChangeCoupon { name, value, scope } => {
-                    if classic_coupon_change_allowed(name, *scope)? {
+                    if classic_coupon_change_allowed(name, *scope)?
+                        && !(*scope == 0
+                            && self.selected_companion().is_some_and(|id| {
+                                scene.companions.change_selected_coupon(id, name, *value)
+                            }))
+                    {
                         let members = inn_state.party.members.as_deref_mut().unwrap_or(&mut []);
                         let random = || classic_random_member(status, Some(members));
                         let slot = match scope {
                             0 => {
-                                self.selected = self.selected.or_else(random);
-                                self.selected
+                                let selected = self.selected_slot().or_else(random);
+                                self.selected = selected.map(next::Selected::Party);
+                                selected
                             }
                             1 => random(),
                             _ => None,
@@ -1163,14 +1239,19 @@ impl Conversation {
                     inn_state.change_completion_stamp(title, *add);
                 }
                 Kind::Effect(effect) => {
+                    let previous = self.selected_slot();
+                    let mut selected = previous;
                     let vanished = effect.apply_in_area(
-                        &mut self.selected,
+                        &mut selected,
                         status,
                         inn_state.party.members.as_deref_mut(),
                         &mut scene.party_beasts,
                         &mut self.sounds,
                         scene.compatibility.cancel_before_redisposition,
                     )?;
+                    if selected != previous {
+                        self.selected = selected.map(next::Selected::Party);
+                    }
                     for slot in vanished.iter().copied() {
                         let slot = usize::from(slot);
                         if !status[slot].vanish_pending {
@@ -1191,16 +1272,19 @@ impl Conversation {
                     scope,
                 } => {
                     if *scope == 0 && *quantity > 0 {
-                        self.selected = self.selected.or_else(|| {
-                            classic_random_member(status, inn_state.party.members.as_deref())
-                        });
+                        self.selected = self
+                            .selected_slot()
+                            .or_else(|| {
+                                classic_random_member(status, inn_state.party.members.as_deref())
+                            })
+                            .map(next::Selected::Party);
                     }
                     inn_state.party.grant_classic_item(
                         directory,
                         *id,
                         *quantity,
                         *scope,
-                        self.selected,
+                        self.selected_slot(),
                         status,
                     )?;
                 }
@@ -2123,6 +2207,30 @@ fn read_node(
             decode(read_field(input, "first flag name")?)?,
             decode(read_field(input, "second flag name")?)?,
         ),
+        70 => {
+            let ranges = take(input, 1, "classic random selection ranges")?[0];
+            let options = take(input, 1, "classic random selection options")?[0];
+            let levels = if options & 1 != 0 {
+                Some((
+                    read_i32(input, "minimum level")?,
+                    read_i32(input, "maximum level")?,
+                ))
+            } else {
+                None
+            };
+            let status = if options & 2 != 0 {
+                Some(LifeStatus::read(
+                    take(input, 1, "random selection status")?[0],
+                )?)
+            } else {
+                None
+            };
+            Kind::SelectRandomCast {
+                ranges,
+                levels,
+                status,
+            }
+        }
         72 => Kind::CheckStep(
             decode(read_field(input, "step name")?)?,
             read_i32(input, "step reference value")?,
@@ -2205,15 +2313,6 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         32 | 39 => {
             read_field(input, "content text property")?;
             take(input, 5, "content properties")?;
-        }
-        70 => {
-            let options = take(input, 2, "random selection properties")?[1];
-            if options & 1 != 0 {
-                take(input, 8, "random selection level bounds")?;
-            }
-            if options & 2 != 0 {
-                take(input, 1, "random selection status")?;
-            }
         }
         71 => {
             take(input, 2, "keycode properties")?;

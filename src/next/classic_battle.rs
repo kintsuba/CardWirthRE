@@ -43,6 +43,29 @@ impl ClassicCompanions {
         u32::try_from(id).is_ok_and(|id| self.get(id).is_some())
     }
 
+    pub(crate) fn selected_status(&self, id: u32) -> Option<(&MemberStatus, bool)> {
+        let state = &self.get(id)?.state;
+        Some((&state.status, state.coupons.contains_key("：Ｒ")))
+    }
+
+    pub(crate) fn has_coupon(&self, id: u32, name: &str) -> Option<bool> {
+        Some(self.get(id)?.state.coupons.contains_key(name))
+    }
+
+    pub(crate) fn change_selected_coupon(
+        &mut self,
+        id: u32,
+        name: &str,
+        value: Option<i32>,
+    ) -> bool {
+        if self.get(id).is_none() {
+            return false;
+        }
+        let state = self.state_mut(id).expect("companion exists");
+        event::change_classic_coupon(&mut state.coupons, name, value);
+        true
+    }
+
     pub(crate) fn change(&mut self, directory: &Path, id: i32, join: bool) -> Result<(), String> {
         let Ok(cast_id) = u32::try_from(id) else {
             return Ok(());
@@ -107,6 +130,7 @@ impl Session {
         previous_music: &str,
         inn_state: InnState,
         status: Vec<MemberStatus>,
+        selected: Option<Selected>,
     ) -> Result<(Self, Value), String> {
         let directory = area_path.parent().unwrap_or_else(|| Path::new("."));
         let wid = find_wid(directory, id, 1)?;
@@ -116,6 +140,7 @@ impl Session {
         let mut session =
             Self::classic_zone(area_path, title, scene, previous_music, inn_state, status)?;
         let mut state = session.state.clone();
+        state.selected = selected;
         if state.status.is_empty() {
             state.status.push(MemberStatus::new(default_member_level()));
             state.party_size = 1;
@@ -211,11 +236,8 @@ impl Session {
         (inn_state, self.state.status.clone())
     }
 
-    pub(crate) fn classic_selected_slot(&self) -> Option<u8> {
-        match self.state.selected {
-            Some(Selected::Party(slot)) => Some(slot),
-            _ => None,
-        }
+    pub(crate) fn classic_selection(&self) -> Option<Selected> {
+        self.state.selected
     }
 
     pub(crate) fn classic_scene(&self) -> event::Scene {
@@ -232,6 +254,73 @@ impl Session {
             compatibility: self.state.classic_compatibility,
         }
     }
+}
+
+pub(crate) fn select_classic_area_cast(
+    party: &Party,
+    status: &[MemberStatus],
+    scene: &event::Scene,
+    ranges: u8,
+    levels: Option<(i32, i32)>,
+    condition: Option<LifeStatus>,
+) -> Option<Selected> {
+    choose_classic_cast(&classic_area_cast_candidates(
+        party,
+        status,
+        &scene.companions,
+        ranges,
+        levels,
+        condition,
+    ))
+}
+
+fn classic_area_cast_candidates(
+    party: &Party,
+    status: &[MemberStatus],
+    companions: &ClassicCompanions,
+    ranges: u8,
+    levels: Option<(i32, i32)>,
+    condition: Option<LifeStatus>,
+) -> Vec<Selected> {
+    let mut candidates = Vec::new();
+    if ranges & 1 != 0 {
+        candidates.extend(
+            event::classic_member_candidates(status, party.members.as_deref(), true)
+                .into_iter()
+                .filter(|&slot| {
+                    classic_random_cast_matches(&status[usize::from(slot)], levels, condition)
+                })
+                .map(Selected::Party),
+        );
+    }
+    if ranges & 4 != 0 {
+        candidates.extend(
+            companions
+                .0
+                .iter()
+                .filter(|cast| {
+                    !cast.state.status.vanished
+                        && !cast.state.coupons.contains_key("：Ｒ")
+                        && classic_random_cast_matches(&cast.state.status, levels, condition)
+                })
+                .map(|cast| Selected::Companion(cast.id)),
+        );
+    }
+    candidates
+}
+
+fn classic_random_cast_matches(
+    member: &MemberStatus,
+    levels: Option<(i32, i32)>,
+    condition: Option<LifeStatus>,
+) -> bool {
+    let level = i32::from(member.level);
+    levels.is_none_or(|(min, max)| (min <= 0 || min <= level) && (max <= 0 || level <= max))
+        && condition.is_none_or(|test| member.matches_classic_life_status(test, false))
+}
+
+fn choose_classic_cast(candidates: &[Selected]) -> Option<Selected> {
+    (!candidates.is_empty()).then(|| candidates[random_below(candidates.len() as u32) as usize])
 }
 
 fn read_battle(directory: &Path, id: u32, wid: &Wid) -> Result<Battle, String> {
@@ -430,6 +519,35 @@ fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState), String> {
 }
 
 impl EventState {
+    pub(super) fn select_classic_random_cast(
+        &mut self,
+        ranges: u8,
+        levels: Option<(i32, i32)>,
+        status: Option<LifeStatus>,
+    ) -> Result<bool, String> {
+        let mut candidates = classic_area_cast_candidates(
+            &self.inn_state.party,
+            &self.status,
+            &self.classic_companions,
+            ranges,
+            levels,
+            status,
+        );
+        if ranges & 2 != 0 {
+            for index in self.visible_card_search_enemies()? {
+                let target = Selected::Enemy(index);
+                if !self.fighter_reversed(target)
+                    && classic_random_cast_matches(&self.enemy_state(index)?.status, levels, status)
+                {
+                    candidates.push(target);
+                }
+            }
+        }
+        let selected = choose_classic_cast(&candidates);
+        self.selected = selected.or(self.selected);
+        Ok(selected.is_some())
+    }
+
     pub(super) fn give_classic_item(
         &mut self,
         id: i32,
@@ -871,6 +989,15 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         },
         Kind::BranchFlag(name) => Action::BranchFlag(name.clone()),
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
+        Kind::SelectRandomCast {
+            ranges,
+            levels,
+            status,
+        } => Action::SelectClassicRandomCast {
+            ranges: *ranges,
+            levels: *levels,
+            status: *status,
+        },
         Kind::BranchAbility(check) => Action::BranchAbility(*check),
         Kind::ChangeFlag(name, value) => Action::ChangeClassicFlag(name.clone(), *value),
         Kind::SubstituteFlag(source, destination) => Action::SubstituteFlag {

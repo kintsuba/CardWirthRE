@@ -24,6 +24,7 @@ mod battle_round;
 mod card_play;
 mod classic_battle;
 pub(crate) use classic_battle::ClassicCompanions;
+pub(crate) use classic_battle::select_classic_area_cast;
 mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
@@ -186,6 +187,11 @@ enum Action {
         category: KeycodeCategory,
     },
     BranchRandom(u32),
+    SelectClassicRandomCast {
+        ranges: u8,
+        levels: Option<(i32, i32)>,
+        status: Option<LifeStatus>,
+    },
     SelectRandomCast {
         ranges: u8,
         levels: Option<(u32, u32)>,
@@ -3775,6 +3781,14 @@ impl EventState {
                 }
                 Action::BranchRandom(percent) => {
                     frame.next = self.boolean_branch(&node, random_below(100) < *percent)?;
+                }
+                Action::SelectClassicRandomCast {
+                    ranges,
+                    levels,
+                    status,
+                } => {
+                    let found = self.select_classic_random_cast(*ranges, *levels, *status)?;
+                    frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::SelectRandomCast {
                     ranges,

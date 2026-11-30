@@ -18,9 +18,9 @@ def field(s):
     return number(len(data)) + data
 
 
-def classic_cast(name, cast_id, *, hp=17, max_hp=17, sleeping=False, items=(), beasts=()):
+def classic_cast(name, cast_id, *, level=1, hp=17, max_hp=17, sleeping=False, items=(), beasts=()):
     return (b"\2" + number(0) + field(name) + number(40000 + cast_id) + bytes(10)
-            + number(1) + number(0) + field("") + number(hp) + number(max_hp) + bytes(20)
+            + number(level) + number(0) + field("") + number(hp) + number(max_hp) + bytes(20)
             + number(6) * 6 + bytes(20) + bytes([sleeping]) + number(40 if sleeping else 0)
             + bytes(48) + number(len(items)) + b"".join(items) + number(0)
             + number(len(beasts)) + b"".join(beasts) + number(0))

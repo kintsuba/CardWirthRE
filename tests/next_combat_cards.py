@@ -625,6 +625,34 @@ def verify_classic_round_branch(summary):
     assert returned["finished"], returned
 
 
+def write_classic_search_fixture(folder):
+    write_summary(folder, 40000, "選択と所持分岐を確認します。")
+    summary = folder / "Summary.wsm"
+    image = classic_image()
+    summary.write_bytes(image + summary.read_bytes()[4:])
+    failed = classic_message("ランダム選択に失敗しました。")
+    succeeded = classic_message("眠っているレベル2の道案内人を選びました。")
+    verify_selection = classic_boolean(25, field("道案内") + number(0) + b"\0", succeeded, failed)
+    no_match = classic_boolean(70, b"\4\1" + number(3) * 2, failed, verify_selection)
+    select = classic_boolean(70, b"\4\3" + number(2) * 2 + b"\t", no_match, failed)
+    join = node(26, "", [select], number(1))
+    companion = classic_cast("道案内人", 1, level=2, sleeping=True)
+    (folder / "Mate1.wid").write_bytes(
+        companion[:1] + image + companion[5:-4] + number(1) + field("道案内") + number(0)
+    )
+    write_classic_area(folder, classic_message("選択と所持分岐を確認します。"), [
+        classic_combat_menu("道案内人を選ぶ", join, 115, image),
+        classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
+    ])
+    return summary
+
+
+def verify_classic_search_fixture(summary):
+    start = dict(command="start", path=str(summary), member_levels=[2, 2])
+    *_, selected = engine_requests(start, CHOOSE, dict(command="click", id=0))
+    assert selected["message"] == "眠っているレベル2の道案内人を選びました。", selected
+
+
 def verify_classic_information_cards(folder):
     write_summary(folder, 40000, "情報カードを入手し、戦闘とエリアをまたいで確認します。")
     (folder / "Info1.wid").write_bytes(
@@ -1224,8 +1252,11 @@ if __name__ == "__main__":
     parser.add_argument("--event-end-fixture", type=Path)
     parser.add_argument("--classic-branch-fixture", type=Path)
     parser.add_argument("--classic-condition-fixture", type=Path)
+    parser.add_argument("--classic-search-fixture", type=Path)
     args = parser.parse_args()
-    if args.classic_condition_fixture:
+    if args.classic_search_fixture:
+        verify_classic_search_fixture(write_classic_search_fixture(args.classic_search_fixture))
+    elif args.classic_condition_fixture:
         conditions = write_classic_condition_fixture(args.classic_condition_fixture)
         verify_classic_level_branch(conditions)
         verify_classic_status_branch(conditions)
@@ -1250,6 +1281,7 @@ if __name__ == "__main__":
             verify_classic_level_branch(conditions)
             verify_classic_status_branch(conditions)
             verify_classic_round_branch(conditions)
+            verify_classic_search_fixture(write_classic_search_fixture(Path(folder) / "クラシック選択と所持"))
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")
