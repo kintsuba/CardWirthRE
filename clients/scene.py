@@ -10,11 +10,12 @@ from pathlib import Path
 import subprocess
 from time import monotonic
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
 
 
 WIDTH, HEIGHT = 632, 420
 DESK, STAGE, INK, CARD, EDGE = "#e2eaf0", "#162936", "#1d3442", "#f4f9fb", "#567d91"
+APP_NAME = "CardWirthReiwa"
 
 
 def interpolate(start, end, fraction):
@@ -54,7 +55,7 @@ class Preview:
         self.busy = False
         self.previous = None
         self.photos = []
-        self.root.title("令和版CardWirth 画面プレビュー")
+        self.root.title(f"{APP_NAME} 画面プレビュー")
         self.root.configure(background=DESK)
         self.canvas = tk.Canvas(root, width=WIDTH, height=HEIGHT, background=STAGE, highlightthickness=0)
         self.canvas.pack(padx=18, pady=(18, 10))
@@ -158,10 +159,16 @@ class Preview:
         except (OSError, ValueError) as error:
             self.show_error(f"エンジンの応答を読み取れませんでした。\n{error}")
             return
-        if "error" in reply:
-            self.show_error(reply["error"])
+        if not isinstance(reply, dict) or reply.get("version") != 1:
+            self.show_error("エンジンが対応する通信仕様のバージョンを確認できませんでした（必要なバージョンは 1）。")
             return
-        result = reply["result"]
+        if "error" in reply:
+            self.show_error(str(reply["error"]))
+            return
+        result = reply.get("result")
+        if not isinstance(result, dict):
+            self.show_error("エンジンの応答に画面の情報がありません。")
+            return
         visual_events = result.pop("visual_events", ())
         events = iter(visual_events if self.animate else ())
         self.message.configure(text="")
@@ -227,11 +234,47 @@ class Preview:
                 button.focus_set()
 
 
+def choose_launch_paths(root, default_engine):
+    dialog = tk.Toplevel(root)
+    dialog.title(f"{APP_NAME} を起動")
+    frame = ttk.Frame(dialog, padding=12)
+    frame.pack(fill="both", expand=True)
+    frame.columnconfigure(1, weight=1)
+    summary = tk.StringVar(dialog)
+    engine = tk.StringVar(dialog, value=str(default_engine))
+    fields = ((summary, "シナリオの概要ファイル"), (engine, "エンジンの実行ファイル"))
+    selection = None
+
+    def browse(field, title):
+        path = filedialog.askopenfilename(parent=dialog, title=title)
+        if path:
+            field.set(path)
+
+    def start():
+        nonlocal selection
+        for field, label in fields:
+            if not field.get() or not Path(field.get()).is_file():
+                messagebox.showerror(APP_NAME, f"{label}を選んでください。", parent=dialog)
+                return
+        selection = Path(summary.get()), Path(engine.get()).resolve()
+        dialog.destroy()
+
+    for row, (field, label) in enumerate(fields):
+        ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w")
+        ttk.Entry(frame, textvariable=field, width=55).grid(row=row, column=1, sticky="ew", padx=8, pady=4)
+        ttk.Button(frame, text="参照…", command=lambda f=field, title=label: browse(f, title)).grid(row=row, column=2)
+    ttk.Button(frame, text="開始", command=start).grid(row=len(fields), column=2, pady=(8, 0))
+    dialog.bind("<Return>", lambda _: start())
+    dialog.bind("<Escape>", lambda _: dialog.destroy())
+    root.wait_window(dialog)
+    return selection
+
+
 def main():
     parser = argparse.ArgumentParser(description="NEXTシナリオの画面・移動演出を確認します")
-    parser.add_argument("summary", type=Path)
+    parser.add_argument("summary", type=Path, nargs="?", help="省略すると起動画面でシナリオとエンジンを選べます")
     parser.add_argument("--party-size", type=int, choices=range(1, 7), default=2)
-    parser.add_argument("--engine", type=Path)
+    parser.add_argument("--engine", type=Path, help="使用するエンジンの実行ファイル")
     parser.add_argument("--no-motion", action="store_true", help="移動演出と待機を省略する")
     args = parser.parse_args()
     try:
@@ -239,10 +282,27 @@ def main():
     except ImportError:
         parser.exit(1, "画面プレビューには Pillow が必要です。\n")
     binary = "cardwirth-engine.exe" if os.name == "nt" else "cardwirth-engine"
-    engine = args.engine or Path(__file__).resolve().parents[1] / "target" / "debug" / binary
-    summary = args.summary.resolve()
+    default_engine = Path(__file__).resolve().parents[1] / "target" / "debug" / binary
+    engine = args.engine.resolve() if args.engine is not None else default_engine
     root = tk.Tk()
-    with subprocess.Popen([engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as process:
+    if args.summary is None:
+        root.withdraw()
+        selection = choose_launch_paths(root, engine)
+        if selection is None:
+            root.destroy()
+            return
+        summary, engine = selection
+        root.deiconify()
+    else:
+        summary = args.summary
+    summary = summary.resolve()
+    try:
+        process = subprocess.Popen([engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+    except OSError as error:
+        messagebox.showerror(APP_NAME, f"エンジンを起動できませんでした。\n{error}", parent=root)
+        root.destroy()
+        raise SystemExit(1) from error
+    with process:
         try:
             viewer = Preview(root, process, summary.parent, Image, ImageTk.PhotoImage, not args.no_motion)
             viewer.request("start", path=str(summary), party_size=args.party_size, visual_playback=True)
