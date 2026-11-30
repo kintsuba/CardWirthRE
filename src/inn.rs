@@ -178,6 +178,13 @@ impl Inn {
         self.checkpoint.as_ref()
     }
 
+    pub(crate) fn discard_checkpoint(self) -> Result<(), String> {
+        if self.checkpoint.is_none() {
+            return Err("no saved NEXT adventure".into());
+        }
+        self.save(&self.baseline)
+    }
+
     pub(crate) fn save_checkpoint(&mut self, checkpoint: serde_json::Value) -> Result<(), String> {
         let bytes = self.write(&self.baseline, Some(&checkpoint))?;
         self.original = Some(bytes);

@@ -342,6 +342,7 @@ def main():
     modes.add_argument("--preview", action="store_true")
     modes.add_argument("--play", action="store_true")
     modes.add_argument("--resume", action="store_true", help="宿のJSONファイルからNEXTの冒険を再開")
+    modes.add_argument("--discard-adventure", action="store_true", help="中断したNEXTの冒険を破棄して宿に戻る")
     parser.add_argument("--party-size", type=int, choices=range(1, 7))
     parser.add_argument("--money", type=int, help="新しいパーティーの所持金（sp）")
     parser.add_argument("--inn", help="宿を保存するJSONファイル")
@@ -369,7 +370,17 @@ def main():
     if args.resume:
         play(engine, {"version": 1, "command": "resume", "inn_path": args.path})
         return
-    if args.preview or args.play:
+    if args.discard_adventure:
+        print(f"対象の宿 {args.path}")
+        try:
+            confirmation = input("冒険中の進行と成果を破棄し、出発前の状態に戻しますか？ [y/N] ")
+        except EOFError:
+            confirmation = ""
+        if confirmation.strip().lower() != "y":
+            print("中止しました。")
+            return
+        request = {"version": 1, "command": "discard_adventure", "inn_path": args.path}
+    elif args.preview or args.play:
         request = {
             "version": 1, "command": "start" if args.play else "preview", "path": args.path,
         }
@@ -412,6 +423,9 @@ def main():
     reply = json.loads(run.stdout)
     if "error" in reply:
         sys.exit(reply["error"])
+    if args.discard_adventure:
+        print("中断した冒険を破棄し、宿に戻りました。")
+        return
     if args.preview:
         result = reply["result"]
         if "battle" in result:

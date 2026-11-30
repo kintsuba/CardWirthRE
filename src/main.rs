@@ -656,7 +656,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
         Some("list") => scan(Path::new(
             req["directory"].as_str().ok_or("missing directory")?,
         )),
-        Some("resume") => {
+        Some(command @ ("resume" | "discard_adventure")) => {
             let path = Path::new(
                 req["inn_path"]
                     .as_str()
@@ -664,6 +664,10 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                     .ok_or("missing inn_path")?,
             );
             let (inn, _) = inn::Inn::open(path, None)?;
+            if command == "discard_adventure" {
+                inn.discard_checkpoint()?;
+                return Ok(json!({"adventure_discarded": true}));
+            }
             let (opened, title, result) = next::resume(inn)?;
             let result = next_view(&title, result, &opened);
             *session = Some(Session::Next {
@@ -732,7 +736,10 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             let (inn, mut inn_state) = if let Some(path) = inn_path {
                 let (inn, state) = inn::Inn::open(Path::new(path), money)?;
                 if inn.checkpoint().is_some() {
-                    return Err("this inn has a saved NEXT adventure; use resume".into());
+                    return Err(
+                        "this inn has a saved NEXT adventure; use resume or discard_adventure"
+                            .into(),
+                    );
                 }
                 (Some(inn), state)
             } else {

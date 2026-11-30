@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 
 from coupon_roundtrip import CHOOSE, compact, next_message, next_node, next_text, write_classic_area, write_next_area, write_summary
@@ -1460,6 +1461,34 @@ def verify_checkpoint(folder):
     snapshot = json.loads(inn.read_bytes())
     assert snapshot["party"]["money"] == 12 and "next_checkpoint" not in snapshot
     assert "no saved NEXT adventure" in engine_replies(resume)[0]["error"]
+
+    baseline = snapshot
+    _, suspended = engine_requests(start, suspend)
+    assert suspended["phase"] == "suspended"
+    before_discard = inn.read_bytes()
+    checkpoint = json.loads(before_discard)["next_checkpoint"]
+    assert checkpoint["inn_state"]["party"]["money"] == 19
+    summary.rename(folder / "Summary.moved")
+    assert "error" in engine_replies(resume)[0]
+
+    other = folder / "別の冒険"
+    write_summary(other, 70000, "復旧した宿で別の冒険を始めます。")
+    write_next_area(other, next_node(0))
+    other_start = dict(start, path=str(other / "Summary.wsm"))
+    assert "discard_adventure" in engine_replies(other_start)[0]["error"]
+
+    command = [sys.executable, "-X", "utf8", ENGINE.parents[2] / "clients" / "list.py",
+               "--discard-adventure", inn, ENGINE]
+    cancelled = subprocess.run(command, input="\n", capture_output=True, encoding="utf-8",
+                               check=True, timeout=15)
+    assert "中止しました" in cancelled.stdout and inn.read_bytes() == before_discard
+    discarded = subprocess.run(command, input="y\n", capture_output=True, encoding="utf-8",
+                               check=True, timeout=15)
+    assert "宿に戻りました" in discarded.stdout and json.loads(inn.read_bytes()) == baseline
+    recovered, = engine_requests(other_start)
+    assert recovered["money"] == baseline["party"]["money"]
+    discard = dict(command="discard_adventure", inn_path=str(inn))
+    assert "no saved NEXT adventure" in engine_replies(discard)[0]["error"]
 
 
 if __name__ == "__main__":
