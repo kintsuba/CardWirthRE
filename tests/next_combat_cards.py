@@ -217,8 +217,8 @@ def classic_multiline(text):
     return number(len(data)) + data
 
 
-def classic_message(text):
-    return node(6, "", [], field("") + classic_multiline(text))
+def classic_message(text, *children):
+    return node(6, "", children, field("") + classic_multiline(text))
 
 
 def classic_event(ignition, action):
@@ -699,22 +699,32 @@ def write_classic_beast_fixture(folder):
     summary.write_bytes(image + summary.read_bytes()[4:])
     beast = classic_combat_card(6, "旅の守り手", 1, life_motion(0, 0, 2), keycode="旅の守護")
     (folder / "Beast1.wid").write_bytes(beast[:1] + image + beast[5:-4] + number(3))
-    failure = classic_message("召喚獣の所持判定に失敗しました。")
-
     def payload(quantity, scope):
         return number(1) + number(quantity) + bytes([scope])
 
-    def branch(quantity, scope, success, *, present=True):
-        yes, no = (success, failure) if present else (failure, success)
-        return classic_boolean(23, payload(quantity, scope), yes, no)
-
-    granted = classic_message("全員と荷物袋に召喚獣がいます。")
-    confirm_keycode = classic_boolean(71, b"\2\3" + field("旅の守護"), granted, failure)
-    confirm_bag = branch(1, 3, confirm_keycode)
-    grant = node(30, "", [branch(1, 2, confirm_bag)], payload(1, 4))
+    keycode = classic_boolean(
+        71, b"\2\3" + field("旅の守護"),
+        classic_message("荷物袋に守護のキーコードあり。"),
+        classic_message("荷物袋に守護のキーコードなし。"),
+    )
+    bag = classic_boolean(
+        23, payload(1, 3),
+        classic_message("荷物袋に召喚獣あり。", keycode),
+        classic_message("荷物袋に召喚獣なし。", keycode),
+    )
+    at_least_one = classic_boolean(
+        23, payload(1, 1),
+        classic_message("一部の冒険者に召喚獣あり。", bag),
+        classic_message("冒険者に召喚獣なし。", bag),
+    )
+    party = classic_boolean(
+        23, payload(1, 2), classic_message("全員に召喚獣あり。", bag), at_least_one,
+    )
+    grant = node(37, "", [node(30, "", [party], payload(1, 4))], payload(0, 4))
     removed = classic_message("全員と荷物袋から召喚獣がいなくなりました。")
-    remove = node(37, "", [branch(1, 4, removed, present=False)], payload(0, 4))
-    write_classic_area(folder, classic_message("召喚獣を調べます。"), [
+    remaining = classic_message("召喚獣がまだ残っています。")
+    remove = node(37, "", [classic_boolean(23, payload(1, 4), remaining, removed)], payload(0, 4))
+    write_classic_area(folder, classic_message("召喚獣の付与先を個別に調べます。"), [
         classic_combat_menu("召喚獣を得る", grant, 150, image),
         classic_combat_menu("召喚獣を除く", remove, 270, image),
         classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 390, image),
@@ -730,8 +740,12 @@ def verify_classic_beast_fixture(summary):
 def check_classic_beast_roundtrip(summary, save):
     start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save))
     click = lambda id: dict(command="click", id=id)
-    _, _, message, granted, returned = engine_requests(start, CHOOSE, click(0), CHOOSE, click(2))
-    assert message["message"] == "全員と荷物袋に召喚獣がいます。", message
+    _, _, party, bag, keycode, granted, returned = engine_requests(
+        start, CHOOSE, click(0), CHOOSE, CHOOSE, CHOOSE, click(2),
+    )
+    assert party["message"] == "全員に召喚獣あり。", party
+    assert bag["message"] == "荷物袋に召喚獣あり。", bag
+    assert keycode["message"] == "荷物袋に守護のキーコードあり。", keycode
     assert granted["backpack"] == [{"kind": "beast", "id": 1, "name": "旅の守り手", "quantity": 1}]
     assert all(member["beasts"] == [{"name": "旅の守り手", "remaining_uses": 3}]
                for member in granted["skill_members"]), granted
@@ -766,14 +780,28 @@ def write_classic_skill_fixture(folder):
 
     taught = classic_message("全員が旅の手当てを覚えました。")
     direct = node(28, "", [branch(1, 1, 2, taught)], payload(1, 1, 2))
+    direct = node(35, "", [direct], payload(1, 0, 4))
     checked = classic_message("薬草の知識が2枚見つかりました。")
     shared = node(28, "", [branch(2, 2, 3, checked)], payload(2, 2, 3))
-    removed = classic_message("旅の手当てを1枚、薬草の知識をすべて取り除きました。")
-    check_removed = branch(2, 1, 4, removed, found=False)
+    shared = node(35, "", [shared], payload(2, 0, 4))
+    check_removed = classic_boolean(
+        21, payload(2, 1, 4),
+        classic_message("薬草の知識が残っています。"),
+        classic_message("薬草の知識はすべてなくなりました。"),
+    )
     remove_shared = node(35, "", [check_removed], payload(2, 0, 3))
-    check_one = branch(1, 1, 2, branch(1, 1, 1, remove_shared), found=False)
-    remove = node(35, "", [check_one], payload(1, 1, 2))
-    write_classic_area(folder, classic_message("技能を調べます。"), [
+    at_least_one = classic_boolean(
+        21, payload(1, 1, 1),
+        classic_message("旅の手当ては一部の冒険者に残っています。", remove_shared),
+        classic_message("旅の手当ては誰にも残っていません。", remove_shared),
+    )
+    check_party = classic_boolean(
+        21, payload(1, 1, 2),
+        classic_message("旅の手当ては全員に残っています。", remove_shared),
+        at_least_one,
+    )
+    remove = node(35, "", [check_party], payload(1, 1, 2))
+    write_classic_area(folder, classic_message("技能を失った後、残った技能を個別に調べます。"), [
         classic_combat_menu("技能を伝授", direct, 115, image),
         classic_combat_menu("技能を受取", shared, 235, image),
         classic_combat_menu("技能を忘却", remove, 355, image),
@@ -803,9 +831,10 @@ def verify_classic_skill_fixture(summary):
         assert "荷物袋に移せません" in engine_replies(
             start, CHOOSE, dict(command="unequip_skill", member_slot=0, skill_index=0),
         )[-1]["error"]
-        _, reopened, removed, area, _ = engine_requests(start, CHOOSE, click(2), CHOOSE, leave)
+        _, reopened, party, shared, area, _ = engine_requests(start, CHOOSE, click(2), CHOOSE, CHOOSE, leave)
         assert reopened["skill_members"][0]["skills"][0]["remaining_uses"] == 7, reopened
-        assert removed["message"] == "旅の手当てを1枚、薬草の知識をすべて取り除きました。", removed
+        assert party["message"] == "旅の手当ては一部の冒険者に残っています。", party
+        assert shared["message"] == "薬草の知識はすべてなくなりました。", shared
         assert [card["name"] for member in area["skill_members"] for card in member["skills"]] == ["旅の手当て"], area
 
 
