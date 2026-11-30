@@ -339,6 +339,11 @@ pub(crate) enum Kind {
         levels: Option<(i32, i32)>,
         status: Option<LifeStatus>,
     },
+    BranchKeycode {
+        scope: u8,
+        category: next::KeycodeCategory,
+        keycode: String,
+    },
     BranchAbility(AbilityCheck),
     CheckFlag(String),
     ChangeFlag(String, Option<bool>),
@@ -1018,6 +1023,24 @@ impl Conversation {
                     );
                     self.selected = candidate.or(self.selected);
                     next = self.boolean_child(node, candidate.is_some(), scene)?;
+                }
+                Kind::BranchKeycode {
+                    scope,
+                    category,
+                    keycode,
+                } => {
+                    let (found, selected) = next::classic_area_keycode(
+                        directory,
+                        scene,
+                        inn_state,
+                        status,
+                        self.selected,
+                        *scope,
+                        *category,
+                        keycode,
+                    )?;
+                    self.selected = selected;
+                    next = self.boolean_child(node, found, scene)?;
                 }
                 Kind::BranchAbility(check) => {
                     let result = self.update_party_selection(|selection| {
@@ -2231,6 +2254,11 @@ fn read_node(
                 status,
             }
         }
+        71 => Kind::BranchKeycode {
+            scope: take(input, 1, "classic keycode scope")?[0],
+            category: next::KeycodeCategory::read(take(input, 1, "classic keycode category")?[0])?,
+            keycode: decode(read_field(input, "classic keycode")?)?,
+        },
         72 => Kind::CheckStep(
             decode(read_field(input, "step name")?)?,
             read_i32(input, "step reference value")?,
@@ -2313,10 +2341,6 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         32 | 39 => {
             read_field(input, "content text property")?;
             take(input, 5, "content properties")?;
-        }
-        71 => {
-            take(input, 2, "keycode properties")?;
-            read_field(input, "keycode")?;
         }
         _ => return Err(format!("unsupported content opcode {opcode}")),
     }

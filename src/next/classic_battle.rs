@@ -165,44 +165,17 @@ impl Session {
         inn_state: InnState,
         status: Vec<MemberStatus>,
     ) -> Result<Self, String> {
-        let variables = NextVariables {
-            flags: scene.flags.as_ref().map_err(Clone::clone)?.clone(),
-            ..NextVariables::default()
-        };
-        let state = EventState {
-            summary: path.to_owned(),
-            title: title.to_owned(),
-            directory: path.parent().unwrap_or_else(|| Path::new(".")).to_owned(),
-            party_size: status.len() as u8,
-            member_names: None,
-            selected: None,
-            battle: None,
-            enemy_states: HashMap::new(),
-            battle_decks: Vec::new(),
-            battle_round: BattleRound::default(),
-            card_activation: None,
-            party_beasts: scene.party_beasts.clone(),
-            field_card_report: None,
-            music: previous_music.to_owned(),
-            variables: Some(variables),
-            classic: true,
-            classic_steps: scene.steps.clone(),
-            classic_compatibility: scene.compatibility,
-            classic_companions: scene.companions.clone(),
-            bgm: Vec::new(),
-            sounds: Vec::new(),
-            embedded_sounds: Vec::new(),
-            movements: Vec::new(),
-            visual_playback: None,
-            waits_ms: Vec::new(),
-            backgrounds: scene.backgrounds.clone(),
-            moved_menu_cards: HashMap::new(),
-            restrictions: Restrictions::default(),
-            party_visible: scene.party_visible,
-            info_cards: scene.info_cards.clone(),
+        scene.flags.as_ref().map_err(Clone::clone)?;
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        let state = EventState::from_classic_scene(
+            directory,
+            path,
+            title,
+            scene,
+            previous_music,
             inn_state,
             status,
-        };
+        );
         let bytes = fs::read(path).map_err(|error| at(path, error))?;
         let mut input = bytes.as_slice();
         take(&mut input, 5, "classic area header")?;
@@ -254,6 +227,30 @@ impl Session {
             compatibility: self.state.classic_compatibility,
         }
     }
+}
+
+pub(crate) fn classic_area_keycode(
+    directory: &Path,
+    scene: &event::Scene,
+    inn_state: &InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    scope: u8,
+    category: KeycodeCategory,
+    keycode: &str,
+) -> Result<(bool, Option<Selected>), String> {
+    let mut state = EventState::from_classic_scene(
+        directory,
+        Path::new(""),
+        "",
+        scene,
+        "",
+        inn_state.clone(),
+        status.to_vec(),
+    );
+    state.selected = selected;
+    let found = state.has_keycode(scope, category, keycode)?;
+    Ok((found, state.selected))
 }
 
 pub(crate) fn select_classic_area_cast(
@@ -519,6 +516,54 @@ fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState), String> {
 }
 
 impl EventState {
+    fn from_classic_scene(
+        directory: &Path,
+        path: &Path,
+        title: &str,
+        scene: &event::Scene,
+        previous_music: &str,
+        inn_state: InnState,
+        status: Vec<MemberStatus>,
+    ) -> Self {
+        Self {
+            summary: path.to_owned(),
+            title: title.to_owned(),
+            directory: directory.to_owned(),
+            party_size: status.len() as u8,
+            member_names: None,
+            selected: None,
+            battle: None,
+            enemy_states: HashMap::new(),
+            battle_decks: Vec::new(),
+            battle_round: BattleRound::default(),
+            card_activation: None,
+            party_beasts: scene.party_beasts.clone(),
+            field_card_report: None,
+            music: previous_music.to_owned(),
+            variables: scene.flags.as_ref().ok().map(|flags| NextVariables {
+                flags: flags.clone(),
+                ..NextVariables::default()
+            }),
+            classic: true,
+            classic_steps: scene.steps.clone(),
+            classic_compatibility: scene.compatibility,
+            classic_companions: scene.companions.clone(),
+            bgm: Vec::new(),
+            sounds: Vec::new(),
+            embedded_sounds: Vec::new(),
+            movements: Vec::new(),
+            visual_playback: None,
+            waits_ms: Vec::new(),
+            backgrounds: scene.backgrounds.clone(),
+            moved_menu_cards: HashMap::new(),
+            restrictions: Restrictions::default(),
+            party_visible: scene.party_visible,
+            info_cards: scene.info_cards.clone(),
+            inn_state,
+            status,
+        }
+    }
+
     pub(super) fn select_classic_random_cast(
         &mut self,
         ranges: u8,
@@ -989,6 +1034,15 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         },
         Kind::BranchFlag(name) => Action::BranchFlag(name.clone()),
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
+        Kind::BranchKeycode {
+            scope,
+            category,
+            keycode,
+        } => Action::BranchKeycode {
+            scope: *scope,
+            category: *category,
+            keycode: keycode.clone(),
+        },
         Kind::SelectRandomCast {
             ranges,
             levels,

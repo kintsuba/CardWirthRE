@@ -225,12 +225,12 @@ def classic_event(ignition, action):
     return number(1) + node(0, "Start", [action]) + number(1) + number(ignition) + number(0)
 
 
-def classic_combat_card(kind, name, target, motion, *, rarity=0):
+def classic_combat_card(kind, name, target, motion, *, rarity=0, keycode=""):
     no_sound = field("（なし）")
     return (bytes([kind]) + number(0) + field(name) + number(40001) + field("")
             + number(0) + number(1) + bytes([0, 0, target, 4, 2]) + number(0)
             + b"\0" + number(1) + motion + bytes(12) + no_sound * 2
-            + field("") * 5 + bytes([rarity]) + field("") * 2 + number(0) + b"\0"
+            + field(keycode) + field("") * 4 + bytes([rarity]) + field("") * 2 + number(0) + b"\0"
             + (number(1) * 2 + bytes(16) if kind == 3 else number(0)))
 
 
@@ -640,8 +640,16 @@ def write_classic_search_fixture(folder):
     (folder / "Mate1.wid").write_bytes(
         companion[:1] + image + companion[5:-4] + number(1) + field("道案内") + number(0)
     )
+    item = classic_combat_card(3, "通行証", 1, bytes([2]) + bytes(7), keycode="通行許可")
+    (folder / "Item1.wid").write_bytes(item[:1] + image + item[5:])
+    failed_keycode = classic_message("キーコードの判定に失敗しました。")
+    found = classic_message("道具のキーコード「通行許可」が見つかりました。")
+    items_only = classic_boolean(71, b"\2\2" + field("通行許可"), found, failed_keycode)
+    skills_only = classic_boolean(71, b"\2\1" + field("通行許可"), failed_keycode, items_only)
+    issue_pass = node(27, "", [skills_only], number(1) * 2 + b"\3")
     write_classic_area(folder, classic_message("選択と所持分岐を確認します。"), [
         classic_combat_menu("道案内人を選ぶ", join, 115, image),
+        classic_combat_menu("キーコードを調べる", issue_pass, 235, image),
         classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
     ])
     return summary
@@ -651,6 +659,8 @@ def verify_classic_search_fixture(summary):
     start = dict(command="start", path=str(summary), member_levels=[2, 2])
     *_, selected = engine_requests(start, CHOOSE, dict(command="click", id=0))
     assert selected["message"] == "眠っているレベル2の道案内人を選びました。", selected
+    *_, found = engine_requests(start, CHOOSE, dict(command="click", id=1))
+    assert found["message"] == "道具のキーコード「通行許可」が見つかりました。", found
 
 
 def verify_classic_information_cards(folder):

@@ -24,6 +24,7 @@ mod battle_round;
 mod card_play;
 mod classic_battle;
 pub(crate) use classic_battle::ClassicCompanions;
+pub(crate) use classic_battle::classic_area_keycode;
 pub(crate) use classic_battle::select_classic_area_cast;
 mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
@@ -281,11 +282,20 @@ enum BeastCardOperation {
 }
 
 #[derive(Clone, Copy)]
-enum KeycodeCategory {
+pub(crate) enum KeycodeCategory {
     All,
     Skill,
     Item,
     Beast,
+}
+
+impl KeycodeCategory {
+    pub(crate) fn read(raw: u8) -> Result<Self, String> {
+        [Self::All, Self::Skill, Self::Item, Self::Beast]
+            .get(usize::from(raw))
+            .copied()
+            .ok_or_else(|| format!("unsupported keycode card category {raw}"))
+    }
 }
 
 enum Portrait<'a> {
@@ -4958,8 +4968,8 @@ impl EventState {
         category: KeycodeCategory,
         keycode: &str,
     ) -> Result<bool, String> {
-        if scope > 5 {
-            return Err(format!("unsupported NEXT keycode scope {scope}"));
+        if scope > if self.classic { 3 } else { 5 } {
+            return Err(format!("unsupported keycode scope {scope}"));
         }
         if keycode.is_empty() {
             return Ok(false);
@@ -4971,10 +4981,15 @@ impl EventState {
             skill.name == keycode || skill.keycodes.iter().any(|code| code == keycode)
         };
         let selected = if scope == 0 {
-            match self.card_search_selection() {
+            let selection = if self.classic {
+                self.classic_selected_member()
+            } else {
+                self.card_search_selection()
+            };
+            match selection {
                 Some(Selected::Party(slot)) => Some(slot),
-                Some(Selected::Enemy(index)) => {
-                    let cast = self.enemy_state(index)?;
+                Some(target) if self.classic || matches!(target, Selected::Enemy(_)) => {
+                    let cast = self.cast_state(target)?;
                     return Ok((search_items
                         && cast.item_cards.iter().any(|card| card.has_keycode(keycode)))
                         || (search_skills
@@ -4992,8 +5007,22 @@ impl EventState {
         } else {
             None
         };
+        let candidates = if self.classic {
+            event::classic_member_candidates(
+                &self.status,
+                self.inn_state.party.members.as_deref(),
+                true,
+            )
+        } else {
+            self.member_candidates(true)
+        };
         if matches!(scope, 0 | 1 | 3) {
-            for slot in self.member_candidates(true) {
+            let slots = if let Some(slot) = selected.as_ref().filter(|_| self.classic) {
+                std::slice::from_ref(slot)
+            } else {
+                &candidates
+            };
+            for &slot in slots {
                 if selected.is_some_and(|selected| selected != slot) {
                     continue;
                 }
@@ -5052,7 +5081,7 @@ impl EventState {
         }
         if search_skills && scope != 3 {
             // Learned skills can satisfy legacy backpack searches.
-            for slot in self.member_candidates(true) {
+            for slot in candidates {
                 if self.party_skill_count(slot, 1, &matches_skill)? != 0 {
                     return Ok(true);
                 }
