@@ -1,17 +1,125 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::event::{BackpackCard, BackpackItem, BackpackSkill, Member, Party, MAX_PARTY_MONEY};
 
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const VERSION: u32 = 6;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
+    let path = Path::new(
+        request["inn_path"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .ok_or("missing inn_path")?,
+    );
+    let (inn, mut state) = Inn::open(path, None)?;
+    if command == "inn_create" {
+        if inn.original.is_some() {
+            return Err("inn already exists".into());
+        }
+        state.name = Some(request_name(request)?);
+        let bytes = inn.write(&state, None)?;
+        return Ok(management_view(&state, &bytes, false));
+    }
+
+    let original = inn.original.as_ref().ok_or("inn does not exist")?;
+    let has_checkpoint = inn.checkpoint().is_some();
+    if command == "inn_get" {
+        return Ok(management_view(&state, original, has_checkpoint));
+    }
+    if request["revision"].as_str().ok_or("missing revision")? != revision(original) {
+        return Err("inn was changed by another session".into());
+    }
+    if has_checkpoint {
+        return Err("this inn has a saved NEXT adventure; use resume or discard_adventure".into());
+    }
+    match command {
+        "inn_add_member" => {
+            let members = state.party.members.get_or_insert_with(Vec::new);
+            if members.len() >= 6 {
+                return Err("party already has six members".into());
+            }
+            members.push(Member {
+                name: Some(request_name(request)?),
+                coupons: Default::default(),
+                classic_slot_coupons: Default::default(),
+                level: crate::event::default_member_level(),
+                aptitudes: None,
+                classic_attachments: Vec::new(),
+                next_attachments: Vec::new(),
+                skills: Vec::new(),
+                items: Vec::new(),
+            });
+        }
+        "inn_reorder" => {
+            let members = state.party.members.as_mut().ok_or("party is empty")?;
+            let order = request["order"]
+                .as_array()
+                .filter(|order| order.len() == members.len())
+                .ok_or("order must include every current member slot exactly once")?;
+            let mut used = BTreeSet::new();
+            let reordered = order
+                .iter()
+                .map(|index| {
+                    index
+                        .as_u64()
+                        .and_then(|index| usize::try_from(index).ok())
+                        .filter(|&index| used.insert(index))
+                        .and_then(|index| members.get(index))
+                        .cloned()
+                        .ok_or("order must include every current member slot exactly once")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            *members = reordered;
+        }
+        _ => unreachable!(),
+    }
+    let bytes = inn.write(&state, None)?;
+    Ok(management_view(&state, &bytes, false))
+}
+
+fn request_name(request: &Value) -> Result<String, String> {
+    request["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "name must be a nonempty string".into())
+}
+
+fn revision(bytes: &[u8]) -> String {
+    let mut hash = DefaultHasher::new();
+    bytes.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value {
+    let members: Vec<_> = state
+        .party
+        .members
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|member| json!({"name": member.name, "level": member.level}))
+        .collect();
+    json!({
+        "name": state.name,
+        "money": state.party.money,
+        "members": members,
+        "has_checkpoint": has_checkpoint,
+        "revision": revision(bytes),
+    })
+}
 
 #[derive(Clone)]
 pub struct Inn {
