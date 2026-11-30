@@ -864,6 +864,11 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
         Kind::BranchAbility(check) => Action::BranchAbility(*check),
         Kind::ChangeFlag(name, value) => Action::ChangeClassicFlag(name.clone(), *value),
+        Kind::SubstituteFlag(source, destination) => Action::SubstituteFlag {
+            source: source.clone(),
+            destination: destination.clone(),
+        },
+        Kind::CompareFlags(first, second) => Action::CompareFlags(first.clone(), second.clone()),
         Kind::CheckFlag(name) => Action::CheckFlag(name.clone()),
         Kind::BranchPartyNumber(minimum) => Action::BranchClassicPartyNumber(*minimum),
         Kind::BranchCast(id) => Action::BranchCast(u32::try_from(*id).ok()),

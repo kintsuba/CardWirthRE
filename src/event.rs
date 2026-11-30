@@ -317,6 +317,8 @@ pub(crate) enum Kind {
     BranchAbility(AbilityCheck),
     CheckFlag(String),
     ChangeFlag(String, Option<bool>),
+    SubstituteFlag(String, String),
+    CompareFlags(String, String),
     BranchPartyNumber(i32),
     BranchCast(i32),
     BranchInfo(u32),
@@ -494,6 +496,17 @@ impl StepComparison {
             Self::NotEqual => reference != current,
             Self::Less => reference < current,
             Self::Greater => reference > current,
+        }
+    }
+}
+
+pub(crate) fn substitute_flag(flags: &mut HashMap<String, Flag>, source: &str, destination: &str) {
+    let value = flags.get(source).map(|flag| flag.value);
+    if let Some(flag) = flags.get_mut(destination) {
+        if let Some(value) = value {
+            flag.value = value;
+        } else if source.eq_ignore_ascii_case("??Random") {
+            flag.value = next::random_below(2) == 0;
         }
     }
 }
@@ -833,6 +846,23 @@ impl Conversation {
                         current.value = value.unwrap_or(!current.value);
                     }
                     next = self.child(node, scene, |_| true)?;
+                }
+                Kind::SubstituteFlag(source, destination) => {
+                    substitute_flag(
+                        scene.flags.as_mut().map_err(|error| error.clone())?,
+                        source,
+                        destination,
+                    );
+                    next = self.child(node, scene, |_| true)?;
+                }
+                Kind::CompareFlags(first, second) => {
+                    let flags = scene.flags.as_ref().map_err(Clone::clone)?;
+                    next = match (flags.get(first), flags.get(second)) {
+                        (Some(first), Some(second)) => {
+                            self.boolean_child(node, first.value == second.value, scene)?
+                        }
+                        _ => None,
+                    };
                 }
                 Kind::CheckFlag(_) if !self.check(id, scene)? => next = None,
                 Kind::CheckFlag(_) => {}
@@ -1927,9 +1957,17 @@ fn read_node(
             decode(read_field(input, "source step name")?)?,
             decode(read_field(input, "destination step name")?)?,
         ),
+        67 => Kind::SubstituteFlag(
+            decode(read_field(input, "source flag name")?)?,
+            decode(read_field(input, "destination flag name")?)?,
+        ),
         68 => Kind::CompareSteps(
             decode(read_field(input, "first step name")?)?,
             decode(read_field(input, "second step name")?)?,
+        ),
+        69 => Kind::CompareFlags(
+            decode(read_field(input, "first flag name")?)?,
+            decode(read_field(input, "second flag name")?)?,
         ),
         72 => Kind::CheckStep(
             decode(read_field(input, "step name")?)?,
@@ -2013,10 +2051,6 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         }
         46 | 73 => {
             take(input, 5, "content properties")?;
-        }
-        67 | 69 => {
-            read_field(input, "first content text property")?;
-            read_field(input, "second content text property")?;
         }
         70 => {
             let options = take(input, 2, "random selection properties")?[1];

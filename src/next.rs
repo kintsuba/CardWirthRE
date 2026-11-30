@@ -3923,15 +3923,7 @@ impl EventState {
                     source,
                     destination,
                 } => {
-                    let flags = &mut self.variables()?.flags;
-                    let value = flags.get(source).map(|flag| flag.value);
-                    if let Some(flag) = flags.get_mut(destination) {
-                        if let Some(value) = value {
-                            flag.value = value;
-                        } else if source.eq_ignore_ascii_case("??Random") {
-                            flag.value = random_below(2) == 0;
-                        }
-                    }
+                    event::substitute_flag(&mut self.variables()?.flags, source, destination);
                 }
                 Action::CompareFlags(first, second) => {
                     let flags = &self.variables()?.flags;
