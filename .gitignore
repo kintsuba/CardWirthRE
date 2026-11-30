@@ -29,3 +29,6 @@
 /.env
 /.env.*
 __pycache__/
+
+# Public repository overview. Other Markdown files are local development notes.
+!/.github/README.md
