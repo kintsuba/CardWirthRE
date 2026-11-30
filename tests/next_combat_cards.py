@@ -481,9 +481,13 @@ def write_classic_branch_fixture(folder):
     write_classic_area(folder, outside, menu)
     after = at(55, [
         ("1", failure),
-        ("Default", at(56, [("3", failure), ("-1", classic_message("移動先です。戦闘中ではありません。"))])),
+        ("Default", at(56, [
+            ("3", classic_message("移動先でも戦闘3が選ばれました。")),
+            ("Default", classic_message("移動先です。戦闘中ではありません。")),
+        ])),
     ])
-    write_classic_area(folder, after, [menu[2]], area_id=2)
+    return_card = classic_combat_menu("ここから帰る", done, 330, image)
+    write_classic_area(folder, after, [return_card], area_id=2)
 
     enemy = classic_cast("番人", 1, sleeping=True)
     (folder / "Mate1.wid").write_bytes(enemy[:1] + image + enemy[5:])
@@ -529,12 +533,13 @@ def verify_classic_branch_fixture(summary):
     assert battle["message"] == "戦闘でもステップは2です。", battle
     hand = next(i for i, card in enumerate(ready["battle_hands"][0]) if card["name"] == "試験の札")
     order = dict(command="set_battle_action", member_slot=0, hand_index=hand, enemy_id=0)
-    *_, won, moved, _, returned = engine_requests(
+    *_, won, moved, destination, returned = engine_requests(
         *requests, order, dict(command="start_battle_round"), CHOOSE, CHOOSE,
         dict(command="click", id=0),
     )
     assert won["message"] == "戦闘3に勝利しました。", won
     assert moved["message"] == "移動先です。戦闘中ではありません。", moved
+    assert [card["label"] for card in destination["cards"]] == ["ここから帰る"], destination
     assert returned["finished"], returned
 
 
