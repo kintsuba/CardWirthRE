@@ -325,7 +325,8 @@ def write_scene_assets_fixture(folder):
 
     slide = menu_move(0, 40, next_message("移動設定0でカードを動かしました。"))
     flip = menu_move(1, 40, next_message("移動設定1でカードを動かしました。"))
-    damage = bytes([0, 8, 4, 0, 0, 0, 0, 1, 1]) + number(8)
+    # Damage rolls at least 3 and recovery rolls at most 2.
+    damage = bytes([0, 8, 4, 0, 0, 0, 0, 1, 1]) + number(11)
 
     def effect(scope, child):
         return next_node(11, children=[child], payload=bytes([0, scope, 4, 2, 0])
@@ -362,7 +363,7 @@ def write_scene_assets_fixture(folder):
 
 def check_scene_assets_fixture(folder):
     summary, image, sound = write_scene_assets_fixture(folder)
-    start = dict(command="start", path=str(summary), party_size=2)
+    start = dict(command="start", path=str(summary), party_size=2, member_levels=[2, 2])
 
     def click(card_id):
         return dict(command="click", id=card_id)
