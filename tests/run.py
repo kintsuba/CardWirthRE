@@ -1,0 +1,67 @@
+"""Build and test the engine. Pass suite names to select integration tests."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from engine_test_client import ENGINE_ENV, ROOT
+
+
+SUITES = (
+    "dialogue",
+    "coupon_roundtrip",
+    "gossip_roundtrip",
+    "skill_roundtrip",
+    "next_opening",
+    "next_combat_cards",
+)
+
+
+def build_engine(cargo_flags):
+    build = subprocess.run(
+        ["cargo", "build", *cargo_flags, "--bin", "cardwirth-engine",
+         "--message-format=json-render-diagnostics"],
+        cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    for line in build.stdout.splitlines():
+        message = json.loads(line)
+        if (message["reason"] == "compiler-artifact"
+                and message["target"]["name"] == "cardwirth-engine"
+                and message["target"]["kind"] == ["bin"]
+                and message["executable"]):
+            return (ROOT / message["executable"]).resolve()
+    raise SystemExit("Cargo did not report the cardwirth-engine executable.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Suites: " + ", ".join(SUITES))
+    parser.add_argument("--offline", action="store_true", help="Run Cargo without network access")
+    parser.add_argument("suites", nargs="*", metavar="SUITE")
+    args = parser.parse_args()
+    suites = args.suites or SUITES
+    for suite in suites:
+        if suite not in SUITES:
+            parser.error(f"unknown suite: {suite}")
+
+    cargo_flags = ["--locked"]
+    if args.offline:
+        cargo_flags.append("--offline")
+    try:
+        subprocess.run(["cargo", "test", *cargo_flags], cwd=ROOT, check=True)
+        engine = build_engine(cargo_flags)
+        env = {**os.environ, ENGINE_ENV: str(engine)}
+        for suite in suites:
+            print(f"Running {suite}", flush=True)
+            subprocess.run(
+                [sys.executable, "-X", "utf8", ROOT / "tests" / f"{suite}.py"],
+                cwd=ROOT, env=env, check=True,
+            )
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode) from error
+
+
+if __name__ == "__main__":
+    main()

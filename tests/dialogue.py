@@ -1,4 +1,4 @@
-"""Run after cargo build: python tests/dialogue.py"""
+"""Check classic dialogue and events with python tests/run.py dialogue."""
 
 import json
 from pathlib import Path
@@ -7,6 +7,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+
+from engine_test_client import ENGINE, ROOT
 
 
 def number(n):
@@ -557,8 +559,8 @@ def main():
         for option, expected, other in [(1, "出発します。", "宿に戻ります。"),
                                         (2, "宿に戻ります。", "出発します。")]:
             run = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve().parents[1] / "clients/list.py"),
-                 "--play", str(summary)], input=f"{option}\n1\n1\n1\nq\n", capture_output=True,
+                [sys.executable, ROOT / "clients" / "list.py", "--play", summary, ENGINE],
+                input=f"{option}\n1\n1\n1\nq\n", capture_output=True,
                 encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, check=True, timeout=10,
             )
             assert all(s in run.stdout for s in ["依頼を受けますか？", "受ける", "断る", expected])

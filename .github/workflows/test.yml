@@ -16,22 +16,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Test the Rust engine
-        run: cargo +stable test --locked
-      - name: Build the engine for integration tests
-        run: cargo +stable build --locked
-      - name: Run the Python integration tests
-        shell: pwsh
-        run: |
-          $tests = @(
-            'dialogue',
-            'coupon_roundtrip',
-            'gossip_roundtrip',
-            'skill_roundtrip',
-            'next_opening',
-            'next_combat_cards'
-          )
-          foreach ($test in $tests) {
-            python "tests/$test.py"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+      - name: Run Rust and Python tests
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: python tests/run.py

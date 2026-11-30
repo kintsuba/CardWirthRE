@@ -10,7 +10,8 @@ import tempfile
 
 from coupon_roundtrip import CHOOSE, compact, next_message, next_node, next_text, write_classic_area, write_next_area, write_summary
 from dialogue import classic_cast, classic_effect, field, node, number
-from next_opening import ENGINE, engine_replies, engine_requests
+from engine_test_client import ENGINE, ROOT
+from next_opening import engine_replies, engine_requests
 from skill_roundtrip import next_menu, skill_wid
 
 
@@ -1477,7 +1478,7 @@ def verify_checkpoint(folder):
     other_start = dict(start, path=str(other / "Summary.wsm"))
     assert "discard_adventure" in engine_replies(other_start)[0]["error"]
 
-    command = [sys.executable, "-X", "utf8", ENGINE.parents[2] / "clients" / "list.py",
+    command = [sys.executable, "-X", "utf8", ROOT / "clients" / "list.py",
                "--discard-adventure", inn, ENGINE]
     cancelled = subprocess.run(command, input="\n", capture_output=True, encoding="utf-8",
                                check=True, timeout=15)

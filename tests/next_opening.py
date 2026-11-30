@@ -2,10 +2,8 @@
 
 import io
 import json
-import os
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import tempfile
 import wave
@@ -15,13 +13,8 @@ from coupon_roundtrip import (
     write_next_area, write_summary,
 )
 from dialogue import number
+from engine_test_client import engine_requests as engine_replies
 from skill_roundtrip import NAME, next_menu, skill_wid
-
-
-ROOT = Path(__file__).resolve().parents[1]
-ENGINE = ROOT / "target" / "debug" / (
-    "cardwirth-engine.exe" if os.name == "nt" else "cardwirth-engine"
-)
 
 
 def engine_requests(*requests):
@@ -29,16 +22,6 @@ def engine_requests(*requests):
     for reply in replies:
         assert "error" not in reply, reply
     return [reply["result"] for reply in replies]
-
-
-def engine_replies(*requests):
-    run = subprocess.run(
-        [ENGINE], input="".join(json.dumps(dict(version=1, **r)) + "\n" for r in requests),
-        encoding="utf-8", capture_output=True, check=True, timeout=15,
-    )
-    replies = [json.loads(line) for line in run.stdout.splitlines()]
-    assert len(replies) == len(requests), run
-    return replies
 
 
 def check_area_lookup_with_corrupt_wid(folder):
