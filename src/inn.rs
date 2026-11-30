@@ -314,6 +314,20 @@ pub(crate) fn validate_party(party: &Party) -> Result<(), String> {
                 }
                 validate_skill(skill)?;
             }
+            BackpackCard::ClassicBeast(beast) => {
+                let mut bytes = beast.classic_wid.as_ref();
+                let (id, name, _) = crate::cards::read_classic_card_header(&mut bytes, 6)?
+                    .ok_or("invalid classic backpack beast")?;
+                if !beast.origin.is_absolute()
+                    || beast.quantity == 0
+                    || beast.remaining_uses.is_some()
+                    || beast.name != name
+                    || beast.id != id
+                {
+                    return Err("inn has an invalid classic backpack beast".into());
+                }
+                crate::next::read_classic_beast(&beast.classic_wid)?;
+            }
             BackpackCard::NextBeast(beast) => {
                 let (name, id) = crate::next::read_beast(&beast.next_wid)?;
                 if !beast.origin.is_absolute()

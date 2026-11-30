@@ -286,6 +286,7 @@ pub enum BackpackCard {
     NextSkill(BackpackSkill),
     NextItem(NextCardStack),
     NextBeast(NextCardStack),
+    ClassicBeast(BackpackItem),
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -400,6 +401,12 @@ pub(crate) enum Kind {
     GetItem {
         id: i32,
         quantity: i32,
+        scope: u8,
+    },
+    BeastCard {
+        operation: next::BeastCardOperation,
+        id: u32,
+        quantity: u32,
         scope: u8,
     },
     SearchItem {
@@ -1317,6 +1324,28 @@ impl Conversation {
                         status,
                     )?;
                 }
+                Kind::BeastCard {
+                    operation,
+                    id,
+                    quantity,
+                    scope,
+                } => {
+                    let (found, selected) = next::classic_area_beasts(
+                        directory,
+                        scene,
+                        inn_state,
+                        status,
+                        self.selected,
+                        *operation,
+                        *id,
+                        *quantity,
+                        *scope,
+                    )?;
+                    self.selected = selected;
+                    if let Some(found) = found {
+                        next = self.boolean_child(node, found, scene)?;
+                    }
+                }
                 Kind::SearchItem {
                     remove,
                     id,
@@ -1702,6 +1731,10 @@ impl Party {
                         view["quantity"] = json!(item.quantity);
                         view
                     }
+                    BackpackCard::ClassicBeast(beast) => json!({
+                        "kind":"beast", "id":beast.id, "name":beast.name,
+                        "quantity":beast.quantity,
+                    }),
                     BackpackCard::NextBeast(beast) => json!({
                         "kind":"beast", "id":beast.id, "name":beast.name,
                         "quantity":beast.quantity,
@@ -2155,13 +2188,7 @@ fn read_node(
         19 => Kind::BranchCast(read_i32(input, "companion cast ID")?),
         20 | 34 => {
             let id = read_i32(input, "classic item ID")? as u32;
-            let (quantity, scope) = if version >= 4 {
-                let quantity = u32::try_from(read_i32(input, "classic item quantity")?)
-                    .map_err(|_| "invalid classic item quantity")?;
-                (quantity, take(input, 1, "classic item scope")?[0])
-            } else {
-                (1, 4)
-            };
+            let (quantity, scope) = read_card_quantity_scope(input, version)?;
             Kind::SearchItem {
                 remove: opcode == 34,
                 id,
@@ -2170,6 +2197,20 @@ fn read_node(
             }
         }
         22 => Kind::BranchInfo(read_i32(input, "classic info card ID")? as u32),
+        23 | 30 | 37 => {
+            let id = read_i32(input, "classic beast ID")? as u32;
+            let (quantity, scope) = read_card_quantity_scope(input, version)?;
+            Kind::BeastCard {
+                operation: match opcode {
+                    23 => next::BeastCardOperation::Branch,
+                    30 => next::BeastCardOperation::Grant,
+                    _ => next::BeastCardOperation::Remove,
+                },
+                id,
+                quantity,
+                scope,
+            }
+        }
         24 => Kind::BranchMoney(read_i32(input, "money threshold")?),
         25 => {
             let name = decode(read_field(input, "coupon name")?)?;
@@ -2329,6 +2370,15 @@ fn read_node(
         children,
     });
     Ok(id)
+}
+
+fn read_card_quantity_scope(input: &mut &[u8], version: i32) -> Result<(u32, u8), String> {
+    if version < 4 {
+        return Ok((1, 4));
+    }
+    let quantity = u32::try_from(read_i32(input, "classic card quantity")?)
+        .map_err(|_| "invalid classic card quantity")?;
+    Ok((quantity, take(input, 1, "classic card scope")?[0]))
 }
 
 fn read_dialogue(input: &mut &[u8]) -> Result<Kind, String> {

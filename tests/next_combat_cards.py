@@ -692,6 +692,60 @@ def verify_classic_search_fixture(summary):
         assert not result["backpack"] and not any(member.get("items") for member in result["members"]), result
 
 
+def write_classic_beast_fixture(folder):
+    write_summary(folder, 40000, "召喚獣の入手・所持・喪失を確認します。")
+    summary = folder / "Summary.wsm"
+    image = classic_image()
+    summary.write_bytes(image + summary.read_bytes()[4:])
+    beast = classic_combat_card(6, "旅の守り手", 1, life_motion(0, 0, 2), keycode="旅の守護")
+    (folder / "Beast1.wid").write_bytes(beast[:1] + image + beast[5:-4] + number(3))
+    failure = classic_message("召喚獣の所持判定に失敗しました。")
+
+    def payload(quantity, scope):
+        return number(1) + number(quantity) + bytes([scope])
+
+    def branch(quantity, scope, success, *, present=True):
+        yes, no = (success, failure) if present else (failure, success)
+        return classic_boolean(23, payload(quantity, scope), yes, no)
+
+    granted = classic_message("全員と荷物袋に召喚獣がいます。")
+    confirm_keycode = classic_boolean(71, b"\2\3" + field("旅の守護"), granted, failure)
+    confirm_bag = branch(1, 3, confirm_keycode)
+    grant = node(30, "", [branch(1, 2, confirm_bag)], payload(1, 4))
+    removed = classic_message("全員と荷物袋から召喚獣がいなくなりました。")
+    remove = node(37, "", [branch(1, 4, removed, present=False)], payload(0, 4))
+    write_classic_area(folder, classic_message("召喚獣を調べます。"), [
+        classic_combat_menu("召喚獣を得る", grant, 150, image),
+        classic_combat_menu("召喚獣を除く", remove, 270, image),
+        classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 390, image),
+    ])
+    return summary
+
+
+def verify_classic_beast_fixture(summary):
+    with tempfile.TemporaryDirectory() as folder:
+        check_classic_beast_roundtrip(summary, Path(folder) / "inn.json")
+
+
+def check_classic_beast_roundtrip(summary, save):
+    start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save))
+    click = lambda id: dict(command="click", id=id)
+    _, _, message, granted, returned = engine_requests(start, CHOOSE, click(0), CHOOSE, click(2))
+    assert message["message"] == "全員と荷物袋に召喚獣がいます。", message
+    assert granted["backpack"] == [{"kind": "beast", "id": 1, "name": "旅の守り手", "quantity": 1}]
+    assert all(member["beasts"] == [{"name": "旅の守り手", "remaining_uses": 3}]
+               for member in granted["skill_members"]), granted
+    assert returned["inn_saved"], returned
+    _, reopened, message, removed, returned = engine_requests(start, CHOOSE, click(1), CHOOSE, click(2))
+    assert reopened["backpack"] == granted["backpack"], reopened
+    assert reopened["skill_members"] == granted["skill_members"], reopened
+    assert message["message"] == "全員と荷物袋から召喚獣がいなくなりました。", message
+    assert not removed["backpack"] and not any(member.get("beasts") for member in removed["skill_members"])
+    assert returned["inn_saved"], returned
+    saved_party = json.loads(save.read_bytes())["party"]
+    assert not saved_party["backpack"] and not any(member.get("classic_attachments") for member in saved_party["members"])
+
+
 def verify_classic_information_cards(folder):
     write_summary(folder, 40000, "情報カードを入手し、戦闘とエリアをまたいで確認します。")
     (folder / "Info1.wid").write_bytes(
@@ -1292,8 +1346,11 @@ if __name__ == "__main__":
     parser.add_argument("--classic-branch-fixture", type=Path)
     parser.add_argument("--classic-condition-fixture", type=Path)
     parser.add_argument("--classic-search-fixture", type=Path)
+    parser.add_argument("--classic-beast-fixture", type=Path)
     args = parser.parse_args()
-    if args.classic_search_fixture:
+    if args.classic_beast_fixture:
+        verify_classic_beast_fixture(write_classic_beast_fixture(args.classic_beast_fixture))
+    elif args.classic_search_fixture:
         verify_classic_search_fixture(write_classic_search_fixture(args.classic_search_fixture))
     elif args.classic_condition_fixture:
         conditions = write_classic_condition_fixture(args.classic_condition_fixture)
@@ -1321,6 +1378,7 @@ if __name__ == "__main__":
             verify_classic_status_branch(conditions)
             verify_classic_round_branch(conditions)
             verify_classic_search_fixture(write_classic_search_fixture(Path(folder) / "クラシック選択と所持"))
+            verify_classic_beast_fixture(write_classic_beast_fixture(Path(folder) / "クラシック召喚獣"))
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")

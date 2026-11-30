@@ -20,6 +20,14 @@ pub(crate) fn find_item_optional(
     directory: &Path,
     id: i32,
 ) -> Result<Option<(String, Vec<u8>)>, String> {
+    find_classic_card(directory, id, 3)
+}
+
+pub(crate) fn find_classic_card(
+    directory: &Path,
+    id: i32,
+    kind: u8,
+) -> Result<Option<(String, Vec<u8>)>, String> {
     let mut found = None;
     for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
         let path = entry.map_err(|error| error.to_string())?.path();
@@ -31,11 +39,12 @@ pub(crate) fn find_item_optional(
             continue;
         }
         let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let item =
-            read_item_identity(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+        let item = read_classic_card_header(&mut bytes.as_slice(), kind)
+            .map(|header| header.map(|(id, name, _)| (id, name)))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         if let Some((item_id, name)) = item {
             if item_id == id && found.replace((name, bytes)).is_some() {
-                return Err(format!("duplicate classic item ID {id}"));
+                return Err(format!("duplicate classic card ID {id} for kind {kind}"));
             }
         }
     }
@@ -49,7 +58,14 @@ pub(crate) fn read_item_identity(input: &[u8]) -> Result<Option<(i32, String)>, 
 }
 
 fn read_item_header(input: &mut &[u8]) -> Result<Option<(i32, String, bool)>, String> {
-    let Some(body) = input.strip_prefix(&[3]) else {
+    read_classic_card_header(input, 3)
+}
+
+pub(crate) fn read_classic_card_header(
+    input: &mut &[u8],
+    kind: u8,
+) -> Result<Option<(i32, String, bool)>, String> {
+    let Some(body) = input.strip_prefix(&[kind]) else {
         return Ok(None);
     };
     *input = body;

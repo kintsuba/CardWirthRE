@@ -30,7 +30,7 @@ pub(crate) fn read_classic_effect(
     let visual = byte(input, "classic effect visual")?;
     let count = u32::try_from(read_i32(input, "classic effect motion count")?)
         .map_err(|_| "invalid classic effect motion count")?;
-    let motions = read_motion_records(input, count, embedded_depth, Some(tree_depth))?;
+    let motions = read_motion_records(input, count, embedded_depth, Some(tree_depth), false)?;
     let Some(mut motions) = motions.into_iter().collect::<Option<Vec<_>>>() else {
         return Ok(None);
     };

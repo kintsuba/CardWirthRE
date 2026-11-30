@@ -25,7 +25,7 @@ mod card_play;
 mod classic_battle;
 pub(crate) use classic_battle::ClassicCompanions;
 pub(crate) use classic_battle::classic_area_keycode;
-pub(crate) use classic_battle::classic_area_items;
+pub(crate) use classic_battle::{classic_area_beasts, classic_area_items, read_classic_beast};
 pub(crate) use classic_battle::select_classic_area_cast;
 mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
@@ -276,7 +276,8 @@ enum Action {
     Unsupported(&'static str),
 }
 
-enum BeastCardOperation {
+#[derive(Clone, Copy)]
+pub(crate) enum BeastCardOperation {
     Grant,
     Branch,
     Remove,
@@ -2642,6 +2643,17 @@ fn matching_beast_quantity(
     name: &str,
     description: &str,
 ) -> Result<u32, String> {
+    if let BackpackCard::ClassicBeast(beast) = card {
+        if beast.name != name {
+            return Ok(0);
+        }
+        let stored = read_classic_beast(&beast.classic_wid)?;
+        return Ok(if stored.matches_identity(name, description) {
+            beast.quantity
+        } else {
+            0
+        });
+    }
     let BackpackCard::NextBeast(beast) = card else {
         return Ok(0);
     };
@@ -4644,6 +4656,9 @@ impl EventState {
     }
 
     fn give_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
+        if self.classic {
+            return self.give_classic_beast(id, quantity, scope);
+        }
         if scope > 7 {
             return Err(format!("unsupported NEXT beast grant scope {scope}"));
         }
@@ -4701,12 +4716,124 @@ impl EventState {
         Ok(())
     }
 
+    fn give_classic_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
+        if scope > 5 {
+            return Err(format!("unsupported classic beast grant scope {scope}"));
+        }
+        if quantity == 0 {
+            return Ok(());
+        }
+        let Some((name, bytes)) = crate::cards::find_classic_card(&self.directory, id as i32, 6)?
+        else {
+            return Ok(());
+        };
+        read_classic_beast(&bytes)?;
+        let card = classic_battle::classic_granted_beast(&bytes)?;
+        let mut overflow = if scope >= 3 { quantity } else { 0 };
+        let mut grant = |state: &mut Self, target, count| -> Result<(), String> {
+            overflow = overflow
+                .checked_add(state.grant_beasts_to(target, &card, count)?)
+                .ok_or("classic beast quantity overflow")?;
+            Ok(())
+        };
+        match scope {
+            0 => {
+                if let Some(target) = self.classic_selected_member() {
+                    grant(self, target, quantity)?;
+                }
+            }
+            1 => {
+                let mut slots = event::classic_member_candidates(
+                    &self.status,
+                    self.inn_state.party.members.as_deref(),
+                    false,
+                );
+                if slots.is_empty() {
+                    slots = self.classic_card_candidates();
+                }
+                let mut remaining = quantity;
+                while remaining > 0 {
+                    let Some(slot) = random_slot(&slots) else {
+                        break;
+                    };
+                    grant(self, Selected::Party(slot), 1)?;
+                    remaining -= 1;
+                    if slots.iter().all(|slot| {
+                        let beasts: &[_] = self.party_beasts.get(slot).map_or(&[], Vec::as_slice);
+                        classic_beast_grant_free(beasts, self.status[usize::from(*slot)].level) == 0
+                    }) {
+                        overflow = overflow
+                            .checked_add(remaining)
+                            .ok_or("classic beast quantity overflow")?;
+                        break;
+                    }
+                }
+            }
+            2 | 4 | 5 => {
+                for slot in self.classic_card_candidates() {
+                    grant(self, Selected::Party(slot), quantity)?;
+                }
+                if scope == 5 {
+                    for index in self.visible_card_search_enemies()? {
+                        let target = Selected::Enemy(index);
+                        if !self.fighter_reversed(target) {
+                            grant(self, target, quantity)?;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if overflow == 0 {
+            return Ok(());
+        }
+        let origin = self
+            .directory
+            .canonicalize()
+            .map_err(|error| at(&self.directory, error))?;
+        let backpack = &mut self.inn_state.party.backpack;
+        if let Some(stack) = backpack.iter_mut().find_map(|entry| match entry {
+            BackpackCard::ClassicBeast(stack)
+                if stack.id == id as i32
+                    && stack.origin == origin
+                    && stack.classic_wid.as_ref() == bytes =>
+            {
+                Some(stack)
+            }
+            _ => None,
+        }) {
+            stack.quantity = stack
+                .quantity
+                .checked_add(overflow)
+                .ok_or("classic beast quantity overflow")?;
+        } else {
+            backpack.push(BackpackCard::ClassicBeast(BackpackItem {
+                id: id as i32,
+                name,
+                quantity: overflow,
+                origin,
+                classic_wid: bytes.into(),
+                remaining_uses: None,
+            }));
+        }
+        Ok(())
+    }
+
+    fn classic_card_candidates(&self) -> Vec<u8> {
+        event::classic_member_candidates(
+            &self.status,
+            self.inn_state.party.members.as_deref(),
+            true,
+        )
+    }
+
     fn grant_beasts_to(
         &mut self,
         target: Selected,
         card: &CombatCard,
         quantity: u32,
     ) -> Result<u32, String> {
+        let classic = self.classic;
         let (beasts, status) = match target {
             Selected::Party(slot) => (
                 self.party_beasts.entry(slot).or_default(),
@@ -4717,16 +4844,23 @@ impl EventState {
                 (&mut cast.beasts, &cast.status)
             }
         };
-        let count = quantity.min(beast_pocket_free(beasts, status, false) as u32);
+        let free = if classic {
+            classic_beast_grant_free(beasts, status.level)
+        } else {
+            beast_pocket_free(beasts, status, false)
+        };
+        let count = quantity.min(free as u32);
         beasts.extend(std::iter::repeat_n(card.clone(), count as usize));
         Ok(quantity - count)
     }
 
     fn has_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<bool, String> {
-        if scope > 7 {
-            return Err(format!("unsupported NEXT beast branch scope {scope}"));
+        if scope > if self.classic { 5 } else { 7 } {
+            return Err(format!("unsupported beast branch scope {scope}"));
         }
-        let (name, description) = self.shared_card_identity(id, Header::Beast)?;
+        let Some((name, description)) = self.beast_identity(id)? else {
+            return Ok(false);
+        };
         let count = |beasts: &[CombatCard]| {
             beasts
                 .iter()
@@ -4737,7 +4871,12 @@ impl EventState {
                 .count() as u32
         };
         if scope == 0 {
-            return Ok(match self.card_search_selection() {
+            let target = if self.classic {
+                self.classic_selected_member()
+            } else {
+                self.card_search_selection()
+            };
+            return Ok(match target {
                 Some(Selected::Party(slot)) => {
                     count(self.party_beasts.get(&slot).map_or(&[], Vec::as_slice)) == quantity
                 }
@@ -4748,7 +4887,12 @@ impl EventState {
         let mut remaining = quantity;
         let mut holder = None;
         if matches!(scope, 1 | 2 | 4 | 5) {
-            for slot in self.member_candidates(true) {
+            let slots = if self.classic {
+                self.classic_card_candidates()
+            } else {
+                self.member_candidates(true)
+            };
+            for slot in slots {
                 let found = count(self.party_beasts.get(&slot).map_or(&[], Vec::as_slice));
                 match scope {
                     2 if found < quantity => {
@@ -4769,7 +4913,16 @@ impl EventState {
                 }
             }
             if scope == 2 {
-                self.selected = self.random_party_member(None);
+                self.selected = if self.classic {
+                    event::classic_random_member(
+                        &self.status,
+                        self.inn_state.party.members.as_deref(),
+                    )
+                    .map(Selected::Party)
+                    .or(self.selected)
+                } else {
+                    self.random_party_member(None)
+                };
                 return Ok(true);
             }
             if scope == 1 {
@@ -4785,6 +4938,9 @@ impl EventState {
         }
         if scope == 5 && remaining > 0 {
             for index in self.visible_card_search_enemies()? {
+                if self.classic && self.fighter_reversed(Selected::Enemy(index)) {
+                    continue;
+                }
                 if count(&self.enemy_state(index)?.beasts) == quantity {
                     self.selected = Some(Selected::Enemy(index));
                     return Ok(true);
@@ -4800,10 +4956,12 @@ impl EventState {
     }
 
     fn remove_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
-        if scope > 7 {
-            return Err(format!("unsupported NEXT beast removal scope {scope}"));
+        if scope > if self.classic { 5 } else { 7 } {
+            return Err(format!("unsupported beast removal scope {scope}"));
         }
-        let (name, description) = self.shared_card_identity(id, Header::Beast)?;
+        let Some((name, description)) = self.beast_identity(id)? else {
+            return Ok(());
+        };
         let mut remaining = (quantity != 0).then_some(quantity);
         let remove = |beasts: &mut [CombatCard], remaining: &mut Option<u32>| {
             for card in beasts {
@@ -4814,17 +4972,28 @@ impl EventState {
                     // Queued beast actions refer to pocket indices until the round ends.
                     card.attached = false;
                     card.uses = Some(0);
+                    card.saved_attachment = None;
                     *remaining = remaining.map(|count| count - 1);
                 }
             }
         };
         let target = match scope {
+            0 if self.classic => self.classic_selected_member(),
             0 => self.card_search_selection(),
+            1 if self.classic => {
+                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                    .map(Selected::Party)
+            }
             1 => self.random_party_member(None),
             _ => None,
         };
         if matches!(scope, 2 | 4 | 5) {
-            for slot in self.member_candidates(true) {
+            let slots = if self.classic && scope != 5 {
+                self.classic_card_candidates()
+            } else {
+                self.member_candidates(true)
+            };
+            for slot in slots {
                 if let Some(beasts) = self.party_beasts.get_mut(&slot) {
                     remove(beasts, &mut remaining);
                 }
@@ -4860,6 +5029,15 @@ impl EventState {
             });
         }
         Ok(())
+    }
+
+    fn beast_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
+        if !self.classic {
+            return self.shared_card_identity(id, Header::Beast).map(Some);
+        }
+        crate::cards::find_classic_card(&self.directory, id as i32, 6)?
+            .map(|(name, bytes)| Ok((name, read_classic_beast(&bytes)?.description)))
+            .transpose()
     }
 
     fn shared_card_identity(&self, id: u32, header: Header) -> Result<(String, String), String> {
@@ -5017,7 +5195,9 @@ impl EventState {
                 return true;
             };
             match card {
-                BackpackCard::ClassicItem(item) => item.quantity = count,
+                BackpackCard::ClassicItem(item) | BackpackCard::ClassicBeast(item) => {
+                    item.quantity = count
+                }
                 BackpackCard::NextItem(stack) | BackpackCard::NextBeast(stack) => {
                     stack.quantity = count;
                 }
@@ -5133,6 +5313,9 @@ impl EventState {
                 }
                 BackpackCard::NextItem(item) if search_items => {
                     next_item_has_keycode(item, keycode)?
+                }
+                BackpackCard::ClassicBeast(beast) if search_beasts => {
+                    read_classic_beast(&beast.classic_wid)?.has_keycode(keycode)
                 }
                 BackpackCard::NextBeast(beast) if search_beasts => {
                     let (name, _, keycodes) = read_beast_with_keycodes(&beast.next_wid)?;
@@ -7040,7 +7223,7 @@ fn read_motions(
     embedded_depth: u8,
 ) -> Result<Vec<Option<AttributedMotion>>, String> {
     let count = number(input, "NEXT effect motion count")?;
-    read_motion_records(input, count, embedded_depth, None)
+    read_motion_records(input, count, embedded_depth, None, false)
 }
 
 fn read_motion_records(
@@ -7048,13 +7231,15 @@ fn read_motion_records(
     count: u32,
     embedded_depth: u8,
     classic_tree_depth: Option<usize>,
+    legacy_classic: bool,
 ) -> Result<Vec<Option<AttributedMotion>>, String> {
     let mut motions = Vec::new();
     for _ in 0..count {
         let kind = byte(input, "NEXT motion kind")?;
         if kind == 8 {
-            let options = take(input, 6, "NEXT summon motion options")?;
-            let element = MotionElement::ALL.get(options[5] as usize).copied();
+            let size = if legacy_classic { 1 } else { 6 };
+            let options = take(input, size, "summon motion options")?;
+            let element = MotionElement::ALL.get(options[size - 1] as usize).copied();
             let count = u32::from_le_bytes(
                 take(input, 4, "NEXT embedded beast count")?
                     .try_into()
@@ -7078,7 +7263,11 @@ fn read_motion_records(
             }));
             continue;
         }
-        let options = take(input, 7, "NEXT motion options")?;
+        let size = if legacy_classic { 2 } else { 7 };
+        let options = take(input, size, "motion options")?;
+        let [element_index, subtype] = options[size - 2..] else {
+            unreachable!()
+        };
         let size = match kind {
             0 | 1 => 5,
             2 | 6 | 7 => 0,
@@ -7086,8 +7275,16 @@ fn read_motion_records(
             5 => 8,
             _ => return Err(format!("unsupported NEXT motion kind {kind}")),
         };
-        let properties = take(input, size, "NEXT motion properties")?;
-        let motion = match (kind, options[6], properties) {
+        let mut legacy_properties = [0; 8];
+        let properties = if legacy_classic && matches!(kind, 3..=5) {
+            let stored = take(input, size - 4, "classic motion properties")?;
+            legacy_properties[..size - 4].copy_from_slice(stored);
+            legacy_properties[size - 4..size].copy_from_slice(&10_u32.to_le_bytes());
+            &legacy_properties[..size]
+        } else {
+            take(input, size, "motion properties")?
+        };
+        let motion = match (kind, subtype, properties) {
             (0, action @ 0..=2, [mode @ (0 | 1), amount @ ..]) => {
                 let amount = u32::from_le_bytes(amount.try_into().unwrap());
                 Some(if *mode == 0 {
@@ -7154,7 +7351,7 @@ fn read_motion_records(
             (6, 2, _) => Some(CharacterMotion::DismissSummons),
             _ => None,
         };
-        let element = MotionElement::ALL.get(options[5] as usize).copied();
+        let element = MotionElement::ALL.get(element_index as usize).copied();
         motions.push(
             element
                 .zip(motion)
@@ -7195,6 +7392,16 @@ fn add_summons(
 ) {
     let free = beast_pocket_free(beasts, status, classic);
     beasts.extend(cards.iter().take(free).cloned());
+}
+
+fn classic_beast_grant_free(beasts: &[CombatCard], level: u8) -> usize {
+    let capacity = (usize::from(level) + 2).div_ceil(4).clamp(1, 10);
+    capacity.saturating_sub(
+        beasts
+            .iter()
+            .filter(|beast| !beast.exhausted_beast())
+            .count(),
+    )
 }
 
 fn beast_pocket_free(beasts: &[CombatCard], status: &MemberStatus, classic: bool) -> usize {

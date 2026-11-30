@@ -285,6 +285,46 @@ pub(crate) fn classic_area_items(
     Ok((found, state.selected))
 }
 
+pub(crate) fn classic_area_beasts(
+    directory: &Path,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    operation: BeastCardOperation,
+    id: u32,
+    quantity: u32,
+    scope: u8,
+) -> Result<(Option<bool>, Option<Selected>), String> {
+    let mut state = EventState::from_classic_scene(
+        directory,
+        Path::new(""),
+        "",
+        scene,
+        "",
+        inn_state.clone(),
+        status.to_vec(),
+    );
+    state.selected = selected;
+    let found = match operation {
+        BeastCardOperation::Branch => Some(state.has_beast(id, quantity, scope)?),
+        BeastCardOperation::Grant => {
+            state.give_beast(id, quantity, scope)?;
+            None
+        }
+        BeastCardOperation::Remove => {
+            state.remove_beast(id, quantity, scope)?;
+            None
+        }
+    };
+    if found.is_none() {
+        inn_state.party = state.inn_state.party;
+        scene.companions = state.classic_companions;
+        scene.party_beasts = state.party_beasts;
+    }
+    Ok((found, state.selected))
+}
+
 pub(crate) fn select_classic_area_cast(
     party: &Party,
     status: &[MemberStatus],
@@ -795,12 +835,51 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
     Ok((name, members))
 }
 
+pub(crate) fn read_classic_beast(data: &[u8]) -> Result<CombatCard, String> {
+    let mut input = data;
+    let card = read_card(&mut input, 6, 1, 0, 0)?;
+    if !input.is_empty() {
+        return Err("unexpected data after classic beast".into());
+    }
+    Ok(card)
+}
+
+fn classic_attachment_use_offset(data: &[u8]) -> Result<(usize, bool), String> {
+    let mut header = data;
+    let kind = if data.first() == Some(&0) { 0 } else { 6 };
+    let (id, _, _) = crate::cards::read_classic_card_header(&mut header, kind)?
+        .ok_or("invalid classic beast header")?;
+    let id_end = data.len() - header.len();
+    let from_inn = data[id_end - 4..id_end] == (id + 50000).to_le_bytes();
+    let offset = data
+        .len()
+        .checked_sub(if from_inn { 5 } else { 4 })
+        .filter(|&offset| offset >= id_end)
+        .ok_or("missing classic beast uses")?;
+    Ok((offset, from_inn))
+}
+
+pub(super) fn classic_granted_beast(data: &[u8]) -> Result<CombatCard, String> {
+    let (_, from_inn) = classic_attachment_use_offset(data)?;
+    let mut attached = data.to_vec();
+    if from_inn {
+        *attached.last_mut().unwrap() = 0;
+    }
+    read_classic_attachment(&attached.into(), 1)
+}
+
 pub(super) fn read_classic_attachment(data: &Rc<[u8]>, level: u8) -> Result<CombatCard, String> {
     let mut input = data.as_ref();
     let mut card = read_card(&mut input, 6, level, 0, 0)?;
-    if !card.attached || !input.is_empty() {
+    if !input.is_empty() {
         return Err("invalid classic attachment".into());
     }
+    let (_, from_inn) = classic_attachment_use_offset(data)?;
+    if from_inn && !card.attached {
+        return Err("invalid classic inn attachment".into());
+    }
+    // Scenario cards received by an event are attached even with finite uses.
+    card.attached = true;
     card.saved_attachment = Some(SavedAttachment::Classic(data.clone()));
     Ok(card)
 }
@@ -818,10 +897,9 @@ pub(crate) fn save_party_beasts(party: &mut Party, beasts: &PartyBeasts) {
                 };
                 Some(match card.uses {
                     Some(uses) if card.uses != card.limit => {
-                        // Only v5 inn cards can have finite attached uses.
-                        // Their final fields are the remaining uses and attachment flag.
                         let mut updated = raw.to_vec();
-                        let offset = updated.len() - 5;
+                        let (offset, _) = classic_attachment_use_offset(raw)
+                            .expect("a saved attachment was already validated");
                         updated[offset..offset + 4].copy_from_slice(&uses.to_le_bytes());
                         updated.into()
                     }
@@ -881,10 +959,14 @@ pub(super) fn read_card(
     read_field(input, "classic card image")?;
     let name = classic_text(input, "classic card name")?;
     let id = unsigned(input, "classic card ID")?;
-    if !(40000..60000).contains(&id) {
-        return Err("expected classic v4 or v5 combat card".into());
-    }
-    let from_inn = id >= 50000;
+    let version = match id {
+        0..=19999 => 0,
+        20000..=39999 => 2,
+        40000..=49999 => 4,
+        50000..=59999 => 5,
+        _ => return Err("invalid classic combat card ID".into()),
+    };
+    let from_inn = version == 5;
     if resource_kind != kind && !(from_inn && resource_kind == 0) {
         return Err("unexpected classic card kind".into());
     }
@@ -897,7 +979,7 @@ pub(super) fn read_card(
     let success_rate = read_i32(input, "classic card success rate")?;
     byte(input, "classic card visual")?;
     let count = unsigned(input, "classic motion count")?;
-    let motions = read_motion_records(input, count, embedded_depth, Some(tree_depth))?
+    let motions = read_motion_records(input, count, embedded_depth, Some(tree_depth), version < 4)?
         .into_iter()
         .collect();
     let mut enhancements = [0; 3];
@@ -912,15 +994,24 @@ pub(super) fn read_card(
         .into_iter()
         .filter(|code| !code.is_empty())
         .collect();
-    let rarity = byte(input, "classic card rarity")?;
-    read_field(input, "classic card scenario")?;
-    read_field(input, "classic card author")?;
-    let events = (0..unsigned(input, "classic card event count")?)
-        .map(|_| {
-            event::read_card_event(input, tree_depth, embedded_depth).map(|event| roots(&event))
-        })
-        .collect::<Result<_, _>>()?;
-    byte(input, "classic card hold flag")?;
+    let rarity = if version >= 2 {
+        byte(input, "classic card rarity")?
+    } else {
+        0
+    };
+    let events = if version >= 4 {
+        read_field(input, "classic card scenario")?;
+        read_field(input, "classic card author")?;
+        let events = (0..unsigned(input, "classic card event count")?)
+            .map(|_| {
+                event::read_card_event(input, tree_depth, embedded_depth).map(|event| roots(&event))
+            })
+            .collect::<Result<_, _>>()?;
+        byte(input, "classic card hold flag")?;
+        events
+    } else {
+        Vec::new()
+    };
     if from_inn {
         take(input, 4, "classic inn card suffix")?;
     }
@@ -1154,6 +1245,17 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             quantity,
             scope,
         } => Action::GiveClassicItem {
+            id: *id,
+            quantity: *quantity,
+            scope: *scope,
+        },
+        Kind::BeastCard {
+            operation,
+            id,
+            quantity,
+            scope,
+        } => Action::BeastCard {
+            operation: *operation,
             id: *id,
             quantity: *quantity,
             scope: *scope,
