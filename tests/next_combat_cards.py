@@ -746,6 +746,93 @@ def check_classic_beast_roundtrip(summary, save):
     assert not saved_party["backpack"] and not any(member.get("classic_attachments") for member in saved_party["members"])
 
 
+def write_classic_skill_fixture(folder):
+    write_summary(folder, 40000, "技能の入手・所持・喪失を確認します。")
+    summary = folder / "Summary.wsm"
+    image = classic_image()
+    summary.write_bytes(image + summary.read_bytes()[4:])
+    for card_id, name in enumerate(("旅の手当て", "薬草の知識"), 1):
+        skill = classic_combat_card(5, name, 1, life_motion(0, 0, 2), card_id=card_id)
+        (folder / f"Skill{card_id}.wid").write_bytes(skill[:1] + image + skill[5:-4] + number(1) * 2)
+
+    def payload(card_id, quantity, scope):
+        return number(card_id) + number(quantity) + bytes([scope])
+
+    failure = classic_message("技能の所持判定に失敗しました。")
+
+    def branch(card_id, quantity, scope, success, *, found=True):
+        yes, no = (success, failure) if found else (failure, success)
+        return classic_boolean(21, payload(card_id, quantity, scope), yes, no)
+
+    taught = classic_message("全員が旅の手当てを覚えました。")
+    direct = node(28, "", [branch(1, 1, 2, taught)], payload(1, 1, 2))
+    checked = classic_message("薬草の知識が2枚見つかりました。")
+    shared = node(28, "", [branch(2, 2, 3, checked)], payload(2, 2, 3))
+    removed = classic_message("旅の手当てを1枚、薬草の知識をすべて取り除きました。")
+    check_removed = branch(2, 1, 4, removed, found=False)
+    remove_shared = node(35, "", [check_removed], payload(2, 0, 3))
+    check_one = branch(1, 1, 2, branch(1, 1, 1, remove_shared), found=False)
+    remove = node(35, "", [check_one], payload(1, 1, 2))
+    write_classic_area(folder, classic_message("技能を調べます。"), [
+        classic_combat_menu("技能を伝授", direct, 115, image),
+        classic_combat_menu("技能を受取", shared, 235, image),
+        classic_combat_menu("技能を忘却", remove, 355, image),
+        classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
+    ])
+    return summary
+
+
+def verify_classic_skill_fixture(summary):
+    with tempfile.TemporaryDirectory() as folder:
+        save = Path(folder) / "inn.json"
+        start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save))
+        click = lambda id: dict(command="click", id=id)
+        choose_second = dict(command="choose", id=1)
+        use = dict(command="use_skill", member_slot=0, skill_index=0)
+        leave = click(3)
+        _, _, direct, _, used, first, second, receive, prepared, returned = engine_requests(
+            start, CHOOSE, click(0), CHOOSE, use, click(1), CHOOSE, choose_second, CHOOSE, leave,
+        )
+        assert direct["message"] == "全員が旅の手当てを覚えました。", direct
+        assert used["skill_members"][0]["skills"][0]["remaining_uses"] == 6, used
+        assert first["phase"] == second["phase"] == "skill_learning"
+        assert first["skill"]["name"] == "薬草の知識" and len(first["choices"]) == 2, first
+        assert receive["message"] == "薬草の知識が2枚見つかりました。", receive
+        assert not prepared["backpack"] and returned["inn_saved"]
+        assert all(len(member["skills"]) == 2 for member in prepared["skill_members"]), prepared
+        assert "荷物袋に移せません" in engine_replies(
+            start, CHOOSE, dict(command="unequip_skill", member_slot=0, skill_index=0),
+        )[-1]["error"]
+        _, reopened, removed, area, _ = engine_requests(start, CHOOSE, click(2), CHOOSE, leave)
+        assert reopened["skill_members"][0]["skills"][0]["remaining_uses"] == 7, reopened
+        assert removed["message"] == "旅の手当てを1枚、薬草の知識をすべて取り除きました。", removed
+        assert [card["name"] for member in area["skill_members"] for card in member["skills"]] == ["旅の手当て"], area
+
+
+def verify_classic_battle_skill_learning(folder):
+    summary = write_classic_skill_fixture(folder)
+    image = classic_image()
+    write_classic_area(folder, classic_message("訓練を始めます。"), [
+        classic_combat_menu("戦闘へ", node(2, "", [], number(1)), 250, image),
+    ])
+    enemy = classic_cast("眠る番人", 1, sleeping=True)
+    (folder / "Mate1.wid").write_bytes(enemy[:1] + image + enemy[5:])
+    payload = number(1) + number(2) + b"\3"
+    ready = classic_message("戦闘中に技能を覚えました。")
+    failed = classic_message("戦闘中の技能を確認できません。")
+    removed = node(35, "", [classic_boolean(21, payload, failed, ready)], payload)
+    grant = node(28, "", [classic_boolean(21, payload, removed, failed)], payload)
+    (folder / "Battle1.wid").write_bytes(
+        b"\1" + bytes(4) + field("戦闘中の技能習得") + number(40001)
+        + number(1) + classic_event(5, grant) + b"\1" + number(1) * 2 + number(0)
+        + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
+    )
+    start = dict(command="start", path=str(summary), member_levels=[2, 2])
+    _, _, first, second, checked = engine_requests(start, CHOOSE, dict(command="click", id=0), CHOOSE, CHOOSE)
+    assert first["phase"] == second["phase"] == "skill_learning"
+    assert checked["message"] == "戦闘中に技能を覚えました。", checked
+
+
 def verify_classic_information_cards(folder):
     write_summary(folder, 40000, "情報カードを入手し、戦闘とエリアをまたいで確認します。")
     (folder / "Info1.wid").write_bytes(
@@ -1347,8 +1434,11 @@ if __name__ == "__main__":
     parser.add_argument("--classic-condition-fixture", type=Path)
     parser.add_argument("--classic-search-fixture", type=Path)
     parser.add_argument("--classic-beast-fixture", type=Path)
+    parser.add_argument("--classic-skill-fixture", type=Path)
     args = parser.parse_args()
-    if args.classic_beast_fixture:
+    if args.classic_skill_fixture:
+        verify_classic_skill_fixture(write_classic_skill_fixture(args.classic_skill_fixture))
+    elif args.classic_beast_fixture:
         verify_classic_beast_fixture(write_classic_beast_fixture(args.classic_beast_fixture))
     elif args.classic_search_fixture:
         verify_classic_search_fixture(write_classic_search_fixture(args.classic_search_fixture))
@@ -1379,6 +1469,8 @@ if __name__ == "__main__":
             verify_classic_round_branch(conditions)
             verify_classic_search_fixture(write_classic_search_fixture(Path(folder) / "クラシック選択と所持"))
             verify_classic_beast_fixture(write_classic_beast_fixture(Path(folder) / "クラシック召喚獣"))
+            verify_classic_skill_fixture(write_classic_skill_fixture(Path(folder) / "クラシック技能"))
+            verify_classic_battle_skill_learning(Path(folder) / "戦闘中の技能習得")
             verify_classic_area_summon(Path(folder) / "クラシック召喚の引継ぎ")
             verify_classic_companion_rounds(Path(folder) / "同行者の戦闘")
             verify_classic_party_profiles(Path(folder) / "クラシック冒険者の取り込み")

@@ -365,7 +365,7 @@ fn validate_next_item(item: &crate::event::NextCardStack) -> Result<(), String> 
 }
 
 fn validate_skill(skill: &BackpackSkill) -> Result<(), String> {
-    let definition = crate::next::read_skill(&skill.next_wid)?;
+    let definition = crate::next::read_skill(&skill.wid)?;
     if !skill.origin.is_absolute()
         || definition.id != skill.id
         || definition.name != skill.name

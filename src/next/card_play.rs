@@ -190,7 +190,7 @@ impl EventState {
         if skill.remaining_uses.unwrap_or(0) == 0 {
             return Err("the skill has no uses left".into());
         }
-        let definition = read_skill(&skill.next_wid)?;
+        let definition = read_skill(&skill.wid)?;
         definition.effect.check_supported()?;
         Ok(CardSelection {
             effect: definition.effect,

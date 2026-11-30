@@ -25,7 +25,10 @@ mod card_play;
 mod classic_battle;
 pub(crate) use classic_battle::ClassicCompanions;
 pub(crate) use classic_battle::classic_area_keycode;
-pub(crate) use classic_battle::{classic_area_beasts, classic_area_items, read_classic_beast};
+pub(crate) use classic_battle::{
+    classic_area_beasts, classic_area_items, classic_area_skills, read_classic_beast,
+    ClassicSkillResult,
+};
 pub(crate) use classic_battle::select_classic_area_cast;
 mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
@@ -168,7 +171,7 @@ enum Action {
     BranchInfo(u32),
     RemoveInfo(u32),
     BeastCard {
-        operation: BeastCardOperation,
+        operation: CardOperation,
         id: u32,
         quantity: u32,
         scope: u8,
@@ -277,7 +280,7 @@ enum Action {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum BeastCardOperation {
+pub(crate) enum CardOperation {
     Grant,
     Branch,
     Remove,
@@ -1178,13 +1181,72 @@ struct Pending {
 #[derive(Clone)]
 enum PendingInput {
     Message(Vec<Choice>),
-    SkillLearning(BackpackSkill, i32, u32),
+    SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
+}
+
+#[derive(Clone)]
+pub(crate) struct SkillLearning {
+    card: BackpackSkill,
+    level: i32,
+    description: String,
+    pub(crate) remaining: u32,
+}
+
+impl SkillLearning {
+    pub(crate) fn view<'a>(
+        &self,
+        status: &[MemberStatus],
+        member_name: impl Fn(usize) -> Option<&'a str>,
+    ) -> Value {
+        let choices: Vec<_> = status
+            .iter()
+            .enumerate()
+            .filter(|(_, status)| !status.vanished)
+            .map(|(slot, status)| {
+                let name = member_name(slot)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("冒険者 {}", slot + 1));
+                json!({"id": slot, "label": format!("{name}（Lv{}）", status.level)})
+            })
+            .collect();
+        let mut message = format!(
+            "技能習得『{}』 Lv{}\n{}",
+            self.card.name, self.level, self.description,
+        );
+        if self.remaining > 1 {
+            message.push_str(&format!(
+                "\n習得先を選ぶカードが残り{}枚あります。",
+                self.remaining
+            ));
+        }
+        json!({
+            "phase": "skill_learning",
+            "finished": false,
+            "message": message,
+            "skill": {"name": self.card.name, "level": self.level, "description": self.description},
+            "choices": choices,
+        })
+    }
+
+    pub(crate) fn teach(
+        &self,
+        members: &mut [Member],
+        status: &[MemberStatus],
+        slot: usize,
+    ) -> Result<(), String> {
+        let member = members.get_mut(slot).ok_or("unknown party member")?;
+        let status = status
+            .get(slot)
+            .filter(|status| !status.vanished)
+            .ok_or("unknown party member")?;
+        teach_skill(member, status.level, &self.card, self.level, 1)
+    }
 }
 
 enum Outcome {
     Message(Vec<Choice>, Value),
-    SkillLearning(BackpackSkill, SkillDefinition, u32),
+    SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
     AreaChange(u32),
     ClassicAreaChange(i32),
@@ -1383,12 +1445,14 @@ impl Session {
                     .ok_or("unknown choice")?;
                 frames.last_mut().unwrap().next = choice.next.clone().map(Continuation::Node);
             }
-            PendingInput::SkillLearning(card, level, remaining) => {
-                if id >= state.status.len() || state.status[id].vanished {
-                    return Err("unknown party member".into());
-                }
-                state.teach_skill(id as u8, card, *level, 1)?;
-                if *remaining > 1 {
+            PendingInput::SkillLearning(learning) => {
+                state.teach_skill(
+                    u8::try_from(id).map_err(|_| "unknown party member")?,
+                    &learning.card,
+                    learning.level,
+                    1,
+                )?;
+                if learning.remaining > 1 {
                     let frame = frames
                         .last_mut()
                         .expect("skill learning has an event frame");
@@ -1399,9 +1463,9 @@ impl Session {
                         name: node.name.clone(),
                         children: node.children.clone(),
                         action: Action::GiveSkill {
-                            id: card.id,
-                            quantity: remaining - 1,
-                            scope: 6,
+                            id: learning.card.id,
+                            quantity: learning.remaining - 1,
+                            scope: if state.classic { 3 } else { 6 },
                         },
                     })));
                 }
@@ -1588,39 +1652,11 @@ impl Session {
                     let input = PendingInput::MemberSelection(candidates, node);
                     break (Some(Pending { input, frames }), view, false);
                 }
-                Outcome::SkillLearning(card, skill, remaining) => {
-                    let choices: Vec<_> = state
-                        .status
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, status)| !status.vanished)
-                        .map(|(slot, status)| {
-                            let name = self
-                                .member_name(slot)
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| format!("冒険者 {}", slot + 1));
-                            json!({"id": slot, "label": format!("{name}（Lv{}）", status.level)})
-                        })
-                        .collect();
-                    let mut message = format!(
-                        "技能習得『{}』 Lv{}\n{}",
-                        skill.name, skill.level, skill.description
-                    );
-                    if remaining > 1 {
-                        message.push_str(&format!(
-                            "\n習得先を選ぶカードが残り{remaining}枚あります。"
-                        ));
-                    }
-                    let view = json!({
-                        "phase": "skill_learning",
-                        "finished": false,
-                        "message": message,
-                        "skill": {"name": skill.name, "level": skill.level, "description": skill.description},
-                        "choices": choices,
-                        "bgm": state.bgm,
-                        "sounds": state.sounds,
-                    });
-                    let input = PendingInput::SkillLearning(card, skill.level, remaining);
+                Outcome::SkillLearning(learning) => {
+                    let mut view = learning.view(&state.status, |slot| self.member_name(slot));
+                    view["bgm"] = json!(state.bgm);
+                    view["sounds"] = json!(state.sounds);
+                    let input = PendingInput::SkillLearning(learning);
                     break (Some(Pending { input, frames }), view, false);
                 }
                 outcome @ (Outcome::Complete | Outcome::Defeat) => {
@@ -2189,6 +2225,7 @@ pub(crate) struct SkillDefinition {
     description: String,
     keycodes: Vec<String>,
     pub backpack_compatible: bool,
+    premium: bool,
     pub(crate) level: i32,
     pub(crate) self_heal: Option<u32>,
     effect: CardEffect,
@@ -2212,14 +2249,43 @@ impl SkillDefinition {
             attached: false,
             saved_attachment: None,
             checkpoint_source: Some(CardSource::Skill(data)),
-            premium: false,
+            premium: self.premium,
             owner_enhancements: self.effect.enhancements,
         }
     }
 }
 
-// NEXT v7 SkillCard, CWXEditor readEffCard/loadSkill.
 pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
+    if bytes.first() == Some(&5) {
+        let mut input = bytes;
+        let (id, _, _) = crate::cards::read_classic_card_header(&mut input, 5)?
+            .ok_or("invalid classic skill header")?;
+        let mut input = bytes;
+        let card = classic_battle::read_card(&mut input, 5, 1, 0, 0)?;
+        if !input.is_empty() || card.selection.name.is_empty() {
+            return Err("invalid classic skill record".into());
+        }
+        let CardSelection {
+            effect,
+            events,
+            level,
+            name,
+            ..
+        } = card.selection;
+        return Ok(SkillDefinition {
+            id: id as u32,
+            name,
+            description: card.description,
+            keycodes: effect.keycodes.clone(),
+            backpack_compatible: false,
+            premium: card.premium,
+            level,
+            self_heal: effect.self_heal,
+            effect,
+            events,
+        });
+    }
+    // NEXT v7 SkillCard, CWXEditor readEffCard/loadSkill.
     let mut input = bytes
         .strip_prefix(Header::Skill.marker())
         .ok_or("unsupported NEXT skill header")?;
@@ -2254,6 +2320,7 @@ pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
         description,
         keycodes,
         backpack_compatible,
+        premium: false,
         level,
         self_heal,
         effect,
@@ -2462,6 +2529,25 @@ pub(crate) fn item_view(item: &NextCardStack) -> Value {
     view
 }
 
+fn teach_skill(
+    member: &mut Member,
+    owner_level: u8,
+    card: &BackpackSkill,
+    level: i32,
+    quantity: u32,
+) -> Result<(), String> {
+    let mut card = card.clone();
+    card.remaining_uses = Some(skill_use_limit(owner_level, level));
+    member
+        .skills
+        .try_reserve(quantity as usize)
+        .map_err(|error| error.to_string())?;
+    member
+        .skills
+        .extend(std::iter::repeat_n(card, quantity as usize));
+    Ok(())
+}
+
 pub(crate) fn skill_status_view(
     status: &MemberStatus,
     member: Option<&Member>,
@@ -2470,7 +2556,7 @@ pub(crate) fn skill_status_view(
     let mut view = status.view(member, fallback_name);
     if let Some(member) = member.filter(|_| !status.vanished) {
         for (index, card) in member.skills.iter().enumerate() {
-            let target = read_skill(&card.next_wid).and_then(|skill| skill.effect.target(false));
+            let target = read_skill(&card.wid).and_then(|skill| skill.effect.target(false));
             if !matches!(target, Ok("none")) {
                 view["skills"][index]["target"] = json!(target.ok());
             }
@@ -2909,9 +2995,9 @@ fn read_action(
         },
         23 | 30 | 37 => Action::BeastCard {
             operation: match opcode {
-                23 => BeastCardOperation::Branch,
-                30 => BeastCardOperation::Grant,
-                _ => BeastCardOperation::Remove,
+                23 => CardOperation::Branch,
+                30 => CardOperation::Grant,
+                _ => CardOperation::Remove,
             },
             id: number(input, "NEXT beast ID")?,
             quantity: number(input, "NEXT beast quantity")?,
@@ -3713,8 +3799,8 @@ impl EventState {
                     quantity,
                     scope,
                 } => {
-                    if let Some(outcome) = self.give_skill(*id, *quantity, *scope)? {
-                        return Ok(outcome);
+                    if let Some(learning) = self.give_skill(*id, *quantity, *scope)? {
+                        return Ok(Outcome::SkillLearning(learning));
                     }
                 }
                 Action::BranchItem {
@@ -3744,21 +3830,19 @@ impl EventState {
                     quantity,
                     scope,
                 } => match operation {
-                    BeastCardOperation::Grant => self.give_beast(*id, *quantity, *scope)?,
-                    BeastCardOperation::Branch => {
+                    CardOperation::Grant => self.give_beast(*id, *quantity, *scope)?,
+                    CardOperation::Branch => {
                         let found = self.has_beast(*id, *quantity, *scope)?;
                         frame.next = self.boolean_branch(&node, found)?;
                     }
-                    BeastCardOperation::Remove => self.remove_beast(*id, *quantity, *scope)?,
+                    CardOperation::Remove => self.remove_beast(*id, *quantity, *scope)?,
                 },
                 Action::BranchSkill {
                     id,
                     quantity,
                     scope,
                 } => {
-                    let wid = find_wid(&self.directory, *id, Header::Skill)?;
-                    let target = read_skill(&wid.bytes).map_err(|error| at(&wid.path, error))?;
-                    let found = self.has_skill(*scope, *quantity, &target)?;
+                    let found = self.branch_skill(*id, *quantity, *scope)?;
                     frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::RemoveSkill {
@@ -5322,7 +5406,7 @@ impl EventState {
                     name == keycode || keycodes.iter().any(|code| code == keycode)
                 }
                 BackpackCard::NextSkill(skill) if search_skills => {
-                    matches_skill(&read_skill(&skill.next_wid)?)
+                    matches_skill(&read_skill(&skill.wid)?)
                 }
                 _ => false,
             };
@@ -5349,25 +5433,56 @@ impl EventState {
         quantity: u32,
     ) -> Result<(), String> {
         let slot = usize::from(slot);
-        let mut card = card.clone();
-        card.remaining_uses = Some(skill_use_limit(self.status[slot].level, level));
-        let skills = &mut self.register_members()[slot].skills;
-        skills
-            .try_reserve(quantity as usize)
-            .map_err(|error| error.to_string())?;
-        skills.extend(std::iter::repeat_n(card, quantity as usize));
-        Ok(())
+        let owner_level = self
+            .status
+            .get(slot)
+            .filter(|status| !status.vanished)
+            .ok_or("unknown party member")?
+            .level;
+        teach_skill(
+            &mut self.register_members()[slot],
+            owner_level,
+            card,
+            level,
+            quantity,
+        )
     }
 
-    fn give_skill(&mut self, id: u32, quantity: u32, scope: u8) -> Result<Option<Outcome>, String> {
-        if scope > 7 {
-            return Err(format!("unsupported NEXT skill grant scope {scope}"));
+    fn scenario_skill(&self, id: u32) -> Result<Option<(SkillDefinition, Vec<u8>)>, String> {
+        if self.classic {
+            return crate::cards::find_classic_card(&self.directory, id as i32, 5)?
+                .map(|(_, bytes)| Ok((read_skill(&bytes)?, bytes)))
+                .transpose();
+        }
+        find_wid_optional(&self.directory, id, Header::Skill)?
+            .map(|wid| {
+                Ok((
+                    read_skill(&wid.bytes).map_err(|error| at(&wid.path, error))?,
+                    wid.bytes,
+                ))
+            })
+            .transpose()
+    }
+
+    fn give_skill(
+        &mut self,
+        id: u32,
+        quantity: u32,
+        scope: u8,
+    ) -> Result<Option<SkillLearning>, String> {
+        if scope > if self.classic { 5 } else { 7 } {
+            return Err(format!("unsupported skill grant scope {scope}"));
         }
         if quantity == 0 {
             return Ok(None);
         }
-        let wid = find_wid(&self.directory, id, Header::Skill)?;
-        let skill = read_skill(&wid.bytes).map_err(|error| at(&wid.path, error))?;
+        let Some((skill, bytes)) = self.scenario_skill(id)? else {
+            return if self.classic {
+                Ok(None)
+            } else {
+                Err(format!("no NEXT skill with ID {id}"))
+            };
+        };
         let origin = self
             .directory
             .canonicalize()
@@ -5376,37 +5491,63 @@ impl EventState {
             id,
             name: skill.name.clone(),
             origin,
-            next_wid: wid.bytes.into(),
+            wid: bytes.into(),
             learned: true,
             remaining_uses: None,
             return_uses: None,
         };
-        let mut unassigned = 0;
+        let mut unassigned = if scope >= 3 { quantity } else { 0 };
         match scope {
-            0 => match self.card_search_selection() {
-                Some(Selected::Party(slot)) => {
-                    self.teach_skill(slot, &card, skill.level, quantity)?
-                }
-                Some(target) => {
-                    let cast = self.cast_state(target)?;
-                    let free = event::item_pocket_capacity(cast.status.level)
-                        .saturating_sub(cast.skill_cards.len());
-                    let count = quantity.min(free as u32);
-                    if count > 0 {
-                        let combat_card = skill.cast_card(card.next_wid.clone(), cast.status.level);
-                        cast.skill_cards
-                            .extend(std::iter::repeat_n(combat_card, count as usize));
+            0 => {
+                let target = if self.classic {
+                    self.classic_selected_member()
+                } else {
+                    self.card_search_selection()
+                };
+                match target {
+                    Some(Selected::Party(slot)) => {
+                        self.teach_skill(slot, &card, skill.level, quantity)?
                     }
-                    unassigned = quantity - count;
+                    Some(target) => {
+                        unassigned = self.grant_cast_skills(target, &card, &skill, quantity)?;
+                    }
+                    None => {}
                 }
-                None => {}
-            },
+            }
             1 => {
                 for _ in 0..quantity {
-                    let Some(Selected::Party(slot)) = self.random_party_member(None) else {
-                        break;
+                    let slot = if self.classic {
+                        event::classic_random_member(
+                            &self.status,
+                            self.inn_state.party.members.as_deref(),
+                        )
+                    } else {
+                        match self.random_party_member(None) {
+                            Some(Selected::Party(slot)) => Some(slot),
+                            _ => None,
+                        }
                     };
+                    let Some(slot) = slot else { break };
                     self.teach_skill(slot, &card, skill.level, 1)?;
+                }
+            }
+            2..=5 if self.classic => {
+                if scope != 3 {
+                    for slot in self.classic_card_candidates() {
+                        self.teach_skill(slot, &card, skill.level, quantity)?;
+                    }
+                }
+                if scope == 5 {
+                    for index in self.visible_card_search_enemies()? {
+                        let target = Selected::Enemy(index);
+                        if !self.fighter_reversed(target) {
+                            unassigned = unassigned
+                                .checked_add(
+                                    self.grant_cast_skills(target, &card, &skill, quantity)?,
+                                )
+                                .ok_or("classic skill quantity overflow")?;
+                        }
+                    }
                 }
             }
             2 => {
@@ -5414,10 +5555,46 @@ impl EventState {
                     self.teach_skill(slot, &card, skill.level, quantity)?;
                 }
             }
-            _ => unassigned = quantity,
+            _ => {}
         }
-        Ok((unassigned > 0 && !self.member_candidates(true).is_empty())
-            .then_some(Outcome::SkillLearning(card, skill, unassigned)))
+        Ok(
+            (unassigned > 0 && !self.member_candidates(true).is_empty()).then_some(SkillLearning {
+                card,
+                level: skill.level,
+                description: skill.description,
+                remaining: unassigned,
+            }),
+        )
+    }
+
+    fn grant_cast_skills(
+        &mut self,
+        target: Selected,
+        card: &BackpackSkill,
+        skill: &SkillDefinition,
+        quantity: u32,
+    ) -> Result<u32, String> {
+        let cast = self.cast_state(target)?;
+        let free =
+            event::item_pocket_capacity(cast.status.level).saturating_sub(cast.skill_cards.len());
+        let count = quantity.min(free as u32);
+        if count != 0 {
+            let combat_card = skill.cast_card(card.wid.clone(), cast.status.level);
+            cast.skill_cards
+                .extend(std::iter::repeat_n(combat_card, count as usize));
+        }
+        Ok(quantity - count)
+    }
+
+    fn branch_skill(&mut self, id: u32, quantity: u32, scope: u8) -> Result<bool, String> {
+        let Some((skill, _)) = self.scenario_skill(id)? else {
+            return if self.classic {
+                Ok(false)
+            } else {
+                Err(format!("no NEXT skill with ID {id}"))
+            };
+        };
+        self.has_skill(scope, quantity, &skill)
     }
 
     fn has_skill(
@@ -5438,20 +5615,33 @@ impl EventState {
                 == quantity as usize
         };
         if scope == 0 {
-            return match self.card_search_selection() {
+            let target = if self.classic {
+                self.classic_selected_member()
+            } else {
+                self.card_search_selection()
+            };
+            return match target {
                 Some(Selected::Party(slot)) => {
                     Ok(self.party_skill_count(slot, quantity, &matches)? == quantity)
                 }
-                Some(Selected::Enemy(index)) => Ok(cast_has_skill(self.enemy_state(index)?)),
+                Some(cast) if self.classic || matches!(cast, Selected::Enemy(_)) => {
+                    Ok(cast_has_skill(self.cast_state(cast)?))
+                }
                 _ => Ok(false),
             };
         }
-        if scope > 7 {
-            return Err(format!("unsupported NEXT skill branch scope {scope}"));
+        if scope > if self.classic { 5 } else { 7 } {
+            return Err(format!("unsupported skill branch scope {scope}"));
         }
         let mut remaining = quantity;
+        let mut holder = None;
         if matches!(scope, 1 | 2 | 4 | 5) {
-            for slot in self.member_candidates(true) {
+            let slots = if self.classic {
+                self.classic_card_candidates()
+            } else {
+                self.member_candidates(true)
+            };
+            for slot in slots {
                 let count = self.party_skill_count(slot, quantity, &matches)?;
                 match scope {
                     2 if count < quantity => {
@@ -5462,16 +5652,33 @@ impl EventState {
                         self.selected = Some(Selected::Party(slot));
                         return Ok(true);
                     }
-                    4 => remaining = remaining.saturating_sub(count),
+                    4 => {
+                        remaining = remaining.saturating_sub(count);
+                        if self.classic && count == quantity && holder.is_none() {
+                            holder = Some(Selected::Party(slot));
+                        }
+                    }
                     _ => {}
                 }
             }
             if scope == 2 {
-                self.selected = self.random_party_member(None);
+                self.selected = if self.classic {
+                    event::classic_random_member(
+                        &self.status,
+                        self.inn_state.party.members.as_deref(),
+                    )
+                    .map(Selected::Party)
+                    .or(self.selected)
+                } else {
+                    self.random_party_member(None)
+                };
                 return Ok(true);
             }
             if scope == 1 {
                 return Ok(false);
+            }
+            if let Some(holder) = holder {
+                self.selected = Some(holder);
             }
         }
         let shared = self
@@ -5486,11 +5693,19 @@ impl EventState {
         remaining -= Self::count_skill_matches(shared, remaining, &matches)?;
         if matches!(scope, 3 | 6 | 7) {
             // Skills now belong to their learner, including legacy backpack searches.
-            for slot in self.member_candidates(true) {
+            let slots = if self.classic {
+                self.classic_card_candidates()
+            } else {
+                self.member_candidates(true)
+            };
+            for slot in slots {
                 remaining -= self.party_skill_count(slot, remaining, &matches)?;
             }
         } else if scope == 5 && remaining != 0 {
             for index in self.visible_card_search_enemies()? {
+                if self.classic && self.fighter_reversed(Selected::Enemy(index)) {
+                    continue;
+                }
                 if cast_has_skill(self.enemy_state(index)?) {
                     self.selected = Some(Selected::Enemy(index));
                     return Ok(true);
@@ -5501,19 +5716,23 @@ impl EventState {
     }
 
     fn remove_skill(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
-        if scope > 7 {
-            return Err(format!("unsupported NEXT skill removal scope {scope}"));
+        if scope > if self.classic { 5 } else { 7 } {
+            return Err(format!("unsupported skill removal scope {scope}"));
         }
-        let Some(wid) = find_wid_optional(&self.directory, id, Header::Skill)? else {
+        let Some((skill, _)) = self.scenario_skill(id)? else {
             return Ok(());
         };
-        let skill = read_skill(&wid.bytes).map_err(|error| at(&wid.path, error))?;
         let matches = |card: &BackpackSkill| -> Result<bool, String> {
-            let card = read_skill(&card.next_wid)?;
+            let card = read_skill(&card.wid)?;
             Ok(card.name == skill.name && card.description == skill.description)
         };
         let target = match scope {
+            0 if self.classic => self.classic_selected_member(),
             0 => self.card_search_selection(),
+            1 if self.classic => {
+                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                    .map(Selected::Party)
+            }
             1 => self.random_party_member(None),
             _ => None,
         };
@@ -5552,11 +5771,15 @@ impl EventState {
         };
         for slot in members {
             // NEXT applies the all-members skill loss count to each member.
-            let member_limit = if scope == 2 { limit } else { remaining };
+            let per_member = scope == 2 && !self.classic;
+            let member_limit = if per_member { limit } else { remaining };
             if member_limit == 0 {
                 break;
             }
-            if scope != 5 && self.fighter_reversed(Selected::Party(slot)) {
+            if scope != 5
+                && !(self.classic && scope == 0)
+                && self.fighter_reversed(Selected::Party(slot))
+            {
                 continue;
             }
             let index = usize::from(slot);
@@ -5578,7 +5801,7 @@ impl EventState {
                     positions.push(position);
                 }
             }
-            if scope != 2 {
+            if !per_member {
                 remaining -= positions.len();
             }
             for position in positions.into_iter().rev() {
@@ -5663,7 +5886,7 @@ impl EventState {
             if count == quantity {
                 break;
             }
-            if matches(&read_skill(&card.next_wid)?) {
+            if matches(&read_skill(&card.wid)?) {
                 count += 1;
             }
         }

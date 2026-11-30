@@ -21,6 +21,7 @@ pub struct Conversation {
     selected: Option<next::Selected>,
     dialogue_line: Option<(u8, usize)>,
     member_selection: Option<Vec<u8>>,
+    skill_learning: Option<next::SkillLearning>,
     pub bgm: Vec<String>,
     pub sounds: Vec<String>,
     pub(crate) waits_ms: Vec<u64>,
@@ -305,7 +306,8 @@ pub struct BackpackSkill {
     pub id: u32,
     pub name: String,
     pub origin: PathBuf,
-    pub next_wid: Arc<[u8]>,
+    #[serde(rename = "next_wid")]
+    pub wid: Arc<[u8]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) learned: bool,
     #[serde(skip)]
@@ -403,8 +405,14 @@ pub(crate) enum Kind {
         quantity: i32,
         scope: u8,
     },
+    SkillCard {
+        operation: next::CardOperation,
+        id: u32,
+        quantity: u32,
+        scope: u8,
+    },
     BeastCard {
-        operation: next::BeastCardOperation,
+        operation: next::CardOperation,
         id: u32,
         quantity: u32,
         scope: u8,
@@ -820,8 +828,12 @@ impl Conversation {
         self.member_selection.as_deref()
     }
 
+    pub(crate) fn skill_learning(&self) -> Option<&next::SkillLearning> {
+        self.skill_learning.as_ref()
+    }
+
     pub(crate) fn awaits_choice(&self) -> bool {
-        self.member_selection.is_some() || self.message().is_some()
+        self.member_selection.is_some() || self.skill_learning.is_some() || self.message().is_some()
     }
 
     pub(crate) fn choices(
@@ -857,6 +869,24 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
+        if let Some(learning) = &mut self.skill_learning {
+            let members = inn_state
+                .party
+                .members
+                .as_mut()
+                .ok_or("no registered party")?;
+            learning.teach(members, status, choice)?;
+            learning.remaining -= 1;
+            if learning.remaining > 0 {
+                self.bgm.clear();
+                self.sounds.clear();
+                self.waits_ms.clear();
+                return Ok(());
+            }
+            let node = &self.tree.nodes[self.current.ok_or("event finished")?];
+            let next = self.child(node, scene, |_| true)?;
+            return self.seek(next, inn_state, status, directory, scene);
+        }
         if let Some(candidates) = &self.member_selection {
             let confirmed = choice != status.len();
             if confirmed {
@@ -897,6 +927,7 @@ impl Conversation {
         self.current = None;
         self.dialogue_line = None;
         self.member_selection = None;
+        self.skill_learning = None;
         loop {
             let Some(id) = next else {
                 let Some(return_to) = self.returns.pop() else {
@@ -1323,6 +1354,37 @@ impl Conversation {
                         self.selected_slot(),
                         status,
                     )?;
+                }
+                Kind::SkillCard {
+                    operation,
+                    id: resource,
+                    quantity,
+                    scope,
+                } => {
+                    use next::ClassicSkillResult;
+                    let (result, selected) = next::classic_area_skills(
+                        directory,
+                        scene,
+                        inn_state,
+                        status,
+                        self.selected,
+                        *operation,
+                        *resource,
+                        *quantity,
+                        *scope,
+                    )?;
+                    self.selected = selected;
+                    match result {
+                        ClassicSkillResult::Branch(found) => {
+                            next = self.boolean_child(node, found, scene)?
+                        }
+                        ClassicSkillResult::Learn(learning) => {
+                            self.current = Some(id);
+                            self.skill_learning = Some(learning);
+                            return Ok(());
+                        }
+                        ClassicSkillResult::Continue => {}
+                    }
                 }
                 Kind::BeastCard {
                     operation,
@@ -1990,6 +2052,7 @@ fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
         selected: None,
         dialogue_line: None,
         member_selection: None,
+        skill_learning: None,
         bgm: Vec::new(),
         sounds: Vec::new(),
         waits_ms: Vec::new(),
@@ -2196,15 +2259,29 @@ fn read_node(
                 scope,
             }
         }
+        21 | 28 | 35 => {
+            let id = read_i32(input, "classic skill ID")? as u32;
+            let (quantity, scope) = read_card_quantity_scope(input, version)?;
+            Kind::SkillCard {
+                operation: match opcode {
+                    21 => next::CardOperation::Branch,
+                    28 => next::CardOperation::Grant,
+                    _ => next::CardOperation::Remove,
+                },
+                id,
+                quantity,
+                scope,
+            }
+        }
         22 => Kind::BranchInfo(read_i32(input, "classic info card ID")? as u32),
         23 | 30 | 37 => {
             let id = read_i32(input, "classic beast ID")? as u32;
             let (quantity, scope) = read_card_quantity_scope(input, version)?;
             Kind::BeastCard {
                 operation: match opcode {
-                    23 => next::BeastCardOperation::Branch,
-                    30 => next::BeastCardOperation::Grant,
-                    _ => next::BeastCardOperation::Remove,
+                    23 => next::CardOperation::Branch,
+                    30 => next::CardOperation::Grant,
+                    _ => next::CardOperation::Remove,
                 },
                 id,
                 quantity,
@@ -2359,7 +2436,7 @@ fn read_node(
             Kind::Message(text, portrait)
         }
         _ => {
-            read_unsupported(input, opcode, version)?;
+            read_unsupported(input, opcode)?;
             Kind::Blocked(opcode)
         }
     };
@@ -2414,7 +2491,7 @@ fn read_dialogue(input: &mut &[u8]) -> Result<Kind, String> {
     Ok(Kind::Dialogue(speaker, lines))
 }
 
-fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), String> {
+fn read_unsupported(input: &mut &[u8], opcode: u8) -> Result<(), String> {
     match opcode {
         1 | 52 => {
             read_field(input, "content text property")?;
@@ -2424,13 +2501,6 @@ fn read_unsupported(input: &mut &[u8], opcode: u8, version: i32) -> Result<(), S
         }
         12 => {
             take(input, 2, "content properties")?;
-        }
-        21 | 23 | 28 | 30 | 35 | 37 => {
-            read_i32(input, "card ID")?;
-            if version >= 4 {
-                read_i32(input, "card quantity")?;
-                take(input, 1, "card scope")?;
-            }
         }
         32 | 39 => {
             read_field(input, "content text property")?;

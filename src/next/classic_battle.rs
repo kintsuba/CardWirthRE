@@ -291,7 +291,7 @@ pub(crate) fn classic_area_beasts(
     inn_state: &mut InnState,
     status: &[MemberStatus],
     selected: Option<Selected>,
-    operation: BeastCardOperation,
+    operation: CardOperation,
     id: u32,
     quantity: u32,
     scope: u8,
@@ -307,12 +307,12 @@ pub(crate) fn classic_area_beasts(
     );
     state.selected = selected;
     let found = match operation {
-        BeastCardOperation::Branch => Some(state.has_beast(id, quantity, scope)?),
-        BeastCardOperation::Grant => {
+        CardOperation::Branch => Some(state.has_beast(id, quantity, scope)?),
+        CardOperation::Grant => {
             state.give_beast(id, quantity, scope)?;
             None
         }
-        BeastCardOperation::Remove => {
+        CardOperation::Remove => {
             state.remove_beast(id, quantity, scope)?;
             None
         }
@@ -323,6 +323,52 @@ pub(crate) fn classic_area_beasts(
         scene.party_beasts = state.party_beasts;
     }
     Ok((found, state.selected))
+}
+
+pub(crate) enum ClassicSkillResult {
+    Branch(bool),
+    Learn(SkillLearning),
+    Continue,
+}
+
+pub(crate) fn classic_area_skills(
+    directory: &Path,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    operation: CardOperation,
+    id: u32,
+    quantity: u32,
+    scope: u8,
+) -> Result<(ClassicSkillResult, Option<Selected>), String> {
+    let mut state = EventState::from_classic_scene(
+        directory,
+        Path::new(""),
+        "",
+        scene,
+        "",
+        inn_state.clone(),
+        status.to_vec(),
+    );
+    state.selected = selected;
+    let result = match operation {
+        CardOperation::Branch => {
+            ClassicSkillResult::Branch(state.branch_skill(id, quantity, scope)?)
+        }
+        CardOperation::Grant => state
+            .give_skill(id, quantity, scope)?
+            .map_or(ClassicSkillResult::Continue, ClassicSkillResult::Learn),
+        CardOperation::Remove => {
+            state.remove_skill(id, quantity, scope)?;
+            ClassicSkillResult::Continue
+        }
+    };
+    if !matches!(result, ClassicSkillResult::Branch(_)) {
+        inn_state.party = state.inn_state.party;
+        scene.companions = state.classic_companions;
+    }
+    Ok((result, state.selected))
 }
 
 pub(crate) fn select_classic_area_cast(
@@ -1248,6 +1294,28 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             id: *id,
             quantity: *quantity,
             scope: *scope,
+        },
+        Kind::SkillCard {
+            operation,
+            id,
+            quantity,
+            scope,
+        } => match operation {
+            CardOperation::Branch => Action::BranchSkill {
+                id: *id,
+                quantity: *quantity,
+                scope: *scope,
+            },
+            CardOperation::Grant => Action::GiveSkill {
+                id: *id,
+                quantity: *quantity,
+                scope: *scope,
+            },
+            CardOperation::Remove => Action::RemoveSkill {
+                id: *id,
+                quantity: *quantity,
+                scope: *scope,
+            },
         },
         Kind::BeastCard {
             operation,

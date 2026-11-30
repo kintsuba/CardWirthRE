@@ -209,7 +209,7 @@ impl MemberStatus {
         let Some(BackpackCard::NextSkill(card)) = party.backpack.get(index) else {
             return Err("no NEXT skill at that backpack index".into());
         };
-        let skill = read_skill(&card.next_wid)?;
+        let skill = read_skill(&card.wid)?;
         let member = &mut party.members.as_mut().ok_or("no registered party")?[slot];
         if member.equipped_card_count() >= member.pocket_capacity() {
             return Err("the member's skill pocket is full".into());
@@ -275,7 +275,7 @@ impl MemberStatus {
         if !self.matches_life_status(LifeStatus::Active) {
             return Err("member cannot act".into());
         }
-        let skill = read_skill(&card.next_wid)?;
+        let skill = read_skill(&card.wid)?;
         let magnitude = skill.self_heal.ok_or("unsupported NEXT skill effect")?;
         let healed = self.heal(magnitude);
         *remaining -= 1;
@@ -478,7 +478,7 @@ impl MemberStatus {
 
     pub(crate) fn restore_skill_uses(&self, member: &mut Member) -> Result<(), String> {
         for card in &mut member.skills {
-            let skill = read_skill(&card.next_wid)?;
+            let skill = read_skill(&card.wid)?;
             card.remaining_uses = Some(skill_use_limit(self.level, skill.level));
         }
         Ok(())

@@ -499,6 +499,12 @@ fn classic_view(session: &ClassicSession) -> Result<Value, String> {
             .name
             .as_deref()
     };
+    if let Some(learning) = conversation.skill_learning() {
+        let mut result = learning.view(&session.status, |slot| member_name(slot as u8));
+        result["title"] = json!(title);
+        result["bgm"] = json!(conversation.bgm);
+        return Ok(result);
+    }
     if let Some(candidates) = conversation.member_selection() {
         let mut choices: Vec<_> = candidates
             .iter()
