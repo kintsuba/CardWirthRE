@@ -4813,6 +4813,7 @@ impl EventState {
         };
         read_classic_beast(&bytes)?;
         let card = classic_battle::classic_granted_beast(&bytes)?;
+        // For Classic acquisition, scopes 4 and 5 also give to the shared backpack.
         let mut overflow = if scope >= 3 { quantity } else { 0 };
         let mut grant = |state: &mut Self, target, count| -> Result<(), String> {
             overflow = overflow
@@ -4853,17 +4854,9 @@ impl EventState {
                     }
                 }
             }
-            2 | 4 | 5 => {
+            2 => {
                 for slot in self.classic_card_candidates() {
                     grant(self, Selected::Party(slot), quantity)?;
-                }
-                if scope == 5 {
-                    for index in self.visible_card_search_enemies()? {
-                        let target = Selected::Enemy(index);
-                        if !self.fighter_reversed(target) {
-                            grant(self, target, quantity)?;
-                        }
-                    }
                 }
             }
             _ => {}
@@ -5496,6 +5489,7 @@ impl EventState {
             remaining_uses: None,
             return_uses: None,
         };
+        // Classic's combined and field scopes are backpack grants, so they use the learning prompt.
         let mut unassigned = if scope >= 3 { quantity } else { 0 };
         match scope {
             0 => {
@@ -5531,27 +5525,13 @@ impl EventState {
                     self.teach_skill(slot, &card, skill.level, 1)?;
                 }
             }
-            2..=5 if self.classic => {
-                if scope != 3 {
-                    for slot in self.classic_card_candidates() {
-                        self.teach_skill(slot, &card, skill.level, quantity)?;
-                    }
-                }
-                if scope == 5 {
-                    for index in self.visible_card_search_enemies()? {
-                        let target = Selected::Enemy(index);
-                        if !self.fighter_reversed(target) {
-                            unassigned = unassigned
-                                .checked_add(
-                                    self.grant_cast_skills(target, &card, &skill, quantity)?,
-                                )
-                                .ok_or("classic skill quantity overflow")?;
-                        }
-                    }
-                }
-            }
             2 => {
-                for slot in self.member_candidates(true) {
+                let slots = if self.classic {
+                    self.classic_card_candidates()
+                } else {
+                    self.member_candidates(true)
+                };
+                for slot in slots {
                     self.teach_skill(slot, &card, skill.level, quantity)?;
                 }
             }

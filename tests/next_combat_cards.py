@@ -721,13 +721,18 @@ def write_classic_beast_fixture(folder):
         23, payload(1, 2), classic_message("全員に召喚獣あり。", bag), at_least_one,
     )
     grant = node(37, "", [node(30, "", [party], payload(1, 4))], payload(0, 4))
+    direct = node(30, "", [classic_boolean(
+        23, payload(1, 2), classic_message("全員に直接召喚獣を配りました。"),
+        classic_message("全員への直接配布に失敗しました。"),
+    )], payload(1, 2))
     removed = classic_message("全員と荷物袋から召喚獣がいなくなりました。")
     remaining = classic_message("召喚獣がまだ残っています。")
     remove = node(37, "", [classic_boolean(23, payload(1, 4), remaining, removed)], payload(0, 4))
     write_classic_area(folder, classic_message("召喚獣の付与先を個別に調べます。"), [
-        classic_combat_menu("召喚獣を得る", grant, 150, image),
-        classic_combat_menu("召喚獣を除く", remove, 270, image),
-        classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 390, image),
+        classic_combat_menu("召喚獣を得る", grant, 115, image),
+        classic_combat_menu("召喚獣を除く", remove, 235, image),
+        classic_combat_menu("全員に配る", direct, 355, image),
+        classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
     ])
     return summary
 
@@ -740,17 +745,19 @@ def verify_classic_beast_fixture(summary):
 def check_classic_beast_roundtrip(summary, save):
     start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save))
     click = lambda id: dict(command="click", id=id)
-    _, _, party, bag, keycode, granted, returned = engine_requests(
-        start, CHOOSE, click(0), CHOOSE, CHOOSE, CHOOSE, click(2),
+    _, _, party, bag, keycode, after_bag, direct, granted, returned = engine_requests(
+        start, CHOOSE, click(0), CHOOSE, CHOOSE, CHOOSE, click(2), CHOOSE, click(3),
     )
-    assert party["message"] == "全員に召喚獣あり。", party
+    assert party["message"] == "冒険者に召喚獣なし。", party
+    assert not any(member.get("beasts") for member in after_bag["skill_members"]), after_bag
+    assert direct["message"] == "全員に直接召喚獣を配りました。", direct
     assert bag["message"] == "荷物袋に召喚獣あり。", bag
     assert keycode["message"] == "荷物袋に守護のキーコードあり。", keycode
     assert granted["backpack"] == [{"kind": "beast", "id": 1, "name": "旅の守り手", "quantity": 1}]
     assert all(member["beasts"] == [{"name": "旅の守り手", "remaining_uses": 3}]
                for member in granted["skill_members"]), granted
     assert returned["inn_saved"], returned
-    _, reopened, message, removed, returned = engine_requests(start, CHOOSE, click(1), CHOOSE, click(2))
+    _, reopened, message, removed, returned = engine_requests(start, CHOOSE, click(1), CHOOSE, click(3))
     assert reopened["backpack"] == granted["backpack"], reopened
     assert reopened["skill_members"] == granted["skill_members"], reopened
     assert message["message"] == "全員と荷物袋から召喚獣がいなくなりました。", message
@@ -782,7 +789,7 @@ def write_classic_skill_fixture(folder):
     direct = node(28, "", [branch(1, 1, 2, taught)], payload(1, 1, 2))
     direct = node(35, "", [direct], payload(1, 0, 4))
     checked = classic_message("薬草の知識が2枚見つかりました。")
-    shared = node(28, "", [branch(2, 2, 3, checked)], payload(2, 2, 3))
+    shared = node(28, "", [branch(2, 2, 3, checked)], payload(2, 2, 4))
     shared = node(35, "", [shared], payload(2, 0, 4))
     check_removed = classic_boolean(
         21, payload(2, 1, 4),
@@ -850,7 +857,7 @@ def verify_classic_battle_skill_learning(folder):
     ready = classic_message("戦闘中に技能を覚えました。")
     failed = classic_message("戦闘中の技能を確認できません。")
     removed = node(35, "", [classic_boolean(21, payload, failed, ready)], payload)
-    grant = node(28, "", [classic_boolean(21, payload, removed, failed)], payload)
+    grant = node(28, "", [classic_boolean(21, payload, removed, failed)], number(1) + number(2) + b"\5")
     (folder / "Battle1.wid").write_bytes(
         b"\1" + bytes(4) + field("戦闘中の技能習得") + number(40001)
         + number(1) + classic_event(5, grant) + b"\1" + number(1) * 2 + number(0)
