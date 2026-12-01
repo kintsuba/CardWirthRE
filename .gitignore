@@ -1,7 +1,7 @@
 /target/
 /references/
 /.codex/
-/docs/
+/docs/*
 *.[mM][dD]
 *.[rR][sS][tT]
 *.[tT][xX][tT]
@@ -30,5 +30,6 @@
 /.env.*
 __pycache__/
 
-# Public repository overview. Other Markdown files are local development notes.
+# Public documentation. Other Markdown files are local development notes.
 !/.github/README.md
+!/docs/client-api.md

@@ -1,0 +1,391 @@
+# CardWirthRE クライアントAPI
+
+IWAや独自UIからCardWirthREを呼び出すための通信リファレンスです。プロトコル版は `1` です。エンジンがゲームの進行・判定・保存を担当し、クライアントは応答を描画してプレイヤーの操作を伝えます。
+
+## コマンド一覧
+
+| 分類 | コマンド | 用途 |
+| --- | --- | --- |
+| シナリオ | [`list`](#list) | シナリオの一覧を取得する |
+| シナリオ | [`start`](#start) | シナリオのプレイを開始する |
+| シナリオ | [`choose`](#choose) | 直前の応答の選択肢を選ぶ |
+| シナリオ | [`click`](#click) | エリア上のカードをクリックする |
+| 宿 | [`inn_create`](#inn_create) | 宿を作る |
+| 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
+| 宿 | [`inn_add_member`](#inn_add_member) | 冒険者を追加する |
+| 宿 | [`inn_reorder`](#inn_reorder) | 隊列を並べ替える |
+| 宿 | [`inn_duplicate`](#inn_duplicate) | 宿を複製する |
+| 宿 | [`inn_delete`](#inn_delete) | 宿を削除する |
+
+[通信の共通ルール](#通信の共通ルール) · [応答と画面の対応](#応答と画面の対応) · [通信例を再現する](#通信例を再現する)
+
+このページはシナリオ一覧・基本プレイ・宿の管理を扱います。戦闘、カード使用、冒険の中断・再開、描画・音声の詳細は今後追加します。
+
+## 通信の共通ルール
+
+- `cardwirth-engine`（Windowsでは `cardwirth-engine.exe`）を子プロセスとして起動し、標準入力と標準出力をリダイレクトします。相対パスは子プロセスの作業ディレクトリを基準に解決されます。
+- UTF-8（BOMなし）でJSONオブジェクトを1行にして書き、改行を付けてフラッシュします。標準出力から応答を1行読み取ってから、次の要求を送ります。下の応答は読みやすいように整形しています。
+- すべての要求に整数の `version: 1` と文字列の `command` を指定します。成功時は `result`、失敗時は文字列の `error` がトップレベルに入ります。どちらにも `version` が付きます。
+- `start` で始めた冒険は子プロセス内に保持されます。続く `choose` や `click` には同じプロセスを使います。終了するときは標準入力を閉じて子プロセスの終了を待ちます。
+
+## シナリオを開いて遊ぶ
+
+以下はクラシックとNEXTで共通の呼び出し方です。応答例はNEXTの検証用シナリオから採取しました。パスや表示内容、応答に現れる項目はシナリオと進行状況に応じて変わります。
+
+### list
+
+`directory`（文字列）に展開済みシナリオを探すディレクトリを渡します。配下を再帰的に検索します。`result.scenarios` の各要素には `path`、`title`、`start_area`、`format`（`"Classic"` または `"NEXT"`）が入ります。貼り紙を読めない作品の要素は `path` と `error` を返します。
+
+送信
+
+```json
+{"version":1,"command":"list","directory":"Scenario"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "scenarios": [{"format":"NEXT","path":"Scenario\\NEXT技能使用\\Summary.wsm","start_area":1,"title":"NEXT技能使用"}]
+  }
+}
+```
+
+### start
+
+`path`（文字列）に選んだシナリオの `Summary.wsm` のパスを渡します。`list` の `path` をそのまま使えます。成功するとプレイセッションが開き、最初の画面の応答を返します。
+
+| 主な任意項目 | 型 | 意味 |
+| --- | --- | --- |
+| `inn_path` | 文字列 | 使用する宿のJSONファイル。既存の宿では保存済みの編成を使用できる |
+| `party_size` | 整数（1〜6） | NEXTで使用する編成人数。下の例は宿ファイルを使わずに1人で開始する |
+| `member_levels` | 整数の配列 | 隊列順のレベル。1〜6人でレベルは各1〜255。保存済みの編成があれば一致させる |
+| `money` | 整数（0〜9999999） | 新規の所持金。既存の宿を開く際は省略する。NEXTで指定する場合は `inn_path` が必要 |
+
+送信
+
+```json
+{"version":1,"command":"start","path":"Scenario\\NEXT技能使用\\Summary.wsm","party_size":1}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "background": {"height":420,"image_path":"Black.bmp","width":632,"x":0,"y":0},
+    "background_layers": [{"foreground":false,"height":420,"image_path":"Black.bmp","mask":false,"width":632,"x":0,"y":0}],
+    "bgm": [],
+    "choices": [{"id":0,"label":"OK"}],
+    "finished": false,
+    "message": "「旅の手当て」で、軽傷を負った冒険者を回復できます。",
+    "party_visible": true,
+    "phase": "message",
+    "portrait": "",
+    "restrictions": {"backpack":false,"camp":false,"save":false},
+    "selection_columns": 1,
+    "sounds": [],
+    "spans": [{"color":"white","text":"「旅の手当て」で、軽傷を負った冒険者を回復できます。"}],
+    "title": "NEXT技能使用"
+  }
+}
+```
+
+### choose
+
+選択肢が提示されたら、選んだ要素の `choices[].id` を整数の `id` として渡します。以下は `message` の「OK」を選ぶ例です。応答はその選択の結果なので、次に描画する画面は新しい応答を見て決めます。
+
+送信
+
+```json
+{"version":1,"command":"choose","id":0}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "background": {"height":420,"image_path":"Black.bmp","width":632,"x":0,"y":0},
+    "background_layers": [{"foreground":false,"height":420,"image_path":"Black.bmp","mask":false,"width":632,"x":0,"y":0}],
+    "bgm": [],
+    "cards": [
+      {"description":"","id":0,"image_path":"","label":"軽傷を負う","scale":100,"x":191,"y":85},
+      {"description":"","id":1,"image_path":"","label":"宿へ戻る","scale":100,"x":276,"y":85},
+      {"description":"","id":2,"image_path":"","label":"技能の使用回数を回復","scale":100,"x":361,"y":85}
+    ],
+    "finished": false,
+    "party_visible": true,
+    "phase": "area",
+    "restrictions": {"backpack":false,"camp":false,"save":false},
+    "skill_members": [{"active":true,"hp":17,"level":1,"max_hp":17,"name":null,"skills":[]}],
+    "sounds": [],
+    "title": "NEXT技能使用"
+  }
+}
+```
+
+### click
+
+`phase` が `"area"` のとき、クリックしたカードの `cards[].id` を整数の `id` として渡します。以下は「宿へ戻る」カードを押す例です。終了応答では `phase` が省略される場合があります。
+
+送信
+
+```json
+{"version":1,"command":"click","id":1}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "background": {"height":420,"image_path":"Black.bmp","width":632,"x":0,"y":0},
+    "background_layers": [{"foreground":false,"height":420,"image_path":"Black.bmp","mask":false,"width":632,"x":0,"y":0}],
+    "bgm": [],
+    "finished": true,
+    "party_visible": true,
+    "sounds": [],
+    "title": "NEXT技能使用"
+  }
+}
+```
+
+### 応答と画面の対応
+
+| 応答の条件 | クライアントの動作 |
+| --- | --- |
+| トップレベルに `error` がある | エラーを知らせる。画面遷移の判定は成功した応答に対して行う |
+| `result.finished` が `true` | 冒険が終了したので冒険中の操作を閉じる |
+| `phase` が `"message"` | 本文と `choices` を表示し、選択時に `choose` を送る。色付き表示には `spans` の `text` と `color` を使う |
+| `phase` が `"member_selection"` または `"skill_learning"` | `choices` を表示し、選択時に `choose` を送る |
+| `phase` が `"area"` | `cards` に含まれるカードを表示し、操作時に `click` を送る |
+| その他の `phase` | その状態に対応するUIを表示する。未実装ならユーザーに知らせる |
+
+`id` には直前の応答に入っていた値を使います。配列中の順番や表示ラベルからIDを算出すると、非表示カードや選択肢の出入りがある場合に違う項目を選ぶ可能性があります。
+
+`background_layers` は描画順のレイヤー、`party_visible` は冒険者カードの表示状態です。`bgm` と `sounds` はその入力に対して発生した音声指定です。ひとつの応答で受け取った音声指定は一度再生し、画面の再描画時は再生済みの指定を使い回さないようにします。
+
+会話中に `click` を送った場合の例です。この例ではエラーのあとに元の選択肢から `choose` で進めます。
+
+送信
+
+```json
+{"version":1,"command":"click","id":0}
+```
+
+応答
+
+```json
+{"error":"not in area","version":1}
+```
+
+## 宿と編成
+
+宿のパスはすべての宿管理コマンドで文字列の `inn_path` に渡します。応答には宿名 `name`、所持金 `money`、隊列順の `members`、中断データの有無 `has_checkpoint`、保存内容に対応する文字列 `revision` が入ります。旧データでは宿や冒険者の名前が `null` の場合があります。
+
+更新、複製、削除の際は対象の宿から最後に取得した `revision` をそのまま渡します。例中の値はその通信時点での実測値です。他の操作で宿の内容が変わっていた場合は `inn_get` で読み直してください。中断データがある場合は、冒険を再開して帰宿するか中断データを破棄すると編成を変更できます。
+
+### inn_create
+
+未使用のパスに宿を作ります。`name` は空白を除いて1文字以上の文字列です。
+
+送信
+
+```json
+{"version":1,"command":"inn_create","inn_path":"inn.json","name":"風待ち亭"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "has_checkpoint": false,
+    "members": [],
+    "money": 0,
+    "name": "風待ち亭",
+    "revision": "4050d5afb9d3db53"
+  }
+}
+```
+
+### inn_get
+
+`inn_path` の宿を読み込みます。宿一覧や編成画面の初期表示、更新の競合後の読み直しに使えます。
+
+送信
+
+```json
+{"version":1,"command":"inn_get","inn_path":"inn.json"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "has_checkpoint": false,
+    "members": [],
+    "money": 0,
+    "name": "風待ち亭",
+    "revision": "4050d5afb9d3db53"
+  }
+}
+```
+
+### inn_add_member
+
+`name` と `revision` を渡し、冒険者をレベル1で隊列の末尾に登録します。隊列は最大6人です。
+
+送信
+
+```json
+{"version":1,"command":"inn_add_member","inn_path":"inn.json","name":"ニナ","revision":"4050d5afb9d3db53"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "has_checkpoint": false,
+    "members": [{"level":1,"name":"ニナ"}],
+    "money": 0,
+    "name": "風待ち亭",
+    "revision": "c20a1287e9b8e161"
+  }
+}
+```
+
+続けてもう1人を追加します。直前の応答から `revision` を引き継ぎます。
+
+送信
+
+```json
+{"version":1,"command":"inn_add_member","inn_path":"inn.json","name":"ユイ","revision":"c20a1287e9b8e161"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "has_checkpoint": false,
+    "members": [
+      {"level":1,"name":"ニナ"},
+      {"level":1,"name":"ユイ"}
+    ],
+    "money": 0,
+    "name": "風待ち亭",
+    "revision": "728811cb09a56d1a"
+  }
+}
+```
+
+### inn_reorder
+
+`order` と `revision` を渡します。`order` には変更前の隊列位置を0始まりで、全員分ちょうど1回ずつ並べます。
+
+送信
+
+```json
+{"version":1,"command":"inn_reorder","inn_path":"inn.json","order":[1,0],"revision":"728811cb09a56d1a"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "has_checkpoint": false,
+    "members": [
+      {"level":1,"name":"ユイ"},
+      {"level":1,"name":"ニナ"}
+    ],
+    "money": 0,
+    "name": "風待ち亭",
+    "revision": "6bf483f88a44c546"
+  }
+}
+```
+
+### inn_duplicate
+
+元の宿の `inn_path` と `revision` に加え、複製先の未使用のパス `destination` と、複製先で使う宿名 `name` を渡します。中断データがあれば一緒に複製します。応答は複製先のものです。
+
+送信
+
+```json
+{"version":1,"command":"inn_duplicate","inn_path":"inn.json","destination":"copy.json","name":"風待ち亭の控え","revision":"6bf483f88a44c546"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "has_checkpoint": false,
+    "members": [
+      {"level":1,"name":"ユイ"},
+      {"level":1,"name":"ニナ"}
+    ],
+    "money": 0,
+    "name": "風待ち亭の控え",
+    "revision": "d3c47626ed93857f"
+  }
+}
+```
+
+### inn_delete
+
+削除する宿の `inn_path` と `revision` を渡します。成功応答には削除前の宿情報が入ります。
+
+送信
+
+```json
+{"version":1,"command":"inn_delete","inn_path":"copy.json","revision":"d3c47626ed93857f"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "has_checkpoint": false,
+    "members": [
+      {"level":1,"name":"ユイ"},
+      {"level":1,"name":"ニナ"}
+    ],
+    "money": 0,
+    "name": "風待ち亭の控え",
+    "revision": "d3c47626ed93857f"
+  }
+}
+```
+
+## 通信例を再現する
+
+エンジンをビルドし、リポジトリのルートで検証用シナリオを生成します。新しい作業場所を用意する場合は、エンジンを起動する際の作業ディレクトリとシナリオの生成先を揃えてください。
+
+```powershell
+cargo build
+python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); from skill_roundtrip import create_use_fixture; create_use_fixture(Path('Scenario'))"
+.\target\debug\cardwirth-engine.exe
+```
+
+`list` → `start` → `choose` → `click` の送信例を順に入力すると、冒頭の会話から帰宿まで進みます。`Scenario` に他のシナリオがある場合は「NEXT技能使用」を選んでください。宿の例は未使用のパスから始め、応答の `revision` を使い回します。
+
+このページの例を更新する際は、実プロセスから要求と応答を採取し、挙動が変わったコマンドの説明も同じ変更に含めてください。
