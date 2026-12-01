@@ -40,6 +40,25 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     if request["revision"].as_str().ok_or("missing revision")? != revision(original) {
         return Err("inn was changed by another session".into());
     }
+    if command == "inn_duplicate" {
+        let destination = Path::new(
+            request["destination"]
+                .as_str()
+                .ok_or("missing destination")?,
+        );
+        let (copy, _) = Inn::open(destination, None)?;
+        if copy.original.is_some() {
+            return Err("destination already exists".into());
+        }
+        state.name = Some(request_name(request)?);
+        let bytes = copy.write(&state, inn.checkpoint())?;
+        return Ok(management_view(&state, &bytes, has_checkpoint));
+    }
+    if command == "inn_delete" {
+        let _lock = inn.lock_current()?;
+        fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        return Ok(management_view(&state, original, has_checkpoint));
+    }
     if has_checkpoint {
         return Err("this inn has a saved NEXT adventure; use resume or discard_adventure".into());
     }
@@ -316,6 +335,13 @@ impl Inn {
         })
         .map_err(|error| error.to_string())?;
         bytes.push(b'\n');
+        let _lock = self.lock_current()?;
+        self.write_snapshot(&bytes)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        Ok(bytes)
+    }
+
+    fn lock_current(&self) -> Result<File, String> {
         // Hold the lock around the comparison and replacement. Other sessions
         // may play concurrently, but cannot overwrite a newer return to the inn.
         let lock_path = self.sibling(".lock");
@@ -333,9 +359,7 @@ impl Inn {
                 self.path.display()
             ));
         }
-        self.write_snapshot(&bytes)
-            .map_err(|error| format!("{}: {error}", self.path.display()))?;
-        Ok(bytes)
+        Ok(lock)
     }
 
     fn sibling(&self, suffix: &str) -> PathBuf {
