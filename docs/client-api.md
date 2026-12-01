@@ -12,7 +12,9 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [`click`](#click) | エリア上のカードをクリックする |
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
-| 宿 | [`inn_add_member`](#inn_add_member) | 冒険者を追加する |
+| 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
+| 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
+| 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
 | 宿 | [`inn_reorder`](#inn_reorder) | 隊列を並べ替える |
 | 宿 | [`inn_duplicate`](#inn_duplicate) | 宿を複製する |
 | 宿 | [`inn_delete`](#inn_delete) | 宿を削除する |
@@ -187,9 +189,11 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ## 宿と編成
 
-宿のパスはすべての宿管理コマンドで文字列の `inn_path` に渡します。応答には宿名 `name`、所持金 `money`、隊列順の `members`、中断データの有無 `has_checkpoint`、保存内容に対応する文字列 `revision` が入ります。旧データでは宿や冒険者の名前が `null` の場合があります。
+宿のパスはすべての宿管理コマンドで文字列の `inn_path` に渡します。応答には宿名 `name`、所持金 `money`、隊列順の `members`、登録順の待機冒険者 `adventurers`、中断データの有無 `has_checkpoint`、保存内容に対応する文字列 `revision` が入ります。旧データでは宿や冒険者の名前が `null` の場合があります。
 
-更新、複製、削除の際は対象の宿から最後に取得した `revision` をそのまま渡します。例中の値はその通信時点での実測値です。他の操作で宿の内容が変わっていた場合は `inn_get` で読み直してください。中断データがある場合は、冒険を再開して帰宿するか中断データを破棄すると編成を変更できます。
+登録コマンドで作った冒険者には `id` と `profile` が付き、編入後も `members` に引き継がれます。IDは宿内で一意の正の64ビット符号なし整数です。
+
+更新、複製、削除の際は対象の宿から最後に取得した `revision` をそのまま渡します。例中の値はその通信時点での実測値です。他の操作で宿の内容が変わっていた場合は `inn_get` で読み直してください。中断データがある場合は、冒険を再開して帰宿するか中断データを破棄すると、宿帳の新規登録と編成の変更ができます。
 
 ### inn_create
 
@@ -207,11 +211,12 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
+    "adventurers": [],
     "has_checkpoint": false,
     "members": [],
     "money": 0,
     "name": "風待ち亭",
-    "revision": "4050d5afb9d3db53"
+    "revision": "d27e8719e9cbb536"
   }
 }
 ```
@@ -232,11 +237,12 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
+    "adventurers": [],
     "has_checkpoint": false,
     "members": [],
     "money": 0,
     "name": "風待ち亭",
-    "revision": "4050d5afb9d3db53"
+    "revision": "d27e8719e9cbb536"
   }
 }
 ```
@@ -248,7 +254,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 送信
 
 ```json
-{"version":1,"command":"inn_add_member","inn_path":"inn.json","name":"ニナ","revision":"4050d5afb9d3db53"}
+{"version":1,"command":"inn_add_member","inn_path":"inn.json","name":"ニナ","revision":"d27e8719e9cbb536"}
 ```
 
 応答
@@ -257,11 +263,12 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
+    "adventurers": [],
     "has_checkpoint": false,
     "members": [{"level":1,"name":"ニナ"}],
     "money": 0,
     "name": "風待ち亭",
-    "revision": "c20a1287e9b8e161"
+    "revision": "5c7ff9dfc988b7f7"
   }
 }
 ```
@@ -271,7 +278,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 送信
 
 ```json
-{"version":1,"command":"inn_add_member","inn_path":"inn.json","name":"ユイ","revision":"c20a1287e9b8e161"}
+{"version":1,"command":"inn_add_member","inn_path":"inn.json","name":"ユイ","revision":"5c7ff9dfc988b7f7"}
 ```
 
 応答
@@ -280,6 +287,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
+    "adventurers": [],
     "has_checkpoint": false,
     "members": [
       {"level":1,"name":"ニナ"},
@@ -287,7 +295,100 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     ],
     "money": 0,
     "name": "風待ち亭",
-    "revision": "728811cb09a56d1a"
+    "revision": "7b0b55ea29251e02"
+  }
+}
+```
+
+### inn_register_adventurer
+
+`name`、`revision` と以下の `profile` を渡し、冒険者を宿帳に登録します。同名で登録した冒険者は、それぞれ別のIDで扱います。
+
+| 項目 | 値 |
+| --- | --- |
+| `sex` | `男性`、`女性` |
+| `age` | `子供`、`若者`、`大人`、`老人` |
+| `aptitude` | `標準型`、`万能型`、`勇将型`、`豪傑型`、`知将型`、`策士型` |
+| `traits` | 下記の対から各1つまで選んだ文字列の配列。すべて未選択なら `[]` |
+| `portrait` | クライアントが扱う顔画像の参照文字列、または `null`。省略時は `null` |
+
+特性の対は以下のとおりです。
+
+| 特性 | 特性 | 特性 |
+| --- | --- | --- |
+| 秀麗／醜悪 | 冷静沈着／猪突猛進 | 好奇心旺盛／無頓着 |
+| 高貴の出／下賎の出 | 貪欲／無欲 | 過激／穏健 |
+| 都会育ち／田舎育ち | 献身的／利己的 | 楽観的／悲観的 |
+| 裕福／貧乏 | 秩序派／混沌派 | 勤勉／遊び人 |
+| 厚き信仰／不心得者 | 進取派／保守派 | 陽気／内気 |
+| 誠実／不実 | 神経質／鈍感 | 派手／地味 |
+| 高慢／謙虚 | 武骨／繊細 | お人好し／ひねくれ者 |
+| 上品／粗野 | 硬派／軟派 | 名誉こそ命／愛に生きる |
+
+名前が空白だけの場合、プロフィールに不明な値、同じ対の重複、空白だけの画像参照がある場合はエラーです。登録時に選択内容から能力値と称号を設定します。初期レベルは子供と若者が1、大人と老人が2です。
+
+以下の例は、後述の `inn_reorder` の実行後に続けて送信できます。
+
+送信
+
+```json
+{"version":1,"command":"inn_register_adventurer","inn_path":"inn.json","name":"レン","revision":"64028987824b440c","profile":{"sex":"男性","age":"若者","aptitude":"勇将型","traits":["秀麗","都会育ち"],"portrait":null}}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "adventurers": [
+      {
+        "id": 1,
+        "name": "レン",
+        "level": 1,
+        "profile": {"sex":"男性","age":"若者","aptitude":"勇将型","traits":["秀麗","都会育ち"],"portrait":null}
+      }
+    ],
+    "has_checkpoint": false,
+    "members": [{"level":1,"name":"ユイ"},{"level":1,"name":"ニナ"}],
+    "money": 0,
+    "name": "風待ち亭",
+    "revision": "bcd16cd087d9775d"
+  }
+}
+```
+
+### inn_enlist_adventurer
+
+`adventurers` の対象の `id` を `adventurer_id` に指定し、`revision` を添えて渡します。冒険者は待機リストから隊列の末尾に移ります。隊列が6人の場合や対象が待機していない場合はエラーです。
+
+送信
+
+```json
+{"version":1,"command":"inn_enlist_adventurer","inn_path":"inn.json","adventurer_id":1,"revision":"bcd16cd087d9775d"}
+```
+
+応答
+
+```json
+{
+  "version": 1,
+  "result": {
+    "adventurers": [],
+    "has_checkpoint": false,
+    "members": [
+      {"level":1,"name":"ユイ"},
+      {"level":1,"name":"ニナ"},
+      {
+        "id": 1,
+        "name": "レン",
+        "level": 1,
+        "profile": {"sex":"男性","age":"若者","aptitude":"勇将型","traits":["秀麗","都会育ち"],"portrait":null}
+      }
+    ],
+    "money": 0,
+    "name": "風待ち亭",
+    "revision": "b99f820341f27579"
   }
 }
 ```
@@ -299,7 +400,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 送信
 
 ```json
-{"version":1,"command":"inn_reorder","inn_path":"inn.json","order":[1,0],"revision":"728811cb09a56d1a"}
+{"version":1,"command":"inn_reorder","inn_path":"inn.json","order":[1,0],"revision":"7b0b55ea29251e02"}
 ```
 
 応答
@@ -308,6 +409,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
+    "adventurers": [],
     "has_checkpoint": false,
     "members": [
       {"level":1,"name":"ユイ"},
@@ -315,7 +417,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     ],
     "money": 0,
     "name": "風待ち亭",
-    "revision": "6bf483f88a44c546"
+    "revision": "64028987824b440c"
   }
 }
 ```
@@ -327,7 +429,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 送信
 
 ```json
-{"version":1,"command":"inn_duplicate","inn_path":"inn.json","destination":"copy.json","name":"風待ち亭の控え","revision":"6bf483f88a44c546"}
+{"version":1,"command":"inn_duplicate","inn_path":"inn.json","destination":"copy.json","name":"風待ち亭の控え","revision":"64028987824b440c"}
 ```
 
 応答
@@ -336,6 +438,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
+    "adventurers": [],
     "has_checkpoint": false,
     "members": [
       {"level":1,"name":"ユイ"},
@@ -343,7 +446,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     ],
     "money": 0,
     "name": "風待ち亭の控え",
-    "revision": "d3c47626ed93857f"
+    "revision": "303653db5ad62b90"
   }
 }
 ```
@@ -355,7 +458,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 送信
 
 ```json
-{"version":1,"command":"inn_delete","inn_path":"copy.json","revision":"d3c47626ed93857f"}
+{"version":1,"command":"inn_delete","inn_path":"copy.json","revision":"303653db5ad62b90"}
 ```
 
 応答
@@ -364,6 +467,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
+    "adventurers": [],
     "has_checkpoint": false,
     "members": [
       {"level":1,"name":"ユイ"},
@@ -371,7 +475,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     ],
     "money": 0,
     "name": "風待ち亭の控え",
-    "revision": "d3c47626ed93857f"
+    "revision": "303653db5ad62b90"
   }
 }
 ```

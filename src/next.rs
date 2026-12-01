@@ -1322,6 +1322,7 @@ pub fn open(
                     level: member_levels
                         .as_ref()
                         .map_or_else(default_member_level, |levels| levels[slot]),
+                    registration: None,
                     aptitudes: None,
                     skills: Vec::new(),
                     items: Vec::new(),
@@ -3501,6 +3502,7 @@ impl EventState {
                     name: self.member_names.as_ref().map(|names| names[slot].clone()),
                     coupons: Default::default(),
                     level: self.status[slot].level,
+                    registration: None,
                     aptitudes: None,
                     skills: Vec::new(),
                     items: Vec::new(),
@@ -8105,6 +8107,7 @@ mod tests {
                 name: None,
                 coupons: Default::default(),
                 level: 1,
+                registration: None,
                 aptitudes: None,
                 skills: Vec::new(),
                 items: Vec::new(),
@@ -8116,6 +8119,7 @@ mod tests {
                 name: None,
                 coupons: [("称号".into(), 0)].into(),
                 level: 1,
+                registration: None,
                 aptitudes: None,
                 skills: Vec::new(),
                 items: Vec::new(),

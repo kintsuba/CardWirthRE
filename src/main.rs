@@ -657,8 +657,14 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             req["directory"].as_str().ok_or("missing directory")?,
         )),
         Some(
-            command @ ("inn_get" | "inn_create" | "inn_add_member" | "inn_reorder"
-            | "inn_duplicate" | "inn_delete"),
+            command @ ("inn_get"
+            | "inn_create"
+            | "inn_add_member"
+            | "inn_reorder"
+            | "inn_duplicate"
+            | "inn_delete"
+            | "inn_register_adventurer"
+            | "inn_enlist_adventurer"),
         ) => inn::manage(command, &req),
         Some(command @ ("resume" | "discard_adventure")) => {
             let path = Path::new(
@@ -824,6 +830,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                                 name: None,
                                 coupons: Default::default(),
                                 level,
+                                registration: None,
                                 aptitudes: None,
                                 skills: Vec::new(),
                                 items: Vec::new(),

@@ -860,6 +860,7 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
             name: Some(name),
             coupons,
             level,
+            registration: None,
             aptitudes: Some(event::MemberAptitudes { physical, mental }),
             classic_attachments,
             next_attachments: Vec::new(),

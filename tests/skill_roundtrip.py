@@ -161,7 +161,7 @@ def check_roundtrip(directory):
     saved = engine_requests(next_start, CHOOSE, learn, CHOOSE)[-1]["result"]
     assert saved["inn_saved"] and saved["backpack"] == [ITEM]
     snapshot = json.loads(save.read_bytes())
-    assert snapshot["version"] == 6
+    assert snapshot["version"] == 7
     [stored_item] = snapshot["party"]["backpack"]
     first, second = snapshot["party"]["members"]
     assert "skills" not in first

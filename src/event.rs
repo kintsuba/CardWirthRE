@@ -178,6 +178,8 @@ pub struct Member {
     )]
     pub level: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) registration: Option<crate::inn::Registration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) aptitudes: Option<MemberAptitudes>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) classic_attachments: Vec<Rc<[u8]>>,

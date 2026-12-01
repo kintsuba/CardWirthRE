@@ -262,6 +262,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(Session, String, Value), String> {
         return Err("the saved scenario is not in NEXT format".into());
     }
     crate::inn::validate_party(&checkpoint.inn_state.party)?;
+    checkpoint.inn_state.validate_adventurers()?;
     let party_size = checkpoint.status.len();
     if !(1..=6).contains(&party_size)
         || checkpoint

@@ -1,3 +1,5 @@
+mod adventurer;
+
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -11,8 +13,11 @@ use serde_json::{json, Value};
 
 use crate::event::{BackpackCard, BackpackItem, BackpackSkill, Member, Party, MAX_PARTY_MONEY};
 
+pub(crate) use adventurer::Registration;
+use adventurer::{make_adventurer, Profile};
+
 const FORMAT: &str = "reiwa-cardwirth-inn";
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
@@ -73,12 +78,45 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 coupons: Default::default(),
                 classic_slot_coupons: Default::default(),
                 level: crate::event::default_member_level(),
+                registration: None,
                 aptitudes: None,
                 classic_attachments: Vec::new(),
                 next_attachments: Vec::new(),
                 skills: Vec::new(),
                 items: Vec::new(),
             });
+        }
+        "inn_register_adventurer" => {
+            let profile: Profile = serde_json::from_value(request["profile"].clone())
+                .map_err(|error| format!("invalid adventurer profile: {error}"))?;
+            let id = state
+                .last_adventurer_id
+                .checked_add(1)
+                .ok_or("inn has exhausted its adventurer IDs")?;
+            let member = make_adventurer(request_name(request)?, Registration { id, profile })?;
+            state.adventurers.push(member);
+            state.last_adventurer_id = id;
+        }
+        "inn_enlist_adventurer" => {
+            let id = request["adventurer_id"]
+                .as_u64()
+                .filter(|&id| id > 0)
+                .ok_or("adventurer_id must be a positive integer")?;
+            let members = state.party.members.get_or_insert_with(Vec::new);
+            if members.len() >= 6 {
+                return Err("party already has six members".into());
+            }
+            let index = state
+                .adventurers
+                .iter()
+                .position(|member| {
+                    member
+                        .registration
+                        .as_ref()
+                        .is_some_and(|entry| entry.id == id)
+                })
+                .ok_or("adventurer is not waiting at the inn")?;
+            members.push(state.adventurers.remove(index));
         }
         "inn_reorder" => {
             let members = state.party.members.as_mut().ok_or("party is empty")?;
@@ -123,21 +161,32 @@ fn revision(bytes: &[u8]) -> String {
 }
 
 fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value {
-    let members: Vec<_> = state
-        .party
-        .members
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .map(|member| json!({"name": member.name, "level": member.level}))
-        .collect();
     json!({
         "name": state.name,
         "money": state.party.money,
-        "members": members,
+        "members": member_views(state.party.members.as_deref().unwrap_or_default()),
+        "adventurers": member_views(&state.adventurers),
         "has_checkpoint": has_checkpoint,
         "revision": revision(bytes),
     })
+}
+
+fn member_views(members: &[Member]) -> Vec<Value> {
+    members
+        .iter()
+        .map(|member| {
+            if let Some(entry) = &member.registration {
+                json!({
+                    "id": entry.id,
+                    "name": member.name,
+                    "level": member.level,
+                    "profile": entry.profile,
+                })
+            } else {
+                json!({"name": member.name, "level": member.level})
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -150,7 +199,7 @@ pub struct Inn {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Save<T, C> {
+struct Save<T, C, A> {
     format: String,
     version: u32,
     party: T,
@@ -162,6 +211,10 @@ struct Save<T, C> {
     completion_stamps: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     next_checkpoint: Option<C>,
+    #[serde(default)]
+    last_adventurer_id: u64,
+    #[serde(default)]
+    adventurers: A,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -170,6 +223,10 @@ pub(crate) struct InnState {
     pub name: Option<String>,
     pub gossips: BTreeSet<String>,
     pub completion_stamps: BTreeSet<String>,
+    #[serde(default)]
+    last_adventurer_id: u64,
+    #[serde(default)]
+    adventurers: Vec<Member>,
 }
 
 impl InnState {
@@ -179,7 +236,42 @@ impl InnState {
             name: None,
             gossips: BTreeSet::new(),
             completion_stamps: BTreeSet::new(),
+            last_adventurer_id: 0,
+            adventurers: Vec::new(),
         }
+    }
+
+    pub(crate) fn validate_adventurers(&self) -> Result<(), String> {
+        let mut used = BTreeSet::new();
+        let party = self.party.members.as_deref().unwrap_or_default();
+        for member in &self.adventurers {
+            if member.registration.is_none()
+                || member.level == 0
+                || !member.skills.is_empty()
+                || !member.items.is_empty()
+                || !member.classic_attachments.is_empty()
+                || !member.next_attachments.is_empty()
+                || member.coupons.keys().any(String::is_empty)
+            {
+                return Err("inn has an invalid waiting adventurer".into());
+            }
+        }
+        for member in self.adventurers.iter().chain(party) {
+            if let Some(entry) = &member.registration {
+                if entry.id == 0
+                    || entry.id > self.last_adventurer_id
+                    || !used.insert(entry.id)
+                    || member
+                        .name
+                        .as_ref()
+                        .is_none_or(|name| name.trim().is_empty())
+                {
+                    return Err("inn has an invalid adventurer registration".into());
+                }
+                entry.profile.validate()?;
+            }
+        }
+        Ok(())
     }
 
     pub fn change_gossip(&mut self, name: &str, add: bool) {
@@ -245,7 +337,7 @@ impl Inn {
             if money.is_some() {
                 return Err("money can only be set when creating a new inn".into());
             }
-            let save: Save<serde_json::Value, serde_json::Value> = serde_json::from_slice(bytes)
+            let save: Save<Value, Value, Vec<Member>> = serde_json::from_slice(bytes)
                 .map_err(|error| format!("{}: invalid inn save: {error}", path.display()))?;
             if save.format != FORMAT || !(1..=VERSION).contains(&save.version) {
                 return Err(format!(
@@ -277,12 +369,18 @@ impl Inn {
                     path.display()
                 ));
             }
-            InnState {
+            let state = InnState {
                 party,
                 name: save.name,
                 gossips: save.gossips,
                 completion_stamps: save.completion_stamps,
-            }
+                last_adventurer_id: save.last_adventurer_id,
+                adventurers: save.adventurers,
+            };
+            state
+                .validate_adventurers()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            state
         } else {
             InnState::new(money.unwrap_or(0))
         };
@@ -332,6 +430,8 @@ impl Inn {
             completion_stamps: state.completion_stamps.clone(),
             name: state.name.clone(),
             next_checkpoint,
+            last_adventurer_id: state.last_adventurer_id,
+            adventurers: &state.adventurers,
         })
         .map_err(|error| error.to_string())?;
         bytes.push(b'\n');
