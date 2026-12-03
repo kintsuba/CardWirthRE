@@ -163,9 +163,71 @@ def check_adventurer_registration(directory):
     assert path.read_bytes() == before
 
 
+def check_inventory(directory):
+    from next_combat_cards import card, classic_combat_card, life_motion
+    from skill_roundtrip import NAME, skill_wid
+
+    path = directory / "荷物の宿.json"
+    request = inn_requests(path)
+    state = request("inn_create", name="荷物の宿")["result"]
+    for name in ("リサ", "ロアン"):
+        state = request("inn_add_member", name=name, revision=state["revision"])["result"]
+    empty = request("inn_inventory")["result"]
+    assert empty == dict(revision=state["revision"], has_checkpoint=False, backpack=[], pockets=[[], []])
+
+    save = json.loads(path.read_bytes())
+    classic = classic_combat_card(3, "傷薬", 2, life_motion(0, 0, 2))
+    next_item = card(directory, 3, 2, "薬瓶", 1, life_motion(0, 5))
+    beast = card(directory, 6, 3, "相棒", 1, life_motion(0, 5), uses=0)
+    temporary = card(directory, 6, 4, "一時召喚", 1, life_motion(0, 5))
+    save["party"]["backpack"] = [
+        dict(kind="classic_item", id=1, name="傷薬", quantity=4, origin=str(directory), classic_wid=list(classic)),
+        dict(kind="next_item", id=2, name="薬瓶", quantity=1, origin=str(directory), next_wid=list(next_item)),
+        dict(kind="next_skill", id=1, name=NAME, origin=str(directory), next_wid=list(skill_wid(directory.name))),
+        dict(kind="next_beast", id=3, name="相棒", quantity=1, origin=str(directory), next_wid=list(beast)),
+        dict(kind="next_beast", id=4, name="一時召喚", quantity=1, origin=str(directory), next_wid=list(temporary)),
+    ]
+    path.write_text(json.dumps(save), encoding="utf-8")
+
+    view = request("inn_inventory")["result"]
+    assert [entry["kind"] for entry in view["backpack"]] == ["item", "item", "skill", "beast", "beast"]
+    assert view["backpack"][1]["description"] == "戦闘カードの確認用です。"
+    assert not view["backpack"][4]["movable"]
+
+    def move(view, kind, index, *, source="backpack", slot=0):
+        return request("inn_move_card", revision=view["revision"], source=source,
+                       member_slot=slot, kind=kind, card_index=index)
+
+    updated = move(view, "item", 0)["result"]
+    assert updated["backpack"][0]["quantity"] == 3
+    assert updated["pockets"][0][0]["remaining_uses"] == 1
+    assert request("inn_inventory")["result"] == updated
+    before = path.read_bytes()
+    assert "changed by another session" in move(view, "item", 0)["error"]
+    assert "kind does not match" in move(updated, "skill", 0)["error"]
+    assert "unknown party member" in move(updated, "item", 0, slot=2)["error"]
+    assert "この召喚獣は渡せません" in move(updated, "beast", 4)["error"]
+    assert before == path.read_bytes()
+
+    for _ in range(2):
+        updated = move(updated, "item", 0)["result"]
+    assert "いっぱい" in move(updated, "item", 0)["error"]
+    updated = move(updated, "item", 1, slot=1)["result"]
+    updated = move(updated, "skill", 1, slot=1)["result"]
+    updated = move(updated, "beast", 1, slot=1)["result"]
+    assert [entry["kind"] for entry in updated["pockets"][1]] == ["skill", "item", "beast"]
+    assert request("inn_inventory")["result"] == updated
+    for kind in ("skill", "item", "beast"):
+        updated = move(updated, kind, 0, source="member", slot=1)["result"]
+    assert updated["pockets"][1] == []
+    assert request("inn_inventory")["result"] == updated
+
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         check_management(Path(folder))
         check_existing_inn(Path(folder))
         check_adventurer_registration(Path(folder))
+        check_inventory(Path(folder))
     print("Inn creation, registration, enlistment, reordering, restart, and concurrent writes passed")

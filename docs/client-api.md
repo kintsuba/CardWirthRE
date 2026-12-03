@@ -12,6 +12,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [`click`](#click) | エリア上のカードをクリックする |
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
+| 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と持ち札を取得する |
+| 宿 | [`inn_move_card`](#inn_move_card) | カードを共有荷物袋と持ち札の間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
@@ -479,6 +481,31 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
   }
 }
 ```
+
+## 荷物袋
+
+### inn_inventory
+
+宿の共有荷物袋と隊列の持ち札を取得します。`pockets` は `inn_get` の `members` と同じ隊列順の配列です。`kind` は `skill`、`item`、`beast` のいずれかです。`index` は共有荷物袋では全カードを通じた位置、持ち札ではその種類の中での位置で、いずれも0始まりです。`quantity` は同じ山の枚数、`remaining_uses` の `null` は回数表示なしを表します。絵がある場合は `image` にバイト配列が入ります。`movable` が `false` のカードは移動できません。中断中は一覧を取得できますが、移動できません。
+
+```json
+{"version":1,"command":"inn_inventory","inn_path":"inn.json"}
+```
+
+```json
+{"version":1,"result":{"revision":"d27e8719e9cbb536","has_checkpoint":false,"backpack":[],"pockets":[]}}
+```
+
+### inn_move_card
+
+`source` に `backpack` を指定すると共有荷物袋から `member_slot` の隊列メンバーへ渡します。`member` を指定すると同じメンバーの持ち札から共有荷物袋へ戻します。同じカードが複数枚ある場合も1回の要求で1枚だけ移します。`card_index` と `revision` は直前の一覧から取得してください。
+
+```json
+{"version":1,"command":"inn_move_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","member_slot":0,"kind":"item","card_index":0}
+```
+
+成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。習得した技能は持ち主に固定され、NEXTの一時召喚獣は宿で持ち札にできません。
+
 
 ## 通信例を再現する
 

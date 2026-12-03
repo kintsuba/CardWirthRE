@@ -657,7 +657,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             req["directory"].as_str().ok_or("missing directory")?,
         )),
         Some(
-            command @ ("inn_get"
+            command @ ("inn_get" | "inn_inventory" | "inn_move_card"
             | "inn_create"
             | "inn_add_member"
             | "inn_reorder"

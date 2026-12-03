@@ -39,6 +39,9 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
 
     let original = inn.original.as_ref().ok_or("inn does not exist")?;
     let has_checkpoint = inn.checkpoint().is_some();
+    if command == "inn_inventory" {
+        return Ok(inventory_view(&state, original, has_checkpoint));
+    }
     if command == "inn_get" {
         return Ok(management_view(&state, original, has_checkpoint));
     }
@@ -66,6 +69,12 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     }
     if has_checkpoint {
         return Err("this inn has a saved NEXT adventure; use resume or discard_adventure".into());
+    }
+    if command == "inn_move_card" {
+        crate::next::inventory::move_card(&mut state.party, request, path)?;
+        validate_party(&state.party)?;
+        let bytes = inn.write(&state, None)?;
+        return Ok(inventory_view(&state, &bytes, false));
     }
     match command {
         "inn_add_member" => {
@@ -169,6 +178,13 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "has_checkpoint": has_checkpoint,
         "revision": revision(bytes),
     })
+}
+
+fn inventory_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value {
+    let mut view = crate::next::inventory::view(&state.party);
+    view["revision"] = json!(revision(bytes));
+    view["has_checkpoint"] = json!(has_checkpoint);
+    view
 }
 
 fn member_views(members: &[Member]) -> Vec<Value> {

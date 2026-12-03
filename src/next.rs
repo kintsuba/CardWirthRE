@@ -23,6 +23,7 @@ use crate::skill::{
 mod battle_round;
 mod card_play;
 mod classic_battle;
+pub(crate) mod inventory;
 pub(crate) use classic_battle::ClassicCompanions;
 pub(crate) use classic_battle::classic_area_keycode;
 pub(crate) use classic_battle::{
