@@ -191,7 +191,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ## 宿と編成
 
-宿のパスはすべての宿管理コマンドで文字列の `inn_path` に渡します。応答には宿名 `name`、所持金 `money`、隊列順の `members`、登録順の待機冒険者 `adventurers`、中断データの有無 `has_checkpoint`、保存内容に対応する文字列 `revision` が入ります。旧データでは宿や冒険者の名前が `null` の場合があります。
+宿のパスはすべての宿管理コマンドで文字列の `inn_path` に渡します。応答には宿名 `name`、パーティの所持金 `money`、宿の共有資金 `shared_money`（新規作成と旧セーブでは 0 SP）、隊列順の `members`、登録順の待機冒険者 `adventurers`、中断データの有無 `has_checkpoint`、保存内容に対応する文字列 `revision` が入ります。旧データでは宿や冒険者の名前が `null` の場合があります。
 
 登録コマンドで作った冒険者には `id` と `profile` が付き、編入後も `members` に引き継がれます。IDは宿内で一意の正の64ビット符号なし整数です。
 
@@ -217,6 +217,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     "has_checkpoint": false,
     "members": [],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭",
     "revision": "d27e8719e9cbb536"
   }
@@ -243,6 +244,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     "has_checkpoint": false,
     "members": [],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭",
     "revision": "d27e8719e9cbb536"
   }
@@ -269,6 +271,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     "has_checkpoint": false,
     "members": [{"level":1,"name":"ニナ"}],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭",
     "revision": "5c7ff9dfc988b7f7"
   }
@@ -296,6 +299,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
       {"level":1,"name":"ユイ"}
     ],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭",
     "revision": "7b0b55ea29251e02"
   }
@@ -354,6 +358,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     "has_checkpoint": false,
     "members": [{"level":1,"name":"ユイ"},{"level":1,"name":"ニナ"}],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭",
     "revision": "bcd16cd087d9775d"
   }
@@ -389,6 +394,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
       }
     ],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭",
     "revision": "b99f820341f27579"
   }
@@ -418,6 +424,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
       {"level":1,"name":"ニナ"}
     ],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭",
     "revision": "64028987824b440c"
   }
@@ -447,6 +454,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
       {"level":1,"name":"ニナ"}
     ],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭の控え",
     "revision": "303653db5ad62b90"
   }
@@ -476,6 +484,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
       {"level":1,"name":"ニナ"}
     ],
     "money": 0,
+    "shared_money": 0,
     "name": "風待ち亭の控え",
     "revision": "303653db5ad62b90"
   }

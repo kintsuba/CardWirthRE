@@ -173,6 +173,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
     json!({
         "name": state.name,
         "money": state.party.money,
+        "shared_money": state.shared_money,
         "members": member_views(state.party.members.as_deref().unwrap_or_default()),
         "adventurers": member_views(&state.adventurers),
         "has_checkpoint": has_checkpoint,
@@ -219,6 +220,8 @@ struct Save<T, C, A> {
     format: String,
     version: u32,
     party: T,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    shared_money: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -236,6 +239,8 @@ struct Save<T, C, A> {
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct InnState {
     pub party: Party,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    shared_money: u32,
     pub name: Option<String>,
     pub gossips: BTreeSet<String>,
     pub completion_stamps: BTreeSet<String>,
@@ -249,6 +254,7 @@ impl InnState {
     pub fn new(money: u32) -> Self {
         Self {
             party: Party::new(money),
+            shared_money: 0,
             name: None,
             gossips: BTreeSet::new(),
             completion_stamps: BTreeSet::new(),
@@ -336,6 +342,10 @@ impl From<LegacyParty> for Party {
     }
 }
 
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 impl Inn {
     pub fn open(path: &Path, money: Option<u32>) -> Result<(Self, InnState), String> {
         let name = path.file_name().ok_or("inn path must name a file")?;
@@ -369,6 +379,9 @@ impl Inn {
             }
             .map_err(|error| format!("{}: invalid inn party: {error}", path.display()))?;
             validate_party(&party).map_err(|error| format!("{}: {error}", path.display()))?;
+            if save.shared_money > MAX_PARTY_MONEY {
+                return Err(format!("{}: inn has invalid shared money", path.display()));
+            }
             if save
                 .name
                 .as_ref()
@@ -387,6 +400,7 @@ impl Inn {
             }
             let state = InnState {
                 party,
+                shared_money: save.shared_money,
                 name: save.name,
                 gossips: save.gossips,
                 completion_stamps: save.completion_stamps,
@@ -442,6 +456,7 @@ impl Inn {
             format: FORMAT.to_owned(),
             version: VERSION,
             party: &state.party,
+            shared_money: state.shared_money,
             gossips: state.gossips.clone(),
             completion_stamps: state.completion_stamps.clone(),
             name: state.name.clone(),

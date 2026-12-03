@@ -22,7 +22,7 @@ def check_management(directory):
     assert "error" in request("inn_get") and not path.exists()
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
-    assert empty == dict(name="風待ち亭", money=0, members=[], adventurers=[], has_checkpoint=False,
+    assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
                          revision=empty["revision"])
     original = path.read_bytes()
     assert "error" in request("inn_create", name="別の宿")
@@ -84,6 +84,14 @@ def check_existing_inn(directory):
     assert legacy["members"] == [{"name": None, "level": 2}]
     assert legacy["adventurers"] == []
     assert legacy["money"] == 500
+    assert legacy["shared_money"] == 0
+
+    # An inn with a configured reserve keeps it distinct across writes and reopenings.
+    save = json.loads(path.read_bytes())
+    save["shared_money"] = 1250
+    path.write_text(json.dumps(save), encoding="utf-8")
+    legacy = request("inn_get")["result"]
+    assert (legacy["shared_money"], legacy["money"]) == (1250, 500)
 
     folder = directory / "同時に操作する冒険"
     write_summary(folder, 70000, "別の処理による宿の更新を確認します。")
@@ -95,10 +103,20 @@ def check_existing_inn(directory):
     )
     assert opened["result"]["message"] == "冒険から帰宿します。"
     assert changed["result"]["members"][-1]["name"] == "ネネ"
+    assert (changed["result"]["shared_money"], changed["result"]["money"]) == (1250, 500)
     assert "changed by another session" in returned["error"]
     saved = json.loads(path.read_bytes())
+    assert saved["shared_money"] == 1250
     assert saved["party"]["members"][0]["coupons"] == member["coupons"]
     assert saved["gossips"] == ["港の噂"] and saved["completion_stamps"] == ["港の冒険"]
+
+    _, returned = engine_requests(
+        dict(command="start", path=str(folder / "Summary.wsm"), inn_path=str(path)),
+        CHOOSE,
+    )
+    assert returned["result"]["inn_saved"]
+    reopened = request("inn_get")["result"]
+    assert (reopened["shared_money"], reopened["money"]) == (1250, 500)
 
 
 def check_adventurer_registration(directory):
