@@ -240,6 +240,8 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
 
 ```json
 {
+更新競合時の `error` は `inn was changed by another session` です。先頭に対象パスと `: ` が付く場合もあります。隊列の位置で対象を指定する操作は、読み直した情報を表示してから改めて操作してください。
+
   "version": 1,
   "result": {
     "adventurers": [],
@@ -540,6 +542,8 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
 
 ```json
 {"version":1,"command":"inn_move_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","member_slot":0,"kind":"item","card_index":0}
+隊列の名前と持ち札を対応させて表示するときは、`inn_get` とこの応答の `revision` が一致していることを確認してください。
+
 ```
 
 成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。習得した技能は持ち主に固定され、NEXTの一時召喚獣は宿で持ち札にできません。
