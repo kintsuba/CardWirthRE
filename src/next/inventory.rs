@@ -1,12 +1,48 @@
 use super::*;
 
+#[derive(Default)]
+struct Metadata {
+    uses: Option<u32>,
+    level: Option<i32>,
+    rarity: Option<u8>,
+}
+
+impl Metadata {
+    fn item(definition: Result<ItemUse, String>, remaining: Option<u32>) -> Self {
+        definition.map_or_else(
+            |_| Self::default(),
+            |item| Self {
+                uses: item.remaining(remaining),
+                rarity: item.rarity,
+                ..Self::default()
+            },
+        )
+    }
+
+    fn skill(definition: Option<&SkillDefinition>, uses: Option<u32>) -> Self {
+        Self {
+            uses,
+            level: definition.map(|skill| skill.level),
+            rarity: definition.and_then(|skill| skill.rarity),
+        }
+    }
+
+    fn beast(card: Option<&CombatCard>) -> Self {
+        Self {
+            uses: card.and_then(|beast| beast.uses),
+            rarity: card.and_then(|beast| beast.rarity),
+            ..Self::default()
+        }
+    }
+}
+
 fn card_view(
     kind: &str,
     index: usize,
     name: &str,
     quantity: u32,
     data: &[u8],
-    uses: Option<u32>,
+    metadata: Metadata,
     movable: bool,
 ) -> Value {
     let next = data.starts_with(&[0x80, 7]);
@@ -29,7 +65,11 @@ fn card_view(
     .replace("\r\n", "\n");
     let description = description.strip_prefix("TEXT\n").unwrap_or(&description);
     let mut view = json!({"kind":kind,"index":index,"name":name,"quantity":quantity,
-        "description":description,"remaining_uses":uses,"movable":movable});
+        "description":description,"remaining_uses":metadata.uses,"movable":movable,
+        "rarity":match metadata.rarity { Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None }});
+    if kind == "skill" {
+        view["skill_level"] = json!(metadata.level);
+    }
     if !art.is_empty() && art.len() <= 1024 * 1024 {
         view["image"] = json!(art);
     }
@@ -48,7 +88,10 @@ pub(crate) fn view(party: &Party) -> Value {
                 &item.name,
                 item.quantity,
                 &item.classic_wid,
-                uses(&classic_item_view(item)),
+                Metadata::item(
+                    ItemUse::read_classic(&item.classic_wid),
+                    item.remaining_uses,
+                ),
                 true,
             ),
             BackpackCard::NextItem(item) => card_view(
@@ -57,11 +100,20 @@ pub(crate) fn view(party: &Party) -> Value {
                 &item.name,
                 item.quantity,
                 &item.next_wid,
-                uses(&item_view(item)),
+                Metadata::item(ItemUse::read(&item.next_wid), item.remaining_uses),
                 true,
             ),
             BackpackCard::NextSkill(skill) => {
-                card_view("skill", index, &skill.name, 1, &skill.wid, None, true)
+                let definition = read_skill(&skill.wid).ok();
+                card_view(
+                    "skill",
+                    index,
+                    &skill.name,
+                    1,
+                    &skill.wid,
+                    Metadata::skill(definition.as_ref(), None),
+                    true,
+                )
             }
             BackpackCard::ClassicBeast(beast) => card_view(
                 "beast",
@@ -69,9 +121,7 @@ pub(crate) fn view(party: &Party) -> Value {
                 &beast.name,
                 beast.quantity,
                 &beast.classic_wid,
-                read_classic_beast(&beast.classic_wid)
-                    .ok()
-                    .and_then(|card| card.uses),
+                Metadata::beast(read_classic_beast(&beast.classic_wid).ok().as_ref()),
                 true,
             ),
             BackpackCard::NextBeast(beast) => {
@@ -82,7 +132,7 @@ pub(crate) fn view(party: &Party) -> Value {
                     &beast.name,
                     beast.quantity,
                     &beast.next_wid,
-                    parsed.as_ref().and_then(|card| card.1.uses),
+                    Metadata::beast(parsed.as_ref().map(|(_, card)| card)),
                     parsed.is_some_and(|card| card.1.attached),
                 )
             }
@@ -94,8 +144,9 @@ pub(crate) fn view(party: &Party) -> Value {
         .flatten()
         .map(|member| {
             let skills = member.skills.iter().enumerate().map(|(index, skill)| {
-                let limit = read_skill(&skill.wid)
-                    .ok()
+                let definition = read_skill(&skill.wid).ok();
+                let limit = definition
+                    .as_ref()
                     .map(|def| skill_use_limit(member.level, def.level));
                 card_view(
                     "skill",
@@ -103,7 +154,10 @@ pub(crate) fn view(party: &Party) -> Value {
                     &skill.name,
                     1,
                     &skill.wid,
-                    skill.remaining_uses.or(limit).map(u32::from),
+                    Metadata::skill(
+                        definition.as_ref(),
+                        skill.remaining_uses.or(limit).map(u32::from),
+                    ),
                     !skill.learned,
                 )
             });
@@ -118,7 +172,7 @@ pub(crate) fn view(party: &Party) -> Value {
                     item.name(),
                     1,
                     data,
-                    uses(&equipped_item_view(item)),
+                    Metadata::item(ItemUse::for_equipped(item), item.remaining_uses()),
                     true,
                 )
             });
@@ -141,7 +195,7 @@ pub(crate) fn view(party: &Party) -> Value {
                         &card.selection.name,
                         1,
                         data,
-                        card.uses,
+                        Metadata::beast(Some(&card)),
                         true,
                     ))
                 });
@@ -149,10 +203,6 @@ pub(crate) fn view(party: &Party) -> Value {
         })
         .collect();
     json!({"backpack": backpack, "pockets": pockets})
-}
-
-fn uses(view: &Value) -> Option<u32> {
-    view["remaining_uses"].as_u64().map(|value| value as u32)
 }
 
 pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> Result<(), String> {

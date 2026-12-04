@@ -19,6 +19,7 @@ pub(crate) struct CombatCard {
     pub(super) saved_attachment: Option<SavedAttachment>,
     pub(super) checkpoint_source: Option<CardSource>,
     pub(super) premium: bool,
+    pub(super) rarity: Option<u8>,
     pub(super) owner_enhancements: [i32; 3],
 }
 

@@ -528,6 +528,14 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
 
 宿の共有荷物袋と隊列の持ち札を取得します。`pockets` は `inn_get` の `members` と同じ隊列順の配列です。`kind` は `skill`、`item`、`beast` のいずれかです。`index` は共有荷物袋では全カードを通じた位置、持ち札ではその種類の中での位置で、いずれも0始まりです。`quantity` は同じ山の枚数、`remaining_uses` の `null` は回数表示なしを表します。絵がある場合は `image` にバイト配列が入ります。`movable` が `false` のカードは移動できません。中断中は一覧を取得できますが、移動できません。
 
+ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`、`rare`、`premium` で返します。判明しないときは `null` です。技能に限り `skill_level` を返し、レベルを読み取れないときは `null` です。古いエンジンはこれらの項目を返さない場合があります。`adventure_inventory` も同じ項目を返します。
+
+カード要素の例です。
+
+```json
+{"kind":"skill","index":0,"name":"傷の手当て","quantity":1,"description":"自分の体力を回復する技能。","remaining_uses":null,"movable":true,"skill_level":1,"rarity":"normal"}
+```
+
 ```json
 {"version":1,"command":"inn_inventory","inn_path":"inn.json"}
 ```

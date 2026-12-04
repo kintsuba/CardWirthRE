@@ -1558,6 +1558,7 @@ mod tests {
                     saved_attachment: None,
                     checkpoint_source: None,
                     premium: false,
+                    rarity: None,
                     owner_enhancements: [0; 3],
                 })
                 .into(),

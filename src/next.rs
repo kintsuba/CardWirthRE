@@ -24,13 +24,13 @@ mod battle_round;
 mod card_play;
 mod classic_battle;
 pub(crate) mod inventory;
-pub(crate) use classic_battle::ClassicCompanions;
 pub(crate) use classic_battle::classic_area_keycode;
+pub(crate) use classic_battle::select_classic_area_cast;
+pub(crate) use classic_battle::ClassicCompanions;
 pub(crate) use classic_battle::{
     classic_area_beasts, classic_area_items, classic_area_skills, read_classic_beast,
     ClassicSkillResult,
 };
-pub(crate) use classic_battle::select_classic_area_cast;
 mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
@@ -1138,6 +1138,7 @@ fn read_next_cast_card(input: &mut &[u8], kind: u8, owner_level: u8) -> Result<C
             data: Rc::from(&start[..start.len() - input.len()]),
         }),
         premium: false,
+        rarity: None,
         owner_enhancements,
     })
 }
@@ -1373,7 +1374,8 @@ impl Session {
     }
 
     pub(crate) fn camp_inventory_party(&self) -> Result<&Party, String> {
-        if !self.camp_open || self.pending.is_some() || self.finished || self.state.battle.is_some() {
+        if !self.camp_open || self.pending.is_some() || self.finished || self.state.battle.is_some()
+        {
             return Err("camp is not open".into());
         }
         if self.state.restrictions.backpack() {
@@ -2246,6 +2248,7 @@ pub(crate) struct SkillDefinition {
     keycodes: Vec<String>,
     pub backpack_compatible: bool,
     premium: bool,
+    rarity: Option<u8>,
     pub(crate) level: i32,
     pub(crate) self_heal: Option<u32>,
     effect: CardEffect,
@@ -2270,6 +2273,7 @@ impl SkillDefinition {
             saved_attachment: None,
             checkpoint_source: Some(CardSource::Skill(data)),
             premium: self.premium,
+            rarity: self.rarity,
             owner_enhancements: self.effect.enhancements,
         }
     }
@@ -2299,6 +2303,7 @@ pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
             keycodes: effect.keycodes.clone(),
             backpack_compatible: false,
             premium: card.premium,
+            rarity: card.rarity,
             level,
             self_heal: effect.self_heal,
             effect,
@@ -2320,7 +2325,7 @@ pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
     if !keycodes.is_empty() {
         self_heal = None;
     }
-    take(&mut input, 2, "NEXT skill rarity and options")?;
+    let rarity = take(&mut input, 2, "NEXT skill rarity and options")?[0];
     text(&mut input, "NEXT skill scenario")?;
     text(&mut input, "NEXT skill author")?;
     let events = read_card_events(&mut input)?;
@@ -2341,6 +2346,7 @@ pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
         keycodes,
         backpack_compatible,
         premium: false,
+        rarity: Some(rarity),
         level,
         self_heal,
         effect,
@@ -2373,6 +2379,7 @@ struct ItemUse {
     max_uses: u32,
     recycle: bool,
     premium: bool,
+    rarity: Option<u8>,
     effect: CardEffect,
     events: Vec<Roots>,
     owner_enhancements: [i32; 3],
@@ -2413,6 +2420,7 @@ impl ItemUse {
             max_uses: card.limit.unwrap_or(0),
             recycle,
             premium: card.premium,
+            rarity: card.rarity,
             effect: card.selection.effect,
             events: card.selection.events,
             owner_enhancements: card.owner_enhancements,
@@ -2443,6 +2451,7 @@ impl ItemUse {
             max_uses,
             recycle,
             premium: rarity == 2,
+            rarity: Some(rarity),
             effect,
             events,
             owner_enhancements,
@@ -2648,7 +2657,7 @@ fn read_beast_record(input: &mut &[u8], embedded_depth: u8) -> Result<(u32, Comb
     let start = *input;
     let (name, id, description) = read_beast_header(input)?;
     let effect = read_card_effect(input, embedded_depth)?;
-    take(input, 2, "NEXT beast rarity and options")?;
+    let rarity = take(input, 2, "NEXT beast rarity and options")?[0];
     text(input, "NEXT beast scenario")?;
     text(input, "NEXT beast author")?;
     let events = (0..number(input, "NEXT beast event count")?)
@@ -2681,6 +2690,7 @@ fn read_beast_record(input: &mut &[u8], embedded_depth: u8) -> Result<(u32, Comb
                 depth: embedded_depth,
             }),
             premium: false,
+            rarity: Some(rarity),
             owner_enhancements,
         },
     ))

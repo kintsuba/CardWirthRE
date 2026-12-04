@@ -1130,6 +1130,11 @@ pub(super) fn read_card(
         saved_attachment: None,
         checkpoint_source: None,
         premium: matches!(rarity, 2 | 5),
+        rarity: match rarity {
+            0..=2 => Some(rarity),
+            3..=5 => Some(rarity - 3),
+            _ => None,
+        },
         owner_enhancements,
     })
 }
