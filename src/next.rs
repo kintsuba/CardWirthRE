@@ -1368,6 +1368,20 @@ pub fn open(
 }
 
 impl Session {
+    pub(crate) fn summary_path(&self) -> &Path {
+        &self.state.summary
+    }
+
+    pub(crate) fn camp_inventory_party(&self) -> Result<&Party, String> {
+        if !self.camp_open || self.pending.is_some() || self.finished || self.state.battle.is_some() {
+            return Err("camp is not open".into());
+        }
+        if self.state.restrictions.backpack() {
+            return Err("the scenario has disabled backpack access".into());
+        }
+        Ok(&self.state.inn_state.party)
+    }
+
     pub(crate) fn set_camp(&mut self, open: bool) -> Result<Value, String> {
         if self.pending.is_some() || self.finished || self.state.battle.is_some() {
             return Err("not in area".into());

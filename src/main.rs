@@ -678,7 +678,8 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 inn.discard_checkpoint()?;
                 return Ok(json!({"adventure_discarded": true}));
             }
-            let (opened, title, result) = next::resume(inn)?;
+            let (opened, title, mut result) = next::resume(inn)?;
+            result["scenario_path"] = json!(opened.summary_path());
             let result = next_view(&title, result, &opened);
             *session = Some(Session::Next {
                 title,
@@ -943,6 +944,20 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             };
             let result = session.set_camp(command == "open_camp")?;
             Ok(next_view(title, result, session))
+        }
+        Some("adventure_inventory") => {
+            let party = match session.as_ref().ok_or("no active session")? {
+                Session::Classic(session) if session.battle.is_none() && !session.terminal => {
+                    let view = classic_view(session)?;
+                    if view["phase"] != "area" || view["finished"] == true {
+                        return Err("not in area".into());
+                    }
+                    &session.inn_state.party
+                }
+                Session::Classic(_) => return Err("not in area".into()),
+                Session::Next { session, .. } => session.camp_inventory_party()?,
+            };
+            Ok(next::inventory::view(party))
         }
         Some("finish_skill_moves") => {
             let Some(Session::Classic(session)) = session.as_mut() else {

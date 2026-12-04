@@ -10,6 +10,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [`start`](#start) | シナリオのプレイを開始する |
 | シナリオ | [`choose`](#choose) | 直前の応答の選択肢を選ぶ |
 | シナリオ | [`click`](#click) | エリア上のカードをクリックする |
+| シナリオ | [キャンプ](#冒険中のキャンプ) | キャンプとテーブルを切り替え、冒険中の荷物袋を確認する |
+| シナリオ | [冒険の保存・再開](#冒険の保存再開) | NEXTの冒険を保存し、後から再開する |
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
 | 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と持ち札を取得する |
@@ -23,7 +25,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 [通信の共通ルール](#通信の共通ルール) · [応答と画面の対応](#応答と画面の対応) · [通信例を再現する](#通信例を再現する)
 
-このページはシナリオ一覧・基本プレイ・宿の管理を扱います。戦闘、カード使用、冒険の中断・再開、描画・音声の詳細は今後追加します。
+このページはシナリオ一覧・基本プレイ・宿の管理を扱います。戦闘、カード使用、描画・音声の詳細は今後追加します。
 
 ## 通信の共通ルール
 
@@ -188,6 +190,33 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 ```json
 {"error":"not in area","version":1}
 ```
+
+### 冒険中のキャンプ
+
+操作待ちのエリアで利用できます。NEXTでは同じプロセスに `open_camp` と `close_camp` を送り、応答の `camp_open` に従います。キャンプ中にエリア札の `click` を送るとエラーになります。`restrictions.camp` が `true` のときはキャンプを開けません。Classicのキャンプ表示の切り替えはクライアントが管理します。
+
+```json
+{"version":1,"command":"open_camp"}
+{"version":1,"command":"adventure_inventory"}
+{"version":1,"result":{"backpack":[],"pockets":[[]]}}
+{"version":1,"command":"close_camp"}
+```
+
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。Classicでは操作待ちのエリア、NEXTではキャンプを開いていて `restrictions.backpack` が `false` のときに利用できます。セッションがない場合や条件を満たさない場合はエラーです。
+
+### 冒険の保存・再開
+
+NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`save_adventure` は冒険を宿に保存してプレイを続けます。`suspend` は保存してセッションを閉じます。会話中や戦闘中、保存が禁止されている場面、宿を指定せずに開始したセッションでは保存できません。
+
+```json
+{"version":1,"command":"save_adventure"}
+{"version":1,"result":{"adventure_saved":true}}
+{"version":1,"command":"suspend"}
+{"version":1,"result":{"adventure_saved":true,"finished":true,"phase":"suspended"}}
+{"version":1,"command":"resume","inn_path":"inn.json"}
+```
+
+`resume` は指定した宿に中断データがあれば新たにセッションを開きます。応答にはエリアの状態と、素材の基準になる `scenario_path`（`Summary.wsm` の絶対パス）が含まれます。キャンプ中に保存していれば `camp_open` は `true` です。中断データや元のシナリオを読み取れない場合はエラーです。
 
 ## 宿と編成
 

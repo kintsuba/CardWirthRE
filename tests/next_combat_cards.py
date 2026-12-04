@@ -1438,11 +1438,17 @@ def verify_checkpoint(folder):
         ready["result"]["skill_members"][0]["skills"][0]["remaining_uses"] - 1
     )
 
-    *_, prepared, camp, saved, suspended = engine_requests(
+    inventory = dict(command="adventure_inventory")
+    *_, outside_camp = engine_replies(start, inventory)
+    assert "camp is not open" in outside_camp["error"]
+
+    *_, prepared, camp, carried, saved, suspended = engine_requests(
         start, click(0), CHOOSE, use, click(0), click(1), click(2),
-        dict(command="open_camp"), save, suspend,
+        dict(command="open_camp"), inventory, save, suspend,
     )
     assert camp["camp_open"] and camp["can_save"]
+    assert len(carried["pockets"]) == 1
+    assert any(card["kind"] == "skill" for card in carried["pockets"][0])
     assert saved["adventure_saved"] and suspended["phase"] == "suspended"
     snapshot = json.loads(inn.read_bytes())
     assert snapshot["party"]["money"] == 0
@@ -1456,6 +1462,7 @@ def verify_checkpoint(folder):
     )
     for field in ("cards", "companions", "skill_members", "members", "money"):
         assert resumed[field] == prepared[field], field
+    assert Path(resumed["scenario_path"]).samefile(summary)
     assert resumed["cards"][1]["x"] == 160 and resumed["money"] == 12
     assert resumed["bgm"] == ["DefInn.mid"] and resumed["camp_open"] and not closed["camp_open"]
     assert spoken["speaker_companion_id"] == 1 and returned["inn_saved"]
