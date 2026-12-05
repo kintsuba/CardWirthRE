@@ -58,8 +58,8 @@ def enemy(cast_id, x, events=()):
             + number(1) + b"\0" + number(100) + number(x) + number(100) + b"\0")
 
 
-def cast(name, cast_id, sleeping, items=()):
-    return (b"\x80\7\2" + number(0) + next_text(name) + compact(cast_id)
+def cast(name, cast_id, sleeping, items=(), *, image=b""):
+    return (b"\x80\7\2" + number(len(image)) + image + next_text(name) + compact(cast_id)
             + bytes(2) + b"\1" + next_text("TEXT\r\n戦闘の確認用です。")
             + bytes([20, 20, 0, 0, 0, 0, 0]) + bytes([6] * 6) + bytes(5)
             + bytes([sleeping, 20 if sleeping else 0, 0, 0, 0, 0]) + bytes(8)
@@ -145,7 +145,8 @@ def write_fixture(folder):
         event(next_message("戦闘が攻撃のキーコードに反応しました。"), keycode="訓練攻撃"),
         event(next_message("カードの訓練に勝利しました。"), ignition=1),
     ], [enemy(1, 200, [on_hit, on_death]), enemy(1, 320, [on_death])]))
-    (folder / "Mate1.wid").write_bytes(cast("眠る番人", 1, True))
+    portrait = classic_image()[4:] + b"\0Mate1.bmp:INNER_BINARY_IMAGE"
+    (folder / "Mate1.wid").write_bytes(cast("眠る番人", 1, True, image=portrait))
     spirit = card(folder, 6, 1, BEAST, 3, life_motion(1, 1), all_targets=True)
     summon = bytes([8, 8, 4, 0, 0, 0, 0]) + number(1) + spirit
     (folder / "Battle2.wid").write_bytes(battle("召喚と逃走の訓練", 2, [
@@ -175,6 +176,8 @@ def verify_fixture(summary):
     assert healed["skill_members"][0]["hp"] == ready["skill_members"][0]["hp"], healed
     assert healed["skill_members"][1]["hp"] == healed["skill_members"][1]["max_hp"], healed
     assert combat["battle_hands"][0][1]["name"] == ATTACK, combat
+    assert all(bytes(enemy["image"]) == classic_image()[4:] and "hp" not in enemy
+               for enemy in combat["battle"]["enemies"]), combat
     assert len(results) == len(replies) - 1, [r["error"] for r in replies if "error" in r]
     assert [result["message"] for result in results[6:-1]] == [
         "攻撃札の使用時イベントです。", "戦闘が攻撃のキーコードに反応しました。",
@@ -351,6 +354,7 @@ def verify_classic_fixture(summary):
         assert all("一時の相棒" not in member["coupons"] for member in opening["members"])
         assert opening["background_layers"] == healed["background_layers"]
         battle = request(CHOOSE)
+        assert bytes(battle["battle"]["enemies"][0]["image"]) == classic_image()[4:], battle
         assert len(battle["members"]) == len(battle["skill_members"]) == 2
         for member, status in zip(battle["members"], battle["skill_members"]):
             assert status.get("silence_turns", 0) == (10 if "訓練の相棒" in member["coupons"] else 0)

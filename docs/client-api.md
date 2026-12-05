@@ -11,6 +11,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [`choose`](#choose) | 直前の応答の選択肢を選ぶ |
 | シナリオ | [`click`](#click) | エリア上のカードをクリックする |
 | シナリオ | [キャンプ](#冒険中のキャンプ) | キャンプとテーブルを切り替え、冒険中の荷物袋を確認する |
+| シナリオ | [戦闘](#戦闘) | 手札と対象を選び、ラウンド開始や逃走を指示する |
 | シナリオ | [冒険の保存・再開](#冒険の保存再開) | NEXTの冒険を保存し、後から再開する |
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
@@ -25,7 +26,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 [通信の共通ルール](#通信の共通ルール) · [応答と画面の対応](#応答と画面の対応) · [通信例を再現する](#通信例を再現する)
 
-このページはシナリオ一覧・基本プレイ・宿の管理を扱います。戦闘、カード使用、描画・音声の詳細は今後追加します。
+このページはシナリオ一覧・基本プレイ・戦闘・宿の管理を扱います。戦闘以外でのカード使用と、描画・音声の詳細は今後追加します。
 
 ## 通信の共通ルール
 
@@ -190,6 +191,27 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 ```json
 {"error":"not in area","version":1}
 ```
+
+### 戦闘
+
+ClassicとNEXTで共通です。 `phase: "battle"` は戦闘の行動を入力できる場面です。戦闘中のイベントで別の `phase` が返ったら、その場面の `choices` などに従います。戦闘が継続中ならイベント中も `battle` が入ります。
+
+- `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクション札の対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。開示された場合に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
+- `skill_members` と `battle_hands`、 `battle_orders` の添字は、いずれも0始まりの隊列位置です。 `skill_members` には味方の `name`、 `hp`、 `max_hp`、 `active` が入ります。消滅した冒険者は `vanished: true` です。行動できない冒険者の手札は空です。
+- `battle_hands` の札は `name` と `kind`（`action`、`skill`、`item`）を持ちます。 `action` の `id` はアクション札の種類、技能・道具の `slot` は装備位置です。選択にはそのどちらでもなく、現在の手札内の位置を使います。道具の `remaining_uses`、技能に対応する `skill_members[member_slot].skills[slot].remaining_uses` は残り回数です。
+- `battle_orders` は各人の現在の選択です。自動選択も含まれます。未選択は `null` で、選択済みなら `hand_index` と、対象に応じて `enemy_id` または `target_member_slot` が入ります。
+
+`set_battle_action` は `member_slot` と `hand_index` で選択を更新します。札の `target` が `enemy` なら `enemy_id`、 `ally` なら `target_member_slot`、 `either` ならどちらか一方を渡します。 `none` の場合は対象キーを省略します。 `target` がない札は選択できません。技能・道具の対象には、消滅・反転していない気絶者を指定できます。無効な対象、位置、場面ではエラーを返し、前の入力待ちが維持されます。
+
+`start_battle_round` は現在の選択でラウンドを進めます。次の入力待ちでは `battle_round` と手札・選択を読み直します。 `can_escape: true` なら `escape_battle` を送れます。
+
+```json
+{"version":1,"command":"set_battle_action","member_slot":0,"hand_index":1,"enemy_id":0}
+{"version":1,"command":"start_battle_round"}
+{"version":1,"command":"escape_battle"}
+```
+
+進行に応じて `battle_actions` に実行した札の `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` では宿に成果を書き込みません。
 
 ### 冒険中のキャンプ
 

@@ -452,13 +452,14 @@ fn read_battle(directory: &Path, id: u32, wid: &Wid) -> Result<Battle, String> {
         let x = read_i32(input, "classic enemy x")?;
         let y = read_i32(input, "classic enemy y")?;
         byte(input, "classic enemy escape flag")?;
-        let (name, profile, state) = match casts.entry(cast_id) {
+        let (name, profile, state, image) = match casts.entry(cast_id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let cast = find_wid(directory, cast_id, 2)?;
                 let (profile, state) = read_cast(&mut &cast.bytes[cast.offset..])
                     .map_err(|error| at(&cast.path, error))?;
-                entry.insert((cast.name, profile, state))
+                let image = read_cast_image(&cast.bytes[1..])?;
+                entry.insert((cast.name, profile, state, image))
             }
         };
         enemies.push(Enemy {
@@ -469,6 +470,7 @@ fn read_battle(directory: &Path, id: u32, wid: &Wid) -> Result<Battle, String> {
             x,
             y,
             portrait_slot: None,
+            image: Rc::clone(image),
             initial_status: state.status.clone(),
             profile: *profile,
             events,

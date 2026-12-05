@@ -435,19 +435,23 @@ impl BackgroundCell {
 
 impl BackgroundContent {
     fn embedded_image(image: &[u8]) -> Option<Self> {
-        let (data, path) = image
-            .strip_suffix(b":INNER_BINARY_IMAGE")
-            .and_then(|image| {
-                let split = image.iter().rposition(|&byte| byte == 0)?;
-                let path = std::str::from_utf8(&image[split + 1..]).ok()?;
-                Some((&image[..split], Some(path.to_owned())))
-            })
-            .unwrap_or((image, None));
+        let (data, path) = embedded_image_parts(image);
         (!data.is_empty()).then(|| Self::EmbeddedImage {
             data: Rc::from(data),
             path,
         })
     }
+}
+
+fn embedded_image_parts(image: &[u8]) -> (&[u8], Option<String>) {
+    image
+        .strip_suffix(b":INNER_BINARY_IMAGE")
+        .and_then(|image| {
+            let split = image.iter().rposition(|&byte| byte == 0)?;
+            let path = std::str::from_utf8(&image[split + 1..]).ok()?;
+            Some((&image[..split], Some(path.to_owned())))
+        })
+        .unwrap_or((image, None))
 }
 
 fn replaces_background(cell: &BackgroundCell) -> bool {
@@ -705,10 +709,22 @@ struct Enemy {
     x: i32,
     y: i32,
     portrait_slot: Option<u8>,
+    image: Rc<[u8]>,
     initial_status: MemberStatus,
     profile: BattleProfile,
     events: Vec<TriggeredEvent>,
     classic_state: Option<CastState>,
+}
+
+fn read_cast_image(mut input: &[u8]) -> Result<Rc<[u8]>, String> {
+    const LABEL: &str = "cast image";
+    let size = usize::try_from(read_i32(&mut input, LABEL)?)
+        .map_err(|_| format!("invalid length for {LABEL}"))?;
+    let bytes = take(&mut input, size, LABEL)?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Ok(Rc::from([]));
+    }
+    Ok(Rc::from(embedded_image_parts(bytes).0))
 }
 
 impl Battle {
@@ -747,13 +763,14 @@ impl Battle {
             } else {
                 None
             };
-            let (cast_name, initial_status, profile) = match cast_names.entry(cast_id) {
+            let (cast_name, initial_status, profile, image) = match cast_names.entry(cast_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     let cast = find_wid(directory, cast_id, Header::Cast)?;
                     let (status, profile) = read_cast_status(&mut &cast.bytes[cast.offset..])
                         .map_err(|error| at(&cast.path, error))?;
-                    entry.insert((cast.name, status, profile))
+                    let image = read_cast_image(&cast.bytes[Header::Cast.marker().len()..])?;
+                    entry.insert((cast.name, status, profile, image))
                 }
             };
             let name = if options & 4 != 0 {
@@ -769,6 +786,7 @@ impl Battle {
                 x,
                 y,
                 portrait_slot,
+                image: Rc::clone(image),
                 initial_status: initial_status.clone(),
                 profile: *profile,
                 events: card_events,
@@ -6760,6 +6778,9 @@ impl EventState {
                 "x": enemy.x, "y": enemy.y, "scale": enemy.scale,
                 "portrait_slot": enemy.portrait_slot,
             });
+            if !enemy.image.is_empty() {
+                view["image"] = json!(enemy.image);
+            }
             let status = self
                 .enemy_states
                 .get(&id)
