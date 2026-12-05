@@ -23,6 +23,7 @@ def check_management(directory):
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
+                         supports_dismiss_adventurer=True,
                          revision=empty["revision"])
     original = path.read_bytes()
     assert "error" in request("inn_create", name="別の宿")
@@ -64,7 +65,8 @@ def check_management(directory):
     assert checkpoint["has_checkpoint"]
     original = path.read_bytes()
     for command, fields in (("inn_add_member", dict(name="追加")),
-                            ("inn_reorder", dict(order=order))):
+                            ("inn_reorder", dict(order=order)),
+                            ("inn_dismiss_adventurer", dict(member_slot=0))):
         assert "saved NEXT adventure" in request(command, revision=checkpoint["revision"],
                                                   **fields)["error"]
     assert path.read_bytes() == original
@@ -173,6 +175,21 @@ def check_adventurer_registration(directory):
         assert saved_member["coupons"][coupon] == 0
     assert saved_member["coupons"]["熟練"] == 2
 
+    before = path.read_bytes()
+    for invalid_slot in (-1, 1, 0.5):
+        assert "error" in request("inn_dismiss_adventurer", member_slot=invalid_slot,
+                                  revision=reloaded["revision"])
+    assert path.read_bytes() == before
+    waiting = request("inn_dismiss_adventurer", member_slot=0, revision=reloaded["revision"])["result"]
+    assert waiting["members"] == []
+    assert waiting["adventurers"] == populated["adventurers"]
+    assert request("inn_get")["result"] == waiting
+    assert "changed by another session" in request("inn_dismiss_adventurer", member_slot=0,
+                                                   revision=reloaded["revision"])["error"]
+    reloaded = request("inn_enlist_adventurer", adventurer_id=1, revision=waiting["revision"])["result"]
+    assert reloaded["members"] == [adventurer]
+    assert json.loads(path.read_bytes())["party"]["members"][0] == saved_member
+
     for name in ("二人目", "三人目", "四人目", "五人目", "六人目"):
         reloaded = request("inn_add_member", name=name, revision=reloaded["revision"])["result"]
     before = path.read_bytes()
@@ -243,6 +260,17 @@ def check_inventory(directory):
     assert updated["pockets"][1][0]["skill_level"] == 1
     assert updated["pockets"][1][1]["rarity"] == "premium"
     assert request("inn_inventory")["result"] == updated
+    waiting = request("inn_dismiss_adventurer", member_slot=1, revision=updated["revision"])["result"]
+    adventurer, = waiting["adventurers"]
+    assert adventurer == dict(id=1, name="ロアン", level=1, profile=None)
+    assert request("inn_get")["result"] == waiting
+    reenlisted = request("inn_enlist_adventurer", adventurer_id=adventurer["id"],
+                        revision=waiting["revision"])["result"]
+    assert reenlisted["adventurers"] == []
+    restored = request("inn_inventory")["result"]
+    assert restored["pockets"] == updated["pockets"]
+    assert restored["backpack"] == updated["backpack"]
+    updated = restored
     for kind in ("skill", "item", "beast"):
         updated = move(updated, kind, 0, source="member", slot=1)["result"]
     assert updated["pockets"][1] == []

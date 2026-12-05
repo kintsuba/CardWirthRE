@@ -102,7 +102,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 .last_adventurer_id
                 .checked_add(1)
                 .ok_or("inn has exhausted its adventurer IDs")?;
-            let member = make_adventurer(request_name(request)?, Registration { id, profile })?;
+            let member = make_adventurer(request_name(request)?, id, profile)?;
             state.adventurers.push(member);
             state.last_adventurer_id = id;
         }
@@ -126,6 +126,32 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 })
                 .ok_or("adventurer is not waiting at the inn")?;
             members.push(state.adventurers.remove(index));
+        }
+        "inn_dismiss_adventurer" => {
+            let slot = request["member_slot"]
+                .as_u64()
+                .and_then(|slot| usize::try_from(slot).ok())
+                .ok_or("member_slot must be a nonnegative integer")?;
+            let members = state.party.members.as_mut().ok_or("party is empty")?;
+            if slot >= members.len() {
+                return Err("member_slot is outside the party".into());
+            }
+            let mut member = members.remove(slot);
+            if member.registration.is_none() {
+                let id = state
+                    .last_adventurer_id
+                    .checked_add(1)
+                    .ok_or("inn has exhausted its adventurer IDs")?;
+                member.registration = Some(Registration { id, profile: None });
+                state.last_adventurer_id = id;
+            }
+            if members.is_empty() {
+                state.party.members = None;
+            }
+            state.adventurers.push(member);
+            state
+                .adventurers
+                .sort_by_key(|member| member.registration.as_ref().map(|entry| entry.id));
         }
         "inn_reorder" => {
             let members = state.party.members.as_mut().ok_or("party is empty")?;
@@ -176,6 +202,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "shared_money": state.shared_money,
         "members": member_views(state.party.members.as_deref().unwrap_or_default()),
         "adventurers": member_views(&state.adventurers),
+        "supports_dismiss_adventurer": true,
         "has_checkpoint": has_checkpoint,
         "revision": revision(bytes),
     })
@@ -266,31 +293,30 @@ impl InnState {
     pub(crate) fn validate_adventurers(&self) -> Result<(), String> {
         let mut used = BTreeSet::new();
         let party = self.party.members.as_deref().unwrap_or_default();
-        for member in &self.adventurers {
-            if member.registration.is_none()
-                || member.level == 0
-                || !member.skills.is_empty()
-                || !member.items.is_empty()
-                || !member.classic_attachments.is_empty()
-                || !member.next_attachments.is_empty()
-                || member.coupons.keys().any(String::is_empty)
-            {
-                return Err("inn has an invalid waiting adventurer".into());
-            }
+        if self
+            .adventurers
+            .iter()
+            .any(|member| member.registration.is_none())
+        {
+            return Err("inn has an invalid waiting adventurer".into());
         }
+        validate_members(&self.adventurers)?;
         for member in self.adventurers.iter().chain(party) {
             if let Some(entry) = &member.registration {
                 if entry.id == 0
                     || entry.id > self.last_adventurer_id
                     || !used.insert(entry.id)
-                    || member
-                        .name
-                        .as_ref()
-                        .is_none_or(|name| name.trim().is_empty())
+                    || (entry.profile.is_some()
+                        && member
+                            .name
+                            .as_ref()
+                            .is_none_or(|name| name.trim().is_empty()))
                 {
                     return Err("inn has an invalid adventurer registration".into());
                 }
-                entry.profile.validate()?;
+                if let Some(profile) = &entry.profile {
+                    profile.validate()?;
+                }
             }
         }
         Ok(())
@@ -546,34 +572,10 @@ pub(crate) fn validate_party(party: &Party) -> Result<(), String> {
         return Err("inn has invalid party money".into());
     }
     if let Some(members) = &party.members {
-        if !(1..=6).contains(&members.len())
-            || members.iter().any(|member| {
-                member
-                    .name
-                    .as_ref()
-                    .is_some_and(|name| name.trim().is_empty())
-                    || member.coupons.keys().any(|name| name.is_empty())
-                    || member.level == 0
-                    || member.equipped_card_count() > member.pocket_capacity()
-                    || member.items.len() > member.pocket_capacity()
-            })
-        {
+        if !(1..=6).contains(&members.len()) {
             return Err("inn has invalid party members".into());
         }
-        for skill in members.iter().flat_map(|member| &member.skills) {
-            validate_skill(skill)?;
-        }
-        for item in members.iter().flat_map(|member| &member.items) {
-            match item {
-                crate::event::EquippedItem::Next(item) if item.quantity == 1 => {
-                    validate_next_item(item)?
-                }
-                crate::event::EquippedItem::Classic(item) if item.quantity == 1 => {
-                    validate_classic_item(item)?
-                }
-                _ => return Err("inn has an invalid equipped item quantity".into()),
-            }
-        }
+        validate_members(members)?;
     }
     for card in &party.backpack {
         match card {
@@ -610,6 +612,36 @@ pub(crate) fn validate_party(party: &Party) -> Result<(), String> {
                 }
             }
             BackpackCard::NextItem(item) => validate_next_item(item)?,
+        }
+    }
+    Ok(())
+}
+
+fn validate_members(members: &[Member]) -> Result<(), String> {
+    if members.iter().any(|member| {
+        member
+            .name
+            .as_ref()
+            .is_some_and(|name| name.trim().is_empty())
+            || member.coupons.keys().any(String::is_empty)
+            || member.level == 0
+            || member.equipped_card_count() > member.pocket_capacity()
+            || member.items.len() > member.pocket_capacity()
+    }) {
+        return Err("inn has invalid party members".into());
+    }
+    for skill in members.iter().flat_map(|member| &member.skills) {
+        validate_skill(skill)?;
+    }
+    for item in members.iter().flat_map(|member| &member.items) {
+        match item {
+            crate::event::EquippedItem::Next(item) if item.quantity == 1 => {
+                validate_next_item(item)?
+            }
+            crate::event::EquippedItem::Classic(item) if item.quantity == 1 => {
+                validate_classic_item(item)?
+            }
+            _ => return Err("inn has an invalid equipped item quantity".into()),
         }
     }
     Ok(())

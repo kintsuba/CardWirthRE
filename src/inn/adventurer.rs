@@ -8,7 +8,8 @@ use crate::event::{Member, MemberAptitudes};
 #[serde(deny_unknown_fields)]
 pub(crate) struct Registration {
     pub id: u64,
-    pub profile: Profile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profile>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -68,8 +69,7 @@ fn modifier(
         .ok_or_else(|| format!("unknown adventurer {field}: {name}"))
 }
 
-pub(super) fn make_adventurer(name: String, registration: Registration) -> Result<Member, String> {
-    let profile = &registration.profile;
+pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result<Member, String> {
     let mut physical = [6; 6];
     let mut mental = [0; 5];
     for (_, physical_delta, mental_delta) in profile.modifiers()? {
@@ -116,7 +116,10 @@ pub(super) fn make_adventurer(name: String, registration: Registration) -> Resul
             physical: physical.map(|value| value.clamp(1, 12)),
             mental: mental.map(|value| value.clamp(-8, 8) / 2),
         }),
-        registration: Some(registration),
+        registration: Some(Registration {
+            id,
+            profile: Some(profile),
+        }),
         classic_attachments: Vec::new(),
         next_attachments: Vec::new(),
         skills: Vec::new(),

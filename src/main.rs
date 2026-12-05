@@ -678,13 +678,16 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             Ok(json!({"image":scenario::read_image(path)?}))
         }
         Some(
-            command @ ("inn_get" | "inn_inventory" | "inn_move_card"
+            command @ ("inn_get"
+            | "inn_inventory"
+            | "inn_move_card"
             | "inn_create"
             | "inn_add_member"
             | "inn_reorder"
             | "inn_duplicate"
             | "inn_delete"
             | "inn_register_adventurer"
+            | "inn_dismiss_adventurer"
             | "inn_enlist_adventurer"),
         ) => inn::manage(command, &req),
         Some(command @ ("resume" | "discard_adventure")) => {

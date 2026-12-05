@@ -20,6 +20,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
+| 宿 | [`inn_dismiss_adventurer`](#inn_dismiss_adventurer) | 隊列の冒険者を宿の待機リストへ戻す |
 | 宿 | [`inn_reorder`](#inn_reorder) | 隊列を並べ替える |
 | 宿 | [`inn_duplicate`](#inn_duplicate) | 宿を複製する |
 | 宿 | [`inn_delete`](#inn_delete) | 宿を削除する |
@@ -258,7 +259,7 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
 
 宿のパスはすべての宿管理コマンドで文字列の `inn_path` に渡します。応答には宿名 `name`、パーティの所持金 `money`、宿の共有資金 `shared_money`（新規作成と旧セーブでは 0 SP）、隊列順の `members`、登録順の待機冒険者 `adventurers`、中断データの有無 `has_checkpoint`、保存内容に対応する文字列 `revision` が入ります。旧データでは宿や冒険者の名前が `null` の場合があります。
 
-登録コマンドで作った冒険者には `id` と `profile` が付き、編入後も `members` に引き継がれます。IDは宿内で一意の正の64ビット符号なし整数です。
+登録コマンドで作った冒険者には `id` と `profile` が付き、編入後も `members` に引き継がれます。IDは宿内で一意の正の64ビット符号なし整数です。登録を経ていない隊列のメンバーにも、待機に戻すとIDが付きます。その場合の `profile` は `null` です。
 
 更新、複製、削除の際は対象の宿から最後に取得した `revision` をそのまま渡します。例中の値はその通信時点での実測値です。他の操作で宿の内容が変わっていた場合は `inn_get` で読み直してください。中断データがある場合は、冒険を再開して帰宿するか中断データを破棄すると、宿帳の新規登録と編成の変更ができます。
 
@@ -293,7 +294,7 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
 
 ### inn_get
 
-`inn_path` の宿を読み込みます。宿一覧や編成画面の初期表示、更新の競合後の読み直しに使えます。
+`inn_path` の宿を読み込みます。宿一覧や編成画面の初期表示、更新の競合後の読み直しに使えます。`supports_dismiss_adventurer` が `true` の場合、待機に戻す操作が使えます。
 
 送信
 
@@ -313,6 +314,7 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
     "money": 0,
     "shared_money": 0,
     "name": "風待ち亭",
+    "supports_dismiss_adventurer": true,
     "revision": "d27e8719e9cbb536"
   }
 }
@@ -464,6 +466,34 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
     "shared_money": 0,
     "name": "風待ち亭",
     "revision": "b99f820341f27579"
+  }
+}
+```
+
+### inn_dismiss_adventurer
+
+現在の隊列位置を0始まりの `member_slot` で指定し、`revision` を添えて渡します。対象の冒険者は所持札、レベル、クーポンを持ったまま待機リストに戻ります。待機リストは登録ID順です。宿帳登録を経由せず作成した冒険者にはIDが付き、`profile` は `null` になります。空の隊列、範囲外の位置、中断中の冒険、更新済みのリビジョンはエラーになります。
+
+送信
+
+```json
+{"version":1,"command":"inn_dismiss_adventurer","inn_path":"inn.json","member_slot":0,"revision":"5c7ff9dfc988b7f7"}
+```
+
+応答は `inn_get` と同じ形式です。この操作に対応したエンジンは宿の管理情報に `supports_dismiss_adventurer: true` を含めます。
+
+```json
+{
+  "version": 1,
+  "result": {
+    "adventurers": [{"id":1,"name":"ニナ","level":1,"profile":null}],
+    "members": [],
+    "has_checkpoint": false,
+    "supports_dismiss_adventurer": true,
+    "money": 0,
+    "shared_money": 0,
+    "name": "風待ち亭",
+    "revision": "ec05b050dfb68cbd"
   }
 }
 ```
