@@ -335,7 +335,11 @@ def verify_classic_fixture(summary):
             return reply["result"]
 
         assert request(start)["message"] == "「傷薬を受け取る」を選んで準備してください。"
-        assert not request(CHOOSE)["backpack"]
+        city = request(CHOOSE)
+        assert not city["backpack"]
+        assert [card["id"] for card in city["cards"]] == [0, 1, 2]
+        for card in city["cards"]:
+            assert card["image_path"] == "" and bytes(card["image"]) == classic_image()[4:]
         preparation = request(dict(enter, id=2))
         assert preparation["backpack_items"][0]["max_uses"] == 2, preparation
         initial = request(CHOOSE)

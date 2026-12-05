@@ -8,6 +8,7 @@ pub struct Card {
     pub description: String,
     pub flag: String,
     pub image_path: String,
+    pub image: Vec<u8>,
     pub click: Option<Conversation>,
 }
 
@@ -175,7 +176,7 @@ fn read_card(input: &mut &[u8]) -> Result<Card, String> {
     take(input, 1, "menu card header")?;
     let image_size = usize::try_from(read_i32(input, "menu card embedded image")?)
         .map_err(|_| "invalid menu card embedded image length")?;
-    take(input, image_size, "menu card embedded image")?;
+    let image = take(input, image_size, "menu card embedded image")?.to_vec();
     let name = decode(read_field(input, "menu card name")?)?;
     read_i32(input, "menu card reserved field")?;
     let description = decode(read_field(input, "menu card description")?)?.replace("\r\n", "\n");
@@ -198,6 +199,7 @@ fn read_card(input: &mut &[u8]) -> Result<Card, String> {
         description,
         flag,
         image_path,
+        image,
         click,
     })
 }
@@ -254,6 +256,7 @@ mod tests {
         assert_eq!(cards[0].description, "description");
         assert_eq!(cards[0].flag, "Visible");
         assert!(cards[0].image_path.is_empty());
+        assert_eq!(cards[0].image, b"BM\0");
         assert!(cards[0].click.is_none());
     }
 
@@ -263,6 +266,7 @@ mod tests {
         let card = &cards[0];
         assert_eq!(card.flag, "Visible");
         assert_eq!(card.image_path, "portrait.bmp");
+        assert!(card.image.is_empty());
         let mut event = card.click.clone().unwrap();
         let mut inn_state = crate::inn::InnState::new(0);
         event

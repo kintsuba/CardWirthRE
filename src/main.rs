@@ -528,8 +528,16 @@ fn classic_view(session: &ClassicSession) -> Result<Value, String> {
         if conversation.ends_scenario() {
             return Ok(json!({"title":title,"finished":true,"bgm":conversation.bgm}));
         }
-        let cards: Vec<_> = visible_cards(session)?.into_iter()
-            .map(|(id,c)| json!({"id":id,"label":c.name,"description":c.description,"image_path":c.image_path})).collect();
+        let cards: Vec<_> = visible_cards(session)?
+            .into_iter()
+            .map(|(id, card)| {
+                let mut view = json!({"id":id,"label":card.name,"description":card.description,"image_path":card.image_path});
+                if !card.image.is_empty() {
+                    view["image"] = json!(card.image);
+                }
+                view
+            })
+            .collect();
         let has_skill = session
             .inn_state
             .party
