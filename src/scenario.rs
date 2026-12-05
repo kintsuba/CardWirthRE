@@ -1,14 +1,19 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 use encoding_rs::SHIFT_JIS;
 
-/// Reads the title from a classic scenario's Summary.wsm file.
+/// Menu information and initial variables from a Classic or NEXT Summary.wsm.
 #[derive(Debug)]
 pub struct Summary {
     pub title: String,
+    pub description: String,
+    pub author: String,
+    pub level_range: Option<(u32, u32)>,
+    pub has_image: bool,
     pub start_area: i32,
     pub is_next: bool,
     pub next_variables: Result<NextVariables, String>,
@@ -21,14 +26,37 @@ pub fn inspect(path: &Path) -> Result<Summary, String> {
     parse_summary(&bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+
+pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        let mut size = [0; 4];
+        file.read_exact(&mut size)?;
+        let length = usize::try_from(i32::from_le_bytes(size))
+            .ok()
+            .filter(|&length| length <= MAX_IMAGE_BYTES)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid summary image length",
+                )
+            })?;
+        let mut image = vec![0; length];
+        file.read_exact(&mut image)?;
+        Ok(image)
+    };
+    read().map_err(|error| format!("{}: {error}", path.display()))
+}
+
 fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
     // The classic summary stores the image and four text fields before the
     // coupon count and the starting area ID combined with the data version.
     // https://github.com/shiwano/cwpy/blob/master/cw/binary/summary.py#L9-L21
-    read_field(&mut input, "image")?;
+    let image = read_field(&mut input, "image")?;
     let title = read_field(&mut input, "title")?;
-    read_field(&mut input, "description")?;
-    read_field(&mut input, "author")?;
+    let description = read_field(&mut input, "description")?;
+    let author = read_field(&mut input, "author")?;
     read_field(&mut input, "required coupons")?;
     read_i32(&mut input, "required coupon count")?;
     let area_and_version = read_i32(&mut input, "starting area and version")?;
@@ -54,24 +82,54 @@ fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
         (
             Ok(HashMap::new()),
             Ok(HashMap::new()),
-            read_next_defaults(input),
+            read_next_defaults(&mut input),
         )
     } else {
         let steps = read_steps(&mut input);
         let flags = steps
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|_| read_flags(input));
+            .and_then(|_| read_flags(&mut input));
         (flags, steps, Ok(NextVariables::default()))
     };
+    // Incomplete variable definitions or older summaries without levels still have a poster.
+    let level_range = if is_next && next_variables.is_ok() {
+        let min = crate::next::number(&mut input, "minimum level").ok();
+        let max = crate::next::number(&mut input, "maximum level").ok();
+        min.zip(max)
+    } else if (20_000..50_000).contains(&area_and_version) && flags.is_ok() {
+        read_classic_level_range(&mut input)
+    } else {
+        None
+    }
+    .filter(|&(min, max)| max > 0 && min <= max);
     Ok(Summary {
         title: title.trim_end_matches('\0').to_owned(),
+        description: summary_text(description).replace("\\n", "\n"),
+        author: summary_text(author),
+        level_range,
+        has_image: !image.is_empty() && image.len() <= MAX_IMAGE_BYTES,
         start_area,
         is_next,
         flags,
         steps,
         next_variables,
     })
+}
+
+fn summary_text(bytes: &[u8]) -> String {
+    SHIFT_JIS
+        .decode_without_bom_handling(bytes)
+        .0
+        .trim_end_matches('\0')
+        .to_owned()
+}
+
+fn read_classic_level_range(input: &mut &[u8]) -> Option<(u32, u32)> {
+    read_i32(input, "reserved summary field").ok()?;
+    let min = u32::try_from(read_i32(input, "minimum level").ok()?).ok()?;
+    let max = u32::try_from(read_i32(input, "maximum level").ok()?).ok()?;
+    Some((min, max))
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -107,30 +165,30 @@ pub struct NextStep {
 
 // NEXT v7 places variable-length step and flag definitions after 20 reserved bytes.
 // CWXEditor core/cwx/cwl.d: loadSummary.
-fn read_next_defaults(mut input: &[u8]) -> Result<NextVariables, String> {
+fn read_next_defaults(input: &mut &[u8]) -> Result<NextVariables, String> {
     use crate::event::take;
     use crate::next::{number, text};
 
-    take(&mut input, 20, "NEXT summary reserved bytes")?;
+    take(input, 20, "NEXT summary reserved bytes")?;
     let mut steps = HashMap::new();
-    for _ in 0..number(&mut input, "step count")? {
-        let name = text(&mut input, "step name")?;
-        let kind = take(&mut input, 1, "step type")?[0];
+    for _ in 0..number(input, "step count")? {
+        let name = text(input, "step name")?;
+        let kind = take(input, 1, "step type")?[0];
         let expand_label = kind & 0x80 != 0;
         if expand_label {
-            take(&mut input, 1, "step text expansion")?;
+            take(input, 1, "step text expansion")?;
         }
-        let count = number(&mut input, "step values")?;
+        let count = number(input, "step values")?;
         let labels = match kind & 0x7f {
             1 => Some(
                 (0..count)
-                    .map(|_| text(&mut input, "step value label"))
+                    .map(|_| text(input, "step value label"))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             2 => None,
             other => return Err(format!("unsupported NEXT step type {other}")),
         };
-        let value = number(&mut input, "step default")?.min(count.saturating_sub(1));
+        let value = number(input, "step default")?.min(count.saturating_sub(1));
         let step = NextStep {
             value,
             count,
@@ -142,11 +200,11 @@ fn read_next_defaults(mut input: &[u8]) -> Result<NextVariables, String> {
         }
     }
     let mut flags = std::collections::HashMap::new();
-    for _ in 0..number(&mut input, "flag count")? {
-        let name = text(&mut input, "flag name")?;
-        let value = take(&mut input, 1, "flag default")?[0] != 0;
-        let on = text(&mut input, "on label")?;
-        let off = text(&mut input, "off label")?;
+    for _ in 0..number(input, "flag count")? {
+        let name = text(input, "flag name")?;
+        let value = take(input, 1, "flag default")?[0] != 0;
+        let on = text(input, "on label")?;
+        let off = text(input, "off label")?;
         if flags.insert(name, Flag { value, on, off }).is_some() {
             return Err("duplicate NEXT flag name".into());
         }
@@ -234,19 +292,18 @@ fn read_steps(input: &mut &[u8]) -> Result<HashMap<String, ClassicStep>, String>
     Ok(steps)
 }
 
-fn read_flags(mut input: &[u8]) -> Result<HashMap<String, Flag>, String> {
+fn read_flags(input: &mut &[u8]) -> Result<HashMap<String, Flag>, String> {
     let mut flags = HashMap::new();
-    let count =
-        u32::try_from(read_i32(&mut input, "flag count")?).map_err(|_| "negative flag count")?;
+    let count = u32::try_from(read_i32(input, "flag count")?).map_err(|_| "negative flag count")?;
     for _ in 0..count {
-        let name = read_field(&mut input, "flag name")?;
+        let name = read_field(input, "flag name")?;
         let name = SHIFT_JIS
             .decode_without_bom_handling_and_without_replacement(name)
             .ok_or("invalid flag name")?;
         let (value, rest) = input.split_first().ok_or("missing flag default")?;
-        input = rest;
+        *input = rest;
         let mut label = |what| {
-            let raw = read_field(&mut input, what)?;
+            let raw = read_field(input, what)?;
             let (text, _) = SHIFT_JIS.decode_without_bom_handling(raw);
             Ok::<_, String>(text.trim_end_matches('\0').to_owned())
         };

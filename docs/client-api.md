@@ -43,6 +43,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 `directory`（文字列）に展開済みシナリオを探すディレクトリを渡します。配下を再帰的に検索します。`result.scenarios` の各要素には `path`、`title`、`start_area`、`format`（`"Classic"` または `"NEXT"`）が入ります。貼り紙を読めない作品の要素は `path` と `error` を返します。
 
+成功した要素には貼り紙の `description` と `author`（文字列）、対象レベルの `level_min` と `level_max`（整数、範囲を取得できない場合は両方 `null`）、挿絵の有無を示す `has_image`（真偽値）も入ります。旧エンジンではこれらの項目は省略されます。
+
 送信
 
 ```json
@@ -55,9 +57,19 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 {
   "version": 1,
   "result": {
-    "scenarios": [{"format":"NEXT","path":"Scenario\\NEXT技能使用\\Summary.wsm","start_area":1,"title":"NEXT技能使用"}]
+    "scenarios": [{"format":"NEXT","path":"Scenario\\NEXT技能使用\\Summary.wsm","start_area":1,"title":"NEXT技能使用",
+                   "description":"","author":"","level_min":null,"level_max":null,"has_image":false}]
   }
 }
+```
+
+### scenario_image
+
+`path`（文字列）に `list` が返した `Summary.wsm` のパスを渡します。`result.image` は貼り紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。
+
+```json
+{"version":1,"command":"scenario_image","path":"Scenario\\NEXT技能使用\\Summary.wsm"}
+{"version":1,"result":{"image":[]}}
 ```
 
 ### start

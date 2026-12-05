@@ -37,7 +37,10 @@ fn scan(directory: &Path) -> Result<Value, String> {
         .map(|path| match scenario::inspect(&path) {
             Ok(summary) => {
                 let format = if summary.is_next { "NEXT" } else { "Classic" };
-                json!({"path":path,"title":summary.title, "start_area":summary.start_area, "format":format})
+                let (level_min, level_max) = summary.level_range.unzip();
+                json!({"path":path,"title":summary.title, "start_area":summary.start_area, "format":format,
+                    "description":summary.description, "author":summary.author,
+                    "level_min":level_min, "level_max":level_max, "has_image":summary.has_image})
             }
             Err(reason) => json!({"path":path,"error":reason}),
         })
@@ -656,6 +659,16 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
         Some("list") => scan(Path::new(
             req["directory"].as_str().ok_or("missing directory")?,
         )),
+        Some("scenario_image") => {
+            let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            if !path
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("Summary.wsm"))
+            {
+                return Err("expected a Summary.wsm path".into());
+            }
+            Ok(json!({"image":scenario::read_image(path)?}))
+        }
         Some(
             command @ ("inn_get" | "inn_inventory" | "inn_move_card"
             | "inn_create"

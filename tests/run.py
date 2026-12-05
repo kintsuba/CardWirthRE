@@ -18,6 +18,7 @@ SUITES = (
     "skill_roundtrip",
     "next_opening",
     "next_combat_cards",
+    "scenario_catalog",
 )
 
 
