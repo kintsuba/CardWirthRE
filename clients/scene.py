@@ -60,7 +60,7 @@ class Preview:
         self.canvas = tk.Canvas(root, width=WIDTH, height=HEIGHT, background=STAGE, highlightthickness=0)
         self.canvas.pack(padx=18, pady=(18, 10))
         self.message = tk.Label(root, background=DESK, foreground=INK, anchor="w", justify="left",
-                                wraplength=WIDTH, font=("Yu Gothic UI", 11))
+                                compound="left", wraplength=WIDTH, font=("Yu Gothic UI", 11))
         self.message.pack(fill="x", padx=18)
         self.actions = ttk.Frame(root, padding=(18, 8, 18, 14))
         self.actions.pack(fill="x")
@@ -171,7 +171,7 @@ class Preview:
             return
         visual_events = result.pop("visual_events", ())
         events = iter(visual_events if self.animate else ())
-        self.message.configure(text="")
+        self.message.configure(text="", image="")
         self.replay(events, result)
 
     def show_error(self, message):
@@ -221,7 +221,15 @@ class Preview:
             message = "戦闘を確認するにはテキストクライアントを使ってください。"
         elif result["finished"] and not message:
             message = "冒険が終了しました。"
-        self.message.configure(text=message)
+        portrait = None
+        if result.get("portrait_image"):
+            bitmap = self.load_image(result["portrait"], bytes(result["portrait_image"]), True)
+            if bitmap is not None:
+                thumbnail = bitmap.copy()
+                thumbnail.thumbnail((74, 94))
+                portrait = self.photo_image(thumbnail)
+                self.photos.append(portrait)
+        self.message.configure(text=message, image=portrait or "")
         if phase == "area":
             options = [("click", card["id"], card["label"]) for card in cards]
         else:

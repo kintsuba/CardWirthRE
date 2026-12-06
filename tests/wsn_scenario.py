@@ -36,6 +36,7 @@ DESTINATION = """<Area><Property><Id>8</Id><Name>塔の中</Name></Property>
 <Branch type="Flag" flag="開門"><Contents>
 <Talk type="Message" name="○"><Text>門の奥へ入りました。</Text><Contents>
 <Effect name="未対応の効果"/><End name="帰宿する" complete="True"/>
+<Change type="Area" name="奥を探索する" id="9"/>
 </Contents></Talk>
 <End name="×" complete="False"/>
 </Contents></Branch></Contents></Event></Events></Area>"""
@@ -45,12 +46,64 @@ PACKAGE = """<Package><Property><Id>3</Id><Name>開門</Name></Property>
 </ContentsLine></Contents></Event></Events></Package>"""
 
 
+EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
+<BgImages><BgImage><ImagePath>Material/塔.bmp</ImagePath>
+<Location left="0" top="0"/><Size width="632" height="420"/></BgImage></BgImages>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Branch type="PartyNumber" value="2"><Contents>
+<Branch type="Select" name="○" method="Manual" targetall="True"><Contents>
+<Talk type="Message" name="○"><Text>冒険者を選びました。</Text></Talk>
+<End name="×" complete="False"/>
+</Contents></Branch>
+<Branch type="Level" name="×" average="False" value="2"><Contents>
+<ContentsLine>
+<Get type="Coupon" name="○" targets="Selected" coupon="：探索中" value="0"/>
+<Get type="Coupon" targets="Selected" coupon="塔の探索者" value="5"/>
+<Set type="StepDown" step="段階"/>
+<Branch type="MultiStep" step="段階"><Contents>
+<ContentsLine>
+<Set type="StepUp" name="0" step="段階"/>
+<Change type="BgImage"><BgImages><BgImage><ImagePath>Material/奥.bmp</ImagePath>
+<Location left="0" top="0"/><Size width="632" height="420"/></BgImage></BgImages></Change>
+<Get type="Money" value="50"/>
+<Effect targetm="Party" resisttype="Unfail" effecttype="None" sound="足音.wav">
+<Motions><Motion type="NoEffect" element="All"/></Motions></Effect>
+<Branch type="Coupon" targets="Selected" coupon="：探索中"><Contents>
+<ContentsLine>
+<Talk type="Dialog" name="○" targetm="Selected"><Dialogs>
+<Dialog><RequiredCoupons>：探索中\n塔の探索者</RequiredCoupons><Text>&amp;O見つけた。\n$段階$。</Text></Dialog>
+<Dialog><Text>まだだ。</Text></Dialog>
+</Dialogs></Talk>
+<Lose type="Coupon" targets="Selected" coupon="：探索中"/>
+<Branch type="Coupon" targets="Selected" coupon="：探索中"><Contents>
+<End name="○" complete="False"/>
+<ContentsLine>
+<Talk type="Message" name="×" path="Material/奥.bmp"><Text>門番です。</Text></Talk>
+<Lose type="Money" value="10"/><End complete="True"/>
+</ContentsLine>
+</Contents></Branch>
+</ContentsLine>
+<End name="×" complete="False"/>
+</Contents></Branch>
+</ContentsLine>
+<End name="Default" complete="False"/>
+</Contents></Branch>
+</ContentsLine>
+<End name="×" complete="False"/>
+</Contents></Branch>
+</Contents></Branch>
+</ContentsLine></Contents></Event></Events></Area>"""
+INNER_ART = ART[:-4] + b"\x83\x44\x66\x00"
+
+
 FILES = {
     "Summary.xml": SUMMARY.encode(),
     "Area/01.xml": OPENING.encode(),
     "Area/02.xml": DESTINATION.encode(),
+    "Area/03.xml": EXPLORATION.encode(),
     "Package/01.xml": PACKAGE.encode(),
     "Material/塔.bmp": ART,
+    "Material/奥.bmp": INNER_ART,
 }
 
 
@@ -106,6 +159,41 @@ def check(root):
         assert end["result"]["inn_saved"]
         assert json.loads(save.read_bytes())["completion_stamps"] == ["風待ちの塔"]
 
+        explore_save = root / f"{source.stem}-exploration.json"
+        start = dict(command="start", path=str(source), inn_path=str(explore_save), member_levels=[2])
+        approach = (
+            dict(command="choose", id=0),
+            dict(command="click", id=0),
+            dict(command="choose", id=2),
+        )
+        *_, dialogue, guard, end = engine_requests(
+            start, *approach, dict(command="choose", id=0), dict(command="choose", id=0),
+        )
+        result = dialogue["result"]
+        assert result["speaker_slot"] == 0
+        assert result["spans"] == [{"text": "見つけた。\n到着。", "color": "orange"}]
+        assert result["sounds"] == ["足音.wav"]
+        assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(INNER_ART)]
+        assert guard["result"]["portrait_image"] == list(INNER_ART)
+        assert end["result"]["inn_saved"] and end["result"]["money"] == 40
+        saved = json.loads(explore_save.read_bytes())
+        assert saved["completion_stamps"] == ["風待ちの塔"]
+        assert saved["party"]["members"][0]["coupons"] == {"塔の探索者": 5}
+
+        refused_save = root / f"{source.stem}-refused.json"
+        *_, refused = engine_requests(start | dict(inn_path=str(refused_save), member_levels=[1]), *approach)
+        assert refused["result"]["inn_saved"] and refused["result"]["money"] == 0
+        assert not json.loads(refused_save.read_bytes()).get("completion_stamps")
+
+        *_, selection, chosen = engine_requests(
+            start | dict(inn_path=str(root / f"{source.stem}-party.json"), member_levels=[2, 2]),
+            *approach, dict(command="choose", id=1),
+        )
+        assert selection["result"]["phase"] == "member_selection"
+        assert [choice["id"] for choice in selection["result"]["choices"]] == [0, 1, 2]
+        assert chosen["result"]["message"] == "冒険者を選びました。"
+
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -118,4 +206,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as directory:
             check(Path(directory))
-        print("WSN metadata, images, opening, choices, package, area change and inn save passed")
+        print("WSN catalog, images, branches, dialogue, coupons, effects, and inn save passed")

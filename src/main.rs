@@ -601,10 +601,22 @@ fn classic_view(session: &ClassicSession) -> Result<Value, String> {
     let speaker = conversation.speaker_slot();
     let selected_name = conversation.selected_slot().and_then(member_name);
     let speaker_name = speaker.and_then(member_name);
+    let wsn_path = session.scene.wsn_path.as_deref();
+    let format = if wsn_path.is_some() {
+        Format::Wsn
+    } else {
+        Format::Classic
+    };
     let message = scenario::expand_classic_steps(message, session.scene.steps.as_ref().ok());
     let mut result = json!({"title":title,"phase":"message","finished":false,"message":message,
-        "spans":message_spans(&message, false, selected_name, speaker_name, session.inn_state.name.as_deref()),
+        "spans":message_spans(&message, format, selected_name, speaker_name, session.inn_state.name.as_deref()),
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
+    if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
+        let image = wsn::read_portrait(path, portrait)?;
+        if !image.is_empty() {
+            result["portrait_image"] = json!(image);
+        }
+    }
     if let Some(speaker) = speaker {
         result["speaker_slot"] = json!(speaker);
     }
@@ -612,7 +624,7 @@ fn classic_view(session: &ClassicSession) -> Result<Value, String> {
 }
 fn message_spans(
     text: &str,
-    next: bool,
+    format: Format,
     selected_name: Option<&str>,
     speaker_name: Option<&str>,
     inn_name: Option<&str>,
@@ -629,8 +641,8 @@ fn message_spans(
                 Some('b') => Some("cyan"),
                 Some('y') => Some("yellow"),
                 Some('r') => Some("red"),
-                Some('p') if next => Some("purple"),
-                Some('o') if next => Some("orange"),
+                Some('p') if format != Format::Classic => Some("purple"),
+                Some('o') if format != Format::Classic => Some("orange"),
                 _ => None,
             };
             if let Some(next_color) = next_color {
@@ -645,7 +657,7 @@ fn message_spans(
         }
         if c == '#' {
             let replacement = match chars.peek().map(char::to_ascii_lowercase) {
-                Some('d') if next => Some("♦"),
+                Some('d') if format == Format::Next => Some("♦"),
                 Some('m') => selected_name,
                 Some('i') => speaker_name,
                 Some('y') => Some(inn_name.unwrap_or("宿")),
@@ -686,7 +698,7 @@ fn next_view(title: &str, mut result: Value, session: &next::Session) -> Value {
             });
         result["spans"] = json!(message_spans(
             text,
-            true,
+            Format::Next,
             session.selected_name(),
             speaker_name,
             session.inn_name()

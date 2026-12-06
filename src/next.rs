@@ -40,7 +40,7 @@ use checkpoint::CardSource;
 pub(crate) use classic_battle::{
     import_classic_party_profiles, load_party_beasts, save_party_beasts,
 };
-pub(crate) use classic_effect::{read_classic_effect, ClassicEffect};
+pub(crate) use classic_effect::{read_classic_effect, read_wsn_effect, ClassicEffect};
 
 pub(crate) type PartyBeasts = HashMap<u8, Vec<CombatCard>>;
 

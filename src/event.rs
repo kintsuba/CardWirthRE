@@ -380,6 +380,7 @@ pub(crate) enum Kind {
         call: bool,
     },
     ChangeBackground(Vec<Rc<BackgroundCell>>),
+    WsnBackground(Vec<crate::wsn::ImageCell>),
     Redisplay,
     PartyVisibility(bool),
     BranchMoney(i32),
@@ -1212,6 +1213,15 @@ impl Conversation {
                     next::change_classic_background(&mut scene.backgrounds, cells);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
+                Kind::WsnBackground(cells) => {
+                    let path = scene
+                        .wsn_path
+                        .as_deref()
+                        .ok_or("missing WSN scenario path")?;
+                    let cells = crate::wsn::read_backgrounds(path, cells)?;
+                    next::change_classic_background(&mut scene.backgrounds, &cells);
+                    scene.redisplay(inn_state, status, self.selected_slot());
+                }
                 Kind::Redisplay => scene.redisplay(inn_state, status, self.selected_slot()),
                 Kind::PartyVisibility(visible) => scene.party_visible = *visible,
                 Kind::BranchMoney(amount) => {
@@ -1237,8 +1247,8 @@ impl Conversation {
                                     .or_else(|| classic_random_member(status, members))
                                     .map(next::Selected::Party);
                                 self.selected_slot().is_some_and(|slot| {
-                                name == CLASSIC_MP3_COUPON
-                                    || has_party_coupon(members.unwrap_or(&[]), slot, name)
+                                    name == CLASSIC_MP3_COUPON
+                                        || has_party_coupon(members.unwrap_or(&[]), slot, name)
                                 })
                             }
                         }

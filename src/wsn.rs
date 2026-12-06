@@ -7,7 +7,9 @@ use roxmltree::{Document, Node as Xml};
 use zip::ZipArchive;
 
 use crate::cards::Card;
-use crate::event::{self, Conversation, Kind, Node, Scene, StepChange};
+use crate::event::{
+    self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
+};
 use crate::next::BackgroundCell;
 use crate::scenario::{ClassicStep, Flag, Format, NextVariables, Summary, MAX_IMAGE_BYTES};
 
@@ -246,7 +248,19 @@ fn bool_value(value: &str, label: &str) -> Result<bool, String> {
 }
 
 fn display_text(value: &str) -> String {
-    value.replace("\\n", "\n")
+    let mut text = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some('n') => text.push('\n'),
+                Some(escaped) => text.push(escaped),
+                None => break,
+            },
+            ch => text.push(ch),
+        }
+    }
+    text
 }
 
 fn image_path(property: Xml<'_, '_>) -> String {
@@ -288,6 +302,10 @@ pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
         flags: flags(root),
         steps: steps(root),
     })
+}
+
+pub(crate) fn read_portrait(path: &Path, name: &str) -> Result<Vec<u8>, String> {
+    image(&mut Files::open(path)?, name)
 }
 
 pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>, String> {
@@ -362,50 +380,70 @@ pub(crate) fn open_area(
         .collect();
     scene.area_id = id;
     scene.wsn_path = Some(path.to_owned());
-    scene.backgrounds = backgrounds(root, &mut files)?;
+    scene.backgrounds = elements(child(root, "BgImages"))
+        .filter(|cell| cell.has_tag_name("BgImage"))
+        .map(|cell| ImageCell::parse(cell)?.load(&mut files))
+        .collect::<Result<_, _>>()?;
     Ok(Some((entry, cards)))
 }
 
-fn backgrounds(
-    root: Xml<'_, '_>,
-    files: &mut Files,
-) -> Result<Vec<std::rc::Rc<BackgroundCell>>, String> {
-    elements(child(root, "BgImages"))
-        .filter(|cell| cell.has_tag_name("BgImage"))
-        .map(|cell| {
-            let location = child(cell, "Location");
-            let size = child(cell, "Size");
-            let coord = |node: Option<Xml<'_, '_>>, key| {
-                number(
-                    node.and_then(|node| node.attribute(key)).unwrap_or("0"),
-                    key,
-                )
-            };
-            let width = u32::try_from(coord(size, "width")?)
-                .map_err(|_| "negative WSN background width")?;
-            let bounds = (
+#[derive(Clone)]
+pub(crate) struct ImageCell {
+    flag: String,
+    name: String,
+    path: String,
+    bounds: (i32, i32, u32, i32),
+    mask: bool,
+    foreground: bool,
+}
+
+impl ImageCell {
+    fn parse(cell: Xml<'_, '_>) -> Result<Self, String> {
+        let location = child(cell, "Location");
+        let size = child(cell, "Size");
+        let coord = |node: Option<Xml<'_, '_>>, key| {
+            number(
+                node.and_then(|node| node.attribute(key)).unwrap_or("0"),
+                key,
+            )
+        };
+        Ok(Self {
+            flag: text(cell, "Flag").to_owned(),
+            name: cell.attribute("cellname").unwrap_or_default().to_owned(),
+            path: image_path(cell),
+            bounds: (
                 coord(location, "left")?,
                 coord(location, "top")?,
-                width,
+                u32::try_from(coord(size, "width")?)
+                    .map_err(|_| "negative WSN background width")?,
                 coord(size, "height")?,
-            );
-            let path = image_path(cell);
-            let data = image(files, &path)?;
-            Ok(std::rc::Rc::new(BackgroundCell::wsn_image(
-                text(cell, "Flag").to_owned(),
-                cell.attribute("cellname").unwrap_or_default().to_owned(),
-                path,
-                data,
-                bounds,
-                bool_value(cell.attribute("mask").unwrap_or("False"), "background mask")?,
-                child(cell, "Layer").is_some_and(|_| {
-                    text(cell, "Layer")
-                        .parse::<i32>()
-                        .is_ok_and(|layer| layer > 200)
-                }),
-            )))
+            ),
+            mask: bool_value(cell.attribute("mask").unwrap_or("False"), "background mask")?,
+            foreground: text(cell, "Layer")
+                .parse::<i32>()
+                .is_ok_and(|layer| layer > 200),
         })
-        .collect()
+    }
+
+    fn load(&self, files: &mut Files) -> Result<std::rc::Rc<BackgroundCell>, String> {
+        Ok(std::rc::Rc::new(BackgroundCell::wsn_image(
+            self.flag.clone(),
+            self.name.clone(),
+            self.path.clone(),
+            image(files, &self.path)?,
+            self.bounds,
+            self.mask,
+            self.foreground,
+        )))
+    }
+}
+
+pub(crate) fn read_backgrounds(
+    path: &Path,
+    cells: &[ImageCell],
+) -> Result<Vec<std::rc::Rc<BackgroundCell>>, String> {
+    let mut files = Files::open(path)?;
+    cells.iter().map(|cell| cell.load(&mut files)).collect()
 }
 
 pub(crate) fn read_package(path: &Path, id: i32) -> Result<Option<Conversation>, String> {
@@ -478,12 +516,54 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
     let ty = attr("type");
     let flag = || attr("flag").to_owned();
     let value = |label| number(attr("value"), label);
+    let unsupported = || {
+        Kind::WsnUnsupported(if ty.is_empty() {
+            tag.to_owned()
+        } else {
+            format!("{tag}/{ty}")
+        })
+    };
     Ok(match (tag, ty) {
         ("Start", "") => Kind::Start,
         ("Talk", "Message") => Kind::Message(
             display_text(text(xml, "Text")),
-            attr("path").replace('\\', "/"),
+            if child(xml, "ImagePaths").is_some() {
+                image_path(xml)
+            } else {
+                attr("path").replace('\\', "/")
+            },
         ),
+        ("Talk", "Dialog") => {
+            let speaker = match attr("targetm") {
+                "Selected" => DialogueSpeaker::Selected,
+                "Random" => DialogueSpeaker::Random,
+                "Unselected" => DialogueSpeaker::Unselected,
+                "Valued" => DialogueSpeaker::Rated {
+                    initial: number(
+                        xml.attribute("initialValue").unwrap_or("0"),
+                        "dialogue score",
+                    )?,
+                    weights: elements(child(xml, "Coupons"))
+                        .map(|coupon| {
+                            Ok((
+                                coupon.text().unwrap_or_default().to_owned(),
+                                number(coupon.attribute("value").unwrap_or("0"), "coupon score")?,
+                            ))
+                        })
+                        .collect::<Result<_, String>>()?,
+                },
+                _ => return Ok(unsupported()),
+            };
+            let lines = elements(child(xml, "Dialogs"))
+                .map(|line| {
+                    DialogueLine::new(
+                        &display_text(text(line, "RequiredCoupons")),
+                        display_text(text(line, "Text")),
+                    )
+                })
+                .collect();
+            Kind::Dialogue(speaker, lines)
+        }
         ("End", "") => Kind::End {
             complete: bool_value(
                 xml.attribute("complete").unwrap_or("False"),
@@ -491,9 +571,22 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             )?,
         },
         ("End", "BadEnd") => Kind::BadEnd,
+        ("Change", "BgImage") => {
+            let cells: Vec<_> = elements(child(xml, "BgImages")).collect();
+            if cells.iter().any(|cell| !cell.has_tag_name("BgImage")) {
+                return Ok(unsupported());
+            }
+            Kind::WsnBackground(
+                cells
+                    .into_iter()
+                    .map(ImageCell::parse)
+                    .collect::<Result<_, _>>()?,
+            )
+        }
         ("Change", "Area") => Kind::ChangeArea(number(attr("id"), "area ID")?),
         ("Play", "Bgm") => Kind::Music(attr("path").replace('\\', "/")),
         ("Play", "Sound") => Kind::Sound(attr("path").replace('\\', "/")),
+        ("Effect", "") => crate::next::read_wsn_effect(xml)?.map_or_else(unsupported, Kind::Effect),
         ("Wait", "") => Kind::Wait(value("wait value")?),
         ("Branch", "Flag") => Kind::BranchFlag(flag()),
         ("Check", "Flag") => Kind::CheckFlag(flag()),
@@ -503,6 +596,25 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             attr("step").to_owned(),
             StepChange::Set(value("step value")?),
         ),
+        ("Set", "StepUp") => Kind::ChangeStep(attr("step").to_owned(), StepChange::Up),
+        ("Set", "StepDown") => Kind::ChangeStep(attr("step").to_owned(), StepChange::Down),
+        ("Branch", "MultiStep") => Kind::BranchStep(attr("step").to_owned()),
+        ("Branch", "PartyNumber") => Kind::BranchPartyNumber(value("minimum party size")?),
+        ("Branch", "Level") => Kind::BranchLevel {
+            minimum: value("minimum level")?,
+            average: bool_value(xml.attribute("average").unwrap_or("False"), "average level")?,
+        },
+        ("Branch", "Select") if attr("method") == "Manual" => Kind::SelectMember {
+            all: bool_value(
+                xml.attribute("targetall").unwrap_or("False"),
+                "select all members",
+            )?,
+            random: false,
+        },
+        ("Get" | "Lose", "Money") => {
+            let amount = i64::from(value("money value")?);
+            Kind::ChangeMoney(if tag == "Get" { amount } else { -amount })
+        }
         ("Branch", "Step") => {
             Kind::BranchStepThreshold(attr("step").to_owned(), value("step value")?)
         }
@@ -523,7 +635,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             call: true,
         },
         ("Branch", "Coupon")
-            if matches!(attr("targets"), "Random" | "Party")
+            if matches!(attr("targets"), "Selected" | "Random" | "Party")
                 && child(xml, "Coupons").is_none()
                 && !bool_value(xml.attribute("invert").unwrap_or("False"), "coupon invert")?
                 && !bool_value(
@@ -533,15 +645,36 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         {
             Kind::BranchCoupon {
                 name: attr("coupon").to_owned(),
-                scope: if attr("targets") == "Party" { 2 } else { 1 },
+                scope: match attr("targets") {
+                    "Selected" => 0,
+                    "Random" => 1,
+                    _ => 2,
+                },
+            }
+        }
+        ("Get" | "Lose", "Coupon")
+            if matches!(attr("targets"), "Selected" | "Random" | "Party")
+                && !bool_value(
+                    xml.attribute("spchars").unwrap_or("False"),
+                    "coupon spchars",
+                )? =>
+        {
+            Kind::ChangeCoupon {
+                name: attr("coupon").to_owned(),
+                value: if tag == "Get" {
+                    Some(value("coupon value")?)
+                } else {
+                    None
+                },
+                scope: match attr("targets") {
+                    "Selected" => 0,
+                    "Random" => 1,
+                    _ => 2,
+                },
             }
         }
         ("Hide", "Party") => Kind::PartyVisibility(false),
         ("Show", "Party") => Kind::PartyVisibility(true),
-        _ => Kind::WsnUnsupported(if ty.is_empty() {
-            tag.to_owned()
-        } else {
-            format!("{tag}/{ty}")
-        }),
+        _ => unsupported(),
     })
 }

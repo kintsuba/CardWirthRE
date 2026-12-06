@@ -84,6 +84,92 @@ pub(crate) fn read_classic_effect(
     }))
 }
 
+// WSN event effects with an unconditional, untyped effect and party targets.
+pub(crate) fn read_wsn_effect(
+    effect: roxmltree::Node<'_, '_>,
+) -> Result<Option<ClassicEffect>, String> {
+    if effect.attribute("resisttype") != Some("Unfail")
+        || effect.attribute("effecttype") != Some("None")
+        || effect
+            .attribute("ignite")
+            .is_some_and(|value| value != "False")
+    {
+        return Ok(None);
+    }
+    let scope = match effect.attribute("targetm") {
+        Some("Selected") => Scope::Selected,
+        Some("Random") => Scope::Random,
+        Some("Party") => Scope::Party,
+        _ => return Ok(None),
+    };
+    let mut motions = Vec::new();
+    if let Some(list) = effect.children().find(|node| node.has_tag_name("Motions")) {
+        for node in list.children().filter(roxmltree::Node::is_element) {
+            if !node.has_tag_name("Motion") || node.attribute("element") != Some("All") {
+                return Ok(None);
+            }
+            let number = |attribute, default: i32| {
+                node.attribute(attribute).map_or(Ok(default), |value| {
+                    value
+                        .parse::<i32>()
+                        .map_err(|_| format!("invalid WSN motion {attribute}: {value}"))
+                })
+            };
+            let timed =
+                |condition, turns| CharacterMotion::Status(StatusMotion::Timed(condition, turns));
+            let motion_type = node.attribute("type").unwrap_or_default();
+            let motion = match motion_type {
+                "NoEffect" => continue,
+                "Heal" if node.attribute("damagetype") == Some("Max") => CharacterMotion::FullHeal,
+                "GetSkillPower" if node.attribute("damagetype") == Some("Max") => {
+                    CharacterMotion::RestoreSkills
+                }
+                "DisPoison" if node.attribute("damagetype") == Some("Max") => {
+                    CharacterMotion::Status(StatusMotion::Poison(-40))
+                }
+                "Normal" => CharacterMotion::Status(StatusMotion::Mentality(None, 0)),
+                "DisBind" => timed(TimedCondition::Bind, 0),
+                "DisSilence" => timed(TimedCondition::Silence, 0),
+                "FaceUp" => timed(
+                    TimedCondition::FaceUp,
+                    number("duration", 10)?.clamp(1, 999) as u16,
+                ),
+                "FaceDown" => timed(TimedCondition::FaceUp, 0),
+                "DisAntiMagic" => timed(TimedCondition::AntiMagic, 0),
+                "VanishBeast" => CharacterMotion::DismissSummons,
+                "EnhanceAction" | "EnhanceAvoid" | "EnhanceResist" | "EnhanceDefense" => {
+                    let kind = match motion_type {
+                        "EnhanceAction" => Enhancement::ALL[0],
+                        "EnhanceAvoid" => Enhancement::ALL[1],
+                        "EnhanceResist" => Enhancement::ALL[2],
+                        _ => Enhancement::ALL[3],
+                    };
+                    CharacterMotion::Enhance(
+                        kind,
+                        number("value", 0)?,
+                        number("duration", 10)?.clamp(0, 999) as u32,
+                    )
+                }
+                _ => return Ok(None),
+            };
+            motions.push(AttributedMotion {
+                element: MotionElement::All,
+                motion,
+            });
+        }
+    }
+    Ok(Some(ClassicEffect {
+        scope,
+        motions,
+        sound: effect
+            .attribute("sound")
+            .filter(|sound| !sound.is_empty())
+            .map(|sound| sound.replace('\\', "/")),
+        check: None,
+        attribute: EffectAttribute::None,
+    }))
+}
+
 pub(super) fn can_apply_motion(motion: &CharacterMotion, status: &MemberStatus) -> bool {
     !status.matches_life_status(LifeStatus::Unconscious)
         || matches!(
