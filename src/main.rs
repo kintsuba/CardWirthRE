@@ -4,7 +4,9 @@ mod inn;
 mod next;
 mod scenario;
 mod skill;
+mod wsn;
 
+use scenario::Format;
 use serde_json::{json, Value};
 use skill::PocketAction;
 use std::fs;
@@ -22,10 +24,8 @@ fn scan(directory: &Path) -> Result<Value, String> {
             if kind.is_dir() {
                 pending.push(fs::read_dir(item.path()).map_err(|e| e.to_string())?);
             } else if kind.is_file()
-                && item
-                    .file_name()
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case("summary.wsm")
+                && (item.file_name().eq_ignore_ascii_case("summary.wsm")
+                    || wsn::is_path(&item.path()))
             {
                 summaries.push(item.path());
             }
@@ -36,7 +36,7 @@ fn scan(directory: &Path) -> Result<Value, String> {
         .into_iter()
         .map(|path| match scenario::inspect(&path) {
             Ok(summary) => {
-                let format = if summary.is_next { "NEXT" } else { "Classic" };
+                let format = summary.format.label();
                 let (level_min, level_max) = summary.level_range.unzip();
                 json!({"path":path,"title":summary.title, "start_area":summary.start_area, "format":format,
                     "description":summary.description, "author":summary.author,
@@ -85,13 +85,21 @@ fn open_event(
     let directory = directory
         .canonicalize()
         .map_err(|error| format!("{}: {error}", directory.display()))?;
-    let path = find_classic_area(&directory, summary.start_area)?
-        .ok_or_else(|| format!("no readable area with ID {}", summary.start_area))?;
+    let wsn_path = (summary.format == Format::Wsn)
+        .then(|| summary_path.canonicalize())
+        .transpose()
+        .map_err(|error| format!("{}: {error}", summary_path.display()))?;
     let mut scene = event::Scene::new(summary.flags);
     scene.steps = summary.steps;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     scene.party_beasts = next::load_party_beasts(&inn_state.party)?;
-    let (mut conversation, cards) = event::open_area(&path, summary.start_area, &mut scene)?;
+    let (path, (mut conversation, cards)) = open_area(
+        &directory,
+        wsn_path.as_deref(),
+        summary.start_area,
+        &mut scene,
+    )?
+    .ok_or_else(|| format!("no readable area with ID {}", summary.start_area))?;
     let mut status = inn_state
         .party
         .members
@@ -115,6 +123,25 @@ fn open_event(
         terminal: false,
         music: String::new(),
     })
+}
+
+type AreaContent = (event::Conversation, Result<Vec<cards::Card>, String>);
+
+fn open_area(
+    directory: &Path,
+    wsn_path: Option<&Path>,
+    id: i32,
+    scene: &mut event::Scene,
+) -> Result<Option<(PathBuf, AreaContent)>, String> {
+    if let Some(path) = wsn_path {
+        return Ok(wsn::open_area(path, id, scene)?.map(|area| (path.to_owned(), area)));
+    }
+    find_classic_area(directory, id)?
+        .map(|path| {
+            let area = event::open_area(&path, id, scene)?;
+            Ok((path, area))
+        })
+        .transpose()
 }
 
 fn find_classic_area(directory: &Path, id: i32) -> Result<Option<PathBuf>, String> {
@@ -216,14 +243,23 @@ fn advance_classic_with_budget(
         *area_budget = area_budget
             .checked_sub(1)
             .ok_or("too many consecutive classic area changes")?;
-        let Some(path) = find_classic_area(&session.directory, id)? else {
+        let wsn_path = session.scene.wsn_path.clone();
+        let Some((path, (mut conversation, cards))) = open_area(
+            &session.directory,
+            wsn_path.as_deref(),
+            id,
+            &mut session.scene,
+        )?
+        else {
+            if wsn_path.is_some() {
+                return Err(format!("no WSN area with ID {id}"));
+            }
             session.conversation.end_without_completion();
             break;
         };
         bgm.append(&mut session.conversation.bgm);
         sounds.append(&mut session.conversation.sounds);
         waits.append(&mut session.conversation.waits_ms);
-        let (mut conversation, cards) = event::open_area(&path, id, &mut session.scene)?;
         conversation.set_selection(session.conversation.selection());
         session.scene.party_visible = true;
         session.scene.redisplay(
@@ -362,7 +398,8 @@ fn finish_classic_battle_with_budget(
     } else {
         updated.conversation.selection()
     };
-    let scene = battle.classic_scene();
+    let mut scene = battle.classic_scene();
+    scene.wsn_path.clone_from(&updated.scene.wsn_path);
     updated.conversation.set_selection(selected.filter(|&cast| {
         match cast {
             next::Selected::Party(slot) => status
@@ -669,11 +706,12 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
         )),
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
-            if !path
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("Summary.wsm"))
+            if !wsn::is_path(path)
+                && !path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Summary.wsm"))
             {
-                return Err("expected a Summary.wsm path".into());
+                return Err("expected a Summary.wsm, Summary.xml, or .wsn path".into());
             }
             Ok(json!({"image":scenario::read_image(path)?}))
         }
@@ -765,7 +803,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                         .ok_or("inn_name must be a nonempty string")
                 })
                 .transpose()?;
-            if summary.is_next && money.is_some() && inn_path.is_none() {
+            if summary.format == Format::Next && money.is_some() && inn_path.is_none() {
                 return Err("NEXT requires inn_path to set initial money".into());
             }
             let (inn, mut inn_state) = if let Some(path) = inn_path {
@@ -784,7 +822,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 inn_state.name = Some(name.to_owned());
             }
             if let Some(source) = req.get("classic_party_profiles_path") {
-                if summary.is_next || command != "start" {
+                if summary.format == Format::Next || command != "start" {
                     return Err("classic_party_profiles_path requires classic play".into());
                 }
                 let path = source
@@ -793,7 +831,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                     .ok_or("invalid classic_party_profiles_path")?;
                 next::import_classic_party_profiles(Path::new(path), &mut inn_state.party)?;
             }
-            if summary.is_next {
+            if summary.format == Format::Next {
                 let size = req
                     .get("party_size")
                     .map(|value| {

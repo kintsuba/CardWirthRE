@@ -258,7 +258,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(Session, String, Value), String> {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
     }
     let summary = scenario::inspect(&checkpoint.summary)?;
-    if !summary.is_next {
+    if summary.format != crate::scenario::Format::Next {
         return Err("the saved scenario is not in NEXT format".into());
     }
     crate::inn::validate_party(&checkpoint.inn_state.party)?;

@@ -424,6 +424,41 @@ pub(crate) struct BackgroundCell {
 }
 
 impl BackgroundCell {
+    pub(crate) fn wsn_image(
+        flag: String,
+        name: String,
+        path: String,
+        data: Vec<u8>,
+        bounds: (i32, i32, u32, i32),
+        mask: bool,
+        foreground: bool,
+    ) -> Self {
+        let (x, y, width, height) = bounds;
+        let content = if data.is_empty() {
+            BackgroundContent::Image(path)
+        } else {
+            BackgroundContent::EmbeddedImage {
+                data: data.into(),
+                path: Some(path),
+            }
+        };
+        Self {
+            flag,
+            name,
+            layer: Some(BackgroundLayer {
+                x,
+                y,
+                width,
+                height,
+                mask,
+                foreground,
+                content,
+            }),
+            classic_visible: None,
+            classic_text_fixed: false,
+        }
+    }
+
     fn is_visible(&self, flag_enabled: impl FnOnce(&str) -> bool) -> bool {
         self.layer.is_some()
             && (self.flag.is_empty()

@@ -19,6 +19,7 @@ SUITES = (
     "next_opening",
     "next_combat_cards",
     "scenario_catalog",
+    "wsn_scenario",
 )
 
 

@@ -38,11 +38,11 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ## シナリオを開いて遊ぶ
 
-以下はクラシックとNEXTで共通の呼び出し方です。応答例はNEXTの検証用シナリオから採取しました。パスや表示内容、応答に現れる項目はシナリオと進行状況に応じて変わります。
+クラシック、NEXT、WSNで共通の呼び出し方です。応答例はNEXTの検証用シナリオから採取しました。パスや表示内容、応答に現れる項目はシナリオと進行状況に応じて変わります。WSNでは一部のイベント命令に対応します。
 
 ### list
 
-`directory`（文字列）に展開済みシナリオを探すディレクトリを渡します。配下を再帰的に検索します。`result.scenarios` の各要素には `path`、`title`、`start_area`、`format`（`"Classic"` または `"NEXT"`）が入ります。貼り紙を読めない作品の要素は `path` と `error` を返します。
+`directory`（文字列）の配下から `Summary.wsm`、`Summary.xml`、ZIP形式の `.wsn` を再帰的に検索します。`result.scenarios` の各要素には `path`、`title`、`start_area`、`format`（`"Classic"`、`"NEXT"`、`"WSN"`）が入ります。貼り紙を読めない作品の要素は `path` と `error` を返します。
 
 成功した要素には貼り紙の `description` と `author`（文字列）、対象レベルの `level_min` と `level_max`（整数、範囲を取得できない場合は両方 `null`）、挿絵の有無を示す `has_image`（真偽値）も入ります。旧エンジンではこれらの項目は省略されます。
 
@@ -66,7 +66,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### scenario_image
 
-`path`（文字列）に `list` が返した `Summary.wsm` のパスを渡します。`result.image` は貼り紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。
+`path`（文字列）に `list` が返したパスを渡します。`result.image` は貼り紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。
 
 ```json
 {"version":1,"command":"scenario_image","path":"Scenario\\NEXT技能使用\\Summary.wsm"}
@@ -75,7 +75,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### start
 
-`path`（文字列）に選んだシナリオの `Summary.wsm` のパスを渡します。`list` の `path` をそのまま使えます。成功するとプレイセッションが開き、最初の画面の応答を返します。
+`path`（文字列）に `list` が返したパスを渡します。成功するとプレイセッションが開き、最初の画面の応答を返します。WSNで未対応の命令に達すると、たとえば `unsupported WSN content Effect (効果)` のように命令名を含むエラーを返します。
 
 | 主な任意項目 | 型 | 意味 |
 | --- | --- | --- |
@@ -112,6 +112,12 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
     "title": "NEXT技能使用"
   }
 }
+```
+
+WSNの開始要求
+
+```json
+{"version":1,"command":"start","path":"Scenario\\風待ちの塔.wsn"}
 ```
 
 ### choose

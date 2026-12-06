@@ -45,6 +45,7 @@ struct EventTree {
 #[derive(Clone)]
 pub(crate) struct Scene {
     pub(crate) area_id: i32,
+    pub(crate) wsn_path: Option<PathBuf>,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
@@ -119,6 +120,7 @@ impl Scene {
     pub(crate) fn new(flags: Result<HashMap<String, Flag>, String>) -> Self {
         Self {
             area_id: 0,
+            wsn_path: None,
             flags,
             steps: Ok(HashMap::new()),
             backgrounds: Vec::new(),
@@ -441,6 +443,7 @@ pub(crate) enum Kind {
     BranchStatus(LifeStatus, StatusTarget),
     BranchRound(i32, std::cmp::Ordering),
     Blocked(u8),
+    WsnUnsupported(String),
 }
 
 #[derive(Clone, Copy)]
@@ -1193,7 +1196,11 @@ impl Conversation {
                     }
                 }
                 Kind::Package { id, call } => {
-                    if let Some(package) = read_classic_package(directory, *id)? {
+                    let package = match &scene.wsn_path {
+                        Some(path) => crate::wsn::read_package(path, *id)?,
+                        None => read_classic_package(directory, *id)?,
+                    };
+                    if let Some(package) = package {
                         // Reboot gives package links a continuation inside an active call.
                         let returns = *call || !self.returns.is_empty();
                         self.jump(if returns { next } else { None })?;
@@ -1447,6 +1454,9 @@ impl Conversation {
                         "unsupported content opcode {opcode} ({})",
                         node.name
                     ));
+                }
+                Kind::WsnUnsupported(kind) => {
+                    return Err(format!("unsupported WSN content {kind} ({})", node.name));
                 }
             }
         }
@@ -2045,7 +2055,7 @@ fn read_entry(input: &mut &[u8], expected_area_id: i32) -> Result<Conversation, 
     Ok(read_triggered(input, 1)?.unwrap_or_else(|| conversation(Vec::new(), Vec::new())))
 }
 
-fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
+pub(crate) fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
     Conversation {
         current: roots.first().copied(),
         tree: Arc::new(EventTree { nodes, roots }),

@@ -217,6 +217,7 @@ impl Session {
         let flags = self.state.variables.as_ref().unwrap().flags.clone();
         event::Scene {
             area_id: self.area.id as i32,
+            wsn_path: None,
             flags: Ok(flags),
             steps: self.state.classic_steps.clone(),
             backgrounds: self.state.backgrounds.clone(),

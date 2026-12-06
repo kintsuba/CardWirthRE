@@ -6,7 +6,24 @@ use std::path::Path;
 
 use encoding_rs::SHIFT_JIS;
 
-/// Menu information and initial variables from a Classic or NEXT Summary.wsm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Format {
+    Classic,
+    Next,
+    Wsn,
+}
+
+impl Format {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Next => "NEXT",
+            Self::Wsn => "WSN",
+        }
+    }
+}
+
+/// Menu information and initial scenario variables.
 #[derive(Debug)]
 pub struct Summary {
     pub title: String,
@@ -15,20 +32,26 @@ pub struct Summary {
     pub level_range: Option<(u32, u32)>,
     pub has_image: bool,
     pub start_area: i32,
-    pub is_next: bool,
+    pub(crate) format: Format,
     pub next_variables: Result<NextVariables, String>,
     pub flags: Result<HashMap<String, Flag>, String>,
     pub steps: Result<HashMap<String, ClassicStep>, String>,
 }
 
 pub fn inspect(path: &Path) -> Result<Summary, String> {
+    if crate::wsn::is_path(path) {
+        return crate::wsn::inspect(path);
+    }
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     parse_summary(&bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
 pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
+    if crate::wsn::is_path(path) {
+        return crate::wsn::read_image(path);
+    }
     let read = || -> std::io::Result<Vec<u8>> {
         let mut file = File::open(path)?;
         let mut size = [0; 4];
@@ -110,7 +133,11 @@ fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
         level_range,
         has_image: !image.is_empty() && image.len() <= MAX_IMAGE_BYTES,
         start_area,
-        is_next,
+        format: if is_next {
+            Format::Next
+        } else {
+            Format::Classic
+        },
         flags,
         steps,
         next_variables,
@@ -215,7 +242,7 @@ fn read_next_defaults(input: &mut &[u8]) -> Result<NextVariables, String> {
 #[derive(Clone, Debug)]
 pub(crate) struct ClassicStep {
     pub value: i32,
-    labels: Vec<String>,
+    pub(crate) labels: Vec<String>,
 }
 
 impl ClassicStep {
@@ -364,7 +391,7 @@ mod tests {
     fn identifies_next_data_version() {
         let data = fixture(b"next\0", 70_001);
         let summary = parse_summary(&data).unwrap();
-        assert!(summary.is_next);
+        assert_eq!(summary.format, Format::Next);
         assert_eq!(summary.start_area, 1);
         assert_eq!(summary.title, "next");
     }
