@@ -8126,6 +8126,41 @@ mod tests {
     }
 
     #[test]
+    fn wsn_cast_branch_checks_joined_companions_by_id() {
+        let xml = roxmltree::Document::parse(
+            r#"<Event><Contents><Branch type="Cast" id="5"><Contents>
+            <Talk type="Message" name="×"><Text>留守</Text></Talk>
+            <Talk type="Message" name="○"><Text>同行中</Text></Talk>
+            </Contents></Branch></Contents></Event>"#,
+        )
+        .unwrap();
+        let mut scene = event::Scene::new(Ok(HashMap::new()));
+        scene.companions.0.push(companions::Companion {
+            id: 6,
+            name: "別の同行者".into(),
+            profile: BattleProfile::default(),
+            state: CastState {
+                coupons: BTreeMap::new(),
+                status: MemberStatus::for_cast(1, 8, 8, 0),
+                withdrawn: false,
+                deck: BattleDeck::default(),
+                items: Vec::new(),
+                item_cards: Vec::new(),
+                skill_cards: Vec::new(),
+                beasts: Vec::new(),
+            },
+        });
+        for (id, expected) in [(6, "留守"), (5, "同行中")] {
+            scene.companions.0[0].id = id;
+            let mut conversation = crate::wsn::event(xml.root_element()).unwrap();
+            conversation
+                .start(&mut InnState::new(0), &mut [], Path::new("."), &mut scene)
+                .unwrap();
+            assert_eq!(conversation.message().unwrap().0, expected);
+        }
+    }
+
+    #[test]
     fn resumes_a_choice_inside_a_call_and_can_retry_after_an_error() {
         let message = |text: &str| Action::Message {
             text: text.into(),

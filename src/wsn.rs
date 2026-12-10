@@ -638,6 +638,10 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ),
         ("Effect", "Break") => Kind::BreakEffect,
         ("Branch", "IsBattle") => Kind::BranchIsBattle,
+        ("Branch", "Cast") => Kind::BranchCast(number(
+            xml.attribute("id").unwrap_or("0"),
+            "companion cast ID",
+        )?),
         ("Branch" | "Get" | "Lose", "Info") => {
             let id = u32::try_from(number(xml.attribute("id").unwrap_or("0"), "info card ID")?)
                 .map_err(|_| "negative WSN info card ID")?;
