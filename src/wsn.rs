@@ -669,6 +669,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             )
         }
         ("Change", "Area") => Kind::ChangeArea(number(attr("id"), "area ID")?),
+        ("Redisplay", "") => Kind::Redisplay,
         ("Play", "Bgm") => Kind::Music(attr("path").replace('\\', "/")),
         ("Play", "Sound") => Kind::Sound(attr("path").replace('\\', "/")),
         ("Effect", "") => crate::next::read_wsn_effect(xml)?.map_or_else(unsupported, Kind::Effect),

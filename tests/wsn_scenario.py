@@ -63,8 +63,10 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 <Branch type="MultiStep" step="段階"><Contents>
 <ContentsLine>
 <Set type="StepUp" name="0" step="段階"/>
-<Change type="BgImage"><BgImages><BgImage><ImagePath>Material/奥.bmp</ImagePath>
+<Change type="BgImage"><BgImages><BgImage cellname="塔の奥"><ImagePath>Material/奥.bmp</ImagePath>
+<Flag>開門</Flag>
 <Location left="0" top="0"/><Size width="632" height="420"/></BgImage></BgImages></Change>
+<Reverse type="Flag" flag="開門"/><Redisplay/>
 <Get type="Money" value="50"/>
 <Effect targetm="Party" resisttype="Unfail" effecttype="None" sound="足音.wav">
 <Motions><Motion type="NoEffect" element="All"/></Motions></Effect>
@@ -78,7 +80,8 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 <Branch type="Coupon" targets="Selected" coupon="：探索中"><Contents>
 <End name="○" complete="False"/>
 <ContentsLine>
-<Talk type="Message" name="×" path="Material/奥.bmp"><Text>門番です。</Text></Talk>
+<Reverse type="Flag" name="×" flag="開門"/><Redisplay/>
+<Talk type="Message" path="Material/奥.bmp"><Text>門番です。</Text></Talk>
 <Lose type="Money" value="10"/><End complete="True"/>
 </ContentsLine>
 </Contents></Branch>
@@ -173,7 +176,8 @@ def check(root):
         assert result["speaker_slot"] == 0
         assert result["spans"] == [{"text": "見つけた。\n到着。", "color": "orange"}]
         assert result["sounds"] == ["足音.wav"]
-        assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(INNER_ART)]
+        assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(ART)]
+        assert guard["result"]["background_layers"][-1]["image_bytes"] == list(INNER_ART)
         assert guard["result"]["portrait_image"] == list(INNER_ART)
         assert end["result"]["inn_saved"] and end["result"]["money"] == 40
         saved = json.loads(explore_save.read_bytes())
