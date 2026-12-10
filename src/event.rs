@@ -1158,7 +1158,13 @@ impl Conversation {
                     next = self.boolean_child(node, found, scene)?;
                 }
                 Kind::GiveInfo(id) => {
-                    next::InfoCard::grant(&mut scene.info_cards, directory, *id, true)?;
+                    next::InfoCard::grant(
+                        &mut scene.info_cards,
+                        directory,
+                        *id,
+                        true,
+                        scene.wsn_path.as_deref(),
+                    )?;
                 }
                 Kind::RemoveInfo(id) => scene.info_cards.retain(|card| card.id != *id),
                 Kind::BranchStep(name) => {

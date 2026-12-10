@@ -3409,7 +3409,19 @@ impl InfoCard {
         directory: &Path,
         id: u32,
         classic: bool,
+        wsn_path: Option<&Path>,
     ) -> Result<(), String> {
+        if let Some(path) = wsn_path {
+            if let Some((name, description)) = crate::wsn::read_info_card(path, id)? {
+                cards.retain(|card| card.id != id);
+                cards.push(Self {
+                    id,
+                    name,
+                    description,
+                });
+            }
+            return Ok(());
+        }
         let wid = if classic {
             classic_battle::find_wid_optional(directory, id, 4)?
         } else {
@@ -3957,7 +3969,13 @@ impl EventState {
                     scope,
                 } => self.remove_item(*id, *quantity, *scope)?,
                 Action::GiveInfo(id) => {
-                    InfoCard::grant(&mut self.info_cards, &self.directory, *id, self.classic)?;
+                    InfoCard::grant(
+                        &mut self.info_cards,
+                        &self.directory,
+                        *id,
+                        self.classic,
+                        self.wsn_path.as_deref(),
+                    )?;
                 }
                 Action::BranchInfo(id) => {
                     let found = self.info_cards.iter().any(|card| card.id == *id);

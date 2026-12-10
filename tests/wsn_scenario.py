@@ -317,6 +317,40 @@ def check_battle(root):
     assert saved["gossips"] == ["訓練場を制覇"]
 
 
+def check_info_cards(root):
+    area = """<Area><Property><Id>7</Id><Name>談話室</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Get type="Info" id="1"/><Get type="Info" id="1"/>
+<Branch type="Info" id="1"><Contents>
+<ContentsLine>
+<Talk type="Message" name="○"><Text>依頼内容を受け取った。</Text></Talk>
+<Lose type="Info" id="1"/>
+<Branch type="Info" id="1"><Contents>
+<End name="○" complete="False"/>
+<Talk type="Message" name="×"><Text>依頼内容を返した。</Text></Talk>
+</Contents></Branch>
+</ContentsLine>
+<End name="×" complete="False"/>
+</Contents></Branch>
+</ContentsLine></Contents></Event></Events></Area>"""
+    info = """<InfoCard><Property><Id>1</Id><Name>依頼内容</Name>
+<Description>依頼人からの手紙。</Description></Property></InfoCard>"""
+    path = root / "info.wsn"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY.encode())
+        archive.writestr("Area/01.xml", area.encode())
+        archive.writestr("InfoCard/01.xml", info.encode())
+    acquired, removed = engine_requests(
+        dict(command="start", path=str(path)), dict(command="choose", id=0),
+    )
+    assert acquired["result"]["message"] == "依頼内容を受け取った。"
+    assert acquired["result"]["info_cards"] == [
+        dict(id=1, name="依頼内容", description="依頼人からの手紙。")
+    ]
+    assert removed["result"]["message"] == "依頼内容を返した。"
+    assert removed["result"]["info_cards"] == []
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
@@ -330,4 +364,5 @@ if __name__ == "__main__":
             check(Path(directory))
             check_rated_selection(Path(directory))
             check_battle(Path(directory))
+            check_info_cards(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

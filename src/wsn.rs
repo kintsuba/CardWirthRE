@@ -325,6 +325,19 @@ pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     image(&mut files, &image_path(property))
 }
 
+pub(crate) fn read_info_card(path: &Path, id: u32) -> Result<Option<(String, String)>, String> {
+    let id = i32::try_from(id).map_err(|_| "invalid WSN info card ID")?;
+    let Some((file, xml)) = Files::open(path)?.resource("InfoCard", id)? else {
+        return Ok(None);
+    };
+    let doc = parse(&xml, &file)?;
+    let property = property(doc.root_element(), "InfoCard")?;
+    Ok(Some((
+        text(property, "Name").to_owned(),
+        display_text(text(property, "Description")),
+    )))
+}
+
 fn flags(root: Xml<'_, '_>) -> Result<HashMap<String, Flag>, String> {
     elements(child(root, "Flags"))
         .map(|flag| {
@@ -549,6 +562,15 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ),
         ("Effect", "Break") => Kind::BreakEffect,
         ("Branch", "IsBattle") => Kind::BranchIsBattle,
+        ("Branch" | "Get" | "Lose", "Info") => {
+            let id = u32::try_from(number(xml.attribute("id").unwrap_or("0"), "info card ID")?)
+                .map_err(|_| "negative WSN info card ID")?;
+            match tag {
+                "Branch" => Kind::BranchInfo(id),
+                "Get" => Kind::GiveInfo(id),
+                _ => Kind::RemoveInfo(id),
+            }
+        }
         ("Branch", "Status") => {
             let Some(status) = [
                 "Active",
