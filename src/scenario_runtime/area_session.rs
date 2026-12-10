@@ -54,7 +54,7 @@ impl Session {
             directory,
             path,
             title,
-            scene,
+            scene.clone(),
             previous_music,
             inn_state,
             status,
@@ -114,26 +114,23 @@ impl Session {
 
 pub(crate) fn area_has_keycode(
     directory: &Path,
-    scene: &event::Scene,
-    inn_state: &InnState,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
     status: &[MemberStatus],
     selected: Option<Selected>,
     scope: u8,
     category: KeycodeCategory,
     keycode: &str,
 ) -> Result<(bool, Option<Selected>), String> {
-    let mut state = EventState::from_area_scene(
+    with_area_cards(
         directory,
-        Path::new(""),
-        "",
         scene,
-        "",
-        inn_state.clone(),
-        status.to_vec(),
-    );
-    state.selected = selected;
-    let found = state.has_keycode(scope, category, keycode)?;
-    Ok((found, state.selected))
+        inn_state,
+        status,
+        selected,
+        CardOperation::Branch,
+        |state| state.has_keycode(scope, category, keycode),
+    )
 }
 
 pub(crate) fn area_items(
@@ -147,25 +144,27 @@ pub(crate) fn area_items(
     quantity: u32,
     scope: u8,
 ) -> Result<(bool, Option<Selected>), String> {
-    let mut state = EventState::from_area_scene(
-        directory,
-        Path::new(""),
-        "",
-        scene,
-        "",
-        inn_state.clone(),
-        status.to_vec(),
-    );
-    state.selected = selected;
-    let found = if remove {
-        state.remove_item(id, quantity, scope)?;
-        inn_state.party = state.inn_state.party;
-        scene.companions = state.classic_companions;
-        false
+    let operation = if remove {
+        CardOperation::Remove
     } else {
-        state.has_item(id, quantity, scope)?
+        CardOperation::Branch
     };
-    Ok((found, state.selected))
+    with_area_cards(
+        directory,
+        scene,
+        inn_state,
+        status,
+        selected,
+        operation,
+        |state| {
+            if remove {
+                state.remove_item(id, quantity, scope)?;
+                Ok(false)
+            } else {
+                state.has_item(id, quantity, scope)
+            }
+        },
+    )
 }
 
 pub(crate) fn area_beasts(
@@ -179,33 +178,25 @@ pub(crate) fn area_beasts(
     quantity: u32,
     scope: u8,
 ) -> Result<(Option<bool>, Option<Selected>), String> {
-    let mut state = EventState::from_area_scene(
+    with_area_cards(
         directory,
-        Path::new(""),
-        "",
         scene,
-        "",
-        inn_state.clone(),
-        status.to_vec(),
-    );
-    state.selected = selected;
-    let found = match operation {
-        CardOperation::Branch => Some(state.has_beast(id, quantity, scope)?),
-        CardOperation::Grant => {
-            state.give_beast(id, quantity, scope)?;
-            None
-        }
-        CardOperation::Remove => {
-            state.remove_beast(id, quantity, scope)?;
-            None
-        }
-    };
-    if found.is_none() {
-        inn_state.party = state.inn_state.party;
-        scene.companions = state.classic_companions;
-        scene.party_beasts = state.party_beasts;
-    }
-    Ok((found, state.selected))
+        inn_state,
+        status,
+        selected,
+        operation,
+        |state| match operation {
+            CardOperation::Branch => state.has_beast(id, quantity, scope).map(Some),
+            CardOperation::Grant => {
+                state.give_beast(id, quantity, scope)?;
+                Ok(None)
+            }
+            CardOperation::Remove => {
+                state.remove_beast(id, quantity, scope)?;
+                Ok(None)
+            }
+        },
+    )
 }
 
 pub(crate) enum AreaSkillResult {
@@ -225,31 +216,84 @@ pub(crate) fn area_skills(
     quantity: u32,
     scope: u8,
 ) -> Result<(AreaSkillResult, Option<Selected>), String> {
+    with_area_cards(
+        directory,
+        scene,
+        inn_state,
+        status,
+        selected,
+        operation,
+        |state| match operation {
+            CardOperation::Branch => state
+                .branch_skill(id, quantity, scope)
+                .map(AreaSkillResult::Branch),
+            CardOperation::Grant => state
+                .give_skill(id, quantity, scope)
+                .map(|learning| learning.map_or(AreaSkillResult::Continue, AreaSkillResult::Learn)),
+            CardOperation::Remove => state
+                .remove_skill(id, quantity, scope)
+                .map(|()| AreaSkillResult::Continue),
+        },
+    )
+}
+
+fn with_area_cards<T>(
+    directory: &Path,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    operation: CardOperation,
+    run: impl FnOnce(&mut EventState) -> Result<T, String>,
+) -> Result<(T, Option<Selected>), String> {
+    // Queries return the original collections even on error. Mutations commit only on success.
+    let move_state = matches!(operation, CardOperation::Branch);
+    let party = if move_state {
+        std::mem::replace(&mut inn_state.party, Party::new(0))
+    } else {
+        inn_state.party.clone()
+    };
+    let companions = if move_state {
+        std::mem::take(&mut scene.companions)
+    } else {
+        scene.companions.clone()
+    };
+    let party_beasts = if move_state {
+        std::mem::take(&mut scene.party_beasts)
+    } else {
+        scene.party_beasts.clone()
+    };
+    let mut temporary_inn = InnState::new(0);
+    temporary_inn.party = party;
+    let temporary_scene = event::Scene {
+        area_id: scene.area_id,
+        wsn_path: scene.wsn_path.clone(),
+        flags: Err(String::new()),
+        steps: Err(String::new()),
+        backgrounds: Vec::new(),
+        party_visible: scene.party_visible,
+        companions,
+        party_beasts,
+        info_cards: Vec::new(),
+        compatibility: scene.compatibility,
+    };
     let mut state = EventState::from_area_scene(
         directory,
         Path::new(""),
         "",
-        scene,
+        temporary_scene,
         "",
-        inn_state.clone(),
+        temporary_inn,
         status.to_vec(),
     );
     state.selected = selected;
-    let result = match operation {
-        CardOperation::Branch => AreaSkillResult::Branch(state.branch_skill(id, quantity, scope)?),
-        CardOperation::Grant => state
-            .give_skill(id, quantity, scope)?
-            .map_or(AreaSkillResult::Continue, AreaSkillResult::Learn),
-        CardOperation::Remove => {
-            state.remove_skill(id, quantity, scope)?;
-            AreaSkillResult::Continue
-        }
-    };
-    if !matches!(result, AreaSkillResult::Branch(_)) {
+    let result = run(&mut state);
+    if move_state || result.is_ok() {
         inn_state.party = state.inn_state.party;
         scene.companions = state.classic_companions;
+        scene.party_beasts = state.party_beasts;
     }
-    Ok((result, state.selected))
+    result.map(|value| (value, state.selected))
 }
 
 pub(crate) fn select_area_cast(
@@ -324,13 +368,13 @@ impl EventState {
         directory: &Path,
         path: &Path,
         title: &str,
-        scene: &event::Scene,
+        scene: event::Scene,
         previous_music: &str,
         inn_state: InnState,
         status: Vec<MemberStatus>,
     ) -> Self {
         Self {
-            wsn_path: scene.wsn_path.clone(),
+            wsn_path: scene.wsn_path,
             summary: path.to_owned(),
             title: title.to_owned(),
             directory: directory.to_owned(),
@@ -342,28 +386,28 @@ impl EventState {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
-            party_beasts: scene.party_beasts.clone(),
+            party_beasts: scene.party_beasts,
             field_card_report: None,
             music: previous_music.to_owned(),
-            variables: scene.flags.as_ref().ok().map(|flags| NextVariables {
-                flags: flags.clone(),
+            variables: scene.flags.ok().map(|flags| NextVariables {
+                flags,
                 ..NextVariables::default()
             }),
             classic: true,
-            classic_steps: scene.steps.clone(),
+            classic_steps: scene.steps,
             classic_compatibility: scene.compatibility,
-            classic_companions: scene.companions.clone(),
+            classic_companions: scene.companions,
             bgm: Vec::new(),
             sounds: Vec::new(),
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
             visual_playback: None,
             waits_ms: Vec::new(),
-            backgrounds: scene.backgrounds.clone(),
+            backgrounds: scene.backgrounds,
             moved_menu_cards: HashMap::new(),
             restrictions: Restrictions::default(),
             party_visible: scene.party_visible,
-            info_cards: scene.info_cards.clone(),
+            info_cards: scene.info_cards,
             inn_state,
             status,
         }
