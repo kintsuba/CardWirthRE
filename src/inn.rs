@@ -71,7 +71,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         return Err("this inn has a saved NEXT adventure; use resume or discard_adventure".into());
     }
     if command == "inn_move_card" {
-        crate::next::inventory::move_card(&mut state.party, request, path)?;
+        crate::scenario_runtime::inventory::move_card(&mut state.party, request, path)?;
         validate_party(&state.party)?;
         let bytes = inn.write(&state, None)?;
         return Ok(inventory_view(&state, &bytes, false));
@@ -209,7 +209,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
 }
 
 fn inventory_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value {
-    let mut view = crate::next::inventory::view(&state.party);
+    let mut view = crate::scenario_runtime::inventory::view(&state.party);
     view["revision"] = json!(revision(bytes));
     view["has_checkpoint"] = json!(has_checkpoint);
     view
@@ -598,10 +598,10 @@ pub(crate) fn validate_party(party: &Party) -> Result<(), String> {
                 {
                     return Err("inn has an invalid classic backpack beast".into());
                 }
-                crate::next::read_classic_beast(&beast.classic_wid)?;
+                crate::scenario_runtime::read_classic_beast(&beast.classic_wid)?;
             }
             BackpackCard::NextBeast(beast) => {
-                let (name, id) = crate::next::read_beast(&beast.next_wid)?;
+                let (name, id) = crate::scenario_runtime::read_beast(&beast.next_wid)?;
                 if !beast.origin.is_absolute()
                     || beast.quantity == 0
                     || beast.remaining_uses.is_some()
@@ -648,26 +648,26 @@ fn validate_members(members: &[Member]) -> Result<(), String> {
 }
 
 fn validate_classic_item(item: &BackpackItem) -> Result<(), String> {
-    let identity = crate::next::stored_item_identity(item)?;
+    let identity = crate::scenario_runtime::stored_item_identity(item)?;
     if !item.origin.is_absolute()
         || item.quantity == 0
         || !identity.is_some_and(|(id, name)| id == item.id && name == item.name)
     {
         return Err("inn has an invalid classic item".into());
     }
-    crate::next::validate_classic_item_uses(item)
+    crate::scenario_runtime::validate_classic_item_uses(item)
 }
 
 fn validate_next_item(item: &crate::event::NextCardStack) -> Result<(), String> {
-    let (name, id, _) = crate::next::read_item(&item.next_wid)?;
+    let (name, id, _) = crate::scenario_runtime::read_item(&item.next_wid)?;
     if !item.origin.is_absolute() || item.quantity == 0 || item.name != name || item.id != id {
         return Err("inn has an invalid NEXT item".into());
     }
-    crate::next::validate_item_uses(item)
+    crate::scenario_runtime::validate_item_uses(item)
 }
 
 fn validate_skill(skill: &BackpackSkill) -> Result<(), String> {
-    let definition = crate::next::read_skill(&skill.wid)?;
+    let definition = crate::scenario_runtime::read_skill(&skill.wid)?;
     if !skill.origin.is_absolute()
         || definition.id != skill.id
         || definition.name != skill.name

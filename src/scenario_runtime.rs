@@ -1,3 +1,6 @@
+//! Scenario execution shared by Classic, NEXT, and WSN, including battles,
+//! card effects, and backgrounds. NEXT also uses this module to run area events.
+
 mod wsn_battle;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -36,13 +39,13 @@ pub(crate) use classic_battle::{
 mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
-mod checkpoint;
-pub(crate) use checkpoint::resume;
-use checkpoint::CardSource;
+mod next_checkpoint;
 pub(crate) use classic_battle::{
     import_classic_party_profiles, load_party_beasts, save_party_beasts,
 };
 pub(crate) use classic_effect::{read_classic_effect, read_wsn_effect, ClassicEffect};
+pub(crate) use next_checkpoint::resume_next;
+use next_checkpoint::CardSource;
 
 pub(crate) type PartyBeasts = HashMap<u8, Vec<CombatCard>>;
 
@@ -1317,7 +1320,7 @@ enum Outcome {
     GameOver,
 }
 
-pub fn open(
+pub fn open_next(
     summary: &Path,
     scenario: &crate::scenario::Summary,
     party_size: Option<u8>,

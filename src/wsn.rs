@@ -10,8 +10,8 @@ use crate::cards::Card;
 use crate::event::{
     self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
 };
-use crate::next::BackgroundCell;
 use crate::scenario::{ClassicStep, Flag, Format, NextVariables, Summary, MAX_IMAGE_BYTES};
+use crate::scenario_runtime::BackgroundCell;
 
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EVENT_DEPTH: usize = 64;
@@ -607,9 +607,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         }
         ("Branch" | "Lose", "Beast") => Kind::BeastCard {
             operation: if tag == "Branch" {
-                crate::next::CardOperation::Branch
+                crate::scenario_runtime::CardOperation::Branch
             } else {
-                crate::next::CardOperation::Remove
+                crate::scenario_runtime::CardOperation::Remove
             },
             id: number(attr("id"), "beast ID")?
                 .try_into()
@@ -694,7 +694,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Redisplay", "") => Kind::Redisplay,
         ("Play", "Bgm") => Kind::Music(attr("path").replace('\\', "/")),
         ("Play", "Sound") => Kind::Sound(attr("path").replace('\\', "/")),
-        ("Effect", "") => crate::next::read_wsn_effect(xml)?.map_or_else(unsupported, Kind::Effect),
+        ("Effect", "") => {
+            crate::scenario_runtime::read_wsn_effect(xml)?.map_or_else(unsupported, Kind::Effect)
+        }
         ("Wait", "") => Kind::Wait(value("wait value")?),
         ("Elapse", "Time") => Kind::ElapseTime,
         ("Branch", "Flag") => Kind::BranchFlag(flag()),
@@ -788,7 +790,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             })
         }
         ("Lose", "Skill") => Kind::SkillCard {
-            operation: crate::next::CardOperation::Remove,
+            operation: crate::scenario_runtime::CardOperation::Remove,
             id: number(attr("id"), "skill ID")?
                 .try_into()
                 .map_err(|_| "negative skill ID")?,

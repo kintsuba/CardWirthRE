@@ -117,8 +117,8 @@ fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
     };
     // Incomplete variable definitions or older summaries without levels still have a poster.
     let level_range = if is_next && next_variables.is_ok() {
-        let min = crate::next::number(&mut input, "minimum level").ok();
-        let max = crate::next::number(&mut input, "maximum level").ok();
+        let min = crate::scenario_runtime::number(&mut input, "minimum level").ok();
+        let max = crate::scenario_runtime::number(&mut input, "maximum level").ok();
         min.zip(max)
     } else if (20_000..50_000).contains(&area_and_version) && flags.is_ok() {
         read_classic_level_range(&mut input)
@@ -194,7 +194,7 @@ pub struct NextStep {
 // CWXEditor core/cwx/cwl.d: loadSummary.
 fn read_next_defaults(input: &mut &[u8]) -> Result<NextVariables, String> {
     use crate::event::take;
-    use crate::next::{number, text};
+    use crate::scenario_runtime::{number, text};
 
     take(input, 20, "NEXT summary reserved bytes")?;
     let mut steps = HashMap::new();

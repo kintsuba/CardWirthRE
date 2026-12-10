@@ -244,7 +244,7 @@ impl Session {
     }
 }
 
-pub(crate) fn resume(inn: Inn) -> Result<(Session, String, Value), String> {
+pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> {
     // Check the checkpoint version before decoding fields of this version.
     let value = inn
         .checkpoint()

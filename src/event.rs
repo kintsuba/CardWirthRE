@@ -8,8 +8,8 @@ use encoding_rs::SHIFT_JIS;
 use serde::{Deserialize, Serialize};
 
 use crate::inn::InnState;
-use crate::next::{self, BackgroundCell};
 use crate::scenario::{ClassicStep, Flag};
+use crate::scenario_runtime::{self, BackgroundCell};
 use crate::skill::{half_aptitude, Enhancement, LifeStatus, MemberStatus, TimedCondition};
 
 #[derive(Clone)]
@@ -18,10 +18,10 @@ pub struct Conversation {
     current: Option<usize>,
     returns: Vec<EventReturn>,
     jump_depth: usize,
-    selected: Option<next::Selected>,
+    selected: Option<scenario_runtime::Selected>,
     dialogue_line: Option<(u8, usize)>,
     member_selection: Option<Vec<u8>>,
-    skill_learning: Option<next::SkillLearning>,
+    skill_learning: Option<scenario_runtime::SkillLearning>,
     pub bgm: Vec<String>,
     pub sounds: Vec<String>,
     pub(crate) waits_ms: Vec<u64>,
@@ -50,9 +50,9 @@ pub(crate) struct Scene {
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
     pub(crate) party_visible: bool,
-    pub(crate) companions: next::ClassicCompanions,
-    pub(crate) party_beasts: next::PartyBeasts,
-    pub(crate) info_cards: Vec<next::InfoCard>,
+    pub(crate) companions: scenario_runtime::ClassicCompanions,
+    pub(crate) party_beasts: scenario_runtime::PartyBeasts,
+    pub(crate) info_cards: Vec<scenario_runtime::InfoCard>,
     pub(crate) compatibility: ClassicCompatibility,
 }
 
@@ -125,8 +125,8 @@ impl Scene {
             steps: Ok(HashMap::new()),
             backgrounds: Vec::new(),
             party_visible: true,
-            companions: next::ClassicCompanions::default(),
-            party_beasts: next::PartyBeasts::new(),
+            companions: scenario_runtime::ClassicCompanions::default(),
+            party_beasts: scenario_runtime::PartyBeasts::new(),
             info_cards: Vec::new(),
             compatibility: ClassicCompatibility::default(),
         }
@@ -138,12 +138,12 @@ impl Scene {
         status: &[MemberStatus],
         selected: Option<u8>,
     ) {
-        next::redisplay_classic_backgrounds(
+        scenario_runtime::redisplay_classic_backgrounds(
             &mut self.backgrounds,
             self.steps.as_ref().ok(),
             self.flags.as_ref().ok(),
             |text| {
-                next::classic_background_names(
+                scenario_runtime::classic_background_names(
                     text,
                     inn,
                     status,
@@ -358,7 +358,7 @@ pub(crate) enum Kind {
     },
     BranchKeycode {
         scope: u8,
-        category: next::KeycodeCategory,
+        category: scenario_runtime::KeycodeCategory,
         keycode: String,
     },
     BranchAbility(AbilityCheck),
@@ -414,20 +414,20 @@ pub(crate) enum Kind {
         add: bool,
     },
     ChangeMoney(i64),
-    Effect(next::ClassicEffect),
+    Effect(scenario_runtime::ClassicEffect),
     GetItem {
         id: i32,
         quantity: i32,
         scope: u8,
     },
     SkillCard {
-        operation: next::CardOperation,
+        operation: scenario_runtime::CardOperation,
         id: u32,
         quantity: u32,
         scope: u8,
     },
     BeastCard {
-        operation: next::CardOperation,
+        operation: scenario_runtime::CardOperation,
         id: u32,
         quantity: u32,
         scope: u8,
@@ -539,7 +539,8 @@ impl AbilityCheck {
         if !member.matches_life_status(condition) {
             return None;
         }
-        let dice = || i64::from(2 + next::random_below(6) + next::random_below(6));
+        let dice =
+            || i64::from(2 + scenario_runtime::random_below(6) + scenario_runtime::random_below(6));
         let rolled = dice();
         Some(match rolled {
             12 => true,
@@ -632,7 +633,7 @@ pub(crate) fn substitute_flag(flags: &mut HashMap<String, Flag>, source: &str, d
         if let Some(value) = value {
             flag.value = value;
         } else if source.eq_ignore_ascii_case("??Random") {
-            flag.value = next::random_below(2) == 0;
+            flag.value = scenario_runtime::random_below(2) == 0;
         }
     }
 }
@@ -649,7 +650,7 @@ pub(crate) fn substitute_classic_step(
     let value = if let Some(step) = steps.get(source) {
         step.value
     } else if source.eq_ignore_ascii_case("??Random") {
-        next::random_below(10) as i32
+        scenario_runtime::random_below(10) as i32
     } else if source.eq_ignore_ascii_case("??SelectedPlayer") {
         selected.map_or(0, |slot| i32::from(slot) + 1)
     } else {
@@ -787,22 +788,22 @@ impl Conversation {
 
     pub(crate) fn selected_slot(&self) -> Option<u8> {
         match self.selected {
-            Some(next::Selected::Party(slot)) => Some(slot),
+            Some(scenario_runtime::Selected::Party(slot)) => Some(slot),
             _ => None,
         }
     }
 
-    pub(crate) fn selection(&self) -> Option<next::Selected> {
+    pub(crate) fn selection(&self) -> Option<scenario_runtime::Selected> {
         self.selected
     }
 
-    pub(crate) fn set_selection(&mut self, selected: Option<next::Selected>) {
+    pub(crate) fn set_selection(&mut self, selected: Option<scenario_runtime::Selected>) {
         self.selected = selected;
     }
 
     fn selected_companion(&self) -> Option<u32> {
         match self.selected {
-            Some(next::Selected::Companion(id)) => Some(id),
+            Some(scenario_runtime::Selected::Companion(id)) => Some(id),
             _ => None,
         }
     }
@@ -812,7 +813,7 @@ impl Conversation {
         let mut slot = previous;
         let result = update(&mut slot);
         if slot != previous {
-            self.selected = slot.map(next::Selected::Party);
+            self.selected = slot.map(scenario_runtime::Selected::Party);
         }
         result
     }
@@ -823,7 +824,7 @@ impl Conversation {
         party: &Party,
         scene: &'a Scene,
     ) -> Option<(&'a MemberStatus, bool)> {
-        if let Some(next::Selected::Companion(id)) = self.selected {
+        if let Some(scenario_runtime::Selected::Companion(id)) = self.selected {
             if let Some(found) = scene.companions.selected_status(id) {
                 return Some(found);
             }
@@ -836,7 +837,7 @@ impl Conversation {
                     .is_some_and(|member| !member.vanished)
             })
             .or_else(|| classic_random_member(status, party.members.as_deref()));
-        self.selected = slot.map(next::Selected::Party);
+        self.selected = slot.map(scenario_runtime::Selected::Party);
         slot.map(|slot| (&status[usize::from(slot)], party.member_reversed(slot)))
     }
 
@@ -844,7 +845,7 @@ impl Conversation {
         self.member_selection.as_deref()
     }
 
-    pub(crate) fn skill_learning(&self) -> Option<&next::SkillLearning> {
+    pub(crate) fn skill_learning(&self) -> Option<&scenario_runtime::SkillLearning> {
         self.skill_learning.as_ref()
     }
 
@@ -910,7 +911,7 @@ impl Conversation {
                 if !candidates.contains(&slot) {
                     return Err("unknown party member".into());
                 }
-                self.selected = Some(next::Selected::Party(slot));
+                self.selected = Some(scenario_runtime::Selected::Party(slot));
             }
             let node = &self.tree.nodes[self.current.ok_or("event finished")?];
             return self.seek(
@@ -1015,13 +1016,14 @@ impl Conversation {
                         self.member_selection = Some(candidates);
                         return Ok(());
                     }
-                    self.selected = next::random_slot(&candidates).map(next::Selected::Party);
+                    self.selected = scenario_runtime::random_slot(&candidates)
+                        .map(scenario_runtime::Selected::Party);
                     next = self.boolean_child(node, self.selected.is_some(), scene)?;
                 }
                 Kind::SelectRatedMember(selection) => {
                     let slot = selection.select(status, inn_state.party.members.as_deref());
                     if let Some(slot) = slot {
-                        self.selected = Some(next::Selected::Party(slot));
+                        self.selected = Some(scenario_runtime::Selected::Party(slot));
                     }
                     next = self.boolean_child(node, slot.is_some(), scene)?;
                 }
@@ -1061,7 +1063,9 @@ impl Conversation {
                             })
                     } else {
                         let (result, decisive) = target.party_result(condition, status, members);
-                        self.selected = decisive.map(next::Selected::Party).or(self.selected);
+                        self.selected = decisive
+                            .map(scenario_runtime::Selected::Party)
+                            .or(self.selected);
                         result
                     };
                     next = self.boolean_child(node, result, scene)?;
@@ -1073,14 +1077,18 @@ impl Conversation {
                     }
                 }
                 Kind::BranchRandom(percent) => {
-                    next = self.boolean_child(node, next::random_below(100) < *percent, scene)?;
+                    next = self.boolean_child(
+                        node,
+                        scenario_runtime::random_below(100) < *percent,
+                        scene,
+                    )?;
                 }
                 Kind::SelectRandomCast {
                     ranges,
                     levels,
                     status: condition,
                 } => {
-                    let candidate = next::select_classic_area_cast(
+                    let candidate = scenario_runtime::select_classic_area_cast(
                         &inn_state.party,
                         status,
                         scene,
@@ -1096,7 +1104,7 @@ impl Conversation {
                     category,
                     keycode,
                 } => {
-                    let (found, selected) = next::classic_area_keycode(
+                    let (found, selected) = scenario_runtime::classic_area_keycode(
                         directory,
                         scene,
                         inn_state,
@@ -1158,7 +1166,7 @@ impl Conversation {
                     next = self.boolean_child(node, found, scene)?;
                 }
                 Kind::GiveInfo(id) => {
-                    next::InfoCard::grant(
+                    scenario_runtime::InfoCard::grant(
                         &mut scene.info_cards,
                         directory,
                         *id,
@@ -1233,7 +1241,7 @@ impl Conversation {
                     }
                 }
                 Kind::ChangeBackground(cells) => {
-                    next::change_classic_background(&mut scene.backgrounds, cells);
+                    scenario_runtime::change_classic_background(&mut scene.backgrounds, cells);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
                 Kind::WsnBackground(cells) => {
@@ -1242,7 +1250,7 @@ impl Conversation {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells)?;
-                    next::change_classic_background(&mut scene.backgrounds, &cells);
+                    scenario_runtime::change_classic_background(&mut scene.backgrounds, &cells);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
                 Kind::Redisplay => scene.redisplay(inn_state, status, self.selected_slot()),
@@ -1268,7 +1276,7 @@ impl Conversation {
                                 self.selected = self
                                     .selected_slot()
                                     .or_else(|| classic_random_member(status, members))
-                                    .map(next::Selected::Party);
+                                    .map(scenario_runtime::Selected::Party);
                                 self.selected_slot().is_some_and(|slot| {
                                     name == CLASSIC_MP3_COUPON
                                         || has_party_coupon(members.unwrap_or(&[]), slot, name)
@@ -1291,7 +1299,7 @@ impl Conversation {
                                     .find(|&slot| {
                                         has_party_coupon(members.unwrap_or(&[]), slot, name) == any
                                     })
-                                    .map(next::Selected::Party);
+                                    .map(scenario_runtime::Selected::Party);
                                 slots.is_empty() || (self.selected.is_some() == any)
                             }
                         }
@@ -1316,7 +1324,7 @@ impl Conversation {
                         let slot = match scope {
                             0 => {
                                 let selected = self.selected_slot().or_else(random);
-                                self.selected = selected.map(next::Selected::Party);
+                                self.selected = selected.map(scenario_runtime::Selected::Party);
                                 selected
                             }
                             1 => random(),
@@ -1359,12 +1367,12 @@ impl Conversation {
                         scene.compatibility.cancel_before_redisposition,
                     )?;
                     if selected != previous {
-                        self.selected = selected.map(next::Selected::Party);
+                        self.selected = selected.map(scenario_runtime::Selected::Party);
                     }
                     for slot in vanished.iter().copied() {
                         let slot = usize::from(slot);
                         if !status[slot].vanish_pending {
-                            next::recover_vanished_items(&mut inn_state.party, slot)?;
+                            scenario_runtime::recover_vanished_items(&mut inn_state.party, slot)?;
                         }
                     }
                     if !vanished.is_empty() && inn_state.party.classic_game_over(status) {
@@ -1386,7 +1394,7 @@ impl Conversation {
                             .or_else(|| {
                                 classic_random_member(status, inn_state.party.members.as_deref())
                             })
-                            .map(next::Selected::Party);
+                            .map(scenario_runtime::Selected::Party);
                     }
                     inn_state.party.grant_classic_item(
                         scene.wsn_path.as_deref().unwrap_or(directory),
@@ -1403,8 +1411,8 @@ impl Conversation {
                     quantity,
                     scope,
                 } => {
-                    use next::ClassicSkillResult;
-                    let (result, selected) = next::classic_area_skills(
+                    use scenario_runtime::ClassicSkillResult;
+                    let (result, selected) = scenario_runtime::classic_area_skills(
                         directory,
                         scene,
                         inn_state,
@@ -1434,7 +1442,7 @@ impl Conversation {
                     quantity,
                     scope,
                 } => {
-                    let (found, selected) = next::classic_area_beasts(
+                    let (found, selected) = scenario_runtime::classic_area_beasts(
                         directory,
                         scene,
                         inn_state,
@@ -1456,7 +1464,7 @@ impl Conversation {
                     quantity,
                     scope,
                 } => {
-                    let (found, selected) = next::classic_area_items(
+                    let (found, selected) = scenario_runtime::classic_area_items(
                         directory,
                         scene,
                         inn_state,
@@ -1533,7 +1541,7 @@ impl Conversation {
         members: &[Member],
         status: &[MemberStatus],
     ) -> Option<u8> {
-        use crate::next::random_slot;
+        use crate::scenario_runtime::random_slot;
         let random = |except| {
             [false, true].into_iter().find_map(|all| {
                 let mut slots = member_candidates(status, all);
@@ -1677,7 +1685,7 @@ impl RatedMemberSelection {
                 candidates.push(slot);
             }
         }
-        next::random_slot(&candidates)
+        scenario_runtime::random_slot(&candidates)
     }
 }
 
@@ -1704,9 +1712,9 @@ pub(crate) fn classic_random_member(
     status: &[MemberStatus],
     members: Option<&[Member]>,
 ) -> Option<u8> {
-    [false, true]
-        .into_iter()
-        .find_map(|all| next::random_slot(&classic_member_candidates(status, members, all)))
+    [false, true].into_iter().find_map(|all| {
+        scenario_runtime::random_slot(&classic_member_candidates(status, members, all))
+    })
 }
 
 pub(crate) fn classic_average_level(
@@ -1792,7 +1800,7 @@ impl Party {
     pub(crate) fn elapse_time(
         &mut self,
         status: &mut [MemberStatus],
-        mut classic_beasts: Option<&mut next::PartyBeasts>,
+        mut classic_beasts: Option<&mut scenario_runtime::PartyBeasts>,
     ) {
         let mut remaining = status.iter_mut();
         if let Some(members) = &mut self.members {
@@ -1815,7 +1823,7 @@ impl Party {
                         .as_deref_mut()
                         .and_then(|beasts| beasts.get_mut(&(slot as u8)))
                     {
-                        next::dismiss_unconscious_summons(beasts, member_status);
+                        scenario_runtime::dismiss_unconscious_summons(beasts, member_status);
                     }
                 }
             }
@@ -1830,7 +1838,7 @@ impl Party {
                 .as_deref_mut()
                 .and_then(|beasts| beasts.get_mut(&((index + offset) as u8)))
             {
-                next::dismiss_unconscious_summons(beasts, member_status);
+                scenario_runtime::dismiss_unconscious_summons(beasts, member_status);
             }
         }
     }
@@ -1865,7 +1873,7 @@ impl Party {
                         json!({"id":item.id,"name":item.name,"quantity":item.quantity})
                     }
                     BackpackCard::NextItem(item) => {
-                        let mut view = crate::next::item_view(item);
+                        let mut view = crate::scenario_runtime::item_view(item);
                         view["quantity"] = json!(item.quantity);
                         view
                     }
@@ -1892,7 +1900,7 @@ impl Party {
                 let BackpackCard::ClassicItem(item) = card else {
                     return None;
                 };
-                let mut card = crate::next::classic_item_view(item);
+                let mut card = crate::scenario_runtime::classic_item_view(item);
                 if card["kind"] != "item" {
                     return None;
                 }
@@ -1915,7 +1923,7 @@ impl Party {
                             view["items"] = json!(member
                                 .items
                                 .iter()
-                                .map(crate::next::equipped_item_view)
+                                .map(crate::scenario_runtime::equipped_item_view)
                                 .collect::<Vec<_>>());
                         }
                         view
@@ -1982,7 +1990,7 @@ impl Party {
             if scope == 1 {
                 let mut remaining = quantity;
                 while remaining > 0 && available.iter().any(|&(_, space)| space > 0) {
-                    let pick = next::random_below(available.len() as u32) as usize;
+                    let pick = scenario_runtime::random_below(available.len() as u32) as usize;
                     let (slot, space) = &mut available[pick];
                     if *space == 0 {
                         overflow += 1;
@@ -2047,7 +2055,7 @@ impl Party {
 impl BackpackItem {
     pub(crate) fn load(directory: &Path, id: i32) -> Result<Self, String> {
         if crate::wsn::is_path(directory) {
-            return crate::next::load_wsn_item(directory, id);
+            return crate::scenario_runtime::load_wsn_item(directory, id);
         }
         let (name, bytes) = crate::cards::find_item(directory, id)?;
         Ok(Self {
@@ -2085,7 +2093,7 @@ pub fn open_area(
     let cards = crate::cards::read_cards(&mut input)
         .map_err(|error| format!("{}: {error}", path.display()));
     scene.backgrounds = if cards.is_ok() && !input.is_empty() {
-        next::read_classic_backgrounds(&mut input)
+        scenario_runtime::read_classic_backgrounds(&mut input)
             .map_err(|error| format!("{}: {error}", path.display()))?
     } else {
         Vec::new()
@@ -2289,12 +2297,14 @@ fn read_node(
         4 => Kind::BadEnd,
         5 => Kind::ChangeArea(read_i32(input, "area destination")?),
         7 => Kind::Music(decode(read_field(input, "BGM path")?)?),
-        8 => Kind::ChangeBackground(next::read_classic_backgrounds(input)?),
+        8 => Kind::ChangeBackground(scenario_runtime::read_classic_backgrounds(input)?),
         9 => Kind::Sound(decode(read_field(input, "sound path")?)?),
         10 => Kind::Wait(read_i32(input, "wait duration")?),
-        11 if version >= 4 => next::read_classic_effect(input, depth + 1, embedded_depth)?
-            .map(Kind::Effect)
-            .unwrap_or(Kind::Blocked(opcode)),
+        11 if version >= 4 => {
+            scenario_runtime::read_classic_effect(input, depth + 1, embedded_depth)?
+                .map(Kind::Effect)
+                .unwrap_or(Kind::Blocked(opcode))
+        }
         12 => Kind::SelectMember {
             all: take(input, 1, "member selection scope")?[0] != 0,
             random: take(input, 1, "random member selection")?[0] != 0,
@@ -2345,9 +2355,9 @@ fn read_node(
             let (quantity, scope) = read_card_quantity_scope(input, version)?;
             Kind::SkillCard {
                 operation: match opcode {
-                    21 => next::CardOperation::Branch,
-                    28 => next::CardOperation::Grant,
-                    _ => next::CardOperation::Remove,
+                    21 => scenario_runtime::CardOperation::Branch,
+                    28 => scenario_runtime::CardOperation::Grant,
+                    _ => scenario_runtime::CardOperation::Remove,
                 },
                 id,
                 quantity,
@@ -2360,9 +2370,9 @@ fn read_node(
             let (quantity, scope) = read_card_quantity_scope(input, version)?;
             Kind::BeastCard {
                 operation: match opcode {
-                    23 => next::CardOperation::Branch,
-                    30 => next::CardOperation::Grant,
-                    _ => next::CardOperation::Remove,
+                    23 => scenario_runtime::CardOperation::Branch,
+                    30 => scenario_runtime::CardOperation::Grant,
+                    _ => scenario_runtime::CardOperation::Remove,
                 },
                 id,
                 quantity,
@@ -2499,7 +2509,9 @@ fn read_node(
         }
         71 => Kind::BranchKeycode {
             scope: take(input, 1, "classic keycode scope")?[0],
-            category: next::KeycodeCategory::read(take(input, 1, "classic keycode category")?[0])?,
+            category: scenario_runtime::KeycodeCategory::read(
+                take(input, 1, "classic keycode category")?[0],
+            )?,
             keycode: decode(read_field(input, "classic keycode")?)?,
         },
         72 => Kind::CheckStep(

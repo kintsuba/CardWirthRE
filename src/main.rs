@@ -1,8 +1,8 @@
 mod cards;
 mod event;
 mod inn;
-mod next;
 mod scenario;
+mod scenario_runtime;
 mod skill;
 mod wsn;
 
@@ -52,7 +52,7 @@ enum Session {
     Classic(ClassicSession),
     Next {
         title: String,
-        session: next::Session,
+        session: scenario_runtime::Session,
     },
 }
 
@@ -67,7 +67,7 @@ struct ClassicSession {
     inn_state: inn::InnState,
     status: Vec<skill::MemberStatus>,
     inn: Option<inn::Inn>,
-    battle: Option<next::Session>,
+    battle: Option<scenario_runtime::Session>,
     terminal: bool,
     music: String,
 }
@@ -92,7 +92,7 @@ fn open_event(
     let mut scene = event::Scene::new(summary.flags);
     scene.steps = summary.steps;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
-    scene.party_beasts = next::load_party_beasts(&inn_state.party)?;
+    scene.party_beasts = scenario_runtime::load_party_beasts(&inn_state.party)?;
     let (path, (mut conversation, cards)) = open_area(
         &directory,
         wsn_path.as_deref(),
@@ -196,7 +196,7 @@ fn view(session: &ClassicSession) -> Result<Value, String> {
         }
     }
     result["party_visible"] = json!(session.scene.party_visible);
-    next::write_background_view(&mut result, &session.scene.backgrounds, |_| true);
+    scenario_runtime::write_background_view(&mut result, &session.scene.backgrounds, |_| true);
     if session.conversation.ends_scenario() {
         session.inn_state.party.write_view(&mut result);
     } else {
@@ -215,11 +215,15 @@ fn view(session: &ClassicSession) -> Result<Value, String> {
                 .zip(members)
                 .enumerate()
                 .map(|(slot, (status, member))| {
-                    let mut view = next::skill_status_view(status, Some(member), None);
+                    let mut view = scenario_runtime::skill_status_view(status, Some(member), None);
                     if member.reversed() {
                         view["reversed"] = json!(true);
                     }
-                    next::write_summons(&mut view, &session.scene.party_beasts, slot as u8);
+                    scenario_runtime::write_summons(
+                        &mut view,
+                        &session.scene.party_beasts,
+                        slot as u8,
+                    );
                     view
                 })
                 .collect(),
@@ -288,7 +292,7 @@ fn advance_classic_with_budget(
             .bgm
             .last()
             .map_or(session.music.as_str(), String::as_str);
-        let (battle, result) = next::Session::classic_battle(
+        let (battle, result) = scenario_runtime::Session::classic_battle(
             &session.area_path,
             &session.title,
             id,
@@ -315,14 +319,17 @@ fn advance_classic_with_budget(
         for status in &mut session.status {
             status.cancel_pending_vanish();
         }
-        next::save_party_beasts(&mut session.inn_state.party, &session.scene.party_beasts);
+        scenario_runtime::save_party_beasts(
+            &mut session.inn_state.party,
+            &session.scene.party_beasts,
+        );
         session
             .inn_state
             .party
             .remove_vanished_members(&session.status);
         session.inn_state.party.remove_timed_coupons();
     } else if !session.conversation.awaits_choice() && !session.conversation.game_over {
-        next::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
+        scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
     let mut result = view(session)?;
     if !waits.is_empty() {
@@ -350,7 +357,7 @@ fn advance_classic_with_budget(
 
 fn finish_classic_battle(
     session: &mut ClassicSession,
-    battle: next::Session,
+    battle: scenario_runtime::Session,
     result: Value,
     resume: bool,
 ) -> Result<Value, String> {
@@ -359,7 +366,7 @@ fn finish_classic_battle(
 
 fn finish_classic_battle_with_budget(
     session: &mut ClassicSession,
-    battle: next::Session,
+    battle: scenario_runtime::Session,
     result: Value,
     resume: bool,
     area_budget: &mut usize,
@@ -401,11 +408,13 @@ fn finish_classic_battle_with_budget(
     let scene = battle.classic_scene();
     updated.conversation.set_selection(selected.filter(|&cast| {
         match cast {
-            next::Selected::Party(slot) => status
+            scenario_runtime::Selected::Party(slot) => status
                 .get(usize::from(slot))
                 .is_some_and(|status| !status.vanished),
-            next::Selected::Companion(id) => scene.companions.selected_status(id).is_some(),
-            next::Selected::Enemy(_) => false,
+            scenario_runtime::Selected::Companion(id) => {
+                scene.companions.selected_status(id).is_some()
+            }
+            scenario_runtime::Selected::Enemy(_) => false,
         }
     }));
     updated.conversation.area_change = area_change;
@@ -471,7 +480,7 @@ fn classic_skill_action(
         .write_classic_view(&mut result, &session.status);
     let member = &session.inn_state.party.members.as_ref().unwrap()[slot];
     result["skill_members"][slot] =
-        next::skill_status_view(&session.status[slot], Some(member), None);
+        scenario_runtime::skill_status_view(&session.status[slot], Some(member), None);
     result["bgm"] = json!([]);
     result["sounds"] = json!([]);
     if let Some(healed) = healed {
@@ -490,7 +499,7 @@ fn classic_card_action(
     index: usize,
     action: PocketAction,
     item: bool,
-    target: Option<next::Selected>,
+    target: Option<scenario_runtime::Selected>,
 ) -> Result<Value, String> {
     if session.battle.is_some()
         || session.terminal
@@ -503,7 +512,7 @@ fn classic_card_action(
     if action == PocketAction::Use {
         inn.party.finish_skill_moves();
     }
-    let mut zone = next::Session::classic_zone(
+    let mut zone = scenario_runtime::Session::classic_zone(
         &session.area_path,
         &session.title,
         &session.scene,
@@ -676,7 +685,7 @@ fn message_spans(
     spans
 }
 
-fn next_view(title: &str, mut result: Value, session: &next::Session) -> Value {
+fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {
     result["title"] = json!(title);
     if let Some(text) = result["message"]
         .as_str()
@@ -751,7 +760,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 inn.discard_checkpoint()?;
                 return Ok(json!({"adventure_discarded": true}));
             }
-            let (opened, title, mut result) = next::resume(inn)?;
+            let (opened, title, mut result) = scenario_runtime::resume_next(inn)?;
             result["scenario_path"] = json!(opened.summary_path());
             let result = next_view(&title, result, &opened);
             *session = Some(Session::Next {
@@ -840,7 +849,10 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                     .as_str()
                     .filter(|path| !path.is_empty())
                     .ok_or("invalid classic_party_profiles_path")?;
-                next::import_classic_party_profiles(Path::new(path), &mut inn_state.party)?;
+                scenario_runtime::import_classic_party_profiles(
+                    Path::new(path),
+                    &mut inn_state.party,
+                )?;
             }
             if summary.format == Format::Next {
                 let size = req
@@ -862,7 +874,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                     .map(|value| serde_json::from_value(value.clone()))
                     .transpose()
                     .map_err(|_| "member_names must be an array of strings")?;
-                let (opened, result) = next::open(
+                let (opened, result) = scenario_runtime::open_next(
                     path,
                     &summary,
                     size,
@@ -929,7 +941,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             Ok(result)
         }
         Some(command @ ("set_battle_action" | "start_battle_round" | "escape_battle")) => {
-            let run = |session: &mut next::Session| {
+            let run = |session: &mut scenario_runtime::Session| {
                 if command == "set_battle_action" {
                     let index = |key: &str| {
                         req[key]
@@ -942,8 +954,10 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                         req["target_member_slot"].is_null(),
                     ) {
                         (true, true) => None,
-                        (false, true) => Some(next::Selected::Enemy(index("enemy_id")?)),
-                        (true, false) => Some(next::Selected::Party(
+                        (false, true) => {
+                            Some(scenario_runtime::Selected::Enemy(index("enemy_id")?))
+                        }
+                        (true, false) => Some(scenario_runtime::Selected::Party(
                             u8::try_from(index("target_member_slot")?)
                                 .map_err(|_| "invalid target_member_slot")?,
                         )),
@@ -990,7 +1004,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 if action != PocketAction::Use {
                     return Err("only card use can have a target".into());
                 }
-                Some(next::Selected::Party(
+                Some(scenario_runtime::Selected::Party(
                     u8::try_from(index("target_member_slot")?)
                         .map_err(|_| "invalid target_member_slot")?,
                 ))
@@ -1030,7 +1044,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 Session::Classic(_) => return Err("not in area".into()),
                 Session::Next { session, .. } => session.camp_inventory_party()?,
             };
-            Ok(next::inventory::view(party))
+            Ok(scenario_runtime::inventory::view(party))
         }
         Some("finish_skill_moves") => {
             let Some(Session::Classic(session)) = session.as_mut() else {

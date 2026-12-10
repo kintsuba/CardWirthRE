@@ -3,7 +3,7 @@ use std::hash::{BuildHasher, RandomState};
 use serde_json::{json, Value};
 
 use crate::event::{BackpackCard, BackpackSkill, Member, Party};
-use crate::next::read_skill;
+use crate::scenario_runtime::read_skill;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemberStatus {
