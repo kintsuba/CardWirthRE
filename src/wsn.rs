@@ -713,6 +713,54 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             minimum: value("minimum level")?,
             average: bool_value(xml.attribute("average").unwrap_or("False"), "average level")?,
         },
+        ("Branch", "Ability") => {
+            if bool_value(xml.attribute("invert").unwrap_or("False"), "ability invert")? {
+                return Ok(unsupported());
+            }
+            let target = match attr("targetm") {
+                "Selected" => 0,
+                "Random" => 1,
+                "Party" => 2,
+                "SelectedSleep" => 3,
+                "RandomSleep" => 4,
+                "PartySleep" => 5,
+                _ => return Ok(unsupported()),
+            };
+            let Some(physical) = ["Dex", "Agl", "Int", "Str", "Vit", "Min"]
+                .iter()
+                .position(|&name| name == attr("physical"))
+            else {
+                return Ok(unsupported());
+            };
+            let mental = attr("mental");
+            let Some(mental) = [
+                ("Aggressive", "Unaggressive"),
+                ("Cheerful", "Uncheerful"),
+                ("Brave", "Unbrave"),
+                ("Cautious", "Uncautious"),
+                ("Trickish", "Untrickish"),
+            ]
+            .iter()
+            .enumerate()
+            .find_map(|(index, &(positive, negative))| {
+                let value = index as i32 + 1;
+                if mental == positive {
+                    Some(value)
+                } else if mental == negative {
+                    Some(-value)
+                } else {
+                    None
+                }
+            }) else {
+                return Ok(unsupported());
+            };
+            Kind::BranchAbility(event::AbilityCheck::new(
+                number(xml.attribute("value").unwrap_or("0"), "ability level")?,
+                target,
+                physical as i32,
+                mental,
+            ))
+        }
         ("Branch", "Select") if matches!(attr("method"), "Manual" | "Random") => {
             Kind::SelectMember {
                 all: bool_value(

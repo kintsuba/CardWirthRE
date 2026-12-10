@@ -84,8 +84,10 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 <Effect targetm="Selected" resisttype="Unfail" effecttype="None">
 <Motions><Motion type="Bind" duration="1"/></Motions></Effect>
 <Branch type="Status" targetm="Selected" status="Bind"><Contents>
+<Branch type="Ability" name="○" targetm="Selected" physical="Int" mental="Uncheerful" value="1"><Contents>
+<End name="○" complete="False"/>
 <ContentsLine>
-<Talk type="Message" name="○" path="Material/奥.bmp"><Text>門番です。</Text></Talk>
+<Talk type="Message" name="×" path="Material/奥.bmp"><Text>門番です。</Text></Talk>
 <Elapse type="Time"/>
 <Branch type="Status" targetm="Selected" status="Bind"><Contents>
 <End name="○" complete="False"/>
@@ -95,6 +97,7 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 </ContentsLine>
 </Contents></Branch>
 </ContentsLine>
+</Contents></Branch>
 <End name="×" complete="False"/>
 </Contents></Branch>
 </ContentsLine>
