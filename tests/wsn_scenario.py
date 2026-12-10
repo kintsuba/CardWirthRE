@@ -284,7 +284,10 @@ def check_battle(root):
 <Event><Ignitions><Number>6</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="5"/>
 <Lose type="BgImage" cellname="幕"/>
-<Talk type="Message"><Text>ラウンド終了。</Text></Talk>
+<Branch type="Item" id="2" number="1" targets="Field"><Contents>
+<Talk type="Message" name="○"><Text>番兵が討伐の証を持っている。</Text></Talk>
+<Talk type="Message" name="×"><Text>討伐の証は見つからない。</Text></Talk>
+</Contents></Branch>
 </ContentsLine></Contents></Event>
 <Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="120"/><Get type="Item" id="2" targets="Backpack" number="2"/>
@@ -293,7 +296,8 @@ def check_battle(root):
 </Events></Battle>"""
     cast = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
 <Life max="12">12</Life><Status><Bind duration="10"/></Status>
-<ImagePath>Material/奥.bmp</ImagePath></Property></CastCard>"""
+<ImagePath>Material/奥.bmp</ImagePath></Property>
+<ItemCards><ItemCard><Property><LinkId>2</LinkId></Property></ItemCard></ItemCards></CastCard>"""
     area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Item" id="1" targets="Selected"/>
@@ -339,7 +343,7 @@ def check_battle(root):
     assert enemy["name"] == "番兵" and enemy["image"] == list(INNER_ART)
     assert (enemy["x"], enemy["y"], enemy["targetable"]) == (20, 30, True)
     assert first_round["battle_hands"][0][1]["name"] == "試練の札"
-    assert round_end["result"]["message"] == "ラウンド終了。"
+    assert round_end["result"]["message"] == "番兵が討伐の証を持っている。"
     assert [cell["x"] for cell in round_end["result"]["background_layers"]] == [0, 30]
     assert second["result"]["battle_round"] == 2
     assert "invalid battle target" in invalid["error"]
@@ -437,6 +441,38 @@ def check_item_loss(root):
         assert json.loads(save.read_bytes())["party"]["members"][0].get("items", []) == []
 
 
+def check_item_branch(root):
+    cases = (
+        ("Field", 1, 2, False, "所持"),
+        ("Field", 1, 3, False, "不足"),
+        ("Field", 1, 3, True, "所持"),
+        ("Field", 99, 0, True, "不足"),
+        ("PartyAndBackpack", 1, 3, False, "所持"),
+        ("Selected", 1, 1, False, "所持"),
+        ("Random", 1, 2, False, "不足"),
+    )
+    for index, (scope, item, quantity, invert, expected) in enumerate(cases):
+        area = f"""<Area><Property><Id>7</Id><Name>入口</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Get type="Item" id="1" targets="Selected"/>
+<Get type="Item" id="1" targets="Backpack" number="2"/>
+<Get type="Item" id="2" targets="Backpack" number="3"/>
+<Branch type="Item" id="{item}" targets="{scope}" number="{quantity}" invert="{invert}"><Contents>
+<Talk type="Message" name="×"><Text>不足</Text></Talk>
+<Talk type="Message" name="○"><Text>所持</Text></Talk>
+</Contents></Branch></ContentsLine></Contents></Event></Events></Area>"""
+        path = root / f"item-branch-{index}.wsn"
+        with ZipFile(path, "w") as archive:
+            archive.writestr("Summary.xml", SUMMARY.replace('dataVersion="2"', 'dataVersion="4"'))
+            archive.writestr("Area/01.xml", area)
+            for item_id, description in ((1, "古い鍵"), (2, "新品の鍵")):
+                archive.writestr(f"ItemCard/{item_id}.xml", f"""<ItemCard><Property>
+<Id>{item_id}</Id><Name>鍵</Name><Description>{description}</Description>
+<UseLimit>0</UseLimit></Property></ItemCard>""")
+        reply, = engine_requests(dict(command="start", path=str(path), member_levels=[1]))
+        assert reply["result"]["message"] == expected, (scope, item, quantity, invert, reply)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
@@ -452,4 +488,5 @@ if __name__ == "__main__":
             check_battle(Path(directory))
             check_info_cards(Path(directory))
             check_item_loss(Path(directory))
+            check_item_branch(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

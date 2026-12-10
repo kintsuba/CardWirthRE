@@ -900,6 +900,37 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 None => return Ok(unsupported()),
             },
         },
+        ("Branch", "Item") => {
+            use crate::scenario_runtime::{WsnItemBranch, WsnItemScope};
+            let scope = match attr("targets") {
+                "Selected" => WsnItemScope::Selected,
+                "Random" => WsnItemScope::Random,
+                "Party" => WsnItemScope::Party,
+                "Backpack" => WsnItemScope::Backpack,
+                "PartyAndBackpack" => WsnItemScope::PartyAndBackpack,
+                "Field" => WsnItemScope::Field,
+                "Enemy" => WsnItemScope::Enemy,
+                "Npc" => WsnItemScope::Companions,
+                "FieldCasts" => WsnItemScope::FieldCasts,
+                _ => return Ok(unsupported()),
+            };
+            if bool_value(
+                xml.attribute("selectcard").unwrap_or("False"),
+                "select item",
+            )? {
+                return Ok(unsupported());
+            }
+            Kind::WsnItemBranch(WsnItemBranch {
+                id: number(xml.attribute("id").unwrap_or("0"), "item ID")? as u32,
+                quantity: number(xml.attribute("number").unwrap_or("0"), "item quantity")?.max(0)
+                    as u32,
+                scope,
+                invert: bool_value(
+                    xml.attribute("invert").unwrap_or("False"),
+                    "invert item branch",
+                )?,
+            })
+        }
         ("Lose", "Item") => Kind::SearchItem {
             remove: true,
             id: number(xml.attribute("id").unwrap_or("0"), "item ID")?

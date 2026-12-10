@@ -133,6 +133,25 @@ pub(crate) fn area_has_keycode(
     )
 }
 
+pub(crate) fn area_wsn_item_branch(
+    directory: &Path,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    branch: WsnItemBranch,
+) -> Result<(bool, Option<Selected>), String> {
+    with_area_cards(
+        directory,
+        scene,
+        inn_state,
+        status,
+        selected,
+        CardOperation::Branch,
+        |state| state.wsn_item_branch(branch),
+    )
+}
+
 pub(crate) fn area_items(
     directory: &Path,
     scene: &mut event::Scene,

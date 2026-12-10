@@ -436,6 +436,7 @@ pub(crate) enum Kind {
         quantity: u32,
         scope: u8,
     },
+    WsnItemBranch(scenario_runtime::WsnItemBranch),
     SearchItem {
         remove: bool,
         id: u32,
@@ -1474,6 +1475,18 @@ impl Conversation {
                     if let Some(found) = found {
                         next = self.boolean_child(node, found, scene)?;
                     }
+                }
+                Kind::WsnItemBranch(branch) => {
+                    let (found, selected) = scenario_runtime::area_wsn_item_branch(
+                        directory,
+                        scene,
+                        inn_state,
+                        status,
+                        self.selected,
+                        *branch,
+                    )?;
+                    self.selected = selected;
+                    next = self.boolean_child(node, found, scene)?;
                 }
                 Kind::SearchItem {
                     remove,

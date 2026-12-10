@@ -189,6 +189,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             quantity: *quantity,
             scope: *scope,
         },
+        Kind::WsnItemBranch(branch) => Action::WsnItemBranch(*branch),
         Kind::SearchItem {
             remove,
             id,

@@ -35,7 +35,8 @@ mod next_checkpoint;
 mod wsn_content;
 
 pub(crate) use area_session::{
-    area_beasts, area_has_keycode, area_items, area_skills, select_area_cast, AreaSkillResult,
+    area_beasts, area_has_keycode, area_items, area_skills, area_wsn_item_branch, select_area_cast,
+    AreaSkillResult,
 };
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
@@ -56,6 +57,27 @@ struct Node {
 }
 
 type Roots = Rc<[Rc<Node>]>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct WsnItemBranch {
+    pub(crate) id: u32,
+    pub(crate) quantity: u32,
+    pub(crate) scope: WsnItemScope,
+    pub(crate) invert: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WsnItemScope {
+    Selected,
+    Random,
+    Party,
+    Backpack,
+    PartyAndBackpack,
+    Field,
+    Enemy,
+    Companions,
+    FieldCasts,
+}
 
 enum Action {
     Start,
@@ -170,6 +192,7 @@ enum Action {
         quantity: i32,
         scope: u8,
     },
+    WsnItemBranch(WsnItemBranch),
     BranchItem {
         id: u32,
         quantity: u32,
@@ -3986,6 +4009,10 @@ impl EventState {
                         return Ok(Outcome::SkillLearning(learning));
                     }
                 }
+                Action::WsnItemBranch(branch) => {
+                    let found = self.wsn_item_branch(*branch)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
                 Action::BranchItem {
                     id,
                     quantity,
@@ -4808,6 +4835,136 @@ impl EventState {
             self.store_shared_card(item, Header::Item)?;
         }
         Ok(())
+    }
+
+    fn wsn_item_branch(&mut self, branch: WsnItemBranch) -> Result<bool, String> {
+        use WsnItemScope::{
+            Backpack, Companions, Enemy, Field, FieldCasts, Party, PartyAndBackpack, Random,
+        };
+        let WsnItemBranch {
+            id,
+            quantity,
+            scope,
+            invert,
+        } = branch;
+        let Some((name, description)) = self.item_identity(id)? else {
+            return Ok(false);
+        };
+        if scope == WsnItemScope::Selected {
+            let Some(target) = self.classic_selected_member() else {
+                return Ok(false);
+            };
+            let count = self.count_wsn_items(Some(target), &name, &description)?;
+            return Ok((count >= quantity) != invert);
+        }
+        // None represents the backpack. Field tests each holder separately.
+        let mut holders: Vec<_> = match scope {
+            Party | Random | PartyAndBackpack | Field | FieldCasts => self
+                .classic_card_candidates()
+                .into_iter()
+                .map(Selected::Party)
+                .map(Some)
+                .collect(),
+            _ => Vec::new(),
+        };
+        if matches!(scope, Backpack | PartyAndBackpack | Field) {
+            holders.push(None);
+        }
+        if matches!(scope, Enemy | Field | FieldCasts) {
+            holders.extend(
+                self.visible_card_search_enemies()?
+                    .into_iter()
+                    .map(Selected::Enemy)
+                    .filter(|&enemy| !self.fighter_reversed(enemy))
+                    .map(Some),
+            );
+        }
+        if scope == Companions {
+            holders.extend(
+                self.classic_companions
+                    .0
+                    .iter()
+                    .map(|cast| Selected::Companion(cast.id))
+                    .filter(|&cast| !self.fighter_vanished(cast) && !self.fighter_reversed(cast))
+                    .map(Some),
+            );
+        }
+
+        let mut total = 0_u32;
+        let mut first_member = None;
+        for holder in holders {
+            let count = self.count_wsn_items(holder, &name, &description)?;
+            let found = (count >= quantity) != invert;
+            match scope {
+                Party if !found => {
+                    self.selected = holder;
+                    return Ok(false);
+                }
+                Party => {}
+                PartyAndBackpack => {
+                    total = total.saturating_add(count);
+                    if first_member.is_none() && found {
+                        first_member = holder;
+                    }
+                }
+                _ if found => {
+                    self.selected = holder.or(self.selected);
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+        match scope {
+            Party => {
+                self.selected = event::classic_random_member(
+                    &self.status,
+                    self.inn_state.party.members.as_deref(),
+                )
+                .map(Selected::Party)
+                .or(self.selected);
+                Ok(true)
+            }
+            PartyAndBackpack => {
+                self.selected = first_member.or(self.selected);
+                Ok((total >= quantity) != invert)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn count_wsn_items(
+        &mut self,
+        holder: Option<Selected>,
+        name: &str,
+        description: &str,
+    ) -> Result<u32, String> {
+        match holder {
+            None => self
+                .inn_state
+                .party
+                .backpack
+                .iter()
+                .try_fold(0_u32, |count, card| {
+                    Ok(count.saturating_add(matching_item_quantity(card, name, description)?))
+                }),
+            Some(Selected::Party(slot)) => self
+                .inn_state
+                .party
+                .members
+                .as_ref()
+                .and_then(|members| members.get(usize::from(slot)))
+                .into_iter()
+                .flat_map(|member| &member.items)
+                .try_fold(0, |count, card| {
+                    Ok(count + u32::from(equipped_item_matches(card, name, description)?))
+                }),
+            Some(cast) => Ok(self
+                .cast_state(cast)?
+                .item_cards
+                .iter()
+                .filter(|card| card.matches_identity(name, description))
+                .count() as u32),
+        }
     }
 
     fn has_item(&mut self, id: u32, quantity: u32, scope: u8) -> Result<bool, String> {
