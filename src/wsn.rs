@@ -696,6 +696,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Play", "Sound") => Kind::Sound(attr("path").replace('\\', "/")),
         ("Effect", "") => crate::next::read_wsn_effect(xml)?.map_or_else(unsupported, Kind::Effect),
         ("Wait", "") => Kind::Wait(value("wait value")?),
+        ("Elapse", "Time") => Kind::ElapseTime,
         ("Branch", "Flag") => Kind::BranchFlag(flag()),
         ("Check", "Flag") => Kind::CheckFlag(flag()),
         ("Set", "Flag") => Kind::ChangeFlag(flag(), Some(bool_value(attr("value"), "flag value")?)),

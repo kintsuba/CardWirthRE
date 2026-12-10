@@ -81,8 +81,22 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 <End name="○" complete="False"/>
 <ContentsLine>
 <Reverse type="Flag" name="×" flag="開門"/><Redisplay/>
-<Talk type="Message" path="Material/奥.bmp"><Text>門番です。</Text></Talk>
+<Effect targetm="Selected" resisttype="Unfail" effecttype="None">
+<Motions><Motion type="Bind" duration="1"/></Motions></Effect>
+<Branch type="Status" targetm="Selected" status="Bind"><Contents>
+<ContentsLine>
+<Talk type="Message" name="○" path="Material/奥.bmp"><Text>門番です。</Text></Talk>
+<Elapse type="Time"/>
+<Branch type="Status" targetm="Selected" status="Bind"><Contents>
+<End name="○" complete="False"/>
+<ContentsLine>
+<Talk type="Message" name="×"><Text>通れます。</Text></Talk>
 <Lose type="Money" value="10"/><End complete="True"/>
+</ContentsLine>
+</Contents></Branch>
+</ContentsLine>
+<End name="×" complete="False"/>
+</Contents></Branch>
 </ContentsLine>
 </Contents></Branch>
 </ContentsLine>
@@ -169,8 +183,8 @@ def check(root):
             dict(command="click", id=0),
             dict(command="choose", id=2),
         )
-        *_, dialogue, guard, end = engine_requests(
-            start, *approach, dict(command="choose", id=0), dict(command="choose", id=0),
+        *_, dialogue, guard, passage, end = engine_requests(
+            start, *approach, *([dict(command="choose", id=0)] * 3),
         )
         result = dialogue["result"]
         assert result["speaker_slot"] == 0
@@ -179,6 +193,7 @@ def check(root):
         assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(ART)]
         assert guard["result"]["background_layers"][-1]["image_bytes"] == list(INNER_ART)
         assert guard["result"]["portrait_image"] == list(INNER_ART)
+        assert passage["result"]["message"] == "通れます。"
         assert end["result"]["inn_saved"] and end["result"]["money"] == 40
         saved = json.loads(explore_save.read_bytes())
         assert saved["completion_stamps"] == ["風待ちの塔"]
