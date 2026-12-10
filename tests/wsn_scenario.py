@@ -119,7 +119,9 @@ INNER_ART = ART[:-4] + b"\x83\x44\x66\x00"
 FILES = {
     "Summary.xml": SUMMARY.encode(),
     "Area/01.xml": OPENING.encode(),
-    "Area/02.xml": DESTINATION.encode(),
+    "Area/01_copy.xml": OPENING.encode(),
+    "Area/02.xml": DESTINATION.replace("門の奥へ入りました。", "重複した古いエリア").encode(),
+    "Area/02_current.xml": DESTINATION.encode(),
     "Area/03.xml": EXPLORATION.encode(),
     "Package/01.xml": PACKAGE.encode(),
     "Material/塔.bmp": ART,

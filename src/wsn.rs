@@ -188,10 +188,10 @@ impl Files {
             let xml = self.xml(&file)?;
             let doc = parse(&xml, &file)?;
             let header = property(doc.root_element(), kind)?;
-            if number(text(header, "Id"), "resource ID")? == id
-                && found.replace((file, xml)).is_some()
-            {
-                return Err(format!("duplicate WSN {kind} ID {id}"));
+            if number(text(header, "Id"), "resource ID")? == id {
+                // Py Reboot overwrites the entry as it scans the resource directory.
+                // Use the same sorted order for archives and unpacked scenarios.
+                found = Some((file, xml));
             }
         }
         Ok(found)
