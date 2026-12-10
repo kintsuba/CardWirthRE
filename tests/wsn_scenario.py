@@ -200,7 +200,7 @@ def check_battle(root):
     strike = """<ItemCard><Property>
 <Id>1</Id><Name>試練の札</Name><Target>Enemy</Target><EffectType>None</EffectType>
 <ResistType>Unfail</ResistType><UseLimit max="1">1</UseLimit></Property>
-<Motions><Motion type="Damage" element="All" damagetype="Max" value="1"/></Motions></ItemCard>"""
+<Motions><Motion type="Damage" element="All" damagetype="Normal" value="200"/></Motions></ItemCard>"""
     reward = """<ItemCard><Property><Id>2</Id><Name>討伐の証</Name><Premium>Rare</Premium>
 <Description>討伐の記念品。</Description><ImagePath>Material/塔.bmp</ImagePath>
 <UseLimit>0</UseLimit></Property></ItemCard>"""
@@ -219,7 +219,7 @@ def check_battle(root):
 </ContentsLine></Contents></Event>
 <Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="120"/><Get type="Item" id="2" targets="Backpack" number="2"/>
-<Talk type="Message"><Text>勝利報酬を受け取った。</Text></Talk><End complete="True"/>
+<Get type="Gossip" gossip="訓練場を制覇"/><Talk type="Message"><Text>勝利報酬を受け取った。</Text></Talk><End complete="True"/>
 </ContentsLine></Contents></Event>
 </Events></Battle>"""
     cast = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
@@ -271,7 +271,9 @@ def check_battle(root):
     reward, = inventory["result"]["backpack"]
     assert (reward["name"], reward["quantity"], reward["rarity"]) == ("討伐の証", 2, "rare")
     assert reward["description"] == "討伐の記念品。" and reward["image"] == list(ART)
-    assert json.loads(save.read_bytes())["completion_stamps"] == ["風待ちの塔"]
+    saved = json.loads(save.read_bytes())
+    assert saved["completion_stamps"] == ["風待ちの塔"]
+    assert saved["gossips"] == ["訓練場を制覇"]
 
 
 if __name__ == "__main__":

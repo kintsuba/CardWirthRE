@@ -689,13 +689,15 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             minimum: value("minimum level")?,
             average: bool_value(xml.attribute("average").unwrap_or("False"), "average level")?,
         },
-        ("Branch", "Select") if attr("method") == "Manual" => Kind::SelectMember {
-            all: bool_value(
-                xml.attribute("targetall").unwrap_or("False"),
-                "select all members",
-            )?,
-            random: false,
-        },
+        ("Branch", "Select") if matches!(attr("method"), "Manual" | "Random") => {
+            Kind::SelectMember {
+                all: bool_value(
+                    xml.attribute("targetall").unwrap_or("False"),
+                    "select all members",
+                )?,
+                random: attr("method") == "Random",
+            }
+        }
         ("Lose", "Skill") => Kind::SkillCard {
             operation: crate::next::CardOperation::Remove,
             id: number(attr("id"), "skill ID")?
@@ -716,6 +718,11 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 Some(scope) => scope,
                 None => return Ok(unsupported()),
             },
+        },
+        ("Branch", "Gossip") => Kind::BranchGossip(attr("gossip").to_owned()),
+        ("Get" | "Lose", "Gossip") => Kind::ChangeGossip {
+            name: attr("gossip").to_owned(),
+            add: tag == "Get",
         },
         ("Get" | "Lose", "Money") => {
             let amount = i64::from(value("money value")?);

@@ -7408,6 +7408,32 @@ impl AttributedMotion {
     ) -> Option<CharacterMotion> {
         use CharacterMotion::{Absorb, Damage, Enhance, FullDamage, Heal, LevelRatio, Status};
 
+        if let CharacterMotion::WsnLifeRoll {
+            action,
+            amount,
+            scale_by_level,
+        } = self.motion
+        {
+            if profile.blocks_element(self.element) || (resisted && action == 0) {
+                return None;
+            }
+            let scale = i64::from((level.max(1) + (aptitude + 1).div_euclid(2)).max(0));
+            let amount = if scale_by_level {
+                (i64::from(amount) * scale + 1) / 2
+            } else {
+                i64::from(amount)
+            };
+            let amount = (amount + if profile.weak_to(self.element) { 10 } else { 0 })
+                .clamp(0, 1_000_000) as u32;
+            let dice = (0..amount / 5).map(|_| random_below(10) + 1).sum::<u32>();
+            let sides = amount % 5 * 2;
+            let remainder = if sides == 0 {
+                0
+            } else {
+                random_below(sides) + 1
+            };
+            return Some(life_motion(action, (dice + remainder).max(1)));
+        }
         let motion = match self.motion.clone() {
             LevelRatio { action, amount } => {
                 let scale = i64::from((level.max(1) + (aptitude + 1).div_euclid(2)).max(0));
@@ -7485,9 +7511,22 @@ enum CharacterMotion {
     FullHeal,
     Damage(u32),
     Absorb(u32),
-    FullDamage { absorb: bool },
-    LevelRatio { action: u8, amount: u32 },
-    LevelRatioCondition { action: u8, amount: i32 },
+    FullDamage {
+        absorb: bool,
+    },
+    LevelRatio {
+        action: u8,
+        amount: u32,
+    },
+    WsnLifeRoll {
+        action: u8,
+        amount: u32,
+        scale_by_level: bool,
+    },
+    LevelRatioCondition {
+        action: u8,
+        amount: i32,
+    },
     Enhance(Enhancement, i32, u32),
     Status(StatusMotion),
     DealCard(NextDraw),

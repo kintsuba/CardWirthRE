@@ -146,7 +146,8 @@ pub(super) fn can_apply_motion(motion: &CharacterMotion, status: &MemberStatus) 
     !status.matches_life_status(LifeStatus::Unconscious)
         || matches!(
             motion,
-            CharacterMotion::Heal(_)
+            CharacterMotion::WsnLifeRoll { action: 0, .. }
+                | CharacterMotion::Heal(_)
                 | CharacterMotion::FullHeal
                 | CharacterMotion::LevelRatio { action: 0, .. }
                 | CharacterMotion::RestoreSkills

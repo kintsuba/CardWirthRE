@@ -436,10 +436,11 @@ pub(super) fn motions(
                     "Max" => CharacterMotion::FullDamage {
                         absorb: action == 2,
                     },
-                    "Fixed" => life_motion(action, value()?.max(0) as u32),
-                    "LevelRatio" => CharacterMotion::LevelRatio {
+                    "Fixed" => life_motion(action, value()?.max(1) as u32),
+                    "Normal" | "LevelRatio" => CharacterMotion::WsnLifeRoll {
                         action,
                         amount: value()?.max(0) as u32,
+                        scale_by_level: mode == "LevelRatio",
                     },
                     _ => return Ok(None),
                 }
@@ -453,7 +454,7 @@ pub(super) fn motions(
                 };
                 match mode {
                     "Max" => condition_motion(action, 40),
-                    "Fixed" => condition_motion(action, value()?.clamp(0, 40)),
+                    "Normal" | "Fixed" => condition_motion(action, value()?.clamp(0, 40)),
                     "LevelRatio" => CharacterMotion::LevelRatioCondition {
                         action,
                         amount: value()?,
@@ -473,8 +474,8 @@ pub(super) fn motions(
             "FaceDown" => timed(TimedCondition::FaceUp, 0),
             "AntiMagic" => timed(TimedCondition::AntiMagic, turns()?.max(1)),
             "DisAntiMagic" => timed(TimedCondition::AntiMagic, 0),
-            "GetSkillPower" if mode == "Max" => CharacterMotion::RestoreSkills,
-            "LoseSkillPower" if mode == "Max" => CharacterMotion::LoseSkills,
+            "GetSkillPower" if matches!(mode, "Normal" | "Max") => CharacterMotion::RestoreSkills,
+            "LoseSkillPower" if matches!(mode, "Normal" | "Max") => CharacterMotion::LoseSkills,
             "GetSkillPower" | "LoseSkillPower" => return Ok(None),
             "EnhanceAction" | "EnhanceAvoid" | "EnhanceResist" | "EnhanceDefense" => {
                 let enhancement = match kind {
