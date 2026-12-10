@@ -96,6 +96,7 @@ enum Action {
         random: bool,
         classic: bool,
     },
+    SelectRatedMember(event::RatedMemberSelection),
     BranchClassicCoupon {
         name: String,
         scope: u8,
@@ -3739,6 +3740,14 @@ impl EventState {
                     }
                     self.selected = random_slot(&candidates).map(Selected::Party);
                     frame.next = self.boolean_branch(&node, self.selected.is_some())?;
+                }
+                Action::SelectRatedMember(selection) => {
+                    let slot =
+                        selection.select(&self.status, self.inn_state.party.members.as_deref());
+                    if let Some(slot) = slot {
+                        self.selected = Some(Selected::Party(slot));
+                    }
+                    frame.next = self.boolean_branch(&node, slot.is_some())?;
                 }
                 Action::BranchAbility(check) => {
                     let result = match self.selected {

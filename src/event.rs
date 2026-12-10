@@ -348,6 +348,7 @@ pub(crate) enum Kind {
         all: bool,
         random: bool,
     },
+    SelectRatedMember(RatedMemberSelection),
     BranchFlag(String),
     BranchRandom(u32),
     SelectRandomCast {
@@ -1017,6 +1018,13 @@ impl Conversation {
                     self.selected = next::random_slot(&candidates).map(next::Selected::Party);
                     next = self.boolean_child(node, self.selected.is_some(), scene)?;
                 }
+                Kind::SelectRatedMember(selection) => {
+                    let slot = selection.select(status, inn_state.party.members.as_deref());
+                    if let Some(slot) = slot {
+                        self.selected = Some(next::Selected::Party(slot));
+                    }
+                    next = self.boolean_child(node, slot.is_some(), scene)?;
+                }
                 Kind::BranchArea => {
                     next = self.child(node, scene, |name| {
                         classic_value_label(name) == Some(scene.area_id)
@@ -1634,6 +1642,37 @@ pub(crate) fn classic_member_candidates(
         candidates.retain(|&slot| !members[usize::from(slot)].coupons.contains_key("：Ｒ"));
     }
     candidates
+}
+
+#[derive(Clone)]
+pub(crate) struct RatedMemberSelection {
+    pub(crate) all: bool,
+    pub(crate) initial: i32,
+    pub(crate) weights: Vec<(String, i32)>,
+}
+
+impl RatedMemberSelection {
+    pub(crate) fn select(&self, status: &[MemberStatus], members: Option<&[Member]>) -> Option<u8> {
+        let mut best = 0;
+        let mut candidates = Vec::new();
+        for slot in classic_member_candidates(status, members, self.all) {
+            let score = i64::from(self.initial)
+                + self
+                    .weights
+                    .iter()
+                    .filter(|(name, _)| has_party_coupon(members.unwrap_or(&[]), slot, name))
+                    .map(|(_, weight)| i64::from(*weight))
+                    .sum::<i64>();
+            if score > best {
+                best = score;
+                candidates.clear();
+            }
+            if score == best && score > 0 {
+                candidates.push(slot);
+            }
+        }
+        next::random_slot(&candidates)
+    }
 }
 
 pub(crate) fn classic_coupon_change_allowed(name: &str, scope: u8) -> Result<bool, String> {

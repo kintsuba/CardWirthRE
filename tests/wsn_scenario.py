@@ -195,6 +195,37 @@ def check(root):
 
 
 
+def check_rated_selection(root):
+    area = """<Area><Property><Id>7</Id><Name>談話室</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Branch type="Select" method="Valued" targetall="False" initialValue="1">
+<Coupons><Coupon value="6">＿１</Coupon><Coupon value="-8">処理済</Coupon>
+<Coupon value="2">＿２</Coupon></Coupons><Contents>
+<Branch type="Select" name="○" method="Valued"><Contents>
+<End name="○" complete="False"/>
+<Talk type="Dialog" targetm="Selected" name="×"><Dialogs>
+<Dialog><Text>前の選択を引き継いだ。</Text></Dialog>
+</Dialogs></Talk>
+</Contents></Branch>
+<End name="×" complete="False"/>
+</Contents></Branch>
+</Contents></Event></Events></Area>"""
+    path = root / "rated.wsn"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY.encode())
+        archive.writestr("Area/01.xml", area.encode())
+    save = root / "rated-inn.json"
+    start = dict(command="start", path=str(path), inn_path=str(save))
+    for coupons, expected in (([[], []], 0), ([["処理済"], []], 1)):
+        members = [dict(level=2, coupons=dict.fromkeys(names, 0)) for names in coupons]
+        inn = dict(format="reiwa-cardwirth-inn", version=7,
+                   party=dict(money=0, members=members, backpack=[]))
+        save.write_text(json.dumps(inn), encoding="utf-8")
+        reply, = engine_requests(start)
+        assert reply["result"].get("speaker_slot") == expected, reply
+        assert reply["result"]["message"] == "前の選択を引き継いだ。"
+
+
 def check_battle(root):
     # Use the normal card API to hit the enemy, then reopen the inn in a new engine.
     strike = """<ItemCard><Property>
@@ -212,7 +243,12 @@ def check_battle(root):
 </Contents></Event></Events></EnemyCard></EnemyCards>
 <Events>
 <Event><Ignitions><Number>5</Number></Ignitions><Contents>
-<Talk type="Message"><Text>戦闘開始。</Text></Talk></Contents></Event>
+<Branch type="Select" method="Valued">
+<Coupons><Coupon value="1">＿１</Coupon></Coupons><Contents>
+<Talk type="Dialog" name="○" targetm="Selected"><Dialogs>
+<Dialog><Text>戦闘開始。</Text></Dialog></Dialogs></Talk>
+<End name="×" complete="False"/>
+</Contents></Branch></Contents></Event>
 <Event><Ignitions><Number>6</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="5"/>
 <Talk type="Message"><Text>ラウンド終了。</Text></Talk>
@@ -249,6 +285,7 @@ def check_battle(root):
         order | dict(enemy_id=7), order, turn, choose, choose,
     )
     assert opening["result"]["message"] == "戦闘開始。"
+    assert opening["result"]["speaker_slot"] == 0
     first_round = ready["result"]
     enemy, = first_round["battle"]["enemies"]
     assert enemy["name"] == "番兵" and enemy["image"] == list(INNER_ART)
@@ -287,5 +324,6 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as directory:
             check(Path(directory))
+            check_rated_selection(Path(directory))
             check_battle(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

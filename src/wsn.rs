@@ -698,6 +698,23 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 random: attr("method") == "Random",
             }
         }
+        ("Branch", "Select") if attr("method") == "Valued" => {
+            Kind::SelectRatedMember(crate::event::RatedMemberSelection {
+                all: bool_value(
+                    xml.attribute("targetall").unwrap_or("True"),
+                    "select all members",
+                )?,
+                initial: number(xml.attribute("initialValue").unwrap_or("0"), "member score")?,
+                weights: elements(child(xml, "Coupons"))
+                    .map(|coupon| {
+                        Ok((
+                            coupon.text().unwrap_or_default().to_owned(),
+                            number(coupon.attribute("value").unwrap_or("0"), "coupon score")?,
+                        ))
+                    })
+                    .collect::<Result<_, String>>()?,
+            })
+        }
         ("Lose", "Skill") => Kind::SkillCard {
             operation: crate::next::CardOperation::Remove,
             id: number(attr("id"), "skill ID")?
