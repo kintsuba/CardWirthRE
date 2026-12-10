@@ -754,6 +754,13 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             )?,
         },
         ("End", "BadEnd") => Kind::BadEnd,
+        ("Lose", "BgImage") => Kind::WsnRemoveBackground {
+            name: attr("cellname").to_owned(),
+            ignore_effect_booster: bool_value(
+                xml.attribute("ignoreeffectbooster").unwrap_or("False"),
+                "background removal effect booster setting",
+            )?,
+        },
         ("Change", "BgImage") => {
             let cells: Vec<_> = elements(child(xml, "BgImages")).collect();
             if let Some(cell) = cells.iter().find(|cell| !Background::supports(**cell)) {

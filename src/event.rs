@@ -391,6 +391,10 @@ pub(crate) enum Kind {
     },
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     WsnBackground(Vec<crate::wsn::Background>),
+    WsnRemoveBackground {
+        name: String,
+        ignore_effect_booster: bool,
+    },
     Redisplay,
     PartyVisibility(bool),
     BranchMoney(i32),
@@ -1252,6 +1256,19 @@ impl Conversation {
                     let cells = crate::wsn::read_backgrounds(path, cells)?;
                     scenario_runtime::change_classic_background(&mut scene.backgrounds, &cells);
                     scene.redisplay(inn_state, status, self.selected_slot());
+                }
+                Kind::WsnRemoveBackground {
+                    name,
+                    ignore_effect_booster,
+                } => {
+                    scenario_runtime::remove_wsn_background(
+                        &mut scene.backgrounds,
+                        name,
+                        *ignore_effect_booster,
+                    );
+                    if !name.is_empty() {
+                        scene.redisplay(inn_state, status, self.selected_slot());
+                    }
                 }
                 Kind::Redisplay => scene.redisplay(inn_state, status, self.selected_slot()),
                 Kind::PartyVisibility(visible) => scene.party_visible = *visible,

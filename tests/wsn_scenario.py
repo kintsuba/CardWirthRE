@@ -283,6 +283,7 @@ def check_battle(root):
 </Contents></Branch></Contents></Event>
 <Event><Ignitions><Number>6</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="5"/>
+<Lose type="BgImage" cellname="幕"/>
 <Talk type="Message"><Text>ラウンド終了。</Text></Talk>
 </ContentsLine></Contents></Event>
 <Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
@@ -295,7 +296,21 @@ def check_battle(root):
 <ImagePath>Material/奥.bmp</ImagePath></Property></CastCard>"""
     area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
-<Start/><Get type="Item" id="1" targets="Selected"/><Start type="Battle" id="1"/>
+<Start/><Get type="Item" id="1" targets="Selected"/>
+<Change type="BgImage"><BgImages>
+<BgImage><ImagePath>Material/塔.bmp</ImagePath>
+<Location left="0" top="0"/><Size width="632" height="420"/></BgImage>
+<BgImage cellname="幕"><ImagePath>Material/奥.bmp</ImagePath>
+<Location left="10" top="0"/><Size width="64" height="64"/></BgImage>
+<BgImage cellname="幕"><ImagePath>Material/奥.bmp</ImagePath>
+<Location left="20" top="0"/><Size width="64" height="64"/></BgImage>
+<BgImage cellname="残す"><ImagePath>Material/塔.bmp</ImagePath>
+<Location left="30" top="0"/><Size width="64" height="64"/></BgImage>
+<BgImage cellname="探索用"><ImagePath>Material/奥.bmp</ImagePath>
+<Location left="40" top="0"/><Size width="64" height="64"/></BgImage>
+</BgImages></Change><Lose type="BgImage" cellname="探索用"/><Lose type="BgImage"/>
+<Talk type="Message"><Text>訓練の準備。</Text></Talk>
+<Start type="Battle" id="1"/>
 </ContentsLine></Contents></Event></Events></Area>"""
     path = root / "combat.wsn"
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
@@ -311,11 +326,12 @@ def check_battle(root):
     choose = dict(command="choose", id=0)
     turn = dict(command="start_battle_round")
     order = dict(command="set_battle_action", member_slot=0, hand_index=1, enemy_id=0)
-    opening, ready, _, round_end, second, invalid, ordered, defeated, won, returned = engine_requests(
-        start, choose,
+    preparation, opening, ready, _, round_end, second, invalid, ordered, defeated, won, returned = engine_requests(
+        start, choose, choose,
         dict(command="set_battle_action", member_slot=0, hand_index=0), turn, choose,
         order | dict(enemy_id=7), order, turn, choose, choose,
     )
+    assert [cell["x"] for cell in preparation["result"]["background_layers"]] == [0, 10, 20, 30]
     assert opening["result"]["message"] == "戦闘開始。"
     assert opening["result"]["speaker_slot"] == 0
     first_round = ready["result"]
@@ -324,6 +340,7 @@ def check_battle(root):
     assert (enemy["x"], enemy["y"], enemy["targetable"]) == (20, 30, True)
     assert first_round["battle_hands"][0][1]["name"] == "試練の札"
     assert round_end["result"]["message"] == "ラウンド終了。"
+    assert [cell["x"] for cell in round_end["result"]["background_layers"]] == [0, 30]
     assert second["result"]["battle_round"] == 2
     assert "invalid battle target" in invalid["error"]
     assert "result" in ordered

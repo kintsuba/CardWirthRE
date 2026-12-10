@@ -114,6 +114,13 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             call: *call,
         },
         Kind::WsnBackground(cells) => Action::ChangeWsnBackground(cells.clone()),
+        Kind::WsnRemoveBackground {
+            name,
+            ignore_effect_booster,
+        } => Action::RemoveWsnBackground {
+            name: name.clone(),
+            ignore_effect_booster: *ignore_effect_booster,
+        },
         Kind::WsnUnsupported(kind) => Action::WsnUnsupported(kind.clone()),
         Kind::ChangeBackground(cells) => Action::ChangeClassicBackground(cells.clone()),
         Kind::Redisplay => Action::RedisplayClassic,

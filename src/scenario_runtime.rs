@@ -118,6 +118,10 @@ enum Action {
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     ChangeClassicBackground(Vec<Rc<BackgroundCell>>),
     ChangeWsnBackground(Vec<crate::wsn::Background>),
+    RemoveWsnBackground {
+        name: String,
+        ignore_effect_booster: bool,
+    },
     WsnUnsupported(String),
     ChangeClassicFlag(String, Option<bool>),
     RedisplayClassic,
@@ -458,6 +462,21 @@ impl BackgroundCell {
         }
     }
 
+    fn is_effect_booster(&self) -> bool {
+        let path = match self.layer.as_ref().map(|layer| &layer.content) {
+            Some(BackgroundContent::Image(path))
+            | Some(BackgroundContent::EmbeddedImage {
+                path: Some(path), ..
+            }) => path,
+            _ => return false,
+        };
+        Path::new(path).extension().is_some_and(|extension| {
+            ["jpy1", "jptx", "jpdc"]
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+        })
+    }
+
     fn is_visible(&self, flag_enabled: impl FnOnce(&str) -> bool) -> bool {
         self.layer.is_some()
             && (self.flag.is_empty()
@@ -514,6 +533,18 @@ pub(crate) fn change_classic_background(
         }
         backgrounds.push(first);
         backgrounds.extend(cells);
+    }
+}
+
+pub(crate) fn remove_wsn_background(
+    backgrounds: &mut Vec<Rc<BackgroundCell>>,
+    name: &str,
+    ignore_effect_booster: bool,
+) {
+    if !name.is_empty() {
+        backgrounds.retain(|cell| {
+            cell.name != name || (ignore_effect_booster && cell.is_effect_booster())
+        });
     }
 }
 
@@ -3791,6 +3822,12 @@ impl EventState {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     self.backgrounds = crate::wsn::read_backgrounds(path, cells)?;
+                }
+                Action::RemoveWsnBackground {
+                    name,
+                    ignore_effect_booster,
+                } => {
+                    remove_wsn_background(&mut self.backgrounds, name, *ignore_effect_booster);
                 }
                 Action::WsnUnsupported(kind) => {
                     return Err(format!("unsupported WSN event content: {kind}"))
