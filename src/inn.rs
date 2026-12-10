@@ -648,7 +648,7 @@ fn validate_members(members: &[Member]) -> Result<(), String> {
 }
 
 fn validate_classic_item(item: &BackpackItem) -> Result<(), String> {
-    let identity = crate::cards::read_item_identity(&item.classic_wid)?;
+    let identity = crate::next::stored_item_identity(item)?;
     if !item.origin.is_absolute()
         || item.quantity == 0
         || !identity.is_some_and(|(id, name)| id == item.id && name == item.name)

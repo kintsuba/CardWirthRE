@@ -85,6 +85,63 @@ impl BattleProfile {
         })
     }
 
+    pub(super) fn from_wsn(props: roxmltree::Node<'_, '_>) -> Result<Self, String> {
+        use crate::wsn::{bool_value, child, number};
+
+        let ability = child(props, "Ability");
+        let value = |group, key, default, min, max| {
+            ability
+                .and_then(|node| child(node, group))
+                .and_then(|node| node.attribute(key))
+                .map_or(Ok(default), |value| number(value, key))
+                .map(|value| value.clamp(min, max))
+        };
+        let physical = |key| value("Physical", key, 6, 0, 65536);
+        let mental = |key| value("Mental", key, 0, -65536, 65536);
+        let bonus = |key| value("Enhance", key, 0, -10, 10);
+        let feature = child(props, "Feature");
+        let bit = |group, name| {
+            feature
+                .and_then(|node| child(node, group))
+                .and_then(|node| node.attribute(name))
+                .map_or(Ok(false), |value| bool_value(value, name))
+                .map(u8::from)
+        };
+        let traits = [
+            ("NoEffect", "weapon"),
+            ("NoEffect", "magic"),
+            ("Type", "undead"),
+            ("Type", "automaton"),
+            ("Type", "unholy"),
+            ("Type", "constructure"),
+            ("Resist", "fire"),
+            ("Resist", "ice"),
+        ]
+        .into_iter()
+        .enumerate()
+        .try_fold(0, |flags, (index, (group, name))| {
+            Ok::<_, String>(flags | bit(group, name)? << index)
+        })?;
+        Ok(Self {
+            dexterity: physical("dex")?,
+            agility: physical("agl")?,
+            intelligence: physical("int")?,
+            strength: physical("str")?,
+            vitality: physical("vit")?,
+            mind: physical("min")?,
+            aggressive: mental("aggressive")?,
+            cheerful: mental("cheerful")?,
+            brave: mental("brave")?,
+            cautious: mental("cautious")?,
+            trickish: mental("trickish")?,
+            avoidance: bonus("avoid")?,
+            resistance: bonus("resist")?,
+            defense: bonus("defense")?,
+            traits,
+            elemental_weaknesses: bit("Weakness", "fire")? | bit("Weakness", "ice")? << 1,
+        })
+    }
+
     pub(super) fn for_member(member: Option<&event::Member>) -> Self {
         let Some(aptitudes) = member.and_then(|member| member.aptitudes.as_ref()) else {
             return Self::default();
@@ -326,6 +383,7 @@ pub(super) struct BattleRound {
     escape_event_running: bool,
     queue: Option<std::collections::VecDeque<QueuedAction>>,
     time_elapsed: bool,
+    end_event_started: bool,
     enhancements: HashMap<Selected, [i32; 3]>,
     dead_enemies: std::collections::HashSet<usize>,
     cancelled: std::collections::HashSet<Selected>,
@@ -511,6 +569,7 @@ impl Session {
         state.battle_round.resolving = true;
         state.battle_round.queue = None;
         state.battle_round.time_elapsed = false;
+        state.battle_round.end_event_started = false;
         state.selected = None;
         let roots = if state.battle_result(&battle)?.is_none() {
             battle.round_event(state.battle_round.number)
@@ -562,6 +621,7 @@ impl Session {
         state.battle_round.resolving = true;
         state.battle_round.queue = None;
         state.battle_round.time_elapsed = false;
+        state.battle_round.end_event_started = false;
         let roots = battle.round_event(state.battle_round.number);
         self.advance(state, vec![Frame::entry(roots)])
     }
@@ -676,6 +736,7 @@ impl EventState {
         self.battle_round.resolving = true;
         self.battle_round.queue = None;
         self.battle_round.time_elapsed = false;
+        self.battle_round.end_event_started = false;
         Some(battle.round_event(self.battle_round.number))
     }
 
@@ -1122,6 +1183,14 @@ impl EventState {
             }
             if let Some(won) = self.battle_result(battle)? {
                 return Ok((Some(won), None));
+            }
+        }
+        if self.wsn_path.is_some()
+            && !std::mem::replace(&mut self.battle_round.end_event_started, true)
+        {
+            self.selected = None;
+            if let Some(event) = battle.event(6) {
+                return Ok((None, Some(event)));
             }
         }
         if !std::mem::replace(&mut self.battle_round.time_elapsed, true) {

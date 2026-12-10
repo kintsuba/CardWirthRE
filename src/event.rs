@@ -249,9 +249,18 @@ pub struct BackpackItem {
     pub name: String,
     pub quantity: u32,
     pub origin: PathBuf,
+    #[serde(default, skip_serializing_if = "<[u8]>::is_empty")]
     pub classic_wid: Arc<[u8]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wsn: Option<WsnItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remaining_uses: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct WsnItem {
+    pub(crate) xml: Arc<str>,
+    pub(crate) image: Arc<[u8]>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1366,7 +1375,7 @@ impl Conversation {
                             .map(next::Selected::Party);
                     }
                     inn_state.party.grant_classic_item(
-                        directory,
+                        scene.wsn_path.as_deref().unwrap_or(directory),
                         *id,
                         *quantity,
                         *scope,
@@ -1972,6 +1981,7 @@ impl Party {
                 if item.id == incoming.id
                     && item.origin == incoming.origin
                     && item.classic_wid == incoming.classic_wid
+                    && item.wsn == incoming.wsn
                     && item.remaining_uses == incoming.remaining_uses =>
             {
                 Some(item)
@@ -1991,6 +2001,9 @@ impl Party {
 
 impl BackpackItem {
     pub(crate) fn load(directory: &Path, id: i32) -> Result<Self, String> {
+        if crate::wsn::is_path(directory) {
+            return crate::next::load_wsn_item(directory, id);
+        }
         let (name, bytes) = crate::cards::find_item(directory, id)?;
         Ok(Self {
             id,
@@ -1998,6 +2011,7 @@ impl BackpackItem {
             quantity: 1,
             origin: directory.to_owned(),
             classic_wid: bytes.into(),
+            wsn: None,
             remaining_uses: None,
         })
     }

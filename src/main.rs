@@ -398,8 +398,7 @@ fn finish_classic_battle_with_budget(
     } else {
         updated.conversation.selection()
     };
-    let mut scene = battle.classic_scene();
-    scene.wsn_path.clone_from(&updated.scene.wsn_path);
+    let scene = battle.classic_scene();
     updated.conversation.set_selection(selected.filter(|&cast| {
         match cast {
             next::Selected::Party(slot) => status

@@ -195,6 +195,85 @@ def check(root):
 
 
 
+def check_battle(root):
+    # Use the normal card API to hit the enemy, then reopen the inn in a new engine.
+    strike = """<ItemCard><Property>
+<Id>1</Id><Name>試練の札</Name><Target>Enemy</Target><EffectType>None</EffectType>
+<ResistType>Unfail</ResistType><UseLimit max="1">1</UseLimit></Property>
+<Motions><Motion type="Damage" element="All" damagetype="Max" value="1"/></Motions></ItemCard>"""
+    reward = """<ItemCard><Property><Id>2</Id><Name>討伐の証</Name><Premium>Rare</Premium>
+<Description>討伐の記念品。</Description><ImagePath>Material/塔.bmp</ImagePath>
+<UseLimit>0</UseLimit></Property></ItemCard>"""
+    battle = """<Battle><Property><Id>1</Id><Name>訓練</Name></Property>
+<EnemyCards spreadtype="Custom"><EnemyCard><Property><Id>1</Id>
+<Location left="20" top="30"/>
+</Property><Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Talk type="Message"><Text>敵を倒した。</Text></Talk>
+</Contents></Event></Events></EnemyCard></EnemyCards>
+<Events>
+<Event><Ignitions><Number>5</Number></Ignitions><Contents>
+<Talk type="Message"><Text>戦闘開始。</Text></Talk></Contents></Event>
+<Event><Ignitions><Number>6</Number></Ignitions><Contents><ContentsLine>
+<Start/><Get type="Money" value="5"/>
+<Talk type="Message"><Text>ラウンド終了。</Text></Talk>
+</ContentsLine></Contents></Event>
+<Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Start/><Get type="Money" value="120"/><Get type="Item" id="2" targets="Backpack" number="2"/>
+<Talk type="Message"><Text>勝利報酬を受け取った。</Text></Talk><End complete="True"/>
+</ContentsLine></Contents></Event>
+</Events></Battle>"""
+    cast = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
+<Life max="12">12</Life><Status><Bind duration="10"/></Status>
+<ImagePath>Material/奥.bmp</ImagePath></Property></CastCard>"""
+    area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Start/><Get type="Item" id="1" targets="Selected"/><Start type="Battle" id="1"/>
+</ContentsLine></Contents></Event></Events></Area>"""
+    path = root / "combat.wsn"
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        for name, xml in {
+            "Summary.xml": SUMMARY, "Area/01.xml": area, "Battle/01.xml": battle,
+            "CastCard/01.xml": cast, "ItemCard/01.xml": strike, "ItemCard/02.xml": reward,
+        }.items():
+            archive.writestr(name, xml.encode())
+        archive.writestr("Material/塔.bmp", ART)
+        archive.writestr("Material/奥.bmp", INNER_ART)
+    save = root / "battle-inn.json"
+    start = dict(command="start", path=str(path), inn_path=str(save), money=4000, member_levels=[3])
+    choose = dict(command="choose", id=0)
+    turn = dict(command="start_battle_round")
+    order = dict(command="set_battle_action", member_slot=0, hand_index=1, enemy_id=0)
+    opening, ready, _, round_end, second, invalid, ordered, defeated, won, returned = engine_requests(
+        start, choose,
+        dict(command="set_battle_action", member_slot=0, hand_index=0), turn, choose,
+        order | dict(enemy_id=7), order, turn, choose, choose,
+    )
+    assert opening["result"]["message"] == "戦闘開始。"
+    first_round = ready["result"]
+    enemy, = first_round["battle"]["enemies"]
+    assert enemy["name"] == "番兵" and enemy["image"] == list(INNER_ART)
+    assert (enemy["x"], enemy["y"], enemy["targetable"]) == (20, 30, True)
+    assert first_round["battle_hands"][0][1]["name"] == "試練の札"
+    assert round_end["result"]["message"] == "ラウンド終了。"
+    assert second["result"]["battle_round"] == 2
+    assert "invalid battle target" in invalid["error"]
+    assert "result" in ordered
+    assert defeated["result"]["message"] == "敵を倒した。"
+    assert won["result"]["battle_result"] == "victory"
+    assert won["result"]["message"] == "勝利報酬を受け取った。"
+    assert returned["result"]["inn_saved"]
+    assert returned["result"]["money"] == 4125
+    status, inventory = engine_requests(
+        dict(command="inn_get", inn_path=str(save)),
+        dict(command="inn_inventory", inn_path=str(save)),
+    )
+    assert status["result"]["money"] == 4125
+    reward, = inventory["result"]["backpack"]
+    assert (reward["name"], reward["quantity"], reward["rarity"]) == ("討伐の証", 2, "rare")
+    assert reward["description"] == "討伐の記念品。" and reward["image"] == list(ART)
+    assert json.loads(save.read_bytes())["completion_stamps"] == ["風待ちの塔"]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
@@ -206,4 +285,5 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as directory:
             check(Path(directory))
-        print("WSN catalog, images, branches, dialogue, coupons, effects, and inn save passed")
+            check_battle(Path(directory))
+        print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

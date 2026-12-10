@@ -133,9 +133,12 @@ impl Session {
         selected: Option<Selected>,
     ) -> Result<(Self, Value), String> {
         let directory = area_path.parent().unwrap_or_else(|| Path::new("."));
-        let wid = find_wid(directory, id, 1)?;
-        let battle =
-            Rc::new(read_battle(directory, id, &wid).map_err(|error| at(&wid.path, error))?);
+        let battle = Rc::new(if let Some(path) = &scene.wsn_path {
+            super::wsn_battle::read_battle(path, id)?
+        } else {
+            let wid = find_wid(directory, id, 1)?;
+            read_battle(directory, id, &wid).map_err(|error| at(&wid.path, error))?
+        });
         let opening = numeric_event(&battle.events, 5).unwrap_or_default();
         let mut session =
             Self::classic_zone(area_path, title, scene, previous_music, inn_state, status)?;
@@ -176,12 +179,16 @@ impl Session {
             inn_state,
             status,
         );
-        let bytes = fs::read(path).map_err(|error| at(path, error))?;
-        let mut input = bytes.as_slice();
-        take(&mut input, 5, "classic area header")?;
-        read_field(&mut input, "classic area name")?;
-        unsigned(&mut input, "classic area ID")?;
-        let events = read_events(&mut input)?;
+        let events = if let Some(path) = &scene.wsn_path {
+            super::wsn_battle::read_area_events(path, scene.area_id)?
+        } else {
+            let bytes = fs::read(path).map_err(|error| at(path, error))?;
+            let mut input = bytes.as_slice();
+            take(&mut input, 5, "classic area header")?;
+            read_field(&mut input, "classic area name")?;
+            unsigned(&mut input, "classic area ID")?;
+            read_events(&mut input)?
+        };
         let area = Rc::new(Area {
             id: scene.area_id as u32,
             path: path.to_owned(),
@@ -217,7 +224,7 @@ impl Session {
         let flags = self.state.variables.as_ref().unwrap().flags.clone();
         event::Scene {
             area_id: self.area.id as i32,
-            wsn_path: None,
+            wsn_path: self.state.wsn_path.clone(),
             flags: Ok(flags),
             steps: self.state.classic_steps.clone(),
             backgrounds: self.state.backgrounds.clone(),
@@ -647,6 +654,7 @@ impl EventState {
         status: Vec<MemberStatus>,
     ) -> Self {
         Self {
+            wsn_path: scene.wsn_path.clone(),
             summary: path.to_owned(),
             title: title.to_owned(),
             directory: directory.to_owned(),
@@ -730,9 +738,10 @@ impl EventState {
                 let level = state.status.level;
                 let count = (quantity as usize)
                     .min(event::item_pocket_capacity(level).saturating_sub(state.item_cards.len()));
-                let mut item = BackpackItem::load(&self.directory, id)?;
+                let mut item =
+                    BackpackItem::load(self.wsn_path.as_deref().unwrap_or(&self.directory), id)?;
                 let card = if count > 0 {
-                    Some(read_card(&mut item.classic_wid.as_ref(), 3, level, 0, 0)?)
+                    Some(super::read_stored_item(&item)?)
                 } else {
                     None
                 };
@@ -761,7 +770,7 @@ impl EventState {
             _ => None,
         };
         self.inn_state.party.grant_classic_item(
-            &self.directory,
+            self.wsn_path.as_deref().unwrap_or(&self.directory),
             id,
             quantity,
             scope,
@@ -1270,6 +1279,8 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             id: *id,
             call: *call,
         },
+        Kind::WsnBackground(cells) => Action::ChangeWsnBackground(cells.clone()),
+        Kind::WsnUnsupported(kind) => Action::WsnUnsupported(kind.clone()),
         Kind::ChangeBackground(cells) => Action::ChangeClassicBackground(cells.clone()),
         Kind::Redisplay => Action::RedisplayClassic,
         Kind::PartyVisibility(visible) => Action::PartyVisibility(*visible),

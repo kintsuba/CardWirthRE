@@ -24,7 +24,7 @@ pub(crate) fn is_path(path: &Path) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case("Summary.xml"))
 }
 
-enum Files {
+pub(crate) enum Files {
     Directory {
         root: PathBuf,
         summary: String,
@@ -37,7 +37,7 @@ enum Files {
 }
 
 impl Files {
-    fn open(path: &Path) -> Result<Self, String> {
+    pub(crate) fn open(path: &Path) -> Result<Self, String> {
         if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("wsn"))
@@ -178,7 +178,11 @@ impl Files {
         Ok(names)
     }
 
-    fn resource(&mut self, kind: &str, id: i32) -> Result<Option<(String, String)>, String> {
+    pub(crate) fn resource(
+        &mut self,
+        kind: &str,
+        id: i32,
+    ) -> Result<Option<(String, String)>, String> {
         let mut found = None;
         for file in self.resources(kind)? {
             let xml = self.xml(&file)?;
@@ -199,7 +203,7 @@ fn safe_path(name: &str) -> bool {
         && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn parse<'a>(xml: &'a str, name: &str) -> Result<Document<'a>, String> {
+pub(crate) fn parse<'a>(xml: &'a str, name: &str) -> Result<Document<'a>, String> {
     Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
@@ -210,36 +214,41 @@ fn parse<'a>(xml: &'a str, name: &str) -> Result<Document<'a>, String> {
     .map_err(|err| format!("{name}: {err}"))
 }
 
-fn child<'a, 'input>(node: Xml<'a, 'input>, name: &str) -> Option<Xml<'a, 'input>> {
+pub(crate) fn child<'a, 'input>(node: Xml<'a, 'input>, name: &str) -> Option<Xml<'a, 'input>> {
     node.children().find(|node| node.has_tag_name(name))
 }
 
-fn text<'a>(node: Xml<'a, '_>, name: &str) -> &'a str {
+pub(crate) fn text<'a>(node: Xml<'a, '_>, name: &str) -> &'a str {
     child(node, name)
         .and_then(|node| node.text())
         .unwrap_or_default()
 }
 
-fn elements<'a, 'input>(node: Option<Xml<'a, 'input>>) -> impl Iterator<Item = Xml<'a, 'input>> {
+pub(crate) fn elements<'a, 'input>(
+    node: Option<Xml<'a, 'input>>,
+) -> impl Iterator<Item = Xml<'a, 'input>> {
     node.into_iter()
         .flat_map(|node| node.children().filter(Xml::is_element))
 }
 
-fn property<'a, 'input>(root: Xml<'a, 'input>, expected: &str) -> Result<Xml<'a, 'input>, String> {
+pub(crate) fn property<'a, 'input>(
+    root: Xml<'a, 'input>,
+    expected: &str,
+) -> Result<Xml<'a, 'input>, String> {
     if !root.has_tag_name(expected) {
         return Err(format!("expected WSN {expected} document"));
     }
     child(root, "Property").ok_or_else(|| format!("WSN {expected} has no Property"))
 }
 
-fn number(value: &str, label: &str) -> Result<i32, String> {
+pub(crate) fn number(value: &str, label: &str) -> Result<i32, String> {
     value
         .trim()
         .parse()
         .map_err(|_| format!("invalid WSN {label}: {value}"))
 }
 
-fn bool_value(value: &str, label: &str) -> Result<bool, String> {
+pub(crate) fn bool_value(value: &str, label: &str) -> Result<bool, String> {
     match value.to_ascii_lowercase().as_str() {
         "true" => Ok(true),
         "false" => Ok(false),
@@ -247,7 +256,7 @@ fn bool_value(value: &str, label: &str) -> Result<bool, String> {
     }
 }
 
-fn display_text(value: &str) -> String {
+pub(crate) fn display_text(value: &str) -> String {
     let mut text = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(ch) = chars.next() {
@@ -263,7 +272,7 @@ fn display_text(value: &str) -> String {
     text
 }
 
-fn image_path(property: Xml<'_, '_>) -> String {
+pub(crate) fn image_path(property: Xml<'_, '_>) -> String {
     child(property, "ImagePaths")
         .map_or_else(
             || text(property, "ImagePath"),
@@ -272,7 +281,7 @@ fn image_path(property: Xml<'_, '_>) -> String {
         .replace('\\', "/")
 }
 
-fn image(files: &mut Files, path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn image(files: &mut Files, path: &str) -> Result<Vec<u8>, String> {
     if path.is_empty() {
         return Ok(Vec::new());
     }
@@ -467,7 +476,7 @@ fn triggered(node: Xml<'_, '_>) -> Result<Option<Conversation>, String> {
     entry.map(event).transpose()
 }
 
-fn event(xml: Xml<'_, '_>) -> Result<Conversation, String> {
+pub(crate) fn event(xml: Xml<'_, '_>) -> Result<Conversation, String> {
     let mut nodes = Vec::new();
     let roots = elements(child(xml, "Contents"))
         .map(|xml| content(xml, &mut nodes, None, 0))
@@ -516,6 +525,15 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
     let ty = attr("type");
     let flag = || attr("flag").to_owned();
     let value = |label| number(attr("value"), label);
+    let card_scope = || match attr("targets") {
+        "Selected" => Some(0),
+        "Random" => Some(1),
+        "Party" => Some(2),
+        "Backpack" => Some(3),
+        "PartyAndBackpack" => Some(4),
+        "Field" => Some(5),
+        _ => None,
+    };
     let unsupported = || {
         Kind::WsnUnsupported(if ty.is_empty() {
             tag.to_owned()
@@ -525,6 +543,73 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
     };
     Ok(match (tag, ty) {
         ("Start", "") => Kind::Start,
+        ("Start", "Battle") => Kind::Battle(
+            u32::try_from(number(attr("id"), "battle ID")?)
+                .map_err(|_| "negative WSN battle ID")?,
+        ),
+        ("Effect", "Break") => Kind::BreakEffect,
+        ("Branch", "IsBattle") => Kind::BranchIsBattle,
+        ("Branch", "Status") => {
+            let Some(status) = [
+                "Active",
+                "Inactive",
+                "Alive",
+                "Dead",
+                "Fine",
+                "Injured",
+                "HeavyInjured",
+                "Unconscious",
+                "Poison",
+                "Sleep",
+                "Bind",
+                "Paralyze",
+                "Confuse",
+                "Overheat",
+                "Brave",
+                "Panic",
+                "Silence",
+                "FaceUp",
+                "AntiMagic",
+            ]
+            .iter()
+            .position(|&name| name == attr("status")) else {
+                return Ok(unsupported());
+            };
+            let target = match attr("targetm") {
+                "Selected" => event::StatusTarget::Selected,
+                "Random" => event::StatusTarget::AnyPartyMember,
+                "Party" => event::StatusTarget::AllPartyMembers,
+                _ => return Ok(unsupported()),
+            };
+            Kind::BranchStatus(crate::skill::LifeStatus::read(status as u8)?, target)
+        }
+        ("Branch" | "Lose", "Beast") => Kind::BeastCard {
+            operation: if tag == "Branch" {
+                crate::next::CardOperation::Branch
+            } else {
+                crate::next::CardOperation::Remove
+            },
+            id: number(attr("id"), "beast ID")?
+                .try_into()
+                .map_err(|_| "negative beast ID")?,
+            quantity: number(xml.attribute("number").unwrap_or("1"), "beast quantity")?
+                .try_into()
+                .map_err(|_| "negative beast quantity")?,
+            scope: match card_scope() {
+                Some(scope) => scope,
+                None => return Ok(unsupported()),
+            },
+        },
+        ("Branch", "Random") => Kind::BranchRandom(value("random branch")?.clamp(0, 100) as u32),
+        ("Branch", "Round") => Kind::BranchRound(
+            number(attr("round"), "round")?,
+            match attr("comparison") {
+                "=" | "" => std::cmp::Ordering::Equal,
+                "<" => std::cmp::Ordering::Less,
+                ">" => std::cmp::Ordering::Greater,
+                _ => return Ok(unsupported()),
+            },
+        ),
         ("Talk", "Message") => Kind::Message(
             display_text(text(xml, "Text")),
             if child(xml, "ImagePaths").is_some() {
@@ -610,6 +695,27 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 "select all members",
             )?,
             random: false,
+        },
+        ("Lose", "Skill") => Kind::SkillCard {
+            operation: crate::next::CardOperation::Remove,
+            id: number(attr("id"), "skill ID")?
+                .try_into()
+                .map_err(|_| "negative skill ID")?,
+            quantity: number(xml.attribute("number").unwrap_or("1"), "skill quantity")?
+                .try_into()
+                .map_err(|_| "negative skill quantity")?,
+            scope: match card_scope() {
+                Some(scope) => scope,
+                None => return Ok(unsupported()),
+            },
+        },
+        ("Get", "Item") => Kind::GetItem {
+            id: number(attr("id"), "item ID")?,
+            quantity: number(xml.attribute("number").unwrap_or("1"), "item quantity")?,
+            scope: match card_scope() {
+                Some(scope) => scope,
+                None => return Ok(unsupported()),
+            },
         },
         ("Get" | "Lose", "Money") => {
             let amount = i64::from(value("money value")?);

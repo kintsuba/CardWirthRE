@@ -1,0 +1,590 @@
+use super::*;
+use crate::wsn::{self, bool_value, child, display_text, elements, number, property, text, Files};
+use roxmltree::Node as Xml;
+
+fn integer(value: Option<&str>, default: i32, label: &str) -> Result<i32, String> {
+    match value.filter(|value| !value.is_empty()) {
+        Some(value) => number(value, label),
+        None => Ok(default),
+    }
+}
+
+fn load(files: &mut Files, kind: &str, id: i32) -> Result<(String, String), String> {
+    files
+        .resource(kind, id)?
+        .ok_or_else(|| format!("no WSN {kind} with ID {id}"))
+}
+
+pub(super) fn read_area_events(path: &Path, id: i32) -> Result<Vec<TriggeredEvent>, String> {
+    let (name, xml) = load(&mut Files::open(path)?, "Area", id)?;
+    events(wsn::parse(&xml, &name)?.root_element())
+}
+
+fn events(root: Xml<'_, '_>) -> Result<Vec<TriggeredEvent>, String> {
+    elements(child(root, "Events"))
+        .map(|event| {
+            let ignitions = child(event, "Ignitions");
+            let triggers = ignitions
+                .map(|node| display_text(text(node, "Number")))
+                .unwrap_or_default();
+            let codes = ignitions.and_then(|node| child(node, "KeyCodes"));
+            let keycodes = codes
+                .map(|node| display_text(node.text().unwrap_or_default()))
+                .unwrap_or_default();
+            Ok(TriggeredEvent {
+                roots: classic_battle::roots(&wsn::event(event)?),
+                triggers: triggers
+                    .split_whitespace()
+                    .map(|value| number(value, "ignition"))
+                    .collect::<Result<_, _>>()?,
+                all: codes.and_then(|node| node.attribute("matchingtype")) == Some("All"),
+                keycodes: keycodes
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
+    let mut files = Files::open(path)?;
+    let (file, xml) = load(&mut files, "Battle", id as i32)?;
+    let doc = wsn::parse(&xml, &file)?;
+    let root = doc.root_element();
+    let props = property(root, "Battle")?;
+    let cards = child(root, "EnemyCards");
+    let mut casts = HashMap::new();
+    let mut enemies = Vec::new();
+    for card in elements(cards) {
+        let props = property(card, "EnemyCard")?;
+        let cast_id = number(text(props, "Id"), "enemy cast ID")?;
+        let (name, profile, state, image) = match casts.entry(cast_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(read_cast(&mut files, cast_id)?)
+            }
+        };
+        let location = child(props, "Location");
+        let scale = child(props, "Size")
+            .and_then(|node| node.attribute("scale"))
+            .map(|scale| scale.trim_end_matches('%'));
+        enemies.push(Enemy {
+            cast_id: cast_id as u32,
+            name: name.clone(),
+            flag: text(props, "Flag").to_owned(),
+            scale: integer(scale, 100, "enemy scale")?.max(0) as u32,
+            x: integer(
+                location.and_then(|node| node.attribute("left")),
+                0,
+                "enemy x",
+            )?,
+            y: integer(
+                location.and_then(|node| node.attribute("top")),
+                0,
+                "enemy y",
+            )?,
+            portrait_slot: None,
+            image: image.clone(),
+            initial_status: state.status.clone(),
+            profile: *profile,
+            events: events(card)?,
+            classic_state: Some(state.clone()),
+        });
+    }
+    Ok(Battle {
+        id,
+        name: text(props, "Name").to_owned(),
+        path: path.to_owned(),
+        music: text(props, "MusicPath").replace('\\', "/"),
+        auto_arrange: cards.and_then(|node| node.attribute("spreadtype")) != Some("Custom"),
+        enemies,
+        events: events(root)?,
+    })
+}
+
+type Cast = (String, BattleProfile, CastState, Rc<[u8]>);
+
+fn read_cast(files: &mut Files, id: i32) -> Result<Cast, String> {
+    let (file, xml) = load(files, "CastCard", id)?;
+    let doc = wsn::parse(&xml, &file)?;
+    let root = doc.root_element();
+    let props = property(root, "CastCard")?;
+    let level = integer(Some(text(props, "Level")), 1, "cast level")?.clamp(1, 255) as u8;
+    let hp = number(text(props, "Life"), "cast life")?.max(0) as u32;
+    let life = child(props, "Life");
+    let max_hp = integer(
+        life.and_then(|node| node.attribute("max")),
+        hp as i32,
+        "maximum life",
+    )?;
+    let conditions = child(props, "Status");
+    let state_text = |tag| conditions.map(|node| text(node, tag));
+    let poison = integer(state_text("Poison"), 0, "poison")?.clamp(0, 40) as u32;
+    let mut status = MemberStatus::for_cast(level, hp, max_hp.max(1) as u32, poison);
+    status.change_paralysis(integer(state_text("Paralyze"), 0, "paralysis")?.clamp(0, 40));
+    let duration = |node: Option<Xml<'_, '_>>| {
+        integer(
+            node.and_then(|node| node.attribute("duration")),
+            0,
+            "duration",
+        )
+        .map(|value| value.clamp(0, 999) as u16)
+    };
+    status.set_mentality(
+        state_text("Mentality").and_then(mentality),
+        duration(conditions.and_then(|node| child(node, "Mentality")))?,
+    );
+    for (name, condition) in [
+        ("Bind", TimedCondition::Bind),
+        ("Silence", TimedCondition::Silence),
+        ("FaceUp", TimedCondition::FaceUp),
+        ("AntiMagic", TimedCondition::AntiMagic),
+    ] {
+        status.set_condition(
+            condition,
+            duration(conditions.and_then(|node| child(node, name)))?,
+        );
+    }
+    for (name, enhancement) in ["Action", "Avoid", "Resist", "Defense"]
+        .into_iter()
+        .zip(Enhancement::ALL)
+    {
+        let entry = child(props, "Enhance").and_then(|node| child(node, name));
+        status.set_enhancement(
+            enhancement,
+            integer(entry.and_then(|node| node.text()), 0, "cast enhancement")?,
+            u32::from(duration(entry)?),
+        );
+    }
+    let mut read_cards = |tag| {
+        elements(child(root, tag))
+            .map(|node| resolve_card(files, node, level, 0))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let item_cards = read_cards("ItemCards")?;
+    let skill_cards = read_cards("SkillCards")?;
+    let beasts = read_cards("BeastCards")?;
+    let items = item_cards
+        .iter()
+        .enumerate()
+        .map(|(slot, card)| BattleCard::Item {
+            slot: slot as u32,
+            name: card.selection.name.as_str().into(),
+        })
+        .collect();
+    let coupons = elements(child(props, "Coupons"))
+        .map(|node| {
+            Ok((
+                node.text().unwrap_or_default().to_owned(),
+                integer(node.attribute("value"), 0, "coupon value")?,
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    Ok((
+        text(props, "Name").to_owned(),
+        BattleProfile::from_wsn(props)?,
+        CastState {
+            status,
+            coupons,
+            items,
+            item_cards,
+            skill_cards,
+            beasts,
+            withdrawn: false,
+            deck: BattleDeck::default(),
+        },
+        wsn::image(files, &wsn::image_path(props))?.into(),
+    ))
+}
+
+fn resolve_card(
+    files: &mut Files,
+    node: Xml<'_, '_>,
+    level: u8,
+    depth: u8,
+) -> Result<CombatCard, String> {
+    let kind = node.tag_name().name();
+    let link = integer(
+        Some(text(property(node, kind)?, "LinkId")),
+        0,
+        "card link ID",
+    )?;
+    if link == 0 {
+        return read_card(node, Some(files), level, depth);
+    }
+    let (file, xml) = load(files, kind, link)?;
+    let doc = wsn::parse(&xml, &file)?;
+    read_card(doc.root_element(), Some(files), level, depth)
+}
+
+pub(super) fn read_card(
+    root: Xml<'_, '_>,
+    files: Option<&mut Files>,
+    owner_level: u8,
+    depth: u8,
+) -> Result<CombatCard, String> {
+    if depth > 16 {
+        return Err("WSN summon cards exceed supported depth".into());
+    }
+    let kind = root.tag_name().name();
+    let props = property(root, kind)?;
+    let target = child(props, "Target");
+    let attribute = child(props, "EffectType");
+    let ability = child(props, "Ability");
+    let bonus = |tag| -> Result<[i32; 3], String> {
+        let node = child(props, tag);
+        let get = |attr| {
+            integer(
+                node.and_then(|node| node.attribute(attr)),
+                0,
+                "card enhancement",
+            )
+            .map(|value| value.clamp(-10, 10))
+        };
+        Ok([get("avoid")?, get("resist")?, get("defense")?])
+    };
+    let enhancements = bonus("Enhance")?;
+    let sound = |tag| {
+        let path = text(props, tag);
+        (!path.is_empty()).then(|| EffectSound::Path(path.replace('\\', "/")))
+    };
+    let keycodes: Vec<_> = display_text(text(props, "KeyCodes"))
+        .lines()
+        .filter(|code| !code.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let recyclable = keycodes.iter().any(|code| code == RECYCLE_KEYCODE);
+    let level = integer(Some(text(props, "Level")), 0, "card level")?;
+    let use_limit = child(props, "UseLimit");
+    let uses = integer(use_limit.and_then(|node| node.text()), 0, "card uses")?.max(0) as u32;
+    let mut attached = false;
+    let (uses, limit, owner_enhancements) = match kind {
+        "SkillCard" => {
+            let uses = u32::from(skill_use_limit(owner_level, level));
+            (Some(uses), Some(uses), [0; 3])
+        }
+        "ItemCard" => {
+            let max = integer(
+                use_limit.and_then(|node| node.attribute("max")),
+                uses as i32,
+                "maximum card uses",
+            )?
+            .max(0) as u32;
+            (
+                (uses != 0 || max != 0 || recyclable).then_some(uses),
+                Some(max),
+                bonus("EnhanceOwner")?,
+            )
+        }
+        "BeastCard" => {
+            attached = depth == 0
+                && bool_value(
+                    child(props, "Attachment")
+                        .and_then(|node| node.text())
+                        .unwrap_or(if uses == 0 { "True" } else { "False" }),
+                    "attachment",
+                )?;
+            let uses = if depth > 0 { uses.max(1) } else { uses };
+            let uses = (!attached || uses != 0 || recyclable).then_some(uses);
+            (uses, uses, enhancements)
+        }
+        _ => return Err(format!("unsupported WSN card kind: {kind}")),
+    };
+    let rarity = match text(props, "Premium") {
+        "" | "Normal" => Some(0),
+        "Rare" => Some(1),
+        "Premium" => Some(2),
+        _ => None,
+    };
+    let physical = ability
+        .and_then(|node| node.attribute("physical"))
+        .unwrap_or_default();
+    let mental = ability
+        .and_then(|node| node.attribute("mental"))
+        .unwrap_or_default();
+    let mental_key = mental.strip_prefix("Un");
+    let mental_name =
+        mental_key.map_or_else(|| mental.to_ascii_lowercase(), str::to_ascii_lowercase);
+    let effect = CardEffect {
+        target: match text(props, "Target") {
+            "" | "None" => 0,
+            "User" => 1,
+            "Party" => 2,
+            "Enemy" => 3,
+            "Both" => 4,
+            _ => u8::MAX,
+        },
+        all: bool_value(
+            target
+                .and_then(|node| node.attribute("allrange"))
+                .unwrap_or("False"),
+            "card all-range",
+        )?,
+        spell: bool_value(
+            attribute
+                .and_then(|node| node.attribute("spell"))
+                .unwrap_or("False"),
+            "card spell",
+        )?,
+        attribute: effect_attribute(text(props, "EffectType")),
+        check: match text(props, "ResistType") {
+            "Avoid" => 0,
+            "Resist" => 1,
+            "Unfail" | "" => 2,
+            _ => u8::MAX,
+        },
+        success_rate: integer(Some(text(props, "SuccessRate")), 0, "card success rate")?,
+        physical: ["Dex", "Agl", "Int", "Str", "Vit", "Min"]
+            .iter()
+            .position(|&name| physical == name)
+            .unwrap_or(0) as i32,
+        mental: ["aggressive", "cheerful", "brave", "cautious", "trickish"]
+            .iter()
+            .position(|&name| mental_name == name)
+            .map_or(0, |idx| {
+                (idx as i32 + 1) * if mental_key.is_some() { -1 } else { 1 }
+            }),
+        enhancements,
+        motions: motions(root, files, depth)?,
+        sound: sound("SoundPath"),
+        effect_sound: sound("SoundPath2"),
+        keycodes,
+        self_heal: None,
+    };
+    Ok(CombatCard {
+        selection: CardSelection {
+            effect,
+            level,
+            skill: kind == "SkillCard",
+            name: text(props, "Name").to_owned(),
+            events: events(root)?.into_iter().map(|event| event.roots).collect(),
+        },
+        description: display_text(text(props, "Description")),
+        uses,
+        limit,
+        attached,
+        rarity,
+        premium: rarity == Some(2),
+        owner_enhancements,
+        saved_attachment: None,
+        checkpoint_source: None,
+    })
+}
+
+pub(super) fn effect_attribute(value: &str) -> Option<EffectAttribute> {
+    match value {
+        "Physic" => Some(EffectAttribute::Physical),
+        "Magic" => Some(EffectAttribute::Magic),
+        "MagicalPhysic" => Some(EffectAttribute::MagicalPhysical),
+        "PhysicalMagic" => Some(EffectAttribute::PhysicalMagic),
+        "" | "None" => Some(EffectAttribute::None),
+        _ => None,
+    }
+}
+
+fn mentality(value: &str) -> Option<Mentality> {
+    match value {
+        "Sleep" => Some(Mentality::Sleep),
+        "Confuse" => Some(Mentality::Confuse),
+        "Overheat" => Some(Mentality::Overheat),
+        "Brave" => Some(Mentality::Brave),
+        "Panic" => Some(Mentality::Panic),
+        _ => None,
+    }
+}
+
+pub(super) fn motions(
+    root: Xml<'_, '_>,
+    mut files: Option<&mut Files>,
+    depth: u8,
+) -> Result<Option<Vec<AttributedMotion>>, String> {
+    let mut motions = Vec::new();
+    for node in elements(child(root, "Motions")) {
+        let kind = node.attribute("type").unwrap_or_default();
+        if kind == "NoEffect" {
+            continue;
+        }
+        let element = match node.attribute("element").unwrap_or("All") {
+            "All" => MotionElement::All,
+            "Health" => MotionElement::Health,
+            "Mind" => MotionElement::Mind,
+            "Miracle" => MotionElement::Miracle,
+            "Magic" => MotionElement::Arcane,
+            "Fire" => MotionElement::Fire,
+            "Ice" => MotionElement::Ice,
+            _ => return Ok(None),
+        };
+        let value = || integer(node.attribute("value"), 0, "motion value");
+        let turns = || {
+            integer(node.attribute("duration"), 10, "motion duration")
+                .map(|turns| turns.clamp(0, 999) as u16)
+        };
+        let timed =
+            |condition, turns| CharacterMotion::Status(StatusMotion::Timed(condition, turns));
+        let mode = node.attribute("damagetype").unwrap_or("Fixed");
+        let motion = match kind {
+            "Heal" | "Damage" | "Absorb" => {
+                let action = match kind {
+                    "Heal" => 0,
+                    "Damage" => 1,
+                    _ => 2,
+                };
+                match mode {
+                    "Max" if action == 0 => CharacterMotion::FullHeal,
+                    "Max" => CharacterMotion::FullDamage {
+                        absorb: action == 2,
+                    },
+                    "Fixed" => life_motion(action, value()?.max(0) as u32),
+                    "LevelRatio" => CharacterMotion::LevelRatio {
+                        action,
+                        amount: value()?.max(0) as u32,
+                    },
+                    _ => return Ok(None),
+                }
+            }
+            "Paralyze" | "DisParalyze" | "Poison" | "DisPoison" => {
+                let action = match kind {
+                    "Paralyze" => 0,
+                    "DisParalyze" => 1,
+                    "Poison" => 2,
+                    _ => 3,
+                };
+                match mode {
+                    "Max" => condition_motion(action, 40),
+                    "Fixed" => condition_motion(action, value()?.clamp(0, 40)),
+                    "LevelRatio" => CharacterMotion::LevelRatioCondition {
+                        action,
+                        amount: value()?,
+                    },
+                    _ => return Ok(None),
+                }
+            }
+            "Sleep" | "Confuse" | "Overheat" | "Brave" | "Panic" => {
+                CharacterMotion::Status(StatusMotion::Mentality(mentality(kind), turns()?.max(1)))
+            }
+            "Normal" => CharacterMotion::Status(StatusMotion::Mentality(None, 0)),
+            "Bind" => timed(TimedCondition::Bind, turns()?.max(1)),
+            "DisBind" => timed(TimedCondition::Bind, 0),
+            "Silence" => timed(TimedCondition::Silence, turns()?.max(1)),
+            "DisSilence" => timed(TimedCondition::Silence, 0),
+            "FaceUp" => timed(TimedCondition::FaceUp, turns()?.max(1)),
+            "FaceDown" => timed(TimedCondition::FaceUp, 0),
+            "AntiMagic" => timed(TimedCondition::AntiMagic, turns()?.max(1)),
+            "DisAntiMagic" => timed(TimedCondition::AntiMagic, 0),
+            "GetSkillPower" if mode == "Max" => CharacterMotion::RestoreSkills,
+            "LoseSkillPower" if mode == "Max" => CharacterMotion::LoseSkills,
+            "GetSkillPower" | "LoseSkillPower" => return Ok(None),
+            "EnhanceAction" | "EnhanceAvoid" | "EnhanceResist" | "EnhanceDefense" => {
+                let enhancement = match kind {
+                    "EnhanceAction" => Enhancement::Action,
+                    "EnhanceAvoid" => Enhancement::Avoidance,
+                    "EnhanceResist" => Enhancement::Resistance,
+                    _ => Enhancement::Defense,
+                };
+                CharacterMotion::Enhance(enhancement, value()?, u32::from(turns()?))
+            }
+            "VanishTarget" => CharacterMotion::VanishTarget,
+            "VanishCard" => CharacterMotion::DiscardHand,
+            "VanishBeast" => CharacterMotion::DismissSummons,
+            "CancelAction" => CharacterMotion::CancelAction,
+            "DealSkillCard" => CharacterMotion::DealCard(NextDraw::Skill),
+            "SummonBeast" => {
+                let list = child(node, "Beasts");
+                if files.is_none()
+                    && elements(list).any(|beast| {
+                        child(beast, "Property")
+                            .is_some_and(|props| !matches!(text(props, "LinkId"), "" | "0"))
+                    })
+                {
+                    return Ok(None);
+                }
+                let beasts = elements(list)
+                    .map(|beast| {
+                        if let Some(files) = files.as_deref_mut() {
+                            resolve_card(files, beast, 1, depth + 1)
+                        } else {
+                            read_card(beast, None, 1, depth + 1)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                CharacterMotion::Summon(beasts.into())
+            }
+            kind => {
+                let Some(id) = [
+                    "DealAttackCard",
+                    "DealPowerfulAttackCard",
+                    "DealCriticalAttackCard",
+                    "DealFeintCard",
+                    "DealDefenseCard",
+                    "DealDistanceCard",
+                    "DealConfuseCard",
+                ]
+                .iter()
+                .position(|&name| name == kind) else {
+                    return Ok(None);
+                };
+                CharacterMotion::DealCard(NextDraw::Action(if id == 6 { -1 } else { id as i8 + 1 }))
+            }
+        };
+        motions.push(AttributedMotion { element, motion });
+    }
+    Ok(Some(motions))
+}
+
+pub(crate) fn load_wsn_item(path: &Path, id: i32) -> Result<BackpackItem, String> {
+    let mut files = Files::open(path)?;
+    let (file, xml) = load(&mut files, "ItemCard", id)?;
+    let doc = wsn::parse(&xml, &file)?;
+    let root = doc.root_element();
+    let props = property(root, "ItemCard")?;
+    read_card(root, None, 1, 0)?;
+    let image = wsn::image(&mut files, &wsn::image_path(props))?;
+    let name = text(props, "Name").to_owned();
+    Ok(BackpackItem {
+        id,
+        name,
+        quantity: 1,
+        origin: fs::canonicalize(path).map_err(|error| at(path, error))?,
+        classic_wid: Default::default(),
+        wsn: Some(event::WsnItem {
+            xml: xml.into(),
+            image: image.into(),
+        }),
+        remaining_uses: None,
+    })
+}
+
+pub(super) fn read_item(xml: &str) -> Result<CombatCard, String> {
+    let doc = wsn::parse(xml, "stored WSN item")?;
+    let root = doc.root_element();
+    property(root, "ItemCard")?;
+    read_card(root, None, 1, 0)
+}
+
+pub(super) fn item_identity(xml: &str) -> Result<(i32, String), String> {
+    let doc = wsn::parse(xml, "stored WSN item")?;
+    let props = property(doc.root_element(), "ItemCard")?;
+    Ok((
+        number(text(props, "Id"), "item ID")?,
+        text(props, "Name").to_owned(),
+    ))
+}
+
+pub(super) fn card_identity(
+    path: &Path,
+    kind: &str,
+    id: u32,
+) -> Result<Option<(String, String)>, String> {
+    let mut files = Files::open(path)?;
+    let Some((file, xml)) = files.resource(kind, id as i32)? else {
+        return Ok(None);
+    };
+    let doc = wsn::parse(&xml, &file)?;
+    let props = property(doc.root_element(), kind)?;
+    Ok(Some((
+        text(props, "Name").to_owned(),
+        display_text(text(props, "Description")),
+    )))
+}

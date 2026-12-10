@@ -75,7 +75,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### start
 
-`path`（文字列）に `list` が返したパスを渡します。成功するとプレイセッションが開き、最初の画面の応答を返します。WSNで未対応の命令に達すると、たとえば `unsupported WSN content Effect (効果)` のように命令名を含むエラーを返します。
+`path`（文字列）に `list` が返したパスを渡します。成功するとプレイセッションが開き、最初の画面の応答を返します。WSNで未対応の命令に達すると、たとえば `unsupported WSN content Effect (効果)` や `unsupported WSN event content: Branch/Status` のように命令名を含むエラーを返します。
 
 | 主な任意項目 | 型 | 意味 |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ WSNの会話応答例です。
 
 ### 戦闘
 
-ClassicとNEXTで共通です。 `phase: "battle"` は戦闘の行動を入力できる場面です。戦闘中のイベントで別の `phase` が返ったら、その場面の `choices` などに従います。戦闘が継続中ならイベント中も `battle` が入ります。
+Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は戦闘の行動を入力できる場面です。戦闘中のイベントで別の `phase` が返ったら、その場面の `choices` などに従います。戦闘が継続中ならイベント中も `battle` が入ります。
 
 - `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクション札の対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。開示された場合に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
 - `skill_members` と `battle_hands`、 `battle_orders` の添字は、いずれも0始まりの隊列位置です。 `skill_members` には味方の `name`、 `hp`、 `max_hp`、 `active` が入ります。消滅した冒険者は `vanished: true` です。行動できない冒険者の手札は空です。

@@ -76,24 +76,34 @@ fn card_view(
     view
 }
 
+fn stored_item_view(item: &BackpackItem, index: usize, quantity: u32) -> Value {
+    let mut view = card_view(
+        "item",
+        index,
+        &item.name,
+        quantity,
+        &item.classic_wid,
+        Metadata::item(ItemUse::read_stored(item), item.remaining_uses),
+        true,
+    );
+    if let Some(wsn) = &item.wsn {
+        if let Ok(card) = read_stored_item(item) {
+            view["description"] = json!(card.description);
+        }
+        if !wsn.image.is_empty() {
+            view["image"] = json!(wsn.image);
+        }
+    }
+    view
+}
+
 pub(crate) fn view(party: &Party) -> Value {
     let backpack: Vec<_> = party
         .backpack
         .iter()
         .enumerate()
         .map(|(index, card)| match card {
-            BackpackCard::ClassicItem(item) => card_view(
-                "item",
-                index,
-                &item.name,
-                item.quantity,
-                &item.classic_wid,
-                Metadata::item(
-                    ItemUse::read_classic(&item.classic_wid),
-                    item.remaining_uses,
-                ),
-                true,
-            ),
+            BackpackCard::ClassicItem(item) => stored_item_view(item, index, item.quantity),
             BackpackCard::NextItem(item) => card_view(
                 "item",
                 index,
@@ -163,7 +173,7 @@ pub(crate) fn view(party: &Party) -> Value {
             });
             let items = member.items.iter().enumerate().map(|(index, item)| {
                 let data = match item {
-                    EquippedItem::Classic(item) => &item.classic_wid,
+                    EquippedItem::Classic(item) => return stored_item_view(item, index, 1),
                     EquippedItem::Next(item) => &item.next_wid,
                 };
                 card_view(
@@ -262,6 +272,7 @@ pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> 
                                 quantity: 1,
                                 origin,
                                 classic_wid: data.as_ref().into(),
+                                wsn: None,
                                 remaining_uses: None,
                             }));
                     } else {

@@ -1,9 +1,11 @@
+mod wsn_battle;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+pub(crate) use wsn_battle::load_wsn_item;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use serde_json::{json, Value};
@@ -111,6 +113,8 @@ enum Action {
     BranchAbility(event::AbilityCheck),
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     ChangeClassicBackground(Vec<Rc<BackgroundCell>>),
+    ChangeWsnBackground(Vec<crate::wsn::ImageCell>),
+    WsnUnsupported(String),
     ChangeClassicFlag(String, Option<bool>),
     RedisplayClassic,
     MoveBackground {
@@ -1913,7 +1917,7 @@ impl Session {
                     .flatten()
                     .any(|member| !member.items.is_empty())
         });
-        if self.inn.is_some() || show_inventory {
+        if self.inn.is_some() || state.wsn_path.is_some() || show_inventory {
             if state.classic {
                 let mut party = state.inn_state.party.clone();
                 if finished {
@@ -2427,6 +2431,45 @@ pub(crate) fn read_item(mut input: &[u8]) -> Result<(String, u32, Vec<String>), 
 
 const RECYCLE_KEYCODE: &str = "リサイクル";
 
+fn read_stored_item(item: &BackpackItem) -> Result<CombatCard, String> {
+    if let Some(wsn) = &item.wsn {
+        return wsn_battle::read_item(&wsn.xml);
+    }
+    let mut input = item.classic_wid.as_ref();
+    let card = classic_battle::read_card(&mut input, 3, 1, 0, 0)?;
+    if !input.is_empty() {
+        return Err("unexpected data after classic item".into());
+    }
+    Ok(card)
+}
+
+pub(crate) fn stored_item_identity(item: &BackpackItem) -> Result<Option<(i32, String)>, String> {
+    match &item.wsn {
+        Some(wsn)
+            if item.classic_wid.is_empty() && wsn.image.len() <= scenario::MAX_IMAGE_BYTES =>
+        {
+            wsn_battle::item_identity(&wsn.xml).map(Some)
+        }
+        Some(_) => Err("inn has an invalid WSN item".into()),
+        None => crate::cards::read_item_identity(&item.classic_wid),
+    }
+}
+
+fn stored_item_matches(item: &BackpackItem, name: &str, description: &str) -> Result<bool, String> {
+    if item.wsn.is_some() {
+        return Ok(read_stored_item(item)?.matches_identity(name, description));
+    }
+    crate::cards::classic_item_matches(&item.classic_wid, name, description)
+}
+
+fn stored_item_has_keycode(item: &BackpackItem, keycode: &str) -> Result<bool, String> {
+    if item.wsn.is_some() {
+        return Ok(read_stored_item(item)?.has_keycode(keycode));
+    }
+    crate::cards::classic_item_has_keycode(&item.classic_wid, keycode)
+}
+
+#[derive(Clone)]
 struct ItemUse {
     initial_uses: Option<u32>,
     max_uses: u32,
@@ -2453,15 +2496,12 @@ impl ItemUse {
     fn for_equipped(item: &EquippedItem) -> Result<Self, String> {
         match item {
             EquippedItem::Next(item) => Self::read(&item.next_wid),
-            EquippedItem::Classic(item) => Self::read_classic(&item.classic_wid),
+            EquippedItem::Classic(item) => Self::read_stored(item),
         }
     }
 
-    fn read_classic(mut input: &[u8]) -> Result<Self, String> {
-        let card = classic_battle::read_card(&mut input, 3, 1, 0, 0)?;
-        if !input.is_empty() {
-            return Err("unexpected data after classic item".into());
-        }
+    fn read_stored(item: &BackpackItem) -> Result<Self, String> {
+        let card = read_stored_item(item)?;
         let recycle = card
             .selection
             .effect
@@ -2591,7 +2631,7 @@ pub(crate) fn validate_item_uses(item: &NextCardStack) -> Result<(), String> {
 
 pub(crate) fn validate_classic_item_uses(item: &BackpackItem) -> Result<(), String> {
     if let Some(remaining) = item.remaining_uses {
-        let definition = ItemUse::read_classic(&item.classic_wid)?;
+        let definition = ItemUse::read_stored(item)?;
         if !definition
             .initial_uses
             .is_some_and(|initial| remaining < initial)
@@ -2660,7 +2700,7 @@ pub(crate) fn equipped_item_view(item: &EquippedItem) -> Value {
 
 pub(crate) fn classic_item_view(item: &BackpackItem) -> Value {
     let mut view = json!({"id": item.id, "name": item.name, "quantity": item.quantity});
-    if let Ok(definition) = ItemUse::read_classic(&item.classic_wid) {
+    if let Ok(definition) = ItemUse::read_stored(item) {
         view["kind"] = json!("item");
         write_item_use_view(&mut view, definition, item.remaining_uses);
     }
@@ -2756,8 +2796,7 @@ fn matching_item_quantity(
 ) -> Result<u32, String> {
     match card {
         BackpackCard::ClassicItem(item)
-            if item.name == name
-                && crate::cards::classic_item_matches(&item.classic_wid, name, description)? =>
+            if item.name == name && stored_item_matches(item, name, description)? =>
         {
             Ok(item.quantity)
         }
@@ -2792,18 +2831,14 @@ fn equipped_item_matches(
 ) -> Result<bool, String> {
     match item {
         EquippedItem::Next(item) => next_item_matches(item, name, description),
-        EquippedItem::Classic(item) => {
-            crate::cards::classic_item_matches(&item.classic_wid, name, description)
-        }
+        EquippedItem::Classic(item) => stored_item_matches(item, name, description),
     }
 }
 
 fn equipped_item_has_keycode(item: &EquippedItem, keycode: &str) -> Result<bool, String> {
     match item {
         EquippedItem::Next(item) => next_item_has_keycode(item, keycode),
-        EquippedItem::Classic(item) => {
-            crate::cards::classic_item_has_keycode(&item.classic_wid, keycode)
-        }
+        EquippedItem::Classic(item) => stored_item_has_keycode(item, keycode),
     }
 }
 
@@ -3293,6 +3328,7 @@ fn read_action(
 
 #[derive(Clone)]
 struct EventState {
+    wsn_path: Option<PathBuf>,
     summary: PathBuf,
     title: String,
     directory: PathBuf,
@@ -3436,6 +3472,7 @@ impl EventState {
         member_names: Option<Vec<String>>,
     ) -> Self {
         Self {
+            wsn_path: None,
             summary: summary.to_owned(),
             title: title.to_owned(),
             directory: summary
@@ -3733,6 +3770,16 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, result)?;
                 }
                 Action::ChangeBackground(cells) => self.change_background(cells),
+                Action::ChangeWsnBackground(cells) => {
+                    let path = self
+                        .wsn_path
+                        .as_deref()
+                        .ok_or("missing WSN scenario path")?;
+                    self.backgrounds = crate::wsn::read_backgrounds(path, cells)?;
+                }
+                Action::WsnUnsupported(kind) => {
+                    return Err(format!("unsupported WSN event content: {kind}"))
+                }
                 Action::ChangeClassicBackground(cells) => {
                     change_classic_background(&mut self.backgrounds, cells);
                     self.redisplay_classic()?;
@@ -4244,7 +4291,11 @@ impl EventState {
                     }
                 }
                 Action::ClassicPackage { id, call } => {
-                    if let Some(package) = event::read_classic_package(&self.directory, *id)? {
+                    let package = match &self.wsn_path {
+                        Some(path) => crate::wsn::read_package(path, *id)?,
+                        None => event::read_classic_package(&self.directory, *id)?,
+                    };
+                    if let Some(package) = package {
                         let target_frame = Frame {
                             depth: frame.depth + 1,
                             ..Frame::entry(classic_battle::roots(&package))
@@ -4445,7 +4496,15 @@ impl EventState {
             "sounds": self.sounds,
         });
         match portrait {
-            Portrait::Image(path) => view["portrait"] = json!(path),
+            Portrait::Image(path) => {
+                view["portrait"] = json!(path);
+                if let Some(scenario) = self.wsn_path.as_deref().filter(|_| !path.is_empty()) {
+                    let image = crate::wsn::read_portrait(scenario, path)?;
+                    if !image.is_empty() {
+                        view["portrait_image"] = json!(image);
+                    }
+                }
+            }
             Portrait::PartyMember(slot) => view["speaker_slot"] = json!(slot),
             Portrait::Enemy(index) => view["speaker_enemy_id"] = json!(index),
             Portrait::Companion(id) => view["speaker_companion_id"] = json!(id),
@@ -4555,7 +4614,7 @@ impl EventState {
                 (EquippedItem::Next(item), stack.quantity)
             }
             Some(BackpackCard::ClassicItem(stack)) => {
-                ItemUse::read_classic(&stack.classic_wid)?;
+                ItemUse::read_stored(stack)?;
                 let mut item = stack.clone();
                 item.quantity = 1;
                 stack.quantity -= 1;
@@ -4974,6 +5033,7 @@ impl EventState {
                 quantity: overflow,
                 origin,
                 classic_wid: bytes.into(),
+                wsn: None,
                 remaining_uses: None,
             }));
         }
@@ -5193,6 +5253,9 @@ impl EventState {
     }
 
     fn beast_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
+        if let Some(path) = &self.wsn_path {
+            return wsn_battle::card_identity(path, "BeastCard", id);
+        }
         if !self.classic {
             return self.shared_card_identity(id, Header::Beast).map(Some);
         }
@@ -5470,7 +5533,7 @@ impl EventState {
         for card in &self.inn_state.party.backpack {
             let found = match card {
                 BackpackCard::ClassicItem(item) if search_items => {
-                    crate::cards::classic_item_has_keycode(&item.classic_wid, keycode)?
+                    stored_item_has_keycode(item, keycode)?
                 }
                 BackpackCard::NextItem(item) if search_items => {
                     next_item_has_keycode(item, keycode)?
@@ -5783,12 +5846,18 @@ impl EventState {
         if scope > if self.classic { 5 } else { 7 } {
             return Err(format!("unsupported skill removal scope {scope}"));
         }
-        let Some((skill, _)) = self.scenario_skill(id)? else {
+        let identity = match &self.wsn_path {
+            Some(path) => wsn_battle::card_identity(path, "SkillCard", id)?,
+            None => self
+                .scenario_skill(id)?
+                .map(|(skill, _)| (skill.name, skill.description)),
+        };
+        let Some((name, description)) = identity else {
             return Ok(());
         };
         let matches = |card: &BackpackSkill| -> Result<bool, String> {
             let card = read_skill(&card.wid)?;
-            Ok(card.name == skill.name && card.description == skill.description)
+            Ok(card.name == name && card.description == description)
         };
         let target = match scope {
             0 if self.classic => self.classic_selected_member(),
@@ -5906,7 +5975,7 @@ impl EventState {
                 .skill_cards
                 .iter()
                 .enumerate()
-                .filter(|(_, card)| card.matches_identity(&skill.name, &skill.description))
+                .filter(|(_, card)| card.matches_identity(&name, &description))
                 .map(|(index, _)| index)
                 .take(remaining)
                 .collect();
@@ -7990,6 +8059,7 @@ mod tests {
         ]);
         let mut session = Session {
             state: EventState {
+                wsn_path: None,
                 summary: PathBuf::from("Summary.wsm"),
                 title: String::new(),
                 directory: PathBuf::from("."),
@@ -8072,6 +8142,7 @@ mod tests {
         bytes.extend([0, 4, b'a', b'\r', b'\n', b'b', 1, 1, 0, 0]);
         let (nodes, _) = entry(&bytes).unwrap();
         let mut preview = EventState {
+            wsn_path: None,
             summary: PathBuf::from("Summary.wsm"),
             title: String::new(),
             directory: PathBuf::from("."),
@@ -8138,6 +8209,7 @@ mod tests {
     #[test]
     fn selected_coupon_branch_uses_the_slot_selected_by_the_party_branch() {
         let mut preview = EventState {
+            wsn_path: None,
             summary: PathBuf::from("Summary.wsm"),
             title: String::new(),
             directory: PathBuf::from("."),

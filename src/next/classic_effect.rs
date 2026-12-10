@@ -5,6 +5,7 @@ enum Scope {
     Selected,
     Random,
     Party,
+    CouponHolder,
 }
 
 #[derive(Clone)]
@@ -14,6 +15,7 @@ pub(crate) struct ClassicEffect {
     sound: Option<String>,
     check: Option<EffectCheck>,
     attribute: EffectAttribute,
+    coupon: String,
 }
 
 pub(crate) fn read_classic_effect(
@@ -81,18 +83,18 @@ pub(crate) fn read_classic_effect(
         sound,
         check,
         attribute,
+        coupon: String::new(),
     }))
 }
 
-// WSN event effects with an unconditional, untyped effect and party targets.
 pub(crate) fn read_wsn_effect(
     effect: roxmltree::Node<'_, '_>,
 ) -> Result<Option<ClassicEffect>, String> {
-    if effect.attribute("resisttype") != Some("Unfail")
-        || effect.attribute("effecttype") != Some("None")
-        || effect
-            .attribute("ignite")
-            .is_some_and(|value| value != "False")
+    use crate::wsn::number;
+
+    if effect
+        .attribute("ignite")
+        .is_some_and(|value| value != "False")
     {
         return Ok(None);
     }
@@ -100,64 +102,30 @@ pub(crate) fn read_wsn_effect(
         Some("Selected") => Scope::Selected,
         Some("Random") => Scope::Random,
         Some("Party") => Scope::Party,
+        Some("CouponHolder") => Scope::CouponHolder,
         _ => return Ok(None),
     };
-    let mut motions = Vec::new();
-    if let Some(list) = effect.children().find(|node| node.has_tag_name("Motions")) {
-        for node in list.children().filter(roxmltree::Node::is_element) {
-            if !node.has_tag_name("Motion") || node.attribute("element") != Some("All") {
-                return Ok(None);
-            }
-            let number = |attribute, default: i32| {
-                node.attribute(attribute).map_or(Ok(default), |value| {
-                    value
-                        .parse::<i32>()
-                        .map_err(|_| format!("invalid WSN motion {attribute}: {value}"))
-                })
-            };
-            let timed =
-                |condition, turns| CharacterMotion::Status(StatusMotion::Timed(condition, turns));
-            let motion_type = node.attribute("type").unwrap_or_default();
-            let motion = match motion_type {
-                "NoEffect" => continue,
-                "Heal" if node.attribute("damagetype") == Some("Max") => CharacterMotion::FullHeal,
-                "GetSkillPower" if node.attribute("damagetype") == Some("Max") => {
-                    CharacterMotion::RestoreSkills
-                }
-                "DisPoison" if node.attribute("damagetype") == Some("Max") => {
-                    CharacterMotion::Status(StatusMotion::Poison(-40))
-                }
-                "Normal" => CharacterMotion::Status(StatusMotion::Mentality(None, 0)),
-                "DisBind" => timed(TimedCondition::Bind, 0),
-                "DisSilence" => timed(TimedCondition::Silence, 0),
-                "FaceUp" => timed(
-                    TimedCondition::FaceUp,
-                    number("duration", 10)?.clamp(1, 999) as u16,
-                ),
-                "FaceDown" => timed(TimedCondition::FaceUp, 0),
-                "DisAntiMagic" => timed(TimedCondition::AntiMagic, 0),
-                "VanishBeast" => CharacterMotion::DismissSummons,
-                "EnhanceAction" | "EnhanceAvoid" | "EnhanceResist" | "EnhanceDefense" => {
-                    let kind = match motion_type {
-                        "EnhanceAction" => Enhancement::ALL[0],
-                        "EnhanceAvoid" => Enhancement::ALL[1],
-                        "EnhanceResist" => Enhancement::ALL[2],
-                        _ => Enhancement::ALL[3],
-                    };
-                    CharacterMotion::Enhance(
-                        kind,
-                        number("value", 0)?,
-                        number("duration", 10)?.clamp(0, 999) as u32,
-                    )
-                }
-                _ => return Ok(None),
-            };
-            motions.push(AttributedMotion {
-                element: MotionElement::All,
-                motion,
-            });
-        }
-    }
+    let Some(attribute) =
+        wsn_battle::effect_attribute(effect.attribute("effecttype").unwrap_or_default())
+    else {
+        return Ok(None);
+    };
+    let check = match effect.attribute("resisttype") {
+        Some(kind @ ("Avoid" | "Resist")) => Some(EffectCheck {
+            level: number(effect.attribute("level").unwrap_or("0"), "effect level")?,
+            success_rate: number(
+                effect.attribute("successrate").unwrap_or("0"),
+                "effect success rate",
+            )?,
+            aptitude: 6,
+            resistance: kind == "Resist",
+        }),
+        Some("Unfail") | None => None,
+        _ => return Ok(None),
+    };
+    let Some(motions) = wsn_battle::motions(effect, None, 0)? else {
+        return Ok(None);
+    };
     Ok(Some(ClassicEffect {
         scope,
         motions,
@@ -165,8 +133,12 @@ pub(crate) fn read_wsn_effect(
             .attribute("sound")
             .filter(|sound| !sound.is_empty())
             .map(|sound| sound.replace('\\', "/")),
-        check: None,
-        attribute: EffectAttribute::None,
+        check,
+        attribute,
+        coupon: effect
+            .attribute("holdingcoupon")
+            .unwrap_or_default()
+            .to_owned(),
     }))
 }
 
@@ -201,6 +173,14 @@ impl ClassicEffect {
             }
             Scope::Random => random().into_iter().collect(),
             Scope::Party => event::classic_member_candidates(status, members, true),
+            Scope::CouponHolder => event::classic_member_candidates(status, members, true)
+                .into_iter()
+                .filter(|&slot| {
+                    members
+                        .and_then(|members| members.get(usize::from(slot)))
+                        .is_some_and(|member| member.coupons.contains_key(&self.coupon))
+                })
+                .collect(),
         }
     }
 
@@ -313,6 +293,29 @@ impl ClassicEffect {
 
 impl EventState {
     pub(super) fn apply_classic_effect(&mut self, effect: &ClassicEffect) -> Result<(), String> {
+        if matches!(effect.scope, Scope::CouponHolder) {
+            let mut targets = Vec::new();
+            if let Some(battle) = self.battle.clone() {
+                for (index, enemy) in battle.enemies.iter().enumerate() {
+                    if self.enemy_visible(index, enemy)?
+                        && self.enemy_coupons(index)?.contains_key(&effect.coupon)
+                        && effect.allows_target(&self.enemy_state(index)?.status)
+                    {
+                        targets.push(Selected::Enemy(index));
+                    }
+                }
+            }
+            for companion in &self.classic_companions.0 {
+                if companion.state.coupons.contains_key(&effect.coupon)
+                    && effect.allows_target(&companion.state.status)
+                {
+                    targets.push(Selected::Companion(companion.id));
+                }
+            }
+            for target in targets {
+                self.apply_classic_effect_to(effect, target)?;
+            }
+        }
         if matches!(effect.scope, Scope::Selected) {
             if let Some(target @ Selected::Companion(id)) = self.selected {
                 if effect.allows_target(&self.classic_companions.state_mut(id)?.status) {
