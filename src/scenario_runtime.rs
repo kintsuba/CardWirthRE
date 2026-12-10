@@ -5307,7 +5307,9 @@ impl EventState {
     }
 
     fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
-        if self.classic {
+        if let Some(path) = &self.wsn_path {
+            wsn_content::card_identity(path, "ItemCard", id)
+        } else if self.classic {
             crate::cards::find_item_optional(&self.directory, id as i32)?
                 .map(|(name, bytes)| Ok((name, crate::cards::classic_item_description(&bytes)?)))
                 .transpose()

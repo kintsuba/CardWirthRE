@@ -810,6 +810,19 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 None => return Ok(unsupported()),
             },
         },
+        ("Lose", "Item") => Kind::SearchItem {
+            remove: true,
+            id: number(xml.attribute("id").unwrap_or("0"), "item ID")?
+                .try_into()
+                .map_err(|_| "negative item ID")?,
+            quantity: number(xml.attribute("number").unwrap_or("0"), "item quantity")?
+                .try_into()
+                .map_err(|_| "negative item quantity")?,
+            scope: match card_scope() {
+                Some(scope) => scope,
+                None => return Ok(unsupported()),
+            },
+        },
         ("Branch", "Gossip") => Kind::BranchGossip(attr("gossip").to_owned()),
         ("Get" | "Lose", "Gossip") => Kind::ChangeGossip {
             name: attr("gossip").to_owned(),

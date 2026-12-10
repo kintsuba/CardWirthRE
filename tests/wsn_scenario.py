@@ -369,6 +369,47 @@ def check_info_cards(root):
     assert removed["result"]["info_cards"] == []
 
 
+def check_item_loss(root):
+    area = """<Area><Property><Id>7</Id><Name>入口</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Get type="Item" id="1" targets="Selected"/>
+<Get type="Item" id="1" targets="Backpack" number="2"/>
+<Get type="Item" id="2" targets="Backpack"/>
+<Talk type="Message"><Text>何枚返しますか？</Text><Contents>
+<ContentsLine>
+<Lose type="Item" name="二枚" id="1" targets="Field" number="2"/>
+<End complete="False"/>
+</ContentsLine>
+<ContentsLine>
+<Lose type="Item" name="すべて" id="1" targets="Field" number="0"/>
+<Lose type="Item" id="99" targets="Field" number="0"/>
+<End complete="False"/>
+</ContentsLine>
+</Contents></Talk>
+</ContentsLine></Contents></Event></Events></Area>"""
+    path = root / "item-loss.wsn"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY.replace('dataVersion="2"', 'dataVersion="3"'))
+        archive.writestr("Area/01.xml", area)
+        for item_id, description in ((1, "借りた鍵。"), (2, "別の鍵。")):
+            archive.writestr(f"ItemCard/{item_id}.xml", f"""<ItemCard><Property>
+<Id>{item_id}</Id><Name>鍵</Name><Description>{description}</Description>
+<UseLimit>0</UseLimit></Property></ItemCard>""")
+
+    for choice, expected in ((0, {"借りた鍵。": 1, "別の鍵。": 1}), (1, {"別の鍵。": 1})):
+        save = root / f"item-loss-{choice}.json"
+        opening, returned = engine_requests(
+            dict(command="start", path=str(path), inn_path=str(save), member_levels=[1]),
+            dict(command="choose", id=choice),
+        )
+        assert opening["result"]["message"] == "何枚返しますか？"
+        assert returned["result"]["inn_saved"], returned
+        inventory, = engine_requests(dict(command="inn_inventory", inn_path=str(save)))
+        backpack = inventory["result"]["backpack"]
+        assert {card["description"]: card["quantity"] for card in backpack} == expected
+        assert json.loads(save.read_bytes())["party"]["members"][0].get("items", []) == []
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
@@ -383,4 +424,5 @@ if __name__ == "__main__":
             check_rated_selection(Path(directory))
             check_battle(Path(directory))
             check_info_cards(Path(directory))
+            check_item_loss(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")
