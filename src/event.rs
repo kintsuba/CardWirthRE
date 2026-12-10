@@ -50,7 +50,7 @@ pub(crate) struct Scene {
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
     pub(crate) party_visible: bool,
-    pub(crate) companions: scenario_runtime::ClassicCompanions,
+    pub(crate) companions: scenario_runtime::Companions,
     pub(crate) party_beasts: scenario_runtime::PartyBeasts,
     pub(crate) info_cards: Vec<scenario_runtime::InfoCard>,
     pub(crate) compatibility: ClassicCompatibility,
@@ -125,7 +125,7 @@ impl Scene {
             steps: Ok(HashMap::new()),
             backgrounds: Vec::new(),
             party_visible: true,
-            companions: scenario_runtime::ClassicCompanions::default(),
+            companions: scenario_runtime::Companions::default(),
             party_beasts: scenario_runtime::PartyBeasts::new(),
             info_cards: Vec::new(),
             compatibility: ClassicCompatibility::default(),
@@ -414,7 +414,7 @@ pub(crate) enum Kind {
         add: bool,
     },
     ChangeMoney(i64),
-    Effect(scenario_runtime::ClassicEffect),
+    Effect(scenario_runtime::EventEffect),
     GetItem {
         id: i32,
         quantity: i32,
@@ -1088,7 +1088,7 @@ impl Conversation {
                     levels,
                     status: condition,
                 } => {
-                    let candidate = scenario_runtime::select_classic_area_cast(
+                    let candidate = scenario_runtime::select_area_cast(
                         &inn_state.party,
                         status,
                         scene,
@@ -1104,7 +1104,7 @@ impl Conversation {
                     category,
                     keycode,
                 } => {
-                    let (found, selected) = scenario_runtime::classic_area_keycode(
+                    let (found, selected) = scenario_runtime::area_has_keycode(
                         directory,
                         scene,
                         inn_state,
@@ -1411,8 +1411,8 @@ impl Conversation {
                     quantity,
                     scope,
                 } => {
-                    use scenario_runtime::ClassicSkillResult;
-                    let (result, selected) = scenario_runtime::classic_area_skills(
+                    use scenario_runtime::AreaSkillResult;
+                    let (result, selected) = scenario_runtime::area_skills(
                         directory,
                         scene,
                         inn_state,
@@ -1425,15 +1425,15 @@ impl Conversation {
                     )?;
                     self.selected = selected;
                     match result {
-                        ClassicSkillResult::Branch(found) => {
+                        AreaSkillResult::Branch(found) => {
                             next = self.boolean_child(node, found, scene)?
                         }
-                        ClassicSkillResult::Learn(learning) => {
+                        AreaSkillResult::Learn(learning) => {
                             self.current = Some(id);
                             self.skill_learning = Some(learning);
                             return Ok(());
                         }
-                        ClassicSkillResult::Continue => {}
+                        AreaSkillResult::Continue => {}
                     }
                 }
                 Kind::BeastCard {
@@ -1442,7 +1442,7 @@ impl Conversation {
                     quantity,
                     scope,
                 } => {
-                    let (found, selected) = scenario_runtime::classic_area_beasts(
+                    let (found, selected) = scenario_runtime::area_beasts(
                         directory,
                         scene,
                         inn_state,
@@ -1464,7 +1464,7 @@ impl Conversation {
                     quantity,
                     scope,
                 } => {
-                    let (found, selected) = scenario_runtime::classic_area_items(
+                    let (found, selected) = scenario_runtime::area_items(
                         directory,
                         scene,
                         inn_state,

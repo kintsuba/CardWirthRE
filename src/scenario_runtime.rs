@@ -1,14 +1,12 @@
 //! Scenario execution shared by Classic, NEXT, and WSN, including battles,
 //! card effects, and backgrounds. NEXT also uses this module to run area events.
 
-mod wsn_battle;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-pub(crate) use wsn_battle::load_wsn_item;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use serde_json::{json, Value};
@@ -25,27 +23,29 @@ use crate::skill::{
     TimedCondition,
 };
 
+mod area_session;
 mod battle_round;
 mod card_play;
-mod classic_battle;
+mod classic_binary;
+mod companions;
+mod event_actions;
+mod event_effect;
 pub(crate) mod inventory;
-pub(crate) use classic_battle::classic_area_keycode;
-pub(crate) use classic_battle::select_classic_area_cast;
-pub(crate) use classic_battle::ClassicCompanions;
-pub(crate) use classic_battle::{
-    classic_area_beasts, classic_area_items, classic_area_skills, read_classic_beast,
-    ClassicSkillResult,
+mod next_checkpoint;
+mod wsn_content;
+
+pub(crate) use area_session::{
+    area_beasts, area_has_keycode, area_items, area_skills, select_area_cast, AreaSkillResult,
 };
-mod classic_effect;
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
-mod next_checkpoint;
-pub(crate) use classic_battle::{
-    import_classic_party_profiles, load_party_beasts, save_party_beasts,
-};
-pub(crate) use classic_effect::{read_classic_effect, read_wsn_effect, ClassicEffect};
+pub(crate) use classic_binary::{import_classic_party_profiles, read_classic_beast};
+pub(crate) use companions::Companions;
+pub(crate) use event_effect::{read_classic_effect, read_wsn_effect, EventEffect};
+pub(crate) use inventory::{load_party_beasts, save_party_beasts};
 pub(crate) use next_checkpoint::resume_next;
 use next_checkpoint::CardSource;
+pub(crate) use wsn_content::load_wsn_item;
 
 pub(crate) type PartyBeasts = HashMap<u8, Vec<CombatCard>>;
 
@@ -87,7 +87,7 @@ enum Action {
         check: Option<EffectCheck>,
         attribute: EffectAttribute,
     },
-    ClassicEffect(ClassicEffect),
+    EventEffect(EventEffect),
     ChangeArea(u32),
     ChangeClassicArea(i32),
     StartBattle(u32),
@@ -2346,7 +2346,7 @@ pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
         let (id, _, _) = crate::cards::read_classic_card_header(&mut input, 5)?
             .ok_or("invalid classic skill header")?;
         let mut input = bytes;
-        let card = classic_battle::read_card(&mut input, 5, 1, 0, 0)?;
+        let card = classic_binary::read_card(&mut input, 5, 1, 0, 0)?;
         if !input.is_empty() || card.selection.name.is_empty() {
             return Err("invalid classic skill record".into());
         }
@@ -2437,10 +2437,10 @@ const RECYCLE_KEYCODE: &str = "リサイクル";
 
 fn read_stored_item(item: &BackpackItem) -> Result<CombatCard, String> {
     if let Some(wsn) = &item.wsn {
-        return wsn_battle::read_item(&wsn.xml);
+        return wsn_content::read_item(&wsn.xml);
     }
     let mut input = item.classic_wid.as_ref();
-    let card = classic_battle::read_card(&mut input, 3, 1, 0, 0)?;
+    let card = classic_binary::read_card(&mut input, 3, 1, 0, 0)?;
     if !input.is_empty() {
         return Err("unexpected data after classic item".into());
     }
@@ -2452,7 +2452,7 @@ pub(crate) fn stored_item_identity(item: &BackpackItem) -> Result<Option<(i32, S
         Some(wsn)
             if item.classic_wid.is_empty() && wsn.image.len() <= scenario::MAX_IMAGE_BYTES =>
         {
-            wsn_battle::item_identity(&wsn.xml).map(Some)
+            wsn_content::item_identity(&wsn.xml).map(Some)
         }
         Some(_) => Err("inn has an invalid WSN item".into()),
         None => crate::cards::read_item_identity(&item.classic_wid),
@@ -3347,7 +3347,7 @@ struct EventState {
     classic: bool,
     classic_steps: Result<HashMap<String, ClassicStep>, String>,
     classic_compatibility: event::ClassicCompatibility,
-    classic_companions: ClassicCompanions,
+    classic_companions: Companions,
     music: String,
     bgm: Vec<String>,
     sounds: Vec<String>,
@@ -3426,14 +3426,14 @@ impl InfoCard {
             return Ok(());
         }
         let wid = if classic {
-            classic_battle::find_wid_optional(directory, id, 4)?
+            classic_binary::find_wid_optional(directory, id, 4)?
         } else {
             find_wid_optional(directory, id, Header::Info)?
         };
         if let Some(wid) = wid {
             let mut input = &wid.bytes[wid.offset..];
             let description = if classic {
-                classic_battle::classic_text(&mut input, "classic info card description")
+                classic_binary::classic_text(&mut input, "classic info card description")
             } else {
                 text(&mut input, "NEXT info card description")
             }
@@ -3511,7 +3511,7 @@ impl EventState {
             classic: false,
             classic_steps: Ok(HashMap::new()),
             classic_compatibility: event::ClassicCompatibility::default(),
-            classic_companions: ClassicCompanions::default(),
+            classic_companions: Companions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),
             embedded_sounds: Vec::new(),
@@ -3901,8 +3901,8 @@ impl EventState {
                         });
                     }
                 }
-                Action::ClassicEffect(effect) => {
-                    self.apply_classic_effect(effect)?;
+                Action::EventEffect(effect) => {
+                    self.apply_event_effect(effect)?;
                     if self.status.iter().any(|status| status.vanished)
                         && self.inn_state.party.classic_game_over(&self.status)
                     {
@@ -4328,7 +4328,7 @@ impl EventState {
                     if let Some(package) = package {
                         let target_frame = Frame {
                             depth: frame.depth + 1,
-                            ..Frame::entry(classic_battle::roots(&package))
+                            ..Frame::entry(event_actions::event_roots(&package))
                         };
                         if (*call || has_caller) && !node.children.is_empty() {
                             frames.push(target_frame);
@@ -4985,7 +4985,7 @@ impl EventState {
             return Ok(());
         };
         read_classic_beast(&bytes)?;
-        let card = classic_battle::classic_granted_beast(&bytes)?;
+        let card = classic_binary::classic_granted_beast(&bytes)?;
         // For Classic acquisition, scopes 4 and 5 also give to the shared backpack.
         let mut overflow = if scope >= 3 { quantity } else { 0 };
         let mut grant = |state: &mut Self, target, count| -> Result<(), String> {
@@ -5284,7 +5284,7 @@ impl EventState {
 
     fn beast_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
         if let Some(path) = &self.wsn_path {
-            return wsn_battle::card_identity(path, "BeastCard", id);
+            return wsn_content::card_identity(path, "BeastCard", id);
         }
         if !self.classic {
             return self.shared_card_identity(id, Header::Beast).map(Some);
@@ -5877,7 +5877,7 @@ impl EventState {
             return Err(format!("unsupported skill removal scope {scope}"));
         }
         let identity = match &self.wsn_path {
-            Some(path) => wsn_battle::card_identity(path, "SkillCard", id)?,
+            Some(path) => wsn_content::card_identity(path, "SkillCard", id)?,
             None => self
                 .scenario_skill(id)?
                 .map(|(skill, _)| (skill.name, skill.description)),
@@ -6650,7 +6650,7 @@ impl EventState {
         let mut cancelled = false;
         let mut vanished = false;
         for motion in motions {
-            if classic && !classic_effect::can_apply_motion(&motion.motion, status) {
+            if classic && !event_effect::can_apply_motion(&motion.motion, status) {
                 continue;
             }
             let Some(motion) = motion.against(profile, resisted, caster_level, aptitude) else {
@@ -7679,7 +7679,7 @@ fn read_motion_records(
                     return Err("NEXT embedded beast cards exceed supported depth".into());
                 }
                 let card = if let Some(tree_depth) = classic_tree_depth {
-                    classic_battle::read_card(input, 6, 1, embedded_depth + 1, tree_depth)?
+                    classic_binary::read_card(input, 6, 1, embedded_depth + 1, tree_depth)?
                 } else {
                     read_beast_record(input, embedded_depth + 1)?.1
                 };
@@ -8146,7 +8146,7 @@ mod tests {
                 classic: false,
                 classic_steps: Ok(HashMap::new()),
                 classic_compatibility: event::ClassicCompatibility::default(),
-                classic_companions: ClassicCompanions::default(),
+                classic_companions: Companions::default(),
                 variables: Some(crate::scenario::NextVariables {
                     flags: HashMap::from([(
                         "changed".into(),
@@ -8230,7 +8230,7 @@ mod tests {
             classic: false,
             classic_steps: Ok(HashMap::new()),
             classic_compatibility: event::ClassicCompatibility::default(),
-            classic_companions: ClassicCompanions::default(),
+            classic_companions: Companions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),
             embedded_sounds: Vec::new(),
@@ -8297,7 +8297,7 @@ mod tests {
             classic: false,
             classic_steps: Ok(HashMap::new()),
             classic_compatibility: event::ClassicCompatibility::default(),
-            classic_companions: ClassicCompanions::default(),
+            classic_companions: Companions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),
             embedded_sounds: Vec::new(),

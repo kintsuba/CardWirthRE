@@ -49,7 +49,7 @@ fn scan(directory: &Path) -> Result<Value, String> {
 }
 
 enum Session {
-    Classic(ClassicSession),
+    Area(AreaSession),
     Next {
         title: String,
         session: scenario_runtime::Session,
@@ -57,7 +57,7 @@ enum Session {
 }
 
 #[derive(Clone)]
-struct ClassicSession {
+struct AreaSession {
     title: String,
     conversation: event::Conversation,
     cards: Result<Vec<cards::Card>, String>,
@@ -77,7 +77,7 @@ fn open_event(
     summary: scenario::Summary,
     mut inn_state: inn::InnState,
     inn: Option<inn::Inn>,
-) -> Result<ClassicSession, String> {
+) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -109,7 +109,7 @@ fn open_event(
         .collect::<Result<Vec<_>, _>>()?;
     scene.redisplay(&inn_state, &status, None);
     conversation.start(&mut inn_state, &mut status, &directory, &mut scene)?;
-    Ok(ClassicSession {
+    Ok(AreaSession {
         title: summary.title,
         conversation,
         cards,
@@ -163,7 +163,7 @@ fn find_classic_area(directory: &Path, id: i32) -> Result<Option<PathBuf>, Strin
     Ok(found)
 }
 
-fn visible_cards(session: &ClassicSession) -> Result<Vec<(usize, &cards::Card)>, String> {
+fn visible_cards(session: &AreaSession) -> Result<Vec<(usize, &cards::Card)>, String> {
     let mut visible = Vec::new();
     for (id, card) in session
         .cards
@@ -187,8 +187,8 @@ fn visible_cards(session: &ClassicSession) -> Result<Vec<(usize, &cards::Card)>,
     Ok(visible)
 }
 
-fn view(session: &ClassicSession) -> Result<Value, String> {
-    let mut result = classic_view(session)?;
+fn view(session: &AreaSession) -> Result<Value, String> {
+    let mut result = area_view(session)?;
     if !session.conversation.ends_scenario() {
         result["companions"] = json!(session.scene.companions);
         if !session.conversation.game_over {
@@ -232,12 +232,12 @@ fn view(session: &ClassicSession) -> Result<Value, String> {
     Ok(result)
 }
 
-fn advance_classic(session: &mut ClassicSession) -> Result<Value, String> {
-    advance_classic_with_budget(session, &mut 64)
+fn advance_area(session: &mut AreaSession) -> Result<Value, String> {
+    advance_area_with_budget(session, &mut 64)
 }
 
-fn advance_classic_with_budget(
-    session: &mut ClassicSession,
+fn advance_area_with_budget(
+    session: &mut AreaSession,
     area_budget: &mut usize,
 ) -> Result<Value, String> {
     let mut bgm = Vec::new();
@@ -292,7 +292,7 @@ fn advance_classic_with_budget(
             .bgm
             .last()
             .map_or(session.music.as_str(), String::as_str);
-        let (battle, result) = scenario_runtime::Session::classic_battle(
+        let (battle, result) = scenario_runtime::Session::area_battle(
             &session.area_path,
             &session.title,
             id,
@@ -305,7 +305,7 @@ fn advance_classic_with_budget(
         let bgm = std::mem::take(&mut session.conversation.bgm);
         let sounds = std::mem::take(&mut session.conversation.sounds);
         let mut result =
-            finish_classic_battle_with_budget(session, battle, result, false, area_budget)?;
+            finish_area_action_with_budget(session, battle, result, false, area_budget)?;
         for (key, signals) in [
             ("bgm", json!(bgm)),
             ("sounds", json!(sounds)),
@@ -355,17 +355,17 @@ fn advance_classic_with_budget(
     Ok(result)
 }
 
-fn finish_classic_battle(
-    session: &mut ClassicSession,
+fn finish_area_action(
+    session: &mut AreaSession,
     battle: scenario_runtime::Session,
     result: Value,
     resume: bool,
 ) -> Result<Value, String> {
-    finish_classic_battle_with_budget(session, battle, result, resume, &mut 64)
+    finish_area_action_with_budget(session, battle, result, resume, &mut 64)
 }
 
-fn finish_classic_battle_with_budget(
-    session: &mut ClassicSession,
+fn finish_area_action_with_budget(
+    session: &mut AreaSession,
     battle: scenario_runtime::Session,
     result: Value,
     resume: bool,
@@ -401,11 +401,11 @@ fn finish_classic_battle_with_budget(
     let mut updated = session.clone();
     updated.conversation.finish_battle();
     let selected = if area_change.is_some() {
-        battle.classic_selection()
+        battle.area_selection()
     } else {
         updated.conversation.selection()
     };
-    let scene = battle.classic_scene();
+    let scene = battle.area_scene();
     updated.conversation.set_selection(selected.filter(|&cast| {
         match cast {
             scenario_runtime::Selected::Party(slot) => status
@@ -422,7 +422,7 @@ fn finish_classic_battle_with_budget(
     updated.status = status;
     updated.scene = scene;
     updated.battle = None;
-    let mut next = advance_classic_with_budget(&mut updated, area_budget)?;
+    let mut next = advance_area_with_budget(&mut updated, area_budget)?;
     *session = updated;
     for key in [
         "battle_actions",
@@ -454,8 +454,8 @@ fn prepend_classic_signals(result: &mut Value, key: &str, signals: &Value) {
     }
 }
 
-fn classic_skill_action(
-    session: &mut ClassicSession,
+fn area_skill_action(
+    session: &mut AreaSession,
     slot: usize,
     index: usize,
     action: PocketAction,
@@ -493,8 +493,8 @@ fn classic_skill_action(
     Ok(result)
 }
 
-fn classic_card_action(
-    session: &mut ClassicSession,
+fn area_card_action(
+    session: &mut AreaSession,
     slot: usize,
     index: usize,
     action: PocketAction,
@@ -512,7 +512,7 @@ fn classic_card_action(
     if action == PocketAction::Use {
         inn.party.finish_skill_moves();
     }
-    let mut zone = scenario_runtime::Session::classic_zone(
+    let mut zone = scenario_runtime::Session::area_card_session(
         &session.area_path,
         &session.title,
         &session.scene,
@@ -525,10 +525,10 @@ fn classic_card_action(
     } else {
         zone.skill_action(slot, index, action, target)?
     };
-    finish_classic_battle(session, zone, result, true)
+    finish_area_action(session, zone, result, true)
 }
 
-fn classic_view(session: &ClassicSession) -> Result<Value, String> {
+fn area_view(session: &AreaSession) -> Result<Value, String> {
     let title = &session.title;
     let conversation = &session.conversation;
     if conversation.game_over {
@@ -926,7 +926,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 }
             }
             let mut opened = open_event(path, summary, inn_state, inn)?;
-            let result = advance_classic(&mut opened)?;
+            let result = advance_area(&mut opened)?;
             if command == "preview"
                 && !matches!(
                     result["phase"].as_str(),
@@ -936,7 +936,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 return Err("no opening message".into());
             }
             if command == "start" {
-                *session = Some(Session::Classic(opened));
+                *session = Some(Session::Area(opened));
             }
             Ok(result)
         }
@@ -972,10 +972,10 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             };
             match session.as_mut().ok_or("no active session")? {
                 Session::Next { title, session } => Ok(next_view(title, run(session)?, session)),
-                Session::Classic(session) => {
+                Session::Area(session) => {
                     let mut battle = session.battle.clone().ok_or("no active classic battle")?;
                     let result = run(&mut battle)?;
-                    finish_classic_battle(session, battle, result, true)
+                    finish_area_action(session, battle, result, true)
                 }
             }
         }
@@ -1011,10 +1011,10 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             };
             let index = index(key)?;
             match session.as_mut().ok_or("no active session")? {
-                Session::Classic(session) if item || action == PocketAction::Use => {
-                    classic_card_action(session, slot, index, action, item, target)
+                Session::Area(session) if item || action == PocketAction::Use => {
+                    area_card_action(session, slot, index, action, item, target)
                 }
-                Session::Classic(session) => classic_skill_action(session, slot, index, action),
+                Session::Area(session) => area_skill_action(session, slot, index, action),
                 Session::Next { title, session } => {
                     let result = if item {
                         session.item_action(slot, index, action, target)?
@@ -1034,20 +1034,20 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
         }
         Some("adventure_inventory") => {
             let party = match session.as_ref().ok_or("no active session")? {
-                Session::Classic(session) if session.battle.is_none() && !session.terminal => {
-                    let view = classic_view(session)?;
+                Session::Area(session) if session.battle.is_none() && !session.terminal => {
+                    let view = area_view(session)?;
                     if view["phase"] != "area" || view["finished"] == true {
                         return Err("not in area".into());
                     }
                     &session.inn_state.party
                 }
-                Session::Classic(_) => return Err("not in area".into()),
+                Session::Area(_) => return Err("not in area".into()),
                 Session::Next { session, .. } => session.camp_inventory_party()?,
             };
             Ok(scenario_runtime::inventory::view(party))
         }
         Some("finish_skill_moves") => {
-            let Some(Session::Classic(session)) = session.as_mut() else {
+            let Some(Session::Area(session)) = session.as_mut() else {
                 return Err("no active classic session".into());
             };
             if session.battle.is_some() || session.terminal {
@@ -1069,7 +1069,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or("invalid ID")?;
             let session = match session {
-                Session::Classic(session) => session,
+                Session::Area(session) => session,
                 Session::Next { title, session } => {
                     let result = if command == "click" {
                         session.click(id)?
@@ -1087,7 +1087,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                     return Err("not in area".into());
                 }
                 let result = battle.choose(id)?;
-                return finish_classic_battle(session, battle, result, true);
+                return finish_area_action(session, battle, result, true);
             }
             let mut updated = session.clone();
             let next = if command == "click" {
@@ -1128,7 +1128,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 next
             };
             updated.conversation = next;
-            let result = advance_classic(&mut updated)?;
+            let result = advance_area(&mut updated)?;
             *session = updated;
             Ok(result)
         }

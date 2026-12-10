@@ -1,3 +1,5 @@
+//! Effect events used by Classic and WSN scenarios.
+
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -9,7 +11,7 @@ enum Scope {
 }
 
 #[derive(Clone)]
-pub(crate) struct ClassicEffect {
+pub(crate) struct EventEffect {
     scope: Scope,
     motions: Vec<AttributedMotion>,
     sound: Option<String>,
@@ -22,13 +24,13 @@ pub(crate) fn read_classic_effect(
     input: &mut &[u8],
     tree_depth: usize,
     embedded_depth: u8,
-) -> Result<Option<ClassicEffect>, String> {
+) -> Result<Option<EventEffect>, String> {
     let level = read_i32(input, "classic effect level")?.clamp(-65536, 65536);
     let scope = byte(input, "classic effect target")?;
     let attribute = byte(input, "classic effect attribute")?;
     let resist = byte(input, "classic effect check")?;
     let success_rate = read_i32(input, "classic effect success rate")?;
-    let sound = classic_battle::classic_sound(input)?;
+    let sound = classic_binary::classic_sound(input)?;
     let visual = byte(input, "classic effect visual")?;
     let count = u32::try_from(read_i32(input, "classic effect motion count")?)
         .map_err(|_| "invalid classic effect motion count")?;
@@ -77,7 +79,7 @@ pub(crate) fn read_classic_effect(
             _ => {}
         }
     }
-    Ok(Some(ClassicEffect {
+    Ok(Some(EventEffect {
         scope,
         motions,
         sound,
@@ -89,7 +91,7 @@ pub(crate) fn read_classic_effect(
 
 pub(crate) fn read_wsn_effect(
     effect: roxmltree::Node<'_, '_>,
-) -> Result<Option<ClassicEffect>, String> {
+) -> Result<Option<EventEffect>, String> {
     use crate::wsn::number;
 
     if effect
@@ -106,7 +108,7 @@ pub(crate) fn read_wsn_effect(
         _ => return Ok(None),
     };
     let Some(attribute) =
-        wsn_battle::effect_attribute(effect.attribute("effecttype").unwrap_or_default())
+        wsn_content::effect_attribute(effect.attribute("effecttype").unwrap_or_default())
     else {
         return Ok(None);
     };
@@ -123,10 +125,10 @@ pub(crate) fn read_wsn_effect(
         Some("Unfail") | None => None,
         _ => return Ok(None),
     };
-    let Some(motions) = wsn_battle::motions(effect, None, 0)? else {
+    let Some(motions) = wsn_content::motions(effect, None, 0)? else {
         return Ok(None);
     };
-    Ok(Some(ClassicEffect {
+    Ok(Some(EventEffect {
         scope,
         motions,
         sound: effect
@@ -159,7 +161,7 @@ pub(super) fn can_apply_motion(motion: &CharacterMotion, status: &MemberStatus) 
         )
 }
 
-impl ClassicEffect {
+impl EventEffect {
     fn party_targets(
         &self,
         selected: &mut Option<u8>,
@@ -293,7 +295,7 @@ impl ClassicEffect {
 }
 
 impl EventState {
-    pub(super) fn apply_classic_effect(&mut self, effect: &ClassicEffect) -> Result<(), String> {
+    pub(super) fn apply_event_effect(&mut self, effect: &EventEffect) -> Result<(), String> {
         if matches!(effect.scope, Scope::CouponHolder) {
             let mut targets = Vec::new();
             if let Some(battle) = self.battle.clone() {
@@ -314,13 +316,13 @@ impl EventState {
                 }
             }
             for target in targets {
-                self.apply_classic_effect_to(effect, target)?;
+                self.apply_event_effect_to(effect, target)?;
             }
         }
         if matches!(effect.scope, Scope::Selected) {
             if let Some(target @ Selected::Companion(id)) = self.selected {
                 if effect.allows_target(&self.classic_companions.state_mut(id)?.status) {
-                    self.apply_classic_effect_to(effect, target)?;
+                    self.apply_event_effect_to(effect, target)?;
                 }
                 return Ok(());
             }
@@ -335,7 +337,7 @@ impl EventState {
             } else if matches!(effect.scope, Scope::Selected) {
                 let target = Selected::Enemy(index);
                 if effect.allows_target(&self.enemy_state(index)?.status) {
-                    self.apply_classic_effect_to(effect, target)?;
+                    self.apply_event_effect_to(effect, target)?;
                 }
                 return Ok(());
             }
@@ -354,15 +356,15 @@ impl EventState {
         }
         for slot in slots {
             if effect.allows_target(&self.status[usize::from(slot)]) {
-                self.apply_classic_effect_to(effect, Selected::Party(slot))?;
+                self.apply_event_effect_to(effect, Selected::Party(slot))?;
             }
         }
         Ok(())
     }
 
-    fn apply_classic_effect_to(
+    fn apply_event_effect_to(
         &mut self,
-        effect: &ClassicEffect,
+        effect: &EventEffect,
         target: Selected,
     ) -> Result<(), String> {
         if self

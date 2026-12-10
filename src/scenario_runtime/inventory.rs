@@ -190,7 +190,7 @@ pub(crate) fn view(party: &Party) -> Value {
                 .classic_attachments
                 .iter()
                 .map(|data| {
-                    classic_battle::read_classic_attachment(data, member.level)
+                    classic_binary::read_classic_attachment(data, member.level)
                         .map(|card| (data, card))
                 })
                 .chain(member.next_attachments.iter().map(|data| {
@@ -342,7 +342,7 @@ fn give(
                 member,
                 (usize::from(member.level) + 2).div_ceil(4).clamp(1, 10),
             )?;
-            let card = classic_battle::classic_granted_beast(&beast.classic_wid)?;
+            let card = classic_binary::classic_granted_beast(&beast.classic_wid)?;
             let Some(SavedAttachment::Classic(data)) = card.saved_attachment else {
                 return Err("この召喚獣は渡せません。".into());
             };
@@ -380,4 +380,62 @@ fn check_beast_space(member: &Member, capacity: usize) -> Result<(), String> {
         return Err("召喚獣の持ち札がいっぱいです。".into());
     }
     Ok(())
+}
+
+pub(crate) fn save_party_beasts(party: &mut Party, beasts: &PartyBeasts) {
+    for (slot, member) in party.members.iter_mut().flatten().enumerate() {
+        member.classic_attachments = beasts
+            .get(&(slot as u8))
+            .into_iter()
+            .flatten()
+            .filter(|card| !card.exhausted_beast())
+            .filter_map(|card| {
+                let SavedAttachment::Classic(raw) = card.saved_attachment.as_ref()? else {
+                    return None;
+                };
+                Some(match card.uses {
+                    Some(uses) if card.uses != card.limit => {
+                        let mut updated = raw.to_vec();
+                        let (offset, _) = classic_binary::classic_attachment_use_offset(raw)
+                            .expect("a saved attachment was already validated");
+                        updated[offset..offset + 4].copy_from_slice(&uses.to_le_bytes());
+                        updated.into()
+                    }
+                    _ => raw.clone(),
+                })
+            })
+            .collect();
+        member.next_attachments = beasts
+            .get(&(slot as u8))
+            .into_iter()
+            .flatten()
+            .filter_map(|card| match &card.saved_attachment {
+                Some(SavedAttachment::Next(raw)) => Some(raw.clone()),
+                _ => None,
+            })
+            .collect();
+    }
+}
+
+pub(crate) fn load_party_beasts(party: &Party) -> Result<PartyBeasts, String> {
+    let mut beasts = PartyBeasts::new();
+    for (slot, member) in party.members.iter().flatten().enumerate() {
+        let cards = member
+            .classic_attachments
+            .iter()
+            .map(|data| classic_binary::read_classic_attachment(data, member.level))
+            .chain(member.next_attachments.iter().map(|raw| {
+                let mut input = raw.as_ref();
+                let (_, card) = read_beast_record(&mut input, 0)?;
+                if !input.is_empty() || !card.attached {
+                    return Err("invalid NEXT attachment".into());
+                }
+                Ok(card)
+            }))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !cards.is_empty() {
+            beasts.insert(slot as u8, cards);
+        }
+    }
+    Ok(beasts)
 }

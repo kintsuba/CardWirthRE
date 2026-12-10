@@ -1,3 +1,5 @@
+//! Saving and resuming an adventure in the NEXT format.
+
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -63,7 +65,7 @@ impl SavedCard {
                 skill.cast_card(data.clone(), level)
             }
             CardSource::ClassicAttachment(data) => {
-                classic_battle::read_classic_attachment(data, level)?
+                classic_binary::read_classic_attachment(data, level)?
             }
         };
         card.uses = self.uses;
@@ -93,7 +95,7 @@ struct SavedCompanion {
 }
 
 impl SavedCompanion {
-    fn capture(companion: &classic_battle::ClassicCompanion) -> Result<Self, String> {
+    fn capture(companion: &companions::Companion) -> Result<Self, String> {
         let state = &companion.state;
         Ok(Self {
             id: companion.id,
@@ -106,7 +108,7 @@ impl SavedCompanion {
         })
     }
 
-    fn restore(self, directory: &Path) -> Result<classic_battle::ClassicCompanion, String> {
+    fn restore(self, directory: &Path) -> Result<companions::Companion, String> {
         let wid = find_wid(directory, self.id, Header::Cast)?;
         let (_, profile) = read_cast_status(&mut &wid.bytes[wid.offset..])?;
         let level = self.status.level;
@@ -119,7 +121,7 @@ impl SavedCompanion {
                 name: card.selection.name.as_str().into(),
             })
             .collect();
-        Ok(classic_battle::ClassicCompanion {
+        Ok(companions::Companion {
             id: self.id,
             name: wid.name,
             profile,

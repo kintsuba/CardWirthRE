@@ -1,3 +1,5 @@
+//! WSN XML readers for runtime events, battles, casts, and cards.
+
 use super::*;
 use crate::wsn::{self, bool_value, child, display_text, elements, number, property, text, Files};
 use roxmltree::Node as Xml;
@@ -32,7 +34,7 @@ fn events(root: Xml<'_, '_>) -> Result<Vec<TriggeredEvent>, String> {
                 .map(|node| display_text(node.text().unwrap_or_default()))
                 .unwrap_or_default();
             Ok(TriggeredEvent {
-                roots: classic_battle::roots(&wsn::event(event)?),
+                roots: event_actions::event_roots(&wsn::event(event)?),
                 triggers: triggers
                     .split_whitespace()
                     .map(|value| number(value, "ignition"))
