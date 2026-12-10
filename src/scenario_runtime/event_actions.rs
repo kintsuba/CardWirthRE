@@ -202,7 +202,8 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
                 }
             }
         }
-        _ => Action::Unsupported("classic battle event content"),
+        Kind::Battle(_) => Action::Unsupported("classic battle event content"),
+        Kind::Blocked(_) => Action::Unsupported("classic battle event content"),
     };
     Rc::new(Node {
         name: node.name.clone(),
