@@ -65,7 +65,11 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 <Set type="StepUp" name="0" step="段階"/>
 <Change type="BgImage"><BgImages><BgImage cellname="塔の奥"><ImagePath>Material/奥.bmp</ImagePath>
 <Flag>開門</Flag>
-<Location left="0" top="0"/><Size width="632" height="420"/></BgImage></BgImages></Change>
+<Location left="0" top="0"/><Size width="632" height="420"/></BgImage>
+<ColorCell><BlendMode>Normal</BlendMode><Color r="20" g="40" b="60" a="128"/>
+<Gradient direction="TopToBottom"><EndColor r="80" g="100" b="120"/></Gradient>
+<Flag>開門</Flag><Location left="4" top="5"/><Size width="32" height="64"/><Layer>201</Layer>
+</ColorCell></BgImages></Change>
 <Reverse type="Flag" flag="開門"/><Redisplay/>
 <Get type="Money" value="50"/>
 <Effect targetm="Party" resisttype="Unfail" effecttype="None" sound="足音.wav">
@@ -196,7 +200,11 @@ def check(root):
         assert result["spans"] == [{"text": "見つけた。\n到着。", "color": "orange"}]
         assert result["sounds"] == ["足音.wav"]
         assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(ART)]
-        assert guard["result"]["background_layers"][-1]["image_bytes"] == list(INNER_ART)
+        layers = guard["result"]["background_layers"]
+        assert layers[-2]["image_bytes"] == list(INNER_ART)
+        assert layers[-1] == dict(kind="color", blend=0, gradient=2, rgba=[20, 40, 60, 128],
+                                  end_rgba=[80, 100, 120, 255], x=4, y=5, width=32, height=64,
+                                  mask=False, foreground=True)
         assert guard["result"]["portrait_image"] == list(INNER_ART)
         assert passage["result"]["message"] == "通れます。"
         assert end["result"]["inn_saved"] and end["result"]["money"] == 40

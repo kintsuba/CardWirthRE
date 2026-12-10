@@ -390,7 +390,7 @@ pub(crate) enum Kind {
         call: bool,
     },
     ChangeBackground(Vec<Rc<BackgroundCell>>),
-    WsnBackground(Vec<crate::wsn::ImageCell>),
+    WsnBackground(Vec<crate::wsn::Background>),
     Redisplay,
     PartyVisibility(bool),
     BranchMoney(i32),

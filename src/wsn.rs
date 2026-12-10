@@ -11,7 +11,7 @@ use crate::event::{
     self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
 };
 use crate::scenario::{ClassicStep, Flag, Format, NextVariables, Summary, MAX_IMAGE_BYTES};
-use crate::scenario_runtime::BackgroundCell;
+use crate::scenario_runtime::{BackgroundCell, BackgroundContent};
 
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EVENT_DEPTH: usize = 64;
@@ -403,23 +403,33 @@ pub(crate) fn open_area(
     scene.area_id = id;
     scene.wsn_path = Some(path.to_owned());
     scene.backgrounds = elements(child(root, "BgImages"))
-        .filter(|cell| cell.has_tag_name("BgImage"))
-        .map(|cell| ImageCell::parse(cell)?.load(&mut files))
+        .filter(|cell| Background::supports(*cell))
+        .map(|cell| Background::parse(cell)?.load(&mut files))
         .collect::<Result<_, _>>()?;
     Ok(Some((entry, cards)))
 }
 
 #[derive(Clone)]
-pub(crate) struct ImageCell {
+pub(crate) struct Background {
     flag: String,
     name: String,
-    path: String,
+    content: CellContent,
     bounds: (i32, i32, u32, i32),
     mask: bool,
     foreground: bool,
 }
 
-impl ImageCell {
+#[derive(Clone)]
+enum CellContent {
+    Image(String),
+    Color(BackgroundContent),
+}
+
+impl Background {
+    fn supports(cell: Xml<'_, '_>) -> bool {
+        matches!(cell.tag_name().name(), "BgImage" | "ColorCell")
+    }
+
     fn parse(cell: Xml<'_, '_>) -> Result<Self, String> {
         let location = child(cell, "Location");
         let size = child(cell, "Size");
@@ -429,10 +439,18 @@ impl ImageCell {
                 key,
             )
         };
+        let (content, mask) = match cell.tag_name().name() {
+            "BgImage" => (
+                CellContent::Image(image_path(cell)),
+                bool_value(cell.attribute("mask").unwrap_or("False"), "background mask")?,
+            ),
+            "ColorCell" => (CellContent::Color(parse_color_cell(cell)?), false),
+            tag => return Err(format!("unsupported WSN background cell {tag}")),
+        };
         Ok(Self {
             flag: text(cell, "Flag").to_owned(),
             name: cell.attribute("cellname").unwrap_or_default().to_owned(),
-            path: image_path(cell),
+            content,
             bounds: (
                 coord(location, "left")?,
                 coord(location, "top")?,
@@ -440,7 +458,7 @@ impl ImageCell {
                     .map_err(|_| "negative WSN background width")?,
                 coord(size, "height")?,
             ),
-            mask: bool_value(cell.attribute("mask").unwrap_or("False"), "background mask")?,
+            mask,
             foreground: text(cell, "Layer")
                 .parse::<i32>()
                 .is_ok_and(|layer| layer > 200),
@@ -448,11 +466,24 @@ impl ImageCell {
     }
 
     fn load(&self, files: &mut Files) -> Result<std::rc::Rc<BackgroundCell>, String> {
-        Ok(std::rc::Rc::new(BackgroundCell::wsn_image(
+        let content = match &self.content {
+            CellContent::Image(path) => {
+                let data = image(files, path)?;
+                if data.is_empty() {
+                    BackgroundContent::Image(path.clone())
+                } else {
+                    BackgroundContent::EmbeddedImage {
+                        data: data.into(),
+                        path: Some(path.clone()),
+                    }
+                }
+            }
+            CellContent::Color(content) => content.clone(),
+        };
+        Ok(std::rc::Rc::new(BackgroundCell::wsn(
             self.flag.clone(),
             self.name.clone(),
-            self.path.clone(),
-            image(files, &self.path)?,
+            content,
             self.bounds,
             self.mask,
             self.foreground,
@@ -460,9 +491,54 @@ impl ImageCell {
     }
 }
 
+fn parse_color_cell(cell: Xml<'_, '_>) -> Result<BackgroundContent, String> {
+    let blend = match text(cell, "BlendMode") {
+        "" | "Normal" => 0,
+        "Add" => 2,
+        "Subtract" => 3,
+        "Multiply" => 4,
+        value => return Err(format!("unsupported WSN color cell blend mode {value}")),
+    };
+    let gradient_element = child(cell, "Gradient");
+    let gradient = match gradient_element.and_then(|gradient| gradient.attribute("direction")) {
+        None | Some("None") => 0,
+        Some("LeftToRight") => 1,
+        Some("TopToBottom") => 2,
+        Some(value) => return Err(format!("unsupported WSN color cell gradient {value}")),
+    };
+    let rgba = color_channels(child(cell, "Color"), [255; 4])?;
+    let end_rgba = (gradient != 0)
+        .then(|| {
+            color_channels(
+                gradient_element.and_then(|element| child(element, "EndColor")),
+                [0, 0, 0, 255],
+            )
+        })
+        .transpose()?;
+    Ok(BackgroundContent::Color {
+        blend,
+        gradient,
+        rgba,
+        end_rgba,
+    })
+}
+
+fn color_channels(element: Option<Xml<'_, '_>>, defaults: [u8; 4]) -> Result<[u8; 4], String> {
+    let mut rgba = defaults;
+    for (channel, name) in rgba.iter_mut().zip(["r", "g", "b", "a"]) {
+        if let Some(value) = element.and_then(|element| element.attribute(name)) {
+            *channel = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid WSN color cell channel {name}: {value}"))?;
+        }
+    }
+    Ok(rgba)
+}
+
 pub(crate) fn read_backgrounds(
     path: &Path,
-    cells: &[ImageCell],
+    cells: &[Background],
 ) -> Result<Vec<std::rc::Rc<BackgroundCell>>, String> {
     let mut files = Files::open(path)?;
     cells.iter().map(|cell| cell.load(&mut files)).collect()
@@ -680,13 +756,16 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("End", "BadEnd") => Kind::BadEnd,
         ("Change", "BgImage") => {
             let cells: Vec<_> = elements(child(xml, "BgImages")).collect();
-            if cells.iter().any(|cell| !cell.has_tag_name("BgImage")) {
-                return Ok(unsupported());
+            if let Some(cell) = cells.iter().find(|cell| !Background::supports(**cell)) {
+                return Ok(Kind::WsnUnsupported(format!(
+                    "Change/BgImage ({})",
+                    cell.tag_name().name()
+                )));
             }
             Kind::WsnBackground(
                 cells
                     .into_iter()
-                    .map(ImageCell::parse)
+                    .map(Background::parse)
                     .collect::<Result<_, _>>()?,
             )
         }

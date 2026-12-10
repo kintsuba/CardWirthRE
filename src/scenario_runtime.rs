@@ -117,7 +117,7 @@ enum Action {
     BranchAbility(event::AbilityCheck),
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     ChangeClassicBackground(Vec<Rc<BackgroundCell>>),
-    ChangeWsnBackground(Vec<crate::wsn::ImageCell>),
+    ChangeWsnBackground(Vec<crate::wsn::Background>),
     WsnUnsupported(String),
     ChangeClassicFlag(String, Option<bool>),
     RedisplayClassic,
@@ -331,7 +331,7 @@ struct BackgroundLayer {
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-enum BackgroundContent {
+pub(crate) enum BackgroundContent {
     Image(String),
     EmbeddedImage {
         data: Rc<[u8]>,
@@ -432,24 +432,15 @@ pub(crate) struct BackgroundCell {
 }
 
 impl BackgroundCell {
-    pub(crate) fn wsn_image(
+    pub(crate) fn wsn(
         flag: String,
         name: String,
-        path: String,
-        data: Vec<u8>,
+        content: BackgroundContent,
         bounds: (i32, i32, u32, i32),
         mask: bool,
         foreground: bool,
     ) -> Self {
         let (x, y, width, height) = bounds;
-        let content = if data.is_empty() {
-            BackgroundContent::Image(path)
-        } else {
-            BackgroundContent::EmbeddedImage {
-                data: data.into(),
-                path: Some(path),
-            }
-        };
         Self {
             flag,
             name,
