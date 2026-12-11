@@ -321,17 +321,13 @@ pub(crate) fn select_area_cast(
     party: &Party,
     status: &[MemberStatus],
     scene: &event::Scene,
-    ranges: u8,
-    levels: Option<(i32, i32)>,
-    condition: Option<LifeStatus>,
+    selection: event::ClassicRandomCast,
 ) -> Option<Selected> {
     choose_classic_cast(&classic_area_cast_candidates(
         party,
         status,
         &scene.companions,
-        ranges,
-        levels,
-        condition,
+        selection,
     ))
 }
 
@@ -339,45 +335,30 @@ fn classic_area_cast_candidates(
     party: &Party,
     status: &[MemberStatus],
     companions: &Companions,
-    ranges: u8,
-    levels: Option<(i32, i32)>,
-    condition: Option<LifeStatus>,
+    selection: event::ClassicRandomCast,
 ) -> Vec<Selected> {
     let mut candidates = Vec::new();
-    if ranges & 1 != 0 {
+    if selection.ranges & 1 != 0 {
         candidates.extend(
             event::classic_member_candidates(status, party.members.as_deref(), true)
                 .into_iter()
-                .filter(|&slot| {
-                    classic_random_cast_matches(&status[usize::from(slot)], levels, condition)
-                })
+                .filter(|&slot| selection.matches(&status[usize::from(slot)]))
                 .map(Selected::Party),
         );
     }
-    if ranges & 4 != 0 {
+    if selection.ranges & 4 != 0 {
         candidates.extend(
             companions
                 .0
                 .iter()
                 .filter(|cast| {
-                    !cast.state.status.vanished
-                        && !cast.state.coupons.contains_key("：Ｒ")
-                        && classic_random_cast_matches(&cast.state.status, levels, condition)
+                    !cast.state.coupons.contains_key("：Ｒ")
+                        && selection.matches(&cast.state.status)
                 })
                 .map(|cast| Selected::Companion(cast.id)),
         );
     }
     candidates
-}
-
-fn classic_random_cast_matches(
-    member: &MemberStatus,
-    levels: Option<(i32, i32)>,
-    condition: Option<LifeStatus>,
-) -> bool {
-    let level = i32::from(member.level);
-    levels.is_none_or(|(min, max)| (min <= 0 || min <= level) && (max <= 0 || level <= max))
-        && condition.is_none_or(|test| member.matches_classic_life_status(test, false))
 }
 
 fn choose_classic_cast(candidates: &[Selected]) -> Option<Selected> {
@@ -437,23 +418,19 @@ impl EventState {
 
     pub(super) fn select_classic_random_cast(
         &mut self,
-        ranges: u8,
-        levels: Option<(i32, i32)>,
-        status: Option<LifeStatus>,
+        selection: event::ClassicRandomCast,
     ) -> Result<bool, String> {
         let mut candidates = classic_area_cast_candidates(
             &self.inn_state.party,
             &self.status,
             &self.classic_companions,
-            ranges,
-            levels,
-            status,
+            selection,
         );
-        if ranges & 2 != 0 {
+        if selection.ranges & 2 != 0 {
             for index in self.visible_card_search_enemies()? {
                 let target = Selected::Enemy(index);
                 if !self.fighter_reversed(target)
-                    && classic_random_cast_matches(&self.enemy_state(index)?.status, levels, status)
+                    && selection.matches(&self.enemy_state(index)?.status)
                 {
                     candidates.push(target);
                 }

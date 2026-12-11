@@ -683,6 +683,33 @@ fn content(
     Ok(id)
 }
 
+fn life_status(name: &str) -> Option<crate::skill::LifeStatus> {
+    [
+        "Active",
+        "Inactive",
+        "Alive",
+        "Dead",
+        "Fine",
+        "Injured",
+        "HeavyInjured",
+        "Unconscious",
+        "Poison",
+        "Sleep",
+        "Bind",
+        "Paralyze",
+        "Confuse",
+        "Overheat",
+        "Brave",
+        "Panic",
+        "Silence",
+        "FaceUp",
+        "AntiMagic",
+    ]
+    .iter()
+    .position(|value| value.eq_ignore_ascii_case(name))
+    .and_then(|status| crate::skill::LifeStatus::read(status as u8).ok())
+}
+
 fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
     let tag = xml.tag_name().name();
     let attr = |name| xml.attribute(name).unwrap_or_default();
@@ -712,6 +739,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 .map_err(|_| "negative WSN battle ID")?,
         ),
         ("Effect", "Break") => Kind::BreakEffect,
+        ("Branch", "Area") => Kind::BranchArea,
         ("Branch", "IsBattle") => Kind::BranchIsBattle,
         ("Branch", "Cast") => Kind::BranchCast(number(
             xml.attribute("id").unwrap_or("0"),
@@ -727,29 +755,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             }
         }
         ("Branch", "Status") => {
-            let Some(status) = [
-                "Active",
-                "Inactive",
-                "Alive",
-                "Dead",
-                "Fine",
-                "Injured",
-                "HeavyInjured",
-                "Unconscious",
-                "Poison",
-                "Sleep",
-                "Bind",
-                "Paralyze",
-                "Confuse",
-                "Overheat",
-                "Brave",
-                "Panic",
-                "Silence",
-                "FaceUp",
-                "AntiMagic",
-            ]
-            .iter()
-            .position(|&name| name == attr("status")) else {
+            let Some(status) = life_status(attr("status")) else {
                 return Ok(unsupported());
             };
             let target = match attr("targetm") {
@@ -758,7 +764,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 "Party" => event::StatusTarget::AllPartyMembers,
                 _ => return Ok(unsupported()),
             };
-            Kind::BranchStatus(crate::skill::LifeStatus::read(status as u8)?, target)
+            Kind::BranchStatus(status, target)
         }
         ("Branch" | "Lose", "Beast") => Kind::BeastCard {
             operation: if tag == "Branch" {
@@ -778,6 +784,38 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             },
         },
         ("Branch", "Random") => Kind::BranchRandom(value("random branch")?.clamp(0, 100) as u32),
+        ("Branch", "RandomSelect") => {
+            let ranges = elements(child(xml, "CastRanges")).fold(0, |ranges, range| {
+                ranges
+                    | match range.text().unwrap_or_default() {
+                        "Party" => 1,
+                        "Enemy" => 2,
+                        "Npc" => 4,
+                        _ => 0,
+                    }
+            });
+            let status = match attr("status") {
+                "" | "None" => None,
+                name => {
+                    let Some(status) = life_status(name) else {
+                        return Ok(unsupported());
+                    };
+                    Some(status)
+                }
+            };
+            Kind::SelectRandomCast(event::ClassicRandomCast {
+                ranges,
+                levels: Some((
+                    number(xml.attribute("minLevel").unwrap_or("0"), "minimum level")?,
+                    number(xml.attribute("maxLevel").unwrap_or("0"), "maximum level")?,
+                )),
+                status,
+                invert: bool_value(
+                    xml.attribute("invert").unwrap_or("False"),
+                    "selection invert",
+                )?,
+            })
+        }
         ("Branch", "Round") => Kind::BranchRound(
             number(attr("round"), "round")?,
             match attr("comparison") {

@@ -237,11 +237,7 @@ enum Action {
         category: KeycodeCategory,
     },
     BranchRandom(u32),
-    SelectClassicRandomCast {
-        ranges: u8,
-        levels: Option<(i32, i32)>,
-        status: Option<LifeStatus>,
-    },
+    SelectClassicRandomCast(event::ClassicRandomCast),
     SelectRandomCast {
         ranges: u8,
         levels: Option<(u32, u32)>,
@@ -4180,12 +4176,8 @@ impl EventState {
                 Action::BranchRandom(percent) => {
                     frame.next = self.boolean_branch(&node, random_below(100) < *percent)?;
                 }
-                Action::SelectClassicRandomCast {
-                    ranges,
-                    levels,
-                    status,
-                } => {
-                    let found = self.select_classic_random_cast(*ranges, *levels, *status)?;
+                Action::SelectClassicRandomCast(selection) => {
+                    let found = self.select_classic_random_cast(*selection)?;
                     frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::SelectRandomCast {

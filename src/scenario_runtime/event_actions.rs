@@ -69,15 +69,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             category: *category,
             keycode: keycode.clone(),
         },
-        Kind::SelectRandomCast {
-            ranges,
-            levels,
-            status,
-        } => Action::SelectClassicRandomCast {
-            ranges: *ranges,
-            levels: *levels,
-            status: *status,
-        },
+        Kind::SelectRandomCast(selection) => Action::SelectClassicRandomCast(*selection),
         Kind::BranchAbility(check) => Action::BranchAbility(*check),
         Kind::ChangeFlag(name, value) => Action::ChangeClassicFlag(name.clone(), *value),
         Kind::SubstituteFlag(source, destination) => Action::SubstituteFlag {

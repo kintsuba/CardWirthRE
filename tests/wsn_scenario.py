@@ -340,7 +340,18 @@ def check_battle(root):
 </BgImages></Replace>
 <Branch type="Item" id="2" number="1" targets="Field"><Contents>
 <Branch type="Coupon" name="○" targets="Field" coupon="番兵の称号"><Contents>
-<Talk type="Message" name="○" path="??Selected"><Text>番兵が討伐の証を持っている。</Text></Talk>
+<Branch type="RandomSelect" name="○" status="Bind" minLevel="1" maxLevel="1">
+<CastRanges><CastRange>Enemy</CastRange></CastRanges><Contents>
+<Branch type="RandomSelect" name="○" status="Fine" minLevel="2">
+<CastRanges><CastRange>Enemy</CastRange></CastRanges><Contents>
+<Talk type="Message" name="○"><Text>範囲外の敵を選択した。</Text></Talk>
+<Branch type="Area" name="×"><Contents>
+<Talk type="Message" name="7" path="??Selected"><Text>番兵が討伐の証を持っている。</Text></Talk>
+<Talk type="Message" name="Default"><Text>戦闘前のエリアを参照できなかった。</Text></Talk>
+</Contents></Branch>
+</Contents></Branch>
+<Talk type="Message" name="×"><Text>条件を満たす敵を選択できなかった。</Text></Talk>
+</Contents></Branch>
 <Talk type="Message" name="×"><Text>称号を持つ番兵がいない。</Text></Talk>
 </Contents></Branch>
 <Talk type="Message" name="×"><Text>討伐の証は見つからない。</Text></Talk>

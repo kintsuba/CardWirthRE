@@ -354,11 +354,7 @@ pub(crate) enum Kind {
     SelectRatedMember(RatedMemberSelection),
     BranchFlag(String),
     BranchRandom(u32),
-    SelectRandomCast {
-        ranges: u8,
-        levels: Option<(i32, i32)>,
-        status: Option<LifeStatus>,
-    },
+    SelectRandomCast(ClassicRandomCast),
     BranchKeycode {
         scope: u8,
         category: scenario_runtime::KeycodeCategory,
@@ -620,6 +616,27 @@ pub(crate) enum StepComparison {
     NotEqual,
     Less,
     Greater,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ClassicRandomCast {
+    pub(crate) ranges: u8,
+    pub(crate) levels: Option<(i32, i32)>,
+    pub(crate) status: Option<LifeStatus>,
+    pub(crate) invert: bool,
+}
+
+impl ClassicRandomCast {
+    pub(crate) fn matches(self, member: &MemberStatus) -> bool {
+        let level = i32::from(member.level);
+        let eligible = self
+            .levels
+            .is_none_or(|(min, max)| (min <= 0 || min <= level) && (max <= 0 || level <= max))
+            && self
+                .status
+                .is_none_or(|test| member.matches_classic_life_status(test, false));
+        !member.vanished && eligible != self.invert
+    }
 }
 
 impl StepComparison {
@@ -1118,18 +1135,12 @@ impl Conversation {
                         scene,
                     )?;
                 }
-                Kind::SelectRandomCast {
-                    ranges,
-                    levels,
-                    status: condition,
-                } => {
+                Kind::SelectRandomCast(selection) => {
                     let candidate = scenario_runtime::select_area_cast(
                         &inn_state.party,
                         status,
                         scene,
-                        *ranges,
-                        *levels,
-                        *condition,
+                        *selection,
                     );
                     self.selected = candidate.or(self.selected);
                     next = self.boolean_child(node, candidate.is_some(), scene)?;
@@ -2613,11 +2624,12 @@ fn read_node(
             } else {
                 None
             };
-            Kind::SelectRandomCast {
+            Kind::SelectRandomCast(ClassicRandomCast {
                 ranges,
                 levels,
                 status,
-            }
+                invert: false,
+            })
         }
         71 => Kind::BranchKeycode {
             scope: take(input, 1, "classic keycode scope")?[0],
