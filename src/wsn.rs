@@ -765,6 +765,10 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             xml.attribute("id").unwrap_or("0"),
             "companion cast ID",
         )?),
+        ("Lose", "Cast") => Kind::ChangeCast {
+            id: number(xml.attribute("id").unwrap_or("0"), "companion cast ID")?,
+            join: false,
+        },
         ("Branch" | "Get" | "Lose", "Info") => {
             let id = u32::try_from(number(xml.attribute("id").unwrap_or("0"), "info card ID")?)
                 .map_err(|_| "negative WSN info card ID")?;

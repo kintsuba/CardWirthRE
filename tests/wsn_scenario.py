@@ -455,9 +455,9 @@ def check_cast_grant(root):
 </ContentsLine></Contents></Event></Events></Area>"""
     battle = """<Battle><Property><Id>1</Id><Name>訓練</Name></Property>
 <EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
-<Events><Event><Ignitions><Number>-1</Number></Ignitions><Contents>
-<Get type="Cast" id="3" {timing}/>
-</Contents></Event></Events></Battle>"""
+<Events><Event><Ignitions><Number>-1</Number></Ignitions><Contents><ContentsLine>
+<Get type="Cast" id="3" {timing}/>{departure}
+</ContentsLine></Contents></Event></Events></Battle>"""
     enemy = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
 <Life max="9999">9999</Life><Status><Bind duration="20"/></Status></Property></CastCard>"""
     companion = """<CastCard><Property><Id>{id}</Id><Name>{name}</Name><Level>1</Level>
@@ -465,12 +465,19 @@ def check_cast_grant(root):
 <Target>Enemy</Target><ResistType>Unfail</ResistType><UseLimit>0</UseLimit></Property>
 <Motions><Motion type="Damage" element="All" damagetype="Fixed" value="1"/></Motions>
 </BeastCard></BeastCards></CastCard>"""
-    for timing, immediate in (("", True), ('startaction="Now"', True),
-                              ('startaction="CurrentRound"', True), ('startaction="NextRound"', False)):
+    for timing, departure, first_actors, second_actors in (
+        ("", "", [2, 3], [2, 3]),
+        ('startaction="Now"', "", [2, 3], [2, 3]),
+        ('startaction="CurrentRound"', "", [2, 3], [2, 3]),
+        ('startaction="NextRound"', "", [2], [2, 3]),
+        ('startaction="Now"', '<Lose type="Cast" id="2"/><Lose type="Cast" id="3"/>'
+         '<Lose type="Cast" id="99"/>', [], []),
+        ('startaction="NextRound"', '<Lose type="Cast" id="3"/>', [2], [2]),
+    ):
         with ZipFile(path, "w") as archive:
             archive.writestr("Summary.xml", SUMMARY)
             archive.writestr("Area/01.xml", area)
-            archive.writestr("Battle/01.xml", battle.format(timing=timing))
+            archive.writestr("Battle/01.xml", battle.format(timing=timing, departure=departure))
             archive.writestr("CastCard/01.xml", enemy)
             archive.writestr("CastCard/02.xml", companion.format(id=2, name="案内役"))
             archive.writestr("CastCard/03.xml", companion.format(id=3, name="援軍"))
@@ -484,10 +491,11 @@ def check_cast_grant(root):
         )
         assert joined["result"]["companions"] == [{"id": 2, "name": "案内役"}], joined
         assert ready["result"]["battle_round"] == 1, ready
-        for reply, expected in ((first, [2, 3] if immediate else [2]), (second, [2, 3])):
+        for reply, expected in ((first, first_actors), (second, second_actors)):
             actors = [action["actor"]["id"] for action in reply["result"]["battle_actions"]
                       if action["actor"]["side"] == "companion" and action["card"]["name"] == "合図"]
             assert sorted(actors) == expected, (timing, actors, reply)
+        assert sorted(cast["id"] for cast in second["result"]["companions"]) == second_actors
 
 
 def check_battle_skill_grant(root):
