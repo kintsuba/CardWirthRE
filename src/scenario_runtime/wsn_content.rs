@@ -347,6 +347,19 @@ pub(super) fn read_card(
         mental_key.map_or_else(|| mental.to_ascii_lowercase(), str::to_ascii_lowercase);
     let local = crate::wsn_variables::Local::read(root)?;
     let scenario = card_scenario(props);
+    let statuses = |node| {
+        elements(node)
+            .filter(|entry| entry.has_tag_name("Status"))
+            .filter_map(|entry| entry.text())
+    };
+    let invocation = child(props, "InvocationCondition").map(|node| {
+        statuses(Some(node))
+            .filter_map(invocation_status)
+            .collect::<Rc<[_]>>()
+    });
+    let remove_unconscious = child(props, "RemovalCondition").map_or(true, |node| {
+        statuses(Some(node)).any(|name| name == "Unconscious")
+    });
     let effect = CardEffect {
         target: match text(props, "Target") {
             "" | "None" => 0,
@@ -399,6 +412,8 @@ pub(super) fn read_card(
                 scenario,
                 origin: None,
                 local,
+                invocation,
+                remove_unconscious,
             }),
             effect,
             level,
@@ -418,6 +433,25 @@ pub(super) fn read_card(
             xml: root.document().input_text()[root.range()].into(),
             depth,
         }),
+    })
+}
+
+fn invocation_status(name: &str) -> Option<LifeStatus> {
+    wsn::life_status(name).or_else(|| {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "normal" => LifeStatus::Normal,
+            "petrified" => LifeStatus::Petrified,
+            "injuredall" => LifeStatus::InjuredAll,
+            "upaction" => LifeStatus::Enhanced(Enhancement::Action, true),
+            "upavoid" => LifeStatus::Enhanced(Enhancement::Avoidance, true),
+            "upresist" => LifeStatus::Enhanced(Enhancement::Resistance, true),
+            "updefense" => LifeStatus::Enhanced(Enhancement::Defense, true),
+            "downaction" => LifeStatus::Enhanced(Enhancement::Action, false),
+            "downavoid" => LifeStatus::Enhanced(Enhancement::Avoidance, false),
+            "downresist" => LifeStatus::Enhanced(Enhancement::Resistance, false),
+            "downdefense" => LifeStatus::Enhanced(Enhancement::Defense, false),
+            _ => return None,
+        })
     })
 }
 

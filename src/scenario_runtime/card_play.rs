@@ -15,6 +15,8 @@ pub(super) struct WsnCardScope {
     pub(super) scenario: Option<[String; 2]>,
     pub(super) origin: Option<PathBuf>,
     pub(super) local: Option<crate::wsn_variables::Local>,
+    pub(super) invocation: Option<Rc<[LifeStatus]>>,
+    pub(super) remove_unconscious: bool,
 }
 
 #[derive(Clone)]
@@ -79,6 +81,31 @@ impl CombatCard {
                     .keycodes
                     .iter()
                     .any(|keycode| keycode == RECYCLE_KEYCODE))
+    }
+
+    pub(super) fn beast_invokes(&self, status: &MemberStatus) -> bool {
+        self.available()
+            && self
+                .selection
+                .wsn
+                .as_ref()
+                .and_then(|wsn| wsn.invocation.as_deref())
+                .map_or_else(
+                    || status.matches_life_status(LifeStatus::Alive),
+                    |conditions| {
+                        conditions
+                            .iter()
+                            .any(|&condition| status.matches_life_status(condition))
+                    },
+                )
+    }
+
+    pub(super) fn beast_removes(&self, status: &MemberStatus) -> bool {
+        self.selection
+            .wsn
+            .as_ref()
+            .map_or(true, |wsn| wsn.remove_unconscious)
+            && status.matches_life_status(LifeStatus::Unconscious)
     }
 
     pub(super) fn spend(&mut self) {
@@ -338,7 +365,11 @@ impl EventState {
             let effective = motions.iter().any(|motion| match motion.motion {
                 CharacterMotion::Heal(_)
                 | CharacterMotion::FullHeal
+                | CharacterMotion::WsnLifeRoll { action: 0, .. }
                 | CharacterMotion::LevelRatio { action: 0, .. } => status.hp() < status.max_hp(),
+                CharacterMotion::Summon(_) if card.wsn.is_some() => {
+                    event_effect::can_apply_motion(&motion.motion, status)
+                }
                 _ => status.matches_life_status(LifeStatus::Alive),
             });
             if effective {

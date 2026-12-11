@@ -777,6 +777,24 @@ def check_info_cards(root):
     assert removed["result"]["info_cards"] == []
 
 
+def check_beast_conditions():
+    scenario = (Path(__file__).resolve().parents[1] / "clients" / "Scenario" / "検証用"
+                / "戦闘と技能" / "WSN 召喚獣の条件" / "Summary.xml")
+    choose = dict(command="choose", id=0)
+    start = dict(command="start", path=str(scenario), member_levels=[8, 8])
+    granted, changed, ready, _, fired, ended = engine_requests(
+        start, choose, choose, dict(command="set_battle_action", member_slot=1, hand_index=0),
+        dict(command="start_battle_round"), choose,
+    )
+    assert granted["result"]["message"] == "通常召喚と空の消滅条件を付与しました。", granted
+    assert changed["result"]["message"] == "1人目が意識不明になりました。", changed
+    assert ready["result"]["battle_round"] == 1, ready
+    beasts = {card["name"] for card in ready["result"]["skill_members"][0]["beasts"]}
+    assert beasts == {"付帯召喚", "空の消滅条件", "意識不明でも召喚"}, ready
+    assert fired["result"]["message"] == "非常時に召喚獣が発動しました。", fired
+    assert ended["result"]["message"] == "ラウンド終了。", ended
+
+
 def check_item_loss(root):
     area = """<Area><Property><Id>7</Id><Name>入口</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
@@ -1102,6 +1120,7 @@ if __name__ == "__main__":
             check_battle(Path(directory))
             check_effect_ignition(Path(directory))
             check_beast_grant(Path(directory))
+            check_beast_conditions()
             check_menu_card_name(Path(directory))
             check_cast_grant(Path(directory))
             check_battle_skill_grant(Path(directory))

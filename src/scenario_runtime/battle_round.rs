@@ -883,7 +883,13 @@ impl EventState {
             let state = &mut companion.state;
             state.beasts.retain(|card| !card.exhausted_beast());
             let reversed = state.coupons.contains_key("：Ｒ");
-            if !state.withdrawn && !reversed && state.status.matches_life_status(LifeStatus::Alive)
+            if !state.withdrawn
+                && !reversed
+                && (state.status.matches_life_status(LifeStatus::Alive)
+                    || state
+                        .beasts
+                        .iter()
+                        .any(|beast| beast.beast_invokes(&state.status)))
             {
                 self.battle_round.companions.push(companion.id);
             }
@@ -1072,10 +1078,11 @@ impl EventState {
     }
 
     fn beast_round_actions(&mut self, actor: Selected) -> Result<Vec<QueuedAction>, String> {
+        let status = self.card_status(actor)?.clone();
         let beasts = self.beasts_mut(actor)?.clone();
         let mut actions = Vec::new();
         for (index, beast) in beasts.into_iter().enumerate() {
-            if !beast.available() {
+            if !beast.beast_invokes(&status) {
                 continue;
             }
             if let Some(target) = self.auto_card_target(actor, &beast.selection)? {
@@ -1162,6 +1169,17 @@ impl EventState {
                 actions.push((initiative, action));
             }
         }
+        if self.wsn_path.is_some() {
+            // Reboot lets visible fighters use beasts even when they cannot act.
+            let actors = (0..self.party_size)
+                .map(Selected::Party)
+                .chain((0..battle.enemies.len()).map(Selected::Enemy));
+            for actor in actors {
+                if !initiatives.contains_key(&actor) && self.fighter_present(actor, battle)? {
+                    initiatives.insert(actor, self.fighter_profile(actor).initiative());
+                }
+            }
+        }
         for (actor, initiative) in initiatives {
             actions.extend(
                 self.beast_round_actions(actor)?
@@ -1232,12 +1250,12 @@ impl EventState {
             if !beast && self.battle_round.cancelled.contains(&action.actor) {
                 continue;
             }
-            let condition = if beast {
-                LifeStatus::Alive
+            let can_act = if beast {
+                self.fighter_present(action.actor, battle)?
             } else {
-                LifeStatus::Active
+                self.fighter_matches(action.actor, battle, LifeStatus::Active)?
             };
-            if !self.fighter_matches(action.actor, battle, condition)? {
+            if !can_act {
                 continue;
             }
             if let (Selected::Party(slot), false) = (action.actor, beast) {
@@ -1292,21 +1310,21 @@ impl EventState {
         battle: &Battle,
         condition: LifeStatus,
     ) -> Result<bool, String> {
-        if self.fighter_reversed(fighter) {
+        Ok(self.fighter_present(fighter, battle)?
+            && self.card_status(fighter)?.matches_life_status(condition))
+    }
+
+    fn fighter_present(&mut self, fighter: Selected, battle: &Battle) -> Result<bool, String> {
+        if self.fighter_reversed(fighter) || self.fighter_vanished(fighter) {
             return Ok(false);
         }
         Ok(match fighter {
-            Selected::Party(slot) => self.status[usize::from(slot)].matches_life_status(condition),
-            Selected::Enemy(index) => {
-                self.enemy_visible(index, &battle.enemies[index])?
-                    && self
-                        .enemy_state(index)?
-                        .status
-                        .matches_life_status(condition)
-            }
-            Selected::Companion(id) => self.classic_companions.get(id).is_some_and(|cast| {
-                !cast.state.withdrawn && cast.state.status.matches_life_status(condition)
-            }),
+            Selected::Party(_) => true,
+            Selected::Enemy(index) => self.enemy_visible(index, &battle.enemies[index])?,
+            Selected::Companion(id) => self
+                .classic_companions
+                .get(id)
+                .is_some_and(|cast| !cast.state.withdrawn),
         })
     }
 
@@ -1340,10 +1358,11 @@ impl EventState {
         }
         if let BattleCard::Beast { slot, .. } = card {
             let index = *slot as usize;
+            let status = self.card_status(action.actor)?.clone();
             let Some(selection) = self
                 .beasts_mut(action.actor)?
                 .get(index)
-                .filter(|beast| beast.available())
+                .filter(|beast| beast.beast_invokes(&status))
                 .map(|beast| beast.selection.clone())
             else {
                 return Ok(None);

@@ -758,7 +758,7 @@ fn content(
     Ok(id)
 }
 
-fn life_status(name: &str) -> Option<crate::skill::LifeStatus> {
+pub(crate) fn life_status(name: &str) -> Option<crate::skill::LifeStatus> {
     [
         "Active",
         "Inactive",

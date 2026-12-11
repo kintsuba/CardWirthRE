@@ -1,0 +1,42 @@
+<Area>
+  <Property><Id>1</Id><Name>訓練場</Name></Property>
+  <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+    <Branch type="Select" method="Valued">
+      <Coupons><Coupon value="1">＿１</Coupon></Coupons>
+      <Contents>
+        <ContentsLine>
+          <Start name="○"/>
+          <Get type="Beast" id="1" targets="Selected"/>
+          <Effect targetm="Selected" effecttype="None" resisttype="Unfail"><Motions>
+            <Motion type="SummonBeast"><Beasts>
+              <BeastCard><Property><Name>通常召喚</Name><UseLimit>3</UseLimit></Property></BeastCard>
+              <BeastCard><Property><Name>空の消滅条件</Name><UseLimit>3</UseLimit>
+                <RemovalCondition/><InvocationCondition/>
+              </Property></BeastCard>
+            </Beasts></Motion>
+          </Motions></Effect>
+          <Talk type="Message"><Text>通常召喚と空の消滅条件を付与しました。</Text></Talk>
+          <Effect targetm="Selected" effecttype="None" resisttype="Unfail"><Motions>
+            <Motion type="Damage" damagetype="Max"/>
+          </Motions></Effect>
+          <Effect targetm="Selected" effecttype="None" resisttype="Unfail"><Motions>
+            <Motion type="SummonBeast"><Beasts>
+              <BeastCard><Property><Name>意識不明で消滅</Name><UseLimit>3</UseLimit>
+                <RemovalCondition><Status>Unconscious</Status></RemovalCondition>
+              </Property></BeastCard>
+              <BeastCard><Property><Name>意識不明でも召喚</Name><UseLimit>3</UseLimit>
+                <RemovalCondition><Status>Bind</Status></RemovalCondition>
+                <InvocationCondition><Status>Bind</Status><Status>Unconscious</Status></InvocationCondition>
+              </Property><Events><Event><Contents>
+                <Talk type="Message"><Text>非常時に召喚獣が発動しました。</Text></Talk>
+              </Contents></Event></Events></BeastCard>
+            </Beasts></Motion>
+          </Motions></Effect>
+          <Talk type="Message"><Text>1人目が意識不明になりました。</Text></Talk>
+          <Start type="Battle" id="1"/>
+        </ContentsLine>
+        <End name="×" complete="False"/>
+      </Contents>
+    </Branch>
+  </Contents></Event></Events>
+</Area>

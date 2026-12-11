@@ -8437,8 +8437,21 @@ fn add_summons(
     status: &MemberStatus,
     classic: bool,
 ) {
-    let free = beast_pocket_free(beasts, status, classic);
-    beasts.extend(cards.iter().take(free).map(CombatCard::new_instance));
+    let wsn = cards
+        .first()
+        .is_some_and(|card| card.selection.wsn.is_some());
+    let free = if wsn {
+        classic_beast_grant_free(beasts, status.level)
+    } else {
+        beast_pocket_free(beasts, status, classic)
+    };
+    beasts.extend(
+        cards
+            .iter()
+            .filter(|card| !wsn || !card.beast_removes(status))
+            .take(free)
+            .map(CombatCard::new_instance),
+    );
 }
 
 fn classic_beast_grant_free(beasts: &[CombatCard], level: u8) -> usize {
@@ -8479,14 +8492,21 @@ pub(crate) fn dismiss_unconscious_summons(
     beasts: &mut [CombatCard],
     status: &MemberStatus,
 ) -> bool {
-    status.matches_life_status(LifeStatus::Unconscious) && dismiss_summons(beasts)
+    dismiss_summons_matching(beasts, |card| card.beast_removes(status))
 }
 
 fn dismiss_summons(beasts: &mut [CombatCard]) -> bool {
+    dismiss_summons_matching(beasts, |_| true)
+}
+
+fn dismiss_summons_matching(
+    beasts: &mut [CombatCard],
+    predicate: impl Fn(&CombatCard) -> bool,
+) -> bool {
     let mut changed = false;
     for card in beasts
         .iter_mut()
-        .filter(|card| card.limit.is_some() && !card.attached)
+        .filter(|card| card.limit.is_some() && !card.attached && predicate(card))
     {
         changed |= card.uses != Some(0);
         card.uses = Some(0);

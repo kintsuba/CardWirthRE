@@ -1,0 +1,9 @@
+<BeastCard>
+  <Property>
+    <Id>1</Id><Name>付帯召喚</Name><UseLimit>3</UseLimit><Target>None</Target>
+    <RemovalCondition><Status>Unconscious</Status></RemovalCondition>
+  </Property>
+  <Events><Event><Contents>
+    <Talk type="Message"><Text>付帯召喚が発動しました。</Text></Talk>
+  </Contents></Event></Events>
+</BeastCard>

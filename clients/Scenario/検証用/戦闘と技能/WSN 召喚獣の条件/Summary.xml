@@ -1,0 +1,9 @@
+<Summary dataVersion="3">
+  <Property>
+    <Name>WSN 召喚獣の条件</Name>
+    <Author>検証係</Author>
+    <Description>2人以上で開始し、1人目の召喚獣の残存と発動を確認する。</Description>
+    <Level min="8" max="10"/>
+    <StartAreaId>1</StartAreaId>
+  </Property>
+</Summary>

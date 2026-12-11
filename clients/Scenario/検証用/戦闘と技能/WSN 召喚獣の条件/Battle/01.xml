@@ -1,0 +1,7 @@
+<Battle>
+  <Property><Id>1</Id><Name>発動の確認</Name></Property>
+  <EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+  <Events><Event><Ignitions><Number>6</Number></Ignitions><Contents>
+    <Talk type="Message"><Text>ラウンド終了。</Text></Talk>
+  </Contents></Event></Events>
+</Battle>

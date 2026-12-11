@@ -239,6 +239,8 @@ pub(crate) fn read_wsn_effect(
 
 pub(super) fn can_apply_motion(motion: &CharacterMotion, status: &MemberStatus) -> bool {
     !status.matches_life_status(LifeStatus::Unconscious)
+        || matches!(motion, CharacterMotion::Summon(cards) if cards.iter().any(|card|
+            card.selection.wsn.is_some() && !card.beast_removes(status)))
         || matches!(
             motion,
             CharacterMotion::WsnLifeRoll { action: 0, .. }
