@@ -8,7 +8,7 @@ use zip::ZipArchive;
 
 use crate::cards::Card;
 use crate::event::{
-    self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
+    self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange, StepComparison,
 };
 use crate::scenario::{ClassicStep, Flag, Format, NextVariables, Summary, MAX_IMAGE_BYTES};
 use crate::scenario_runtime::{BackgroundCell, BackgroundContent};
@@ -864,6 +864,17 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Elapse", "Time") => Kind::ElapseTime,
         ("Branch", "Flag") => Kind::BranchFlag(flag()),
         ("Check", "Flag") => Kind::CheckFlag(flag()),
+        ("Check", "Step") => Kind::CheckStep(
+            attr("step").to_owned(),
+            value("step value")?,
+            match attr("comparison") {
+                "=" => StepComparison::Equal,
+                "<>" => StepComparison::NotEqual,
+                "<" => StepComparison::Less,
+                ">" => StepComparison::Greater,
+                _ => return Ok(unsupported()),
+            },
+        ),
         ("Set", "Flag") => Kind::ChangeFlag(flag(), Some(bool_value(attr("value"), "flag value")?)),
         ("Reverse", "Flag") => Kind::ChangeFlag(flag(), None),
         ("Set", "Step") => Kind::ChangeStep(

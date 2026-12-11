@@ -37,6 +37,8 @@ DESTINATION = """<Area><Property><Id>8</Id><Name>塔の中</Name></Property>
 <Talk type="Message" name="○"><Text>門の奥へ入りました。</Text><Contents>
 <Effect name="未対応の効果"/><End name="帰宿する" complete="True"/>
 <Change type="Area" name="奥を探索する" id="9"/>
+<Check type="Step" name="未到着" step="段階" value="0" comparison="="/>
+<Check type="Step" name="到着済み" step="段階" value="1" comparison="="/>
 </Contents></Talk>
 <End name="×" complete="False"/>
 </Contents></Branch></Contents></Event></Events></Area>"""
@@ -181,6 +183,8 @@ def check(root):
             dict(id=0, label="門", description="塔の門です。", image_path="Material/塔.bmp", image=list(ART))
         ]
         assert hall["result"]["message"] == "門の奥へ入りました。"
+        assert "到着済み" in [choice["label"] for choice in hall["result"]["choices"]]
+        assert "未到着" not in [choice["label"] for choice in hall["result"]["choices"]]
         assert "unsupported WSN content Effect" in unsupported["error"]
         assert end["result"]["inn_saved"]
         assert json.loads(save.read_bytes())["completion_stamps"] == ["風待ちの塔"]
