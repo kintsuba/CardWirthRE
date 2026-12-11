@@ -12,12 +12,14 @@ from engine_test_client import engine_requests
 
 ART = (b"BM" + struct.pack("<IHHI", 58, 0, 0, 54)
        + struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, 4, 0, 0, 0, 0) + b"\x28\x44\x66\x00")
-SUMMARY = """<Summary dataVersion="2"><Property>
+SUMMARY = f"""<Summary dataVersion="2"><Property>
 <Name>風待ちの塔</Name><Author>検証係</Author>
 <Description>依頼です。\n来たれ冒険者。</Description>
 <ImagePath>Material/塔.bmp</ImagePath><Level min="1" max="3"/><StartAreaId>7</StartAreaId>
 </Property><Flags><Flag default="False"><Name>開門</Name><True>開</True><False>閉</False></Flag></Flags>
-<Steps><Step default="0"><Name>段階</Name><Value>最初</Value><Value>到着</Value></Step></Steps></Summary>"""
+<Steps><Step default="0"><Name>段階</Name><Value>最初</Value><Value>到着</Value></Step>
+<Step default="0"><Name>回数</Name>{"<Value/>" * 64}</Step></Steps>
+<Variants><Variant defaulttype="Number" defaultvalue="2"><Name>進度</Name></Variant></Variants></Summary>"""
 OPENING = """<Area><Property><Id>7</Id><Name>塔の入口</Name></Property>
 <BgImages><BgImage mask="False"><ImagePath>Material/塔.bmp</ImagePath>
 <Location left="0" top="0"/><Size width="632" height="420"/></BgImage></BgImages>
@@ -33,18 +35,22 @@ OPENING = """<Area><Property><Id>7</Id><Name>塔の入口</Name></Property>
 </ContentsLine></Contents></Event></Events></Area>"""
 DESTINATION = """<Area><Property><Id>8</Id><Name>塔の中</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
-<Branch type="Flag" flag="開門"><Contents>
+<Branch type="Variant"><Expression>VAR("進度") = 3</Expression><Contents>
 <Talk type="Message" name="○"><Text>門の奥へ入りました。</Text><Contents>
 <Effect name="未対応の効果"/><End name="帰宿する" complete="True"/>
 <Change type="Area" name="奥を探索する" id="9"/>
 <Check type="Step" name="未到着" step="段階" value="0" comparison="="/>
 <Check type="Step" name="到着済み" step="段階" value="1" comparison="="/>
+<Check type="Step" name="回数を確認" step="回数" value="60" comparison="="/>
 </Contents></Talk>
 <End name="×" complete="False"/>
 </Contents></Branch></Contents></Event></Events></Area>"""
 PACKAGE = """<Package><Property><Id>3</Id><Name>開門</Name></Property>
 <Events><Event><Contents><ContentsLine>
-<Start/><Set type="Step" step="段階" value="1"/><Set type="Flag" flag="開門" value="True"/>
+<Start/><Set type="Step" step="段階" value="1"/>
+<Set type="Variant" variant="進度"><Expression>VAR("進度") + 1</Expression></Set>
+<Set type="Variant" step="回数"><Expression>VAR("進度") * 20</Expression></Set>
+<Set type="Variant" flag="開門"><Expression>VAR("進度") = 3</Expression></Set>
 </ContentsLine></Contents></Event></Events></Package>"""
 
 
@@ -185,6 +191,7 @@ def check(root):
         assert hall["result"]["message"] == "門の奥へ入りました。"
         assert "到着済み" in [choice["label"] for choice in hall["result"]["choices"]]
         assert "未到着" not in [choice["label"] for choice in hall["result"]["choices"]]
+        assert "回数を確認" in [choice["label"] for choice in hall["result"]["choices"]]
         assert "unsupported WSN content Effect" in unsupported["error"]
         assert end["result"]["inn_saved"]
         assert json.loads(save.read_bytes())["completion_stamps"] == ["風待ちの塔"]

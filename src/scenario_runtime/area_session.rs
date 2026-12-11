@@ -100,6 +100,7 @@ impl Session {
         event::Scene {
             area_id: self.area.id as i32,
             wsn_path: self.state.wsn_path.clone(),
+            wsn_variables: self.state.wsn_variables.clone(),
             flags: Ok(flags),
             steps: self.state.classic_steps.clone(),
             backgrounds: self.state.backgrounds.clone(),
@@ -287,6 +288,7 @@ fn with_area_cards<T>(
     let temporary_scene = event::Scene {
         area_id: scene.area_id,
         wsn_path: scene.wsn_path.clone(),
+        wsn_variables: HashMap::new(),
         flags: Err(String::new()),
         steps: Err(String::new()),
         backgrounds: Vec::new(),
@@ -394,6 +396,7 @@ impl EventState {
     ) -> Self {
         Self {
             wsn_path: scene.wsn_path,
+            wsn_variables: scene.wsn_variables,
             summary: path.to_owned(),
             title: title.to_owned(),
             directory: directory.to_owned(),

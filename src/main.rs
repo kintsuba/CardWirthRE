@@ -5,6 +5,7 @@ mod scenario;
 mod scenario_runtime;
 mod skill;
 mod wsn;
+mod wsn_expression;
 
 use scenario::Format;
 use serde_json::{json, Value};
@@ -90,6 +91,9 @@ fn open_event(
         .transpose()
         .map_err(|error| format!("{}: {error}", summary_path.display()))?;
     let mut scene = event::Scene::new(summary.flags);
+    if let Some(path) = &wsn_path {
+        scene.wsn_variables = wsn::read_variables(path)?;
+    }
     scene.steps = summary.steps;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     scene.party_beasts = scenario_runtime::load_party_beasts(&inn_state.party)?;

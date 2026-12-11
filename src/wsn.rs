@@ -8,13 +8,15 @@ use zip::ZipArchive;
 
 use crate::cards::Card;
 use crate::event::{
-    self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange, StepComparison,
+    self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
+    StepComparison,
 };
 use crate::scenario::{ClassicStep, Flag, Format, NextVariables, Summary, MAX_IMAGE_BYTES};
 use crate::scenario_runtime::{BackgroundCell, BackgroundContent};
 
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EVENT_DEPTH: usize = 64;
+pub(crate) const EVENT_ACTION_LIMIT: usize = 16_384;
 
 pub(crate) fn is_path(path: &Path) -> bool {
     path.extension()
@@ -368,6 +370,21 @@ pub(crate) fn read_portrait(path: &Path, name: &str) -> Result<Vec<u8>, String> 
     image(&mut Files::open(path)?, name)
 }
 
+pub(crate) fn read_variables(path: &Path) -> Result<crate::wsn_expression::Variables, String> {
+    let xml = Files::open(path)?.summary()?;
+    let doc = parse(&xml, "Summary.xml")?;
+    Ok(elements(child(doc.root_element(), "Variants"))
+        .filter_map(|variable| {
+            let kind = variable.attribute("defaulttype").unwrap_or("String");
+            let value = variable.attribute("defaultvalue").unwrap_or_default();
+            Some((
+                text(variable, "Name").to_owned(),
+                crate::wsn_expression::Value::from_default(kind, value)?,
+            ))
+        })
+        .collect())
+}
+
 pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     let mut files = Files::open(path)?;
     let xml = files.summary()?;
@@ -414,12 +431,10 @@ fn steps(root: Xml<'_, '_>) -> Result<HashMap<String, ClassicStep>, String> {
                 .filter(|node| node.has_tag_name("Value"))
                 .map(|node| node.text().unwrap_or_default().to_owned())
                 .collect();
-            if !(0..10).contains(&value) || labels.len() > 10 {
-                return Err("WSN step exceeds the supported range 0–9".into());
+            if labels.is_empty() {
+                labels.push(String::new());
             }
-            while labels.len() < 10 {
-                labels.push(labels.len().to_string());
-            }
+            let value = value.clamp(0, labels.len() as i32 - 1);
             Ok((text(step, "Name").to_owned(), ClassicStep { value, labels }))
         })
         .collect()
@@ -864,6 +879,14 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Elapse", "Time") => Kind::ElapseTime,
         ("Branch", "Flag") => Kind::BranchFlag(flag()),
         ("Check", "Flag") => Kind::CheckFlag(flag()),
+        ("Set", "Variant") => Kind::SetWsnVariable(crate::wsn_expression::Assignment {
+            expression: text(xml, "Expression").to_owned(),
+            variable: attr("variant").to_owned(),
+            step: attr("step").to_owned(),
+            flag: flag(),
+        }),
+        ("Branch", "Variant") => Kind::BranchWsnVariable(text(xml, "Expression").to_owned()),
+        ("Check", "Variant") => Kind::CheckWsnVariable(text(xml, "Expression").to_owned()),
         ("Check", "Step") => Kind::CheckStep(
             attr("step").to_owned(),
             value("step value")?,

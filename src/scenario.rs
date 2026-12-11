@@ -246,8 +246,12 @@ pub(crate) struct ClassicStep {
 }
 
 impl ClassicStep {
+    pub(crate) fn maximum(&self) -> i32 {
+        self.labels.len().saturating_sub(1) as i32
+    }
+
     pub(crate) fn label(&self) -> &str {
-        &self.labels[self.value.clamp(0, 9) as usize]
+        &self.labels[self.value.clamp(0, self.maximum()) as usize]
     }
 }
 

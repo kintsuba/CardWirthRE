@@ -146,6 +146,9 @@ enum Action {
         ignore_effect_booster: bool,
     },
     WsnUnsupported(String),
+    SetWsnVariable(crate::wsn_expression::Assignment),
+    BranchWsnVariable(String),
+    CheckWsnVariable(String),
     ChangeClassicFlag(String, Option<bool>),
     RedisplayClassic,
     MoveBackground {
@@ -3397,6 +3400,7 @@ fn read_action(
 #[derive(Clone)]
 struct EventState {
     wsn_path: Option<PathBuf>,
+    wsn_variables: crate::wsn_expression::Variables,
     summary: PathBuf,
     title: String,
     directory: PathBuf,
@@ -3553,6 +3557,7 @@ impl EventState {
     ) -> Self {
         Self {
             wsn_path: None,
+            wsn_variables: HashMap::new(),
             summary: summary.to_owned(),
             title: title.to_owned(),
             directory: summary
@@ -3707,6 +3712,8 @@ impl EventState {
     }
 
     fn walk(&mut self, frames: &mut Vec<Frame>, area: &Area) -> Result<Outcome, String> {
+        let wsn = self.wsn_path.is_some();
+        let mut visited = 0;
         while let Some((frame, callers)) = frames.split_last_mut() {
             let has_caller = !callers.is_empty();
             if frame.depth >= 64 {
@@ -3721,6 +3728,10 @@ impl EventState {
                 frames.pop();
                 continue;
             };
+            visited += 1;
+            if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
+                return Err("WSN event exceeds supported action count".into());
+            }
             frame.next = Some(Continuation::Children(node.clone()));
             match &node.action {
                 Action::Start => {}
@@ -4358,7 +4369,25 @@ impl EventState {
                         frame.next = self.boolean_branch(&node, found)?;
                     }
                 }
-                Action::CheckFlag(_) | Action::CheckStep { .. } | Action::CheckClassicStep(..) => {
+                Action::SetWsnVariable(assignment) => {
+                    let round = self.wsn_round();
+                    assignment.apply(
+                        &mut self.wsn_variables,
+                        self.classic_steps.as_mut().ok(),
+                        self.variables
+                            .as_mut()
+                            .map(|variables| &mut variables.flags),
+                        round,
+                    );
+                }
+                Action::BranchWsnVariable(expression) => {
+                    let result = self.wsn_condition(expression);
+                    frame.next = self.boolean_branch(&node, result)?;
+                }
+                Action::CheckFlag(_)
+                | Action::CheckStep { .. }
+                | Action::CheckClassicStep(..)
+                | Action::CheckWsnVariable(_) => {
                     if !self.check(&node.action)? {
                         frame.next = None;
                     }
@@ -4396,12 +4425,13 @@ impl EventState {
                         }
                         return Err(format!("undefined NEXT event start {target:?}"));
                     };
+                    let returns = *call && (!classic || !node.children.is_empty());
                     let target_frame = Frame {
                         next: Some(Continuation::Node(start)),
-                        depth: frame.depth + 1,
+                        depth: frame.depth + usize::from(returns || !wsn),
                         ..frame.clone()
                     };
-                    if *call && (!classic || !node.children.is_empty()) {
+                    if returns {
                         frames.push(target_frame);
                     } else {
                         *frame = target_frame;
@@ -4413,11 +4443,12 @@ impl EventState {
                         None => event::read_classic_package(&self.directory, *id)?,
                     };
                     if let Some(package) = package {
+                        let returns = (*call || has_caller) && !node.children.is_empty();
                         let target_frame = Frame {
-                            depth: frame.depth + 1,
+                            depth: frame.depth + usize::from(returns || !wsn),
                             ..Frame::entry(event_actions::event_roots(&package))
                         };
-                        if (*call || has_caller) && !node.children.is_empty() {
+                        if returns {
                             frames.push(target_frame);
                         } else {
                             *frame = target_frame;
@@ -4514,8 +4545,19 @@ impl EventState {
                 .map_err(Clone::clone)?
                 .get(name)
                 .is_some_and(|step| comparison.matches(*value, step.value))),
+            Action::CheckWsnVariable(expression) => Ok(self.wsn_condition(expression)),
             _ => Ok(true),
         }
+    }
+
+    fn wsn_round(&self) -> i64 {
+        self.battle
+            .as_ref()
+            .map_or(-1, |_| i64::from(self.battle_round.number))
+    }
+
+    fn wsn_condition(&self, expression: &str) -> bool {
+        crate::wsn_expression::condition(expression, &self.wsn_variables, self.wsn_round())
     }
 
     fn child(
@@ -8387,6 +8429,7 @@ mod tests {
         let mut session = Session {
             state: EventState {
                 wsn_path: None,
+                wsn_variables: HashMap::new(),
                 summary: PathBuf::from("Summary.wsm"),
                 title: String::new(),
                 directory: PathBuf::from("."),
@@ -8470,6 +8513,7 @@ mod tests {
         let (nodes, _) = entry(&bytes).unwrap();
         let mut preview = EventState {
             wsn_path: None,
+            wsn_variables: HashMap::new(),
             summary: PathBuf::from("Summary.wsm"),
             title: String::new(),
             directory: PathBuf::from("."),
@@ -8537,6 +8581,7 @@ mod tests {
     fn selected_coupon_branch_uses_the_slot_selected_by_the_party_branch() {
         let mut preview = EventState {
             wsn_path: None,
+            wsn_variables: HashMap::new(),
             summary: PathBuf::from("Summary.wsm"),
             title: String::new(),
             directory: PathBuf::from("."),

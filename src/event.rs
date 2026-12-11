@@ -47,6 +47,7 @@ struct EventTree {
 pub(crate) struct Scene {
     pub(crate) area_id: i32,
     pub(crate) wsn_path: Option<PathBuf>,
+    pub(crate) wsn_variables: crate::wsn_expression::Variables,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
@@ -122,6 +123,7 @@ impl Scene {
         Self {
             area_id: 0,
             wsn_path: None,
+            wsn_variables: HashMap::new(),
             flags,
             steps: Ok(HashMap::new()),
             backgrounds: Vec::new(),
@@ -463,6 +465,9 @@ pub(crate) enum Kind {
     BranchRound(i32, std::cmp::Ordering),
     Blocked(u8),
     WsnUnsupported(String),
+    SetWsnVariable(crate::wsn_expression::Assignment),
+    BranchWsnVariable(String),
+    CheckWsnVariable(String),
 }
 
 #[derive(Clone, Copy)]
@@ -691,14 +696,15 @@ pub(crate) enum StepChange {
 impl StepChange {
     pub(crate) fn apply(self, steps: &mut HashMap<String, ClassicStep>, name: &str) {
         if let Some(step) = steps.get_mut(name) {
+            let maximum = step.maximum();
             let value = &mut step.value;
             let next = match self {
                 Self::Set(next) => next,
-                Self::Up if *value < 9 => value.saturating_add(1),
+                Self::Up if *value < maximum => value.saturating_add(1),
                 Self::Down if *value > 0 => value.saturating_sub(1),
                 _ => return,
             };
-            *value = next.clamp(0, 9);
+            *value = next.clamp(0, maximum);
         }
     }
 }
@@ -957,6 +963,8 @@ impl Conversation {
         self.message_speaker = None;
         self.member_selection = None;
         self.skill_learning = None;
+        let wsn = scene.wsn_path.is_some();
+        let mut visited = 0;
         loop {
             let Some(id) = next else {
                 let Some(return_to) = self.returns.pop() else {
@@ -967,6 +975,10 @@ impl Conversation {
                 next = Some(return_to.next);
                 continue;
             };
+            visited += 1;
+            if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
+                return Err("WSN event exceeds supported action count".into());
+            }
             let tree = Arc::clone(&self.tree);
             let node = &tree.nodes[id];
             next = self.child(node, scene, |_| true)?;
@@ -1229,6 +1241,19 @@ impl Conversation {
                 }
                 Kind::CheckStep(..) if !self.check(id, scene)? => next = None,
                 Kind::CheckStep(..) => {}
+                Kind::SetWsnVariable(assignment) => assignment.apply(
+                    &mut scene.wsn_variables,
+                    scene.steps.as_mut().ok(),
+                    scene.flags.as_mut().ok(),
+                    -1,
+                ),
+                Kind::BranchWsnVariable(expression) => {
+                    let result =
+                        crate::wsn_expression::condition(expression, &scene.wsn_variables, -1);
+                    next = self.boolean_child(node, result, scene)?;
+                }
+                Kind::CheckWsnVariable(_) if !self.check(id, scene)? => next = None,
+                Kind::CheckWsnVariable(_) => {}
                 Kind::ChangeStep(name, change) => {
                     change.apply(scene.steps.as_mut().map_err(|error| error.clone())?, name);
                     next = self.child(node, scene, |_| true)?;
@@ -1241,7 +1266,7 @@ impl Conversation {
                         .copied()
                         .find(|&root| self.tree.nodes[root].name == *target);
                     if let Some(start) = start {
-                        self.jump(if *call { next } else { None })?;
+                        self.jump(if *call { next } else { None }, wsn)?;
                         next = Some(start);
                     }
                 }
@@ -1253,7 +1278,7 @@ impl Conversation {
                     if let Some(package) = package {
                         // Reboot gives package links a continuation inside an active call.
                         let returns = *call || !self.returns.is_empty();
-                        self.jump(if returns { next } else { None })?;
+                        self.jump(if returns { next } else { None }, wsn)?;
                         self.tree = package.tree;
                         next = package.current;
                     }
@@ -1556,7 +1581,10 @@ impl Conversation {
         Ok(())
     }
 
-    fn jump(&mut self, next: Option<usize>) -> Result<(), String> {
+    fn jump(&mut self, next: Option<usize>, wsn: bool) -> Result<(), String> {
+        if wsn && next.is_none() {
+            return Ok(());
+        }
         if self.jump_depth >= 63 {
             return Err("classic event jumps exceed supported depth".into());
         }
@@ -1675,6 +1703,11 @@ impl Conversation {
                 .map_err(Clone::clone)?
                 .get(name)
                 .is_some_and(|step| comparison.matches(*reference, step.value))),
+            Kind::CheckWsnVariable(expression) => Ok(crate::wsn_expression::condition(
+                expression,
+                &scene.wsn_variables,
+                -1,
+            )),
             _ => Ok(true),
         }
     }
