@@ -66,7 +66,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### scenario_image
 
-`path`（文字列）に `list` が返したパスを渡します。`result.image` は貼り紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。
+`path`（文字列）に `list` が返したパスを渡します。`result.image` は貼り紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。ZIP 形式の WSN では UTF-8 と CP932 で収録された画像名を読み取れます。
 
 ```json
 {"version":1,"command":"scenario_image","path":"Scenario\\NEXT技能使用\\Summary.wsm"}

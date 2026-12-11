@@ -227,6 +227,36 @@ def check(root):
 
 
 
+def check_cp932_archive(root):
+    path = root / "cp932.wsn"
+    names = {}
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        for index, (name, data) in enumerate((
+            ("Summary.xml", SUMMARY),
+            ("Area/01_表.xml", OPENING),
+            ("Material/塔.bmp", ART),
+        )):
+            raw = f"表の塔/{name}".encode("cp932")
+            placeholder = f"entry{index}".ljust(len(raw), "_")
+            names[placeholder.encode("ascii")] = raw
+            archive.writestr(placeholder, data)
+
+    # Substitute equal-length names in each local and central header.
+    data = path.read_bytes()
+    for placeholder, raw in names.items():
+        assert data.count(placeholder) == 2
+        data = data.replace(placeholder, raw)
+    path.write_bytes(data)
+
+    poster, opening = engine_requests(
+        dict(command="scenario_image", path=str(path)),
+        dict(command="start", path=str(path)),
+    )
+    assert poster["result"]["image"] == list(ART)
+    assert opening["result"]["message"] == "門はまだ閉じています。"
+    assert opening["result"]["background_layers"][0]["image_bytes"] == list(ART)
+
+
 def check_rated_selection(root):
     area = """<Area><Property><Id>7</Id><Name>談話室</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
@@ -559,6 +589,7 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as directory:
             check(Path(directory))
+            check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
             check_battle(Path(directory))
             check_info_cards(Path(directory))

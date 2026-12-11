@@ -31,6 +31,7 @@ pub(crate) enum Files {
     },
     Archive {
         zip: ZipArchive<File>,
+        entries: HashMap<String, usize>,
         prefix: String,
         summary: String,
     },
@@ -43,9 +44,11 @@ impl Files {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("wsn"))
         {
             let file = File::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
-            let zip = ZipArchive::new(file).map_err(|err| format!("{}: {err}", path.display()))?;
-            let mut candidates: Vec<_> = zip
-                .file_names()
+            let mut zip =
+                ZipArchive::new(file).map_err(|err| format!("{}: {err}", path.display()))?;
+            let entries = archive_entries(&mut zip);
+            let mut candidates: Vec<_> = entries
+                .keys()
                 .filter(|name| {
                     safe_path(name)
                         && name
@@ -68,6 +71,7 @@ impl Files {
             let summary = summary[prefix.len()..].to_owned();
             Ok(Self::Archive {
                 zip,
+                entries,
                 prefix,
                 summary,
             })
@@ -118,12 +122,23 @@ impl Files {
                 }
                 Box::new(File::open(path).map_err(|err| format!("{name}: {err}"))?)
             }
-            Self::Archive { zip, prefix, .. } => match zip.by_name(&format!("{prefix}{name}")) {
-                Ok(file) if file.is_file() && !file.is_symlink() => Box::new(file),
-                Ok(_) => return Err(format!("invalid WSN resource file: {name}")),
-                Err(zip::result::ZipError::FileNotFound) => return Ok(None),
-                Err(err) => return Err(format!("{name}: {err}")),
-            },
+            Self::Archive {
+                zip,
+                entries,
+                prefix,
+                ..
+            } => {
+                let Some(&index) = entries.get(&format!("{prefix}{name}")) else {
+                    return Ok(None);
+                };
+                let file = zip
+                    .by_index(index)
+                    .map_err(|err| format!("{name}: {err}"))?;
+                if !file.is_file() || file.is_symlink() {
+                    return Err(format!("invalid WSN resource file: {name}"));
+                }
+                Box::new(file)
+            }
         };
         let mut bytes = Vec::new();
         reader
@@ -158,8 +173,10 @@ impl Files {
                     })
                     .collect::<Result<_, _>>()?
             }
-            Self::Archive { zip, prefix, .. } => zip
-                .file_names()
+            Self::Archive {
+                entries, prefix, ..
+            } => entries
+                .keys()
                 .filter_map(|name| name.strip_prefix(prefix.as_str()))
                 .filter(|name| {
                     name.strip_prefix(&folder)
@@ -196,6 +213,40 @@ impl Files {
         }
         Ok(found)
     }
+}
+
+fn archive_entries(zip: &mut ZipArchive<File>) -> HashMap<String, usize> {
+    let mut entries = HashMap::with_capacity(zip.len());
+    let mut legacy_names = Vec::new();
+    for index in 0..zip.len() {
+        let Some(name) = zip.name_for_index(index).map(str::to_owned) else {
+            continue;
+        };
+        // The ZIP reader uses CP437 for unflagged names. Try the raw bytes in
+        // Py Reboot's UTF-8, then CP932 order before falling back to that name.
+        let alternate = if name.is_ascii() {
+            None
+        } else {
+            zip.by_index_raw(index).ok().and_then(|file| {
+                let raw = file.name_raw();
+                std::str::from_utf8(raw)
+                    .map(|name| name.trim_start_matches('\u{feff}').to_owned())
+                    .or_else(|_| event::decode(raw))
+                    .ok()
+                    .filter(|decoded| *decoded != name)
+            })
+        };
+        if let Some(decoded) = alternate {
+            legacy_names.push((decoded, index));
+        } else {
+            entries.insert(name, index);
+        }
+    }
+    // A directly decoded Unicode name takes precedence over a legacy alias.
+    for (name, index) in legacy_names {
+        entries.entry(name).or_insert(index);
+    }
+    entries
 }
 
 fn safe_path(name: &str) -> bool {
