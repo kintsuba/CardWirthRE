@@ -495,6 +495,107 @@ def check_battle(root):
     assert saved["gossips"] == ["訓練場を制覇"]
 
 
+def check_effect_ignition(root):
+    def message(text):
+        return f'<Talk type="Message"><Text>{text}</Text></Talk>'
+
+    def trigger(contents, *, key="", number=""):
+        return f"""<Event><Ignitions><Number>{number}</Number><KeyCodes>{key}</KeyCodes>
+</Ignitions><Contents><ContentsLine>{contents}</ContentsLine></Contents></Event>"""
+
+    def effect(scope, key, *, lethal=False, resist="Unfail", motion=None):
+        damage_type = "Max" if lethal else "Normal"
+        if motion is None:
+            motion = f'<Motion type="Damage" damagetype="{damage_type}" value="0"/>'
+        return f"""<Effect targetm="{scope}" effecttype="None" resisttype="{resist}"
+successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCodes></Effect>"""
+
+    for mode in ("removed", "retargeted", "failure", "success", "death"):
+        remove = """
+<Lose type="Coupon" targets="Enemy" coupon="＠効果対象"/>
+<Get type="Coupon" targets="Enemy" coupon="＠効果対象"/>
+""" if mode == "removed" else ""
+        redirect = """
+<Lose type="Coupon" targets="Enemy" coupon="＠効果対象"/>
+<Get type="Coupon" targets="Party" coupon="＠効果対象"/>
+""" if mode == "retargeted" else ""
+        area = f"""<Area><Property><Id>7</Id><Name>発火試験</Name></Property>
+<Events>{trigger(
+    effect("CardTarget", "空振り", lethal=True) + effect("Selected", "弱い罠")
+    + message("探索を再開") + '<Get type="Item" id="1" targets="Selected"/>'
+    + '<Start type="Battle" id="1"/>', number="1"
+)}
+{trigger(message("対象なしでもエリア着火"), key="空振り")}</Events>
+<PlayerCardEvents><Events>
+{trigger(message("罠の事前イベント"), key="弱い罠")}
+{trigger(message("罠の成功イベント"), key="弱い罠○")}
+{trigger(message("対象なしでは発火しない"), key="空振り")}
+</Events></PlayerCardEvents></Area>"""
+        battle = f"""<Battle><Property><Id>1</Id><Name>発火戦</Name></Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id></Property><Events>
+{trigger(message("対象の事前イベント") + remove, key="打撃")}
+{trigger(message("対象の成功イベント"), key="打撃○")}
+{trigger(message("対象の失敗イベント"), key="打撃×")}
+{trigger(message("対象の死亡イベント"), number="1")}
+</Events></EnemyCard></EnemyCards>
+<Events>{trigger(message("戦闘の事前イベント") + redirect, key="打撃")}</Events>
+<PlayerCardEvents><Events>
+{trigger(message("変更先の事前イベント"), key="打撃")}
+{trigger(message("変更先の成功イベント"), key="打撃○")}
+</Events></PlayerCardEvents></Battle>"""
+        bind = '<Bind duration="10"/>' if mode == "retargeted" else ""
+        cast = f"""<CastCard><Property><Id>1</Id><Name>標的</Name><Level>1</Level>
+<Life max="12">12</Life><Status><FaceUp duration="10"/>{bind}</Status></Property></CastCard>"""
+        strike = effect("CardTarget", "打撃", lethal=mode in ("removed", "death"),
+                        resist="Avoid" if mode == "failure" else "Unfail",
+                        motion='<Motion type="Bind" duration="3"/>' if mode == "retargeted" else None)
+        item = f"""<ItemCard><Property><Id>1</Id><Name>発火試験札</Name><Target>Enemy</Target>
+<EffectType>None</EffectType><ResistType>Unfail</ResistType><UseLimit max="1">1</UseLimit>
+</Property><Motions><Motion type="NoEffect"/></Motions>
+<Events>{trigger(strike + message("札のイベントを再開"))}</Events></ItemCard>"""
+        path = root / f"effect-ignition-{mode}.wsn"
+        with ZipFile(path, "w") as archive:
+            for name, xml in {
+                "Summary.xml": SUMMARY, "Area/01.xml": area, "Battle/01.xml": battle,
+                "CastCard/01.xml": cast, "ItemCard/01.xml": item,
+            }.items():
+                archive.writestr(name, '<?xml version="1.0" encoding="UTF-8"?>\n' + xml)
+            archive.writestr("Material/塔.bmp", ART)
+        choose = dict(command="choose", id=0)
+        expected_outcome = {
+            "failure": ["対象の失敗イベント"],
+            "success": ["対象の成功イベント"],
+            "death": ["対象の死亡イベント"],
+            "removed": [],
+            "retargeted": ["変更先の成功イベント"],
+        }[mode]
+        replies = engine_requests(
+            dict(command="start", path=str(path), member_levels=[3]),
+            choose, choose, choose, choose,
+            dict(command="set_battle_action", member_slot=0, hand_index=1, enemy_id=0),
+            dict(command="start_battle_round"),
+            *([choose] * (3 + len(expected_outcome))),
+        )
+        assert all("result" in reply for reply in replies), (mode, replies)
+        messages = [reply["result"]["message"] for reply in replies if reply["result"]["phase"] == "message"]
+        target_pre = "変更先の事前イベント" if mode == "retargeted" else "対象の事前イベント"
+        assert messages == [
+            "対象なしでもエリア着火", "罠の事前イベント", "罠の成功イベント", "探索を再開",
+            "戦闘の事前イベント", target_pre, *expected_outcome, "札のイベントを再開",
+        ], (mode, messages)
+        observed = replies[-2]["result"] if expected_outcome else replies[-1]["result"]
+        enemy = observed["battle"]["enemies"][0]
+        if mode == "death":
+            assert not enemy["targetable"], enemy
+        elif mode == "success":
+            assert 0 < enemy["hp"] < 12, enemy
+        else:
+            assert enemy["hp"] == 12, (mode, enemy)
+        if mode == "retargeted":
+            assert "bind_turns" not in replies[4]["result"]["skill_members"][0]
+            assert replies[-1]["result"]["skill_members"][0]["bind_turns"] > 0
+
+
 def check_cast_grant(root):
     path = root / "cast-grant.wsn"
     area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
@@ -800,6 +901,7 @@ if __name__ == "__main__":
             check_rated_selection(Path(directory))
             check_background_variables(Path(directory))
             check_battle(Path(directory))
+            check_effect_ignition(Path(directory))
             check_beast_grant(Path(directory))
             check_menu_card_name(Path(directory))
             check_cast_grant(Path(directory))

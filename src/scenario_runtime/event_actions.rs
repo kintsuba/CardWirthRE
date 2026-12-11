@@ -158,6 +158,15 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             add: *add,
         },
         Kind::Effect(effect) => Action::EventEffect(effect.clone()),
+        Kind::ChangeEffectTargets {
+            scope,
+            holding,
+            add,
+        } => Action::ChangeEffectTargets {
+            scope: *scope,
+            holding: holding.clone(),
+            add: *add,
+        },
         Kind::ChangeMoney(amount) => Action::ChangeMoney(*amount),
         Kind::GetItem {
             id,

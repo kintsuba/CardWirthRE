@@ -23,7 +23,21 @@ pub(super) fn read_area_events(path: &Path, id: i32) -> Result<Vec<TriggeredEven
 }
 
 fn events(root: Xml<'_, '_>) -> Result<Vec<TriggeredEvent>, String> {
-    elements(child(root, "Events"))
+    event_list(child(root, "Events"))
+}
+
+pub(super) fn read_player_events(
+    path: &Path,
+    kind: &str,
+    id: i32,
+) -> Result<Vec<TriggeredEvent>, String> {
+    let (name, xml) = load(&mut Files::open(path)?, kind, id)?;
+    let doc = wsn::parse(&xml, &name)?;
+    event_list(child(doc.root_element(), "PlayerCardEvents").and_then(|node| child(node, "Events")))
+}
+
+fn event_list(events: Option<Xml<'_, '_>>) -> Result<Vec<TriggeredEvent>, String> {
+    elements(events)
         .map(|event| {
             let ignitions = child(event, "Ignitions");
             let triggers = ignitions

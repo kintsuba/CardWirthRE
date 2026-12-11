@@ -3,6 +3,21 @@
 use super::*;
 
 impl Session {
+    pub(crate) fn area_event_effect(
+        &mut self,
+        effect: &EventEffect,
+        selected: Option<Selected>,
+    ) -> Result<Value, String> {
+        let mut state = self.state.clone();
+        state.selected = selected;
+        let ignition = state.start_effect_ignition(effect, &self.area)?;
+        let frame = Frame {
+            next: Some(Continuation::Effect(Box::new(ignition))),
+            ..Frame::entry(Roots::default())
+        };
+        self.advance(state, vec![frame])
+    }
+
     pub(crate) fn area_battle(
         area_path: &Path,
         title: &str,
@@ -389,6 +404,7 @@ impl EventState {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
+            effect_targets: None,
             party_beasts: scene.party_beasts,
             field_card_report: None,
             music: previous_music.to_owned(),

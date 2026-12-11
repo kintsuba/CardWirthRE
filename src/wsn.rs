@@ -1249,6 +1249,18 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             )? =>
         {
             let name = attr("coupon").to_owned();
+            if name == crate::scenario_runtime::EFFECT_TARGET {
+                return Ok(
+                    crate::scenario_runtime::EffectTargetScope::read(attr("targets")).map_or(
+                        Kind::Start,
+                        |scope| Kind::ChangeEffectTargets {
+                            scope,
+                            holding: attr("holdingcoupon").to_owned(),
+                            add: tag == "Get",
+                        },
+                    ),
+                );
+            }
             let value = (tag == "Get")
                 .then(|| number(xml.attribute("value").unwrap_or("0"), "coupon value"))
                 .transpose()?;

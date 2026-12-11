@@ -298,6 +298,68 @@ fn advance_area_with_budget(
         session.cards = cards;
         session.area_path = path;
     }
+    while let Some(effect) = session.conversation.pending_effect() {
+        let music = session
+            .conversation
+            .bgm
+            .last()
+            .or_else(|| bgm.last())
+            .unwrap_or(&session.music);
+        let mut runtime = scenario_runtime::Session::area_card_session(
+            &session.area_path,
+            &session.title,
+            &session.scene,
+            music,
+            session.inn_state.clone(),
+            session.status.clone(),
+        )?;
+        let result = runtime.area_event_effect(effect, session.conversation.selection())?;
+        bgm.append(&mut session.conversation.bgm);
+        sounds.append(&mut session.conversation.sounds);
+        waits.append(&mut session.conversation.waits_ms);
+        if result["phase"] == "area" && result["classic_area_change"].is_null() {
+            for (key, signals) in [("bgm", &mut bgm), ("sounds", &mut sounds)] {
+                signals.extend(
+                    result[key]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned),
+                );
+            }
+            waits.extend(
+                result["waits_ms"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_u64),
+            );
+            (session.inn_state, session.status) = runtime.battle_party();
+            session.scene = runtime.area_scene();
+            session.conversation.set_selection(runtime.area_selection());
+            session.conversation.resume_effect(
+                &mut session.inn_state,
+                &mut session.status,
+                &session.directory,
+                &mut session.scene,
+            )?;
+            if session.conversation.area_change.is_some() {
+                let mut result = advance_area_with_budget(session, area_budget)?;
+                prepend_classic_signals(&mut result, "bgm", &json!(bgm));
+                prepend_classic_signals(&mut result, "sounds", &json!(sounds));
+                prepend_classic_signals(&mut result, "waits_ms", &json!(waits));
+                return Ok(result);
+            }
+            continue;
+        }
+        let mut result =
+            finish_area_action_with_budget(session, runtime, result, true, area_budget)?;
+        prepend_classic_signals(&mut result, "bgm", &json!(bgm));
+        prepend_classic_signals(&mut result, "sounds", &json!(sounds));
+        prepend_classic_signals(&mut result, "waits_ms", &json!(waits));
+        return Ok(result);
+    }
     bgm.append(&mut session.conversation.bgm);
     session.conversation.bgm = bgm;
     sounds.append(&mut session.conversation.sounds);
@@ -416,8 +478,11 @@ fn finish_area_action_with_budget(
     }
     let area_change = result["classic_area_change"].as_i64().map(|id| id as i32);
     let mut updated = session.clone();
-    updated.conversation.finish_battle();
-    let selected = if area_change.is_some() {
+    let effect_pending = updated.conversation.pending_effect().is_some();
+    if !effect_pending || area_change.is_some() {
+        updated.conversation.finish_battle();
+    }
+    let selected = if area_change.is_some() || effect_pending {
         battle.area_selection()
     } else {
         updated.conversation.selection()
@@ -439,6 +504,14 @@ fn finish_area_action_with_budget(
     updated.status = status;
     updated.scene = scene;
     updated.battle = None;
+    if effect_pending && area_change.is_none() {
+        updated.conversation.resume_effect(
+            &mut updated.inn_state,
+            &mut updated.status,
+            &updated.directory,
+            &mut updated.scene,
+        )?;
+    }
     let mut next = advance_area_with_budget(&mut updated, area_budget)?;
     *session = updated;
     for key in [

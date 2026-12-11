@@ -23,6 +23,7 @@ pub struct Conversation {
     message_speaker: Option<u8>,
     member_selection: Option<Vec<u8>>,
     skill_learning: Option<scenario_runtime::SkillLearning>,
+    pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>)>,
     pub bgm: Vec<String>,
     pub sounds: Vec<String>,
     pub(crate) waits_ms: Vec<u64>,
@@ -471,6 +472,11 @@ pub(crate) enum Kind {
     Blocked(u8),
     WsnUnsupported(String),
     SetWsnVariable(crate::wsn_expression::Assignment),
+    ChangeEffectTargets {
+        scope: scenario_runtime::EffectTargetScope,
+        holding: String,
+        add: bool,
+    },
     BranchWsnVariable(String),
     CheckWsnVariable(String),
 }
@@ -766,6 +772,21 @@ impl DialogueLine {
 }
 
 impl Conversation {
+    pub(crate) fn pending_effect(&self) -> Option<&scenario_runtime::EventEffect> {
+        self.pending_effect.as_ref().map(|(effect, _)| effect)
+    }
+
+    pub(crate) fn resume_effect(
+        &mut self,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        let (_, next) = self.pending_effect.take().expect("pending area effect");
+        self.seek(next, inn_state, status, directory, scene)
+    }
+
     pub(crate) fn battle(&self) -> Option<u32> {
         match self.tree.nodes.get(self.current?).map(|node| &node.kind) {
             Some(Kind::Battle(id)) => Some(*id),
@@ -774,6 +795,7 @@ impl Conversation {
     }
 
     pub(crate) fn finish_battle(&mut self) {
+        self.pending_effect = None;
         self.current = None;
         self.returns.clear();
         self.jump_depth = 0;
@@ -1435,6 +1457,7 @@ impl Conversation {
                 } => {
                     change_wsn_party_coupons(&mut inn_state.party, status, holding, name, *value);
                 }
+                Kind::ChangeEffectTargets { .. } => {}
                 Kind::ChangeGossip { name, add } => {
                     inn_state.change_gossip(name, *add);
                 }
@@ -1449,6 +1472,10 @@ impl Conversation {
                     inn_state.change_completion_stamp(title, *add);
                 }
                 Kind::Effect(effect) => {
+                    if effect.ignites() {
+                        self.pending_effect = Some((effect.clone(), next));
+                        return Ok(());
+                    }
                     let previous = self.selected_slot();
                     let mut selected = previous;
                     let vanished = effect.apply_in_area(
@@ -2273,6 +2300,7 @@ pub(crate) fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation 
         message_speaker: None,
         member_selection: None,
         skill_learning: None,
+        pending_effect: None,
         bgm: Vec::new(),
         sounds: Vec::new(),
         waits_ms: Vec::new(),

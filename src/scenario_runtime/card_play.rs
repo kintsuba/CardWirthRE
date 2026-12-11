@@ -69,7 +69,7 @@ impl CombatCard {
 #[derive(Clone)]
 pub(super) struct CardActivation {
     actor: Selected,
-    targets: std::collections::VecDeque<Selected>,
+    pub(super) targets: event_effect::EffectTargets,
     effect: CardEffect,
     prior_selection: Option<Selected>,
     log: Value,
@@ -78,7 +78,7 @@ pub(super) struct CardActivation {
     misfire: bool,
     skill: bool,
     global_checked: bool,
-    target_checked: bool,
+    target_checked: Option<Selected>,
     keycodes: Vec<String>,
     outcomes: Vec<Value>,
     healed: u32,
@@ -87,8 +87,17 @@ pub(super) struct CardActivation {
 }
 
 impl CardActivation {
+    fn finish_target(&mut self, target: Selected) {
+        self.targets.pending.retain(|&pending| pending != target);
+        self.target_checked = None;
+    }
+
     pub(super) fn targets(&self) -> impl Iterator<Item = Selected> + '_ {
-        self.targets.iter().copied()
+        self.targets.pending.iter().copied()
+    }
+
+    pub(super) fn actor(&self) -> Selected {
+        self.actor
     }
 
     pub(super) fn name(&self) -> Option<&str> {
@@ -300,7 +309,7 @@ impl EventState {
         )))
     }
 
-    fn card_status(&mut self, fighter: Selected) -> Result<&MemberStatus, String> {
+    pub(super) fn card_status(&mut self, fighter: Selected) -> Result<&MemberStatus, String> {
         Ok(match fighter {
             Selected::Party(slot) => &self.status[usize::from(slot)],
             Selected::Enemy(_) | Selected::Companion(_) => &self.cast_state(fighter)?.status,
@@ -337,7 +346,10 @@ impl EventState {
         keycodes.push(card.name);
         self.card_activation = Some(CardActivation {
             actor,
-            targets: targets.into(),
+            targets: event_effect::EffectTargets {
+                pending: targets.into(),
+                ..event_effect::EffectTargets::default()
+            },
             effect: card.effect,
             prior_selection: self.selected.replace(actor),
             log,
@@ -346,7 +358,7 @@ impl EventState {
             misfire,
             skill: card.skill,
             global_checked: false,
-            target_checked: false,
+            target_checked: None,
             keycodes,
             outcomes: Vec::new(),
             healed: 0,
@@ -399,10 +411,15 @@ impl EventState {
             if let Some(sound) = card.effect.effect_sound.take() {
                 self.play_effect_sound(&sound);
             }
-            while let Some(&target) = card.targets.front() {
+            card.targets.applying = true;
+            while let Some(target) = card
+                .target_checked
+                .filter(|target| card.targets.pending.contains(target))
+                .or_else(|| card.targets.pending.front().copied())
+            {
+                card.targets.event_target = Some(target);
                 if self.fighter_vanished(target) || self.fighter_reversed(target) {
-                    card.targets.pop_front();
-                    card.target_checked = false;
+                    card.finish_target(target);
                     continue;
                 }
                 self.selected = Some(target);
@@ -410,13 +427,12 @@ impl EventState {
                 let mut enemy_events = None;
                 if let (Some(battle), Selected::Enemy(index)) = (&battle, target) {
                     if !self.enemy_visible(index, &battle.enemies[index])? {
-                        card.targets.pop_front();
-                        card.target_checked = false;
+                        card.finish_target(target);
                         continue;
                     }
                     enemy_events = Some(&battle.enemies[index].events);
                 }
-                if !std::mem::replace(&mut card.target_checked, true) {
+                if card.target_checked.replace(target) != Some(target) {
                     if let Some(roots) =
                         enemy_events.and_then(|events| keycode_event(events, &card.keycodes, false))
                     {
@@ -427,7 +443,11 @@ impl EventState {
                 let status = self.card_status(target)?;
                 let hp = status.hp();
                 let was_alive = status.matches_life_status(LifeStatus::Alive);
-                let (success, absorbed) = self
+                let AppliedEffect {
+                    changed: success,
+                    absorbed,
+                    ..
+                } = self
                     .apply_target_effect(
                         target,
                         card.effect.motions.as_deref().unwrap(),
@@ -469,8 +489,7 @@ impl EventState {
                 }
                 card.damage += target_damage;
                 card.outcomes.push(json!({"target": battle_round::fighter_view(target), "hp_recovered": target_healed, "damage": target_damage}));
-                card.targets.pop_front();
-                card.target_checked = false;
+                card.finish_target(target);
                 let suppress_death = card.effect.keycodes.iter().any(|code| code == "逃走");
                 let vanished_event = if vanished && was_alive && !suppress_death {
                     enemy_events.and_then(|events| numeric_event(events, 1))

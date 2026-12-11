@@ -43,6 +43,7 @@ use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
 pub(crate) use classic_binary::{import_classic_party_profiles, read_classic_beast};
 pub(crate) use companions::{CompanionStart, Companions};
 pub(crate) use event_effect::{read_classic_effect, read_wsn_effect, EventEffect};
+pub(crate) use event_effect::{EffectTargetScope, EFFECT_TARGET};
 pub(crate) use inventory::{load_party_beasts, save_party_beasts};
 pub(crate) use next_checkpoint::resume_next;
 use next_checkpoint::CardSource;
@@ -136,6 +137,11 @@ enum Action {
         name: String,
         value: Option<i32>,
         scope: u8,
+    },
+    ChangeEffectTargets {
+        scope: EffectTargetScope,
+        holding: String,
+        add: bool,
     },
     BranchAbility(event::AbilityCheck),
     ChangeBackground(Vec<Rc<BackgroundCell>>),
@@ -1360,6 +1366,7 @@ struct Frame {
 enum Continuation {
     Node(Rc<Node>),
     Children(Rc<Node>),
+    Effect(Box<event_effect::EffectIgnition>),
 }
 
 impl Frame {
@@ -3508,6 +3515,7 @@ struct EventState {
     inn_state: InnState,
     status: Vec<MemberStatus>,
     card_activation: Option<CardActivation>,
+    effect_targets: Option<event_effect::EffectTargets>,
     party_beasts: PartyBeasts,
     field_card_report: Option<(&'static str, Value)>,
 }
@@ -3650,6 +3658,7 @@ impl EventState {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
+            effect_targets: None,
             party_beasts: PartyBeasts::new(),
             field_card_report: None,
             music: String::new(),
@@ -3799,6 +3808,26 @@ impl EventState {
             let next = match frame.next.take() {
                 Some(Continuation::Node(node)) => Some(node),
                 Some(Continuation::Children(parent)) => self.child(&parent, |_| true)?,
+                Some(Continuation::Effect(mut ignition)) => {
+                    if let Some(roots) = self.resume_effect_ignition(&mut ignition, area)? {
+                        frame.next = Some(Continuation::Effect(ignition));
+                        let depth = frame.depth + 1;
+                        frames.push(Frame {
+                            depth,
+                            ..Frame::entry(roots)
+                        });
+                    } else {
+                        frames.pop();
+                        if self.inn_state.party.classic_game_over(&self.status) {
+                            return Ok(if self.battle.is_some() {
+                                Outcome::Complete
+                            } else {
+                                Outcome::GameOver
+                            });
+                        }
+                    }
+                    continue;
+                }
                 None => None,
             };
             let Some(node) = next else {
@@ -3819,6 +3848,7 @@ impl EventState {
                     return Ok(Outcome::ScenarioEnd);
                 }
                 Action::BreakEffect => {
+                    self.effect_targets = None;
                     if let Some(card) = &mut self.card_activation {
                         card.interrupted = true;
                     }
@@ -4036,6 +4066,13 @@ impl EventState {
                 Action::ChangeClassicCoupon { name, value, scope } => {
                     self.change_classic_coupon(name, *value, *scope)?;
                 }
+                Action::ChangeEffectTargets {
+                    scope,
+                    holding,
+                    add,
+                } => {
+                    self.change_wsn_effect_targets(*scope, holding, *add)?;
+                }
                 Action::ChangeWsnCouponHolders {
                     holding,
                     name,
@@ -4101,6 +4138,16 @@ impl EventState {
                     }
                 }
                 Action::EventEffect(effect) => {
+                    if effect.ignites() {
+                        let ignition = self.start_effect_ignition(effect, area)?;
+                        let depth = frame.depth + 1;
+                        frames.push(Frame {
+                            next: Some(Continuation::Effect(Box::new(ignition))),
+                            depth,
+                            ..Frame::entry(Roots::default())
+                        });
+                        continue;
+                    }
                     self.apply_event_effect(effect)?;
                     if self.status.iter().any(|status| status.vanished)
                         && self.inn_state.party.classic_game_over(&self.status)
@@ -6489,13 +6536,9 @@ impl EventState {
         if classic && name.is_empty() {
             return Ok(false);
         }
-        let has_party_coupon = |state: &Self, slot| {
+        let has_party_coupon = |state: &mut Self, slot| {
             if classic {
-                Ok(event::has_party_coupon(
-                    state.inn_state.party.members.as_deref().unwrap_or(&[]),
-                    slot,
-                    name,
-                ))
+                state.fighter_has_coupon(Selected::Party(slot), name)
             } else {
                 state.has_coupon(slot, name)
             }
@@ -6512,8 +6555,7 @@ impl EventState {
                     });
                     return match self.selected {
                         Some(_) if name == event::CLASSIC_MP3_COUPON => Ok(true),
-                        Some(Selected::Party(slot)) => has_party_coupon(self, slot),
-                        Some(cast) => Ok(self.cast_state(cast)?.coupons.contains_key(name)),
+                        Some(cast) => self.fighter_has_coupon(cast, name),
                         None => Ok(false),
                     };
                 }
@@ -6557,7 +6599,8 @@ impl EventState {
                                     return Ok(true);
                                 }
                                 has_targets = true;
-                                if self.enemy_coupons(index)?.contains_key(name) != invert {
+                                if self.fighter_has_coupon(Selected::Enemy(index), name)? != invert
+                                {
                                     self.selected = Some(Selected::Enemy(index));
                                     return Ok(true);
                                 }
@@ -7033,7 +7076,7 @@ impl EventState {
         attribute: EffectAttribute,
         caster_level: i32,
         aptitude: i32,
-    ) -> Result<Option<(bool, u32)>, String> {
+    ) -> Result<Option<AppliedEffect>, String> {
         let bonuses = self.defense_cards(target)?;
         let classic = self.classic;
         let compatibility = self.classic_compatibility;
@@ -7067,7 +7110,7 @@ impl EventState {
             }
         };
         if profile.blocks_effect(attribute, status) {
-            return Ok((!check.is_some_and(|check| !check.resistance)).then_some((false, 0)));
+            return Ok((!check.is_some_and(|check| !check.resistance)).then(AppliedEffect::default));
         }
         let resisted = match checked_effect(check, profile, status, &bonuses) {
             EffectOutcome::Avoided => return Ok(None),
@@ -7154,7 +7197,22 @@ impl EventState {
         if vanished {
             self.vanish_fighter(target)?;
         }
-        Ok(Some((changed, absorbed)))
+        let passed = !resisted
+            || motions.iter().any(|motion| {
+                matches!(
+                    motion.motion,
+                    CharacterMotion::Damage(_)
+                        | CharacterMotion::Absorb(_)
+                        | CharacterMotion::FullDamage { .. }
+                        | CharacterMotion::WsnLifeRoll { action: 1 | 2, .. }
+                        | CharacterMotion::LevelRatio { action: 1 | 2, .. }
+                )
+            });
+        Ok(Some(AppliedEffect {
+            changed,
+            absorbed,
+            passed,
+        }))
     }
 
     fn prepare_battle_hands(&mut self) -> Result<(), String> {
@@ -7810,6 +7868,13 @@ enum EffectTarget {
     Random,
     Party,
     CardTarget,
+}
+
+#[derive(Default)]
+struct AppliedEffect {
+    changed: bool,
+    absorbed: u32,
+    passed: bool,
 }
 
 impl EffectTarget {
@@ -8612,6 +8677,7 @@ mod tests {
                 battle_decks: Vec::new(),
                 battle_round: BattleRound::default(),
                 card_activation: None,
+                effect_targets: None,
                 party_beasts: HashMap::new(),
                 field_card_report: None,
                 music: String::new(),
@@ -8696,6 +8762,7 @@ mod tests {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
+            effect_targets: None,
             party_beasts: HashMap::new(),
             field_card_report: None,
             music: String::new(),
@@ -8764,6 +8831,7 @@ mod tests {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
+            effect_targets: None,
             party_beasts: HashMap::new(),
             field_card_report: None,
             music: String::new(),

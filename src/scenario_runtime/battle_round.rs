@@ -386,7 +386,7 @@ pub(super) struct BattleRound {
     time_elapsed: bool,
     end_event_started: bool,
     enhancements: HashMap<Selected, [i32; 3]>,
-    dead_enemies: std::collections::HashSet<usize>,
+    pub(super) dead_enemies: std::collections::HashSet<usize>,
     cancelled: std::collections::HashSet<Selected>,
 }
 
