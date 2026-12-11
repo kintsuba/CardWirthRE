@@ -1,0 +1,14 @@
+<Summary dataVersion="4">
+  <Property>
+    <Name>WSN コモン式のMIN</Name>
+    <Author>CardWirthRE</Author>
+    <Description>「回数を増やす」を3回押し、文字セルの回数と上限判定を確認する。</Description>
+    <Level min="1" max="10"/>
+    <StartAreaId>1</StartAreaId>
+  </Property>
+  <Variants>
+    <Variant defaulttype="Number" defaultvalue="998"><Name>回数</Name></Variant>
+    <Variant defaulttype="String" defaultvalue="998"><Name>文字列</Name></Variant>
+    <Variant defaulttype="String" defaultvalue="上限未満"><Name>判定</Name></Variant>
+  </Variants>
+</Summary>

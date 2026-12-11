@@ -346,6 +346,19 @@ defaultvalue="準備中"><Name>info</Name></Variant></Variants>""")
     ]
 
 
+def check_common_minimum():
+    scenario = (Path(__file__).resolve().parents[1] / "clients" / "Scenario" / "検証用"
+                / "イベントと画面" / "WSN コモン式のMIN" / "Summary.xml")
+    click = dict(command="click", id=0)
+    replies = engine_requests(dict(command="start", path=str(scenario)), click, click, click)
+    assert [reply["result"]["background_layers"][0]["text"] for reply in replies] == [
+        "998 / 998 / 上限未満",
+        "999 / 999 / 上限未満",
+        "1000 / 1000 / 上限到達",
+        "1000 / 1000 / 上限到達",
+    ]
+
+
 def check_battle(root):
     # Use the normal card API to hit the enemy, then reopen the inn in a new engine.
     strike = """<ItemCard><Property>
@@ -900,6 +913,7 @@ if __name__ == "__main__":
             check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
             check_background_variables(Path(directory))
+            check_common_minimum()
             check_battle(Path(directory))
             check_effect_ignition(Path(directory))
             check_beast_grant(Path(directory))

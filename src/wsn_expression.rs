@@ -219,6 +219,9 @@ impl Parser<'_> {
             return self.symbol(")").then_some(Value::Number(self.round as f64));
         }
         let value = self.expression(0, depth)?;
+        if word == "min" {
+            return self.minimum(value, depth);
+        }
         if !self.symbol(")") {
             return None;
         }
@@ -228,6 +231,30 @@ impl Parser<'_> {
             ("int", Value::Number(value)) => Value::number(value.trunc()),
             ("int", Value::Text(value)) => Value::number(value.trim().parse::<f64>().ok()?.trunc()),
             _ => None,
+        }
+    }
+
+    fn minimum(&mut self, first: Value, depth: u8) -> Option<Value> {
+        let Value::Number(mut minimum) = first else {
+            return None;
+        };
+        loop {
+            if self.symbol(")") {
+                return Some(Value::Number(minimum));
+            }
+            if !self.symbol(",") {
+                return None;
+            }
+            // Reboot allows a comma after the last argument.
+            if self.symbol(")") {
+                return Some(Value::Number(minimum));
+            }
+            let Value::Number(value) = self.expression(0, depth)? else {
+                return None;
+            };
+            if value < minimum {
+                minimum = value;
+            }
         }
     }
 }
@@ -265,5 +292,34 @@ fn binary(operator: &str, left: Value, right: Value) -> Option<Value> {
         ("<=", Number(left), Number(right)) => Some(Boolean(left <= right)),
         (">=", Number(left), Number(right)) => Some(Boolean(left >= right)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{evaluate, Value, Variables};
+
+    #[test]
+    fn min_requires_one_or_more_numeric_arguments() {
+        let variables = Variables::new();
+        for (expression, expected) in [
+            ("mIn(3.5)", 3.5),
+            ("MIN(9, -2.5, MIN(4, 1))", -2.5),
+            ("MIN(1,)", 1.0),
+        ] {
+            assert_eq!(
+                evaluate(expression, &variables, 0),
+                Some(Value::Number(expected))
+            );
+        }
+        for expression in [
+            "MIN()",
+            "MIN(,2)",
+            "MIN(1,,2)",
+            "MIN(1, \"0\")",
+            "MIN(1, FALSE)",
+        ] {
+            assert_eq!(evaluate(expression, &variables, 0), None, "{expression}");
+        }
     }
 }

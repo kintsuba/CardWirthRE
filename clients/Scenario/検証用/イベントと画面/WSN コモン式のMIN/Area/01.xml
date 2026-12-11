@@ -1,0 +1,36 @@
+<Area dataVersion="4">
+  <Property><Id>1</Id><Name>判定回数</Name></Property>
+  <BgImages>
+    <TextCell>
+      <Text>@回数@ / @文字列@ / @判定@</Text>
+      <Font size="18">ＭＳ Ｐゴシック</Font>
+      <Color r="255" g="255" b="255" a="255"/>
+      <Location left="10" top="10"/><Size width="400" height="40"/>
+    </TextCell>
+  </BgImages>
+  <MenuCards>
+    <MenuCard>
+      <Property><Name>回数を増やす</Name></Property>
+      <Events>
+        <Event>
+          <Ignitions><Number>1</Number></Ignitions>
+          <Contents><ContentsLine>
+            <Set type="Variant" variant="回数">
+              <Expression>MIN(@"回数" + 1, 1000)</Expression>
+            </Set>
+            <Set type="Variant" variant="文字列">
+              <Expression>STR(@"回数")</Expression>
+            </Set>
+            <Branch type="Variant">
+              <Expression>1000 &lt;= @"回数"</Expression>
+              <Contents>
+                <Set type="Variant" name="○" variant="判定"><Expression>"上限到達"</Expression></Set>
+                <Set type="Variant" name="×" variant="判定"><Expression>"上限未満"</Expression></Set>
+              </Contents>
+            </Branch>
+          </ContentsLine></Contents>
+        </Event>
+      </Events>
+    </MenuCard>
+  </MenuCards>
+</Area>
