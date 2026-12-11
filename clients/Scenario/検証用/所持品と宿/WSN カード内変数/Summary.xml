@@ -1,0 +1,9 @@
+<Summary dataVersion="4" wsnversion="4"><Property><Name>変数の検証</Name><Author>検証係</Author>
+<StartAreaId>1</StartAreaId></Property><Flags><Flag default="True" initialize="None"><Name>状態</Name>
+<True>場面真</True><False>場面偽</False></Flag></Flags>
+<Steps><Step default="9" initialize="None"><Name>段階</Name><Value0>場面0</Value0><Value1>場面1</Value1><Value2>場面2</Value2><Value3>場面3</Value3><Value4>場面4</Value4><Value5>場面5</Value5><Value6>場面6</Value6><Value7>場面7</Value7><Value8>場面8</Value8><Value9>場面9</Value9></Step></Steps>
+<Variants><Variant defaulttype="Number" defaultvalue="9" initialize="None"><Name>共通</Name></Variant>
+<Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>型</Name></Variant>
+<Variant defaulttype="Number" defaultvalue="9" initialize="Complete"><Name>共有</Name></Variant>
+<Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>入場</Name></Variant>
+</Variants></Summary>

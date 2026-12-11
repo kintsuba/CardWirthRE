@@ -309,6 +309,7 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
             registration: None,
             aptitudes: Some(event::MemberAptitudes { physical, mental }),
             classic_attachments,
+            wsn_attachments: Vec::new(),
             next_attachments: Vec::new(),
             classic_slot_coupons: Default::default(),
             skills: Vec::new(),
@@ -507,6 +508,7 @@ pub(super) fn read_card(
     Ok(CombatCard {
         description,
         selection: CardSelection {
+            wsn: None,
             effect,
             events,
             level,

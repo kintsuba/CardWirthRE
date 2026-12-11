@@ -3,10 +3,18 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct CardSelection {
     pub(super) effect: CardEffect,
+    pub(super) wsn: Option<WsnCardScope>,
     pub(super) events: Vec<Roots>,
     pub(super) level: i32,
     pub(super) skill: bool,
     pub(super) name: String,
+}
+
+#[derive(Clone)]
+pub(super) struct WsnCardScope {
+    pub(super) scenario: Option<[String; 2]>,
+    pub(super) origin: Option<PathBuf>,
+    pub(super) local: Option<crate::wsn_variables::Local>,
 }
 
 #[derive(Clone)]
@@ -27,9 +35,23 @@ pub(crate) struct CombatCard {
 pub(super) enum SavedAttachment {
     Classic(Rc<[u8]>),
     Next(Rc<[u8]>),
+    Wsn(BackpackItem),
 }
 
 impl CombatCard {
+    pub(super) fn new_instance(&self) -> Self {
+        let mut card = self.clone();
+        if let Some(local) = card
+            .selection
+            .wsn
+            .as_mut()
+            .and_then(|scope| scope.local.as_mut())
+        {
+            local.identity = Rc::new(());
+        }
+        card
+    }
+
     pub(super) fn matches_identity(&self, name: &str, description: &str) -> bool {
         self.selection.name == name && self.description == description
     }
@@ -84,6 +106,8 @@ pub(super) struct CardActivation {
     healed: u32,
     damage: u32,
     charge: Option<(usize, usize, bool)>,
+    pub(super) wsn_scope: Option<WsnCardScope>,
+    pub(super) foreign_wsn: bool,
 }
 
 impl CardActivation {
@@ -178,9 +202,21 @@ impl EventState {
             .as_ref()
             .and_then(|members| members[member].items.get(index))
             .ok_or("unknown equipped NEXT item")?;
+        if let EquippedItem::Classic(item) = item {
+            if item.wsn.is_some() {
+                let mut card = read_stored_item(item)?;
+                card.uses = item.remaining_uses.or(card.uses);
+                if !card.available() {
+                    card.selection.effect.check_supported()?;
+                    return Err("the item has no uses left".into());
+                }
+                return Ok(card.selection);
+            }
+        }
         let definition = ItemUse::for_equipped(item)?;
         definition.check_available(item.remaining_uses())?;
         Ok(CardSelection {
+            wsn: None,
             effect: definition.effect,
             events: definition.events,
             level: 0,
@@ -200,9 +236,20 @@ impl EventState {
         if skill.remaining_uses.unwrap_or(0) == 0 {
             return Err("the skill has no uses left".into());
         }
+        if let Some(wsn) = &skill.wsn {
+            let card = wsn_content::read_owned_card(
+                wsn,
+                &skill.origin,
+                "SkillCard",
+                self.status[member].level,
+            )?;
+            card.selection.effect.check_supported()?;
+            return Ok(card.selection);
+        }
         let definition = read_skill(&skill.wid)?;
         definition.effect.check_supported()?;
         Ok(CardSelection {
+            wsn: None,
             effect: definition.effect,
             events: definition.events,
             level: definition.level,
@@ -344,7 +391,20 @@ impl EventState {
         };
         let mut keycodes = card.effect.keycodes.clone();
         keycodes.push(card.name);
+        let foreign_wsn = card.wsn.as_ref().is_some_and(|scope| {
+            scope.scenario.as_ref().map_or_else(
+                || {
+                    scope
+                        .origin
+                        .as_ref()
+                        .is_some_and(|path| self.wsn_path.as_ref() != Some(path))
+                },
+                |identity| self.wsn_identity.as_ref() != Some(identity),
+            )
+        });
         self.card_activation = Some(CardActivation {
+            wsn_scope: card.wsn,
+            foreign_wsn,
             actor,
             targets: event_effect::EffectTargets {
                 pending: targets.into(),
@@ -372,6 +432,7 @@ impl EventState {
         let Some(mut card) = self.card_activation.take() else {
             return Ok(None);
         };
+        self.finish_card_variables(&mut card);
         if card.interrupted || card.misfire {
             card.log["effect"] = json!(if card.misfire {
                 "misfire"
@@ -531,6 +592,7 @@ impl EventState {
         let fighter = Selected::Party(slot);
         if let Some(mut card) = self.card_activation.take() {
             if card.actor_is(fighter) {
+                self.finish_card_variables(&mut card);
                 self.charge_card(&card, true)?;
                 card.charge = None;
             }
@@ -544,10 +606,54 @@ impl EventState {
     }
 
     pub(super) fn leave_card_event(&mut self, spend_skill: bool) -> Result<(), String> {
-        if let Some(card) = self.card_activation.take() {
+        if let Some(mut card) = self.card_activation.take() {
+            self.finish_card_variables(&mut card);
             self.charge_card(&card, spend_skill)?;
         }
         Ok(())
+    }
+
+    fn finish_card_variables(&mut self, card: &mut CardActivation) {
+        let Some(mut local) = card.wsn_scope.take().and_then(|scope| scope.local) else {
+            return;
+        };
+        local.event_exit();
+        if let Some((slot, index, item)) = card.charge {
+            let member = &mut self.inn_state.party.members.as_mut().unwrap()[slot];
+            let stored = if item {
+                match member.items.get_mut(index) {
+                    Some(EquippedItem::Classic(item)) => item.wsn.as_mut(),
+                    _ => None,
+                }
+            } else {
+                member
+                    .skills
+                    .get_mut(index)
+                    .and_then(|skill| skill.wsn.as_mut())
+            };
+            if let Some(stored) = stored {
+                stored.variables = local.values();
+            }
+        } else {
+            let cards = match card.actor {
+                Selected::Party(slot) => self
+                    .party_beasts
+                    .entry(slot)
+                    .or_default()
+                    .iter_mut()
+                    .find(|candidate| same_local_card(candidate, &local)),
+                actor => self.cast_state(actor).ok().and_then(|cast| {
+                    cast.item_cards
+                        .iter_mut()
+                        .chain(&mut cast.skill_cards)
+                        .chain(&mut cast.beasts)
+                        .find(|candidate| same_local_card(candidate, &local))
+                }),
+            };
+            if let Some(stored) = cards {
+                stored.selection.wsn.as_mut().unwrap().local = Some(local);
+            }
+        }
     }
 
     fn charge_card(&mut self, card: &CardActivation, spend_skill: bool) -> Result<(), String> {
@@ -581,4 +687,12 @@ impl EventState {
             self.battle_round.push_action(card.log);
         }
     }
+}
+
+fn same_local_card(card: &CombatCard, local: &crate::wsn_variables::Local) -> bool {
+    card.selection
+        .wsn
+        .as_ref()
+        .and_then(|scope| scope.local.as_ref())
+        .is_some_and(|stored| Rc::ptr_eq(&stored.identity, &local.identity))
 }

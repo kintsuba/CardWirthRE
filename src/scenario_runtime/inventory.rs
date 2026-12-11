@@ -97,6 +97,28 @@ fn stored_item_view(item: &BackpackItem, index: usize, quantity: u32) -> Value {
     view
 }
 
+fn wsn_beast_view(item: &BackpackItem, index: usize, level: u8) -> Value {
+    let beast = wsn_content::read_owned_beast(item, level).ok();
+    let mut view = card_view(
+        "beast",
+        index,
+        &item.name,
+        item.quantity,
+        &[],
+        Metadata::beast(beast.as_ref()),
+        true,
+    );
+    view["description"] = json!(beast.map(|beast| beast.description).unwrap_or_default());
+    wsn_image(&mut view, item.wsn.as_ref());
+    view
+}
+
+fn wsn_image(view: &mut Value, wsn: Option<&event::WsnItem>) {
+    if let Some(wsn) = wsn.filter(|wsn| !wsn.image.is_empty()) {
+        view["image"] = json!(wsn.image);
+    }
+}
+
 pub(crate) fn view(party: &Party) -> Value {
     let backpack: Vec<_> = party
         .backpack
@@ -114,8 +136,8 @@ pub(crate) fn view(party: &Party) -> Value {
                 true,
             ),
             BackpackCard::NextSkill(skill) => {
-                let definition = read_skill(&skill.wid).ok();
-                card_view(
+                let definition = read_owned_skill(skill).ok();
+                let mut view = card_view(
                     "skill",
                     index,
                     &skill.name,
@@ -123,7 +145,16 @@ pub(crate) fn view(party: &Party) -> Value {
                     &skill.wid,
                     Metadata::skill(definition.as_ref(), None),
                     true,
-                )
+                );
+                if skill.wsn.is_some() {
+                    view["description"] =
+                        json!(definition.as_ref().map(|skill| &skill.description));
+                    wsn_image(&mut view, skill.wsn.as_ref());
+                }
+                view
+            }
+            BackpackCard::ClassicBeast(beast) if beast.wsn.is_some() => {
+                wsn_beast_view(beast, index, 1)
             }
             BackpackCard::ClassicBeast(beast) => card_view(
                 "beast",
@@ -154,11 +185,11 @@ pub(crate) fn view(party: &Party) -> Value {
         .flatten()
         .map(|member| {
             let skills = member.skills.iter().enumerate().map(|(index, skill)| {
-                let definition = read_skill(&skill.wid).ok();
+                let definition = read_owned_skill(skill).ok();
                 let limit = definition
                     .as_ref()
                     .map(|def| skill_use_limit(member.level, def.level));
-                card_view(
+                let mut view = card_view(
                     "skill",
                     index,
                     &skill.name,
@@ -169,7 +200,13 @@ pub(crate) fn view(party: &Party) -> Value {
                         skill.remaining_uses.or(limit).map(u32::from),
                     ),
                     !skill.learned,
-                )
+                );
+                if skill.wsn.is_some() {
+                    view["description"] =
+                        json!(definition.as_ref().map(|skill| &skill.description));
+                    wsn_image(&mut view, skill.wsn.as_ref());
+                }
+                view
             });
             let items = member.items.iter().enumerate().map(|(index, item)| {
                 let data = match item {
@@ -209,7 +246,22 @@ pub(crate) fn view(party: &Party) -> Value {
                         true,
                     ))
                 });
-            skills.chain(items).chain(beasts).collect::<Vec<_>>()
+            let wsn_beasts = member
+                .wsn_attachments
+                .iter()
+                .enumerate()
+                .map(|(index, beast)| {
+                    wsn_beast_view(
+                        beast,
+                        index + member.classic_attachments.len() + member.next_attachments.len(),
+                        member.level,
+                    )
+                });
+            skills
+                .chain(items)
+                .chain(beasts)
+                .chain(wsn_beasts)
+                .collect::<Vec<_>>()
         })
         .collect();
     json!({"backpack": backpack, "pockets": pockets})
@@ -251,6 +303,19 @@ pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> 
                     EquippedItem::Classic(item) => party.store_classic_item(item)?,
                     EquippedItem::Next(item) => store_shared_card(party, item, Header::Item)?,
                 },
+                "beast"
+                    if index
+                        >= member.classic_attachments.len() + member.next_attachments.len() =>
+                {
+                    let index =
+                        index - member.classic_attachments.len() - member.next_attachments.len();
+                    if index >= member.wsn_attachments.len() {
+                        return Err("unknown beast at that index".into());
+                    }
+                    party.backpack.push(BackpackCard::ClassicBeast(
+                        member.wsn_attachments.remove(index),
+                    ));
+                }
                 "beast" => {
                     let origin = std::path::absolute(
                         inn_path
@@ -337,6 +402,16 @@ fn give(
             item.quantity -= 1;
             item.quantity
         }
+        ("beast", BackpackCard::ClassicBeast(beast)) if beast.wsn.is_some() => {
+            check_beast_space(
+                member,
+                (usize::from(member.level) + 2).div_ceil(4).clamp(1, 10),
+            )?;
+            let mut beast = beast.clone();
+            beast.quantity = 1;
+            member.wsn_attachments.push(beast);
+            0
+        }
         ("beast", BackpackCard::ClassicBeast(beast)) => {
             check_beast_space(
                 member,
@@ -376,7 +451,11 @@ fn check_item_space(member: &Member) -> Result<(), String> {
 }
 
 fn check_beast_space(member: &Member, capacity: usize) -> Result<(), String> {
-    if member.classic_attachments.len() + member.next_attachments.len() >= capacity {
+    if member.classic_attachments.len()
+        + member.next_attachments.len()
+        + member.wsn_attachments.len()
+        >= capacity
+    {
         return Err("召喚獣の持ち札がいっぱいです。".into());
     }
     Ok(())
@@ -405,6 +484,13 @@ pub(crate) fn save_party_beasts(party: &mut Party, beasts: &PartyBeasts) {
                 })
             })
             .collect();
+        member.wsn_attachments = beasts
+            .get(&(slot as u8))
+            .into_iter()
+            .flatten()
+            .filter(|card| card.attached && !card.exhausted_beast())
+            .filter_map(wsn_content::stored_beast)
+            .collect();
         member.next_attachments = beasts
             .get(&(slot as u8))
             .into_iter()
@@ -432,6 +518,12 @@ pub(crate) fn load_party_beasts(party: &Party) -> Result<PartyBeasts, String> {
                 }
                 Ok(card)
             }))
+            .chain(
+                member
+                    .wsn_attachments
+                    .iter()
+                    .map(|item| wsn_content::read_owned_beast(item, member.level)),
+            )
             .collect::<Result<Vec<_>, _>>()?;
         if !cards.is_empty() {
             beasts.insert(slot as u8, cards);

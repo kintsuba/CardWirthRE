@@ -1687,6 +1687,7 @@ mod tests {
             item_cards: ["木札", "傷薬"]
                 .map(|name| CombatCard {
                     selection: CardSelection {
+                        wsn: None,
                         effect: effect.clone(),
                         events: Vec::new(),
                         level: 0,

@@ -1,6 +1,6 @@
 mod adventurer;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -67,8 +67,15 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
         return Ok(management_view(&state, original, has_checkpoint));
     }
-    if has_checkpoint {
-        return Err("this inn has a saved NEXT adventure; use resume or discard_adventure".into());
+    if let Some(checkpoint) = inn.checkpoint() {
+        let format = if crate::wsn_checkpoint::is_wsn(checkpoint) {
+            "WSN"
+        } else {
+            "NEXT"
+        };
+        return Err(format!(
+            "this inn has a saved {format} adventure; use resume or discard_adventure"
+        ));
     }
     if command == "inn_move_card" {
         crate::scenario_runtime::inventory::move_card(&mut state.party, request, path)?;
@@ -90,6 +97,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 registration: None,
                 aptitudes: None,
                 classic_attachments: Vec::new(),
+                wsn_attachments: Vec::new(),
                 next_attachments: Vec::new(),
                 skills: Vec::new(),
                 items: Vec::new(),
@@ -241,6 +249,8 @@ pub struct Inn {
     checkpoint: Option<serde_json::Value>,
 }
 
+type ScenarioVariables = BTreeMap<String, BTreeMap<String, crate::wsn_variables::SavedValues>>;
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Save<T, C, A> {
@@ -255,6 +265,8 @@ struct Save<T, C, A> {
     gossips: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     completion_stamps: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    wsn_scenario_variables: ScenarioVariables,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     next_checkpoint: Option<C>,
     #[serde(default)]
@@ -271,6 +283,8 @@ pub(crate) struct InnState {
     pub name: Option<String>,
     pub gossips: BTreeSet<String>,
     pub completion_stamps: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) wsn_scenario_variables: ScenarioVariables,
     #[serde(default)]
     last_adventurer_id: u64,
     #[serde(default)]
@@ -285,6 +299,7 @@ impl InnState {
             name: None,
             gossips: BTreeSet::new(),
             completion_stamps: BTreeSet::new(),
+            wsn_scenario_variables: Default::default(),
             last_adventurer_id: 0,
             adventurers: Vec::new(),
         }
@@ -430,6 +445,7 @@ impl Inn {
                 name: save.name,
                 gossips: save.gossips,
                 completion_stamps: save.completion_stamps,
+                wsn_scenario_variables: save.wsn_scenario_variables,
                 last_adventurer_id: save.last_adventurer_id,
                 adventurers: save.adventurers,
             };
@@ -485,6 +501,7 @@ impl Inn {
             shared_money: state.shared_money,
             gossips: state.gossips.clone(),
             completion_stamps: state.completion_stamps.clone(),
+            wsn_scenario_variables: state.wsn_scenario_variables.clone(),
             name: state.name.clone(),
             next_checkpoint,
             last_adventurer_id: state.last_adventurer_id,
@@ -586,6 +603,9 @@ pub(crate) fn validate_party(party: &Party) -> Result<(), String> {
                 }
                 validate_skill(skill)?;
             }
+            BackpackCard::ClassicBeast(beast) if beast.wsn.is_some() => {
+                crate::scenario_runtime::validate_wsn_beast(beast)?;
+            }
             BackpackCard::ClassicBeast(beast) => {
                 let mut bytes = beast.classic_wid.as_ref();
                 let (id, name, _) = crate::cards::read_classic_card_header(&mut bytes, 6)?
@@ -630,6 +650,9 @@ fn validate_members(members: &[Member]) -> Result<(), String> {
     }) {
         return Err("inn has invalid party members".into());
     }
+    for beast in members.iter().flat_map(|member| &member.wsn_attachments) {
+        crate::scenario_runtime::validate_wsn_beast(beast)?;
+    }
     for skill in members.iter().flat_map(|member| &member.skills) {
         validate_skill(skill)?;
     }
@@ -667,8 +690,11 @@ fn validate_next_item(item: &crate::event::NextCardStack) -> Result<(), String> 
 }
 
 fn validate_skill(skill: &BackpackSkill) -> Result<(), String> {
-    let definition = crate::scenario_runtime::read_skill(&skill.wid)?;
+    let definition = crate::scenario_runtime::read_owned_skill(skill)?;
     if !skill.origin.is_absolute()
+        || skill.wsn.as_ref().is_some_and(|data| {
+            !skill.wid.is_empty() || data.image.len() > crate::scenario::MAX_IMAGE_BYTES
+        })
         || definition.id != skill.id
         || definition.name != skill.name
         || !(skill.learned || definition.backpack_compatible)

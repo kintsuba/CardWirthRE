@@ -1,0 +1,18 @@
+<ItemCard><Property><Id>1</Id><Name>観測札</Name><Target>None</Target>
+<Level>1</Level><UseLimit max="10">10</UseLimit></Property><Flags><Flag default="False" initialize="None"><Name>状態</Name>
+<True>札真</True><False>札偽</False></Flag></Flags>
+<Steps><Step default="0" initialize="None"><Name>段階</Name><Value0>札0</Value0><Value1>札1</Value1><Value2>札2</Value2><Value3>札3</Value3><Value4>札4</Value4><Value5>札5</Value5><Value6>札6</Value6><Value7>札7</Value7><Value8>札8</Value8><Value9>札9</Value9></Step></Steps>
+<Variants><Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>共通</Name></Variant>
+<Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>型</Name></Variant></Variants>
+<Events><Event><Contents><Branch type="Variant"><Expression>VAR("共有") &gt; 0</Expression><Contents>
+<Talk type="Message" name="○"><Text>同じ作品 / @共通@ / $段階$ / %状態% / @型@ / @共有@</Text>
+<Contents><ContentsLine><Start name="2にする"/><Set type="Variant" variant="共通"><Expression>2</Expression></Set>
+<Set type="Step" step="段階" value="2"/>
+<Set type="Flag" flag="状態" value="True"/>
+<Set type="Variant" variant="型"><Expression>&quot;文字列&quot;</Expression></Set></ContentsLine><ContentsLine><Start name="5にする"/><Set type="Variant" variant="共通"><Expression>5</Expression></Set>
+<Set type="Step" step="段階" value="5"/>
+<Set type="Flag" flag="状態" value="False"/>
+<Set type="Variant" variant="型"><Expression>TRUE</Expression></Set></ContentsLine></Contents>
+</Talk>
+<Talk type="Message" name="×"><Text>別作品 / @共通@ / $段階$ / %状態% / @型@ / @共有@</Text></Talk>
+</Contents></Branch></Contents></Event></Events></ItemCard>

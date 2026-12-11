@@ -3,7 +3,7 @@ use std::hash::{BuildHasher, RandomState};
 use serde_json::{json, Value};
 
 use crate::event::{BackpackCard, BackpackSkill, Member, Party};
-use crate::scenario_runtime::read_skill;
+use crate::scenario_runtime::read_owned_skill;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemberStatus {
@@ -209,7 +209,7 @@ impl MemberStatus {
         let Some(BackpackCard::NextSkill(card)) = party.backpack.get(index) else {
             return Err("no NEXT skill at that backpack index".into());
         };
-        let skill = read_skill(&card.wid)?;
+        let skill = read_owned_skill(card)?;
         let member = &mut party.members.as_mut().ok_or("no registered party")?[slot];
         if member.equipped_card_count() >= member.pocket_capacity() {
             return Err("the member's skill pocket is full".into());
@@ -265,20 +265,17 @@ impl MemberStatus {
     }
 
     fn use_skill(&mut self, card: &mut BackpackSkill) -> Result<u32, String> {
-        let remaining = card
-            .remaining_uses
-            .as_mut()
-            .expect("equipped skill has uses");
-        if *remaining == 0 {
+        let remaining = card.remaining_uses.expect("equipped skill has uses");
+        if remaining == 0 {
             return Err("the skill has no uses left".into());
         }
         if !self.matches_life_status(LifeStatus::Active) {
             return Err("member cannot act".into());
         }
-        let skill = read_skill(&card.wid)?;
+        let skill = read_owned_skill(card)?;
         let magnitude = skill.self_heal.ok_or("unsupported NEXT skill effect")?;
         let healed = self.heal(magnitude);
-        *remaining -= 1;
+        card.remaining_uses = Some(remaining - 1);
         Ok(healed)
     }
 
@@ -478,7 +475,7 @@ impl MemberStatus {
 
     pub(crate) fn restore_skill_uses(&self, member: &mut Member) -> Result<(), String> {
         for card in &mut member.skills {
-            let skill = read_skill(&card.wid)?;
+            let skill = read_owned_skill(card)?;
             card.remaining_uses = Some(skill_use_limit(self.level, skill.level));
         }
         Ok(())

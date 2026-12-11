@@ -32,6 +32,7 @@ mod event_actions;
 mod event_effect;
 pub(crate) mod inventory;
 mod next_checkpoint;
+mod variable_scope;
 mod wsn_content;
 
 pub(crate) use area_session::{
@@ -45,8 +46,8 @@ pub(crate) use companions::{CompanionStart, Companions};
 pub(crate) use event_effect::{read_classic_effect, read_wsn_effect, EventEffect};
 pub(crate) use event_effect::{EffectTargetScope, EFFECT_TARGET};
 pub(crate) use inventory::{load_party_beasts, save_party_beasts};
-pub(crate) use next_checkpoint::resume_next;
 use next_checkpoint::CardSource;
+pub(crate) use next_checkpoint::{resume_next, WsnFighters};
 pub(crate) use wsn_content::load_wsn_item;
 
 pub(crate) type PartyBeasts = HashMap<u8, Vec<CombatCard>>;
@@ -1334,6 +1335,7 @@ fn read_next_cast_card(input: &mut &[u8], kind: u8, owner_level: u8) -> Result<C
     Ok(CombatCard {
         description,
         selection: CardSelection {
+            wsn: None,
             effect,
             events,
             level,
@@ -1360,6 +1362,7 @@ struct Frame {
     next: Option<Continuation>,
     depth: usize,
     package_path: Option<Rc<Path>>,
+    scenario_ignition: bool,
 }
 
 #[derive(Clone)]
@@ -1376,6 +1379,7 @@ impl Frame {
             roots,
             depth: 0,
             package_path: None,
+            scenario_ignition: false,
         }
     }
 }
@@ -1467,7 +1471,7 @@ enum Outcome {
     BattleStart(u32),
     Complete,
     Defeat,
-    ScenarioEnd,
+    ScenarioEnd { complete: bool },
     GameOver,
 }
 
@@ -1522,6 +1526,7 @@ pub fn open_next(
                 .map(|slot| Member {
                     classic_slot_coupons: Default::default(),
                     classic_attachments: Vec::new(),
+                    wsn_attachments: Vec::new(),
                     next_attachments: Vec::new(),
                     name: member_names.as_ref().map(|names| names[slot].clone()),
                     coupons: member_coupons
@@ -1981,7 +1986,7 @@ impl Session {
                     state.leave_card_event(false)?;
                     break (None, game_over_view(&state), true);
                 }
-                Outcome::ScenarioEnd => {
+                Outcome::ScenarioEnd { complete } => {
                     state.leave_card_event(false)?;
                     if state.classic {
                         for status in &mut state.status {
@@ -1991,6 +1996,17 @@ impl Session {
                     if !state.status.is_empty() && state.status.iter().all(|status| status.vanished)
                     {
                         break (None, game_over_view(&state), true);
+                    }
+                    if let (Some(path), Some(identity)) = (&state.wsn_path, &state.wsn_identity) {
+                        crate::wsn_variables::save_scenario(
+                            path,
+                            identity,
+                            complete,
+                            &state.variables.as_ref().unwrap().flags,
+                            state.classic_steps.as_ref().map_err(Clone::clone)?,
+                            &state.wsn_variables,
+                            &mut state.inn_state,
+                        )?;
                     }
                     break (
                         None,
@@ -2060,6 +2076,7 @@ impl Session {
                 && !matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over"))
             {
                 save_party_beasts(&mut state.inn_state.party, &state.party_beasts);
+                crate::wsn_variables::reset_party_cards(&mut state.inn_state.party)?;
                 state.inn_state.party.remove_vanished_members(&state.status);
             }
         }
@@ -2472,6 +2489,7 @@ impl SkillDefinition {
         let uses = Some(u32::from(skill_use_limit(owner_level, self.level)));
         CombatCard {
             selection: CardSelection {
+                wsn: None,
                 effect: self.effect.clone(),
                 events: self.events.clone(),
                 level: self.level,
@@ -2489,6 +2507,49 @@ impl SkillDefinition {
             owner_enhancements: self.effect.enhancements,
         }
     }
+}
+
+pub(crate) fn validate_wsn_beast(item: &BackpackItem) -> Result<(), String> {
+    let data = item.wsn.as_ref().ok_or("missing WSN beast data")?;
+    let (id, name) = wsn_content::stored_card_identity(&data.xml, "BeastCard")?;
+    if item.quantity != 1
+        || id != item.id
+        || name != item.name
+        || !item.origin.is_absolute()
+        || !item.classic_wid.is_empty()
+        || data.image.len() > scenario::MAX_IMAGE_BYTES
+    {
+        return Err("inn has an invalid WSN beast".into());
+    }
+    let card = wsn_content::read_owned_beast(item, 1)?;
+    if item
+        .remaining_uses
+        .is_some_and(|uses| card.limit.is_some_and(|limit| uses > limit))
+    {
+        return Err("inn has invalid WSN beast uses".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn read_owned_skill(skill: &BackpackSkill) -> Result<SkillDefinition, String> {
+    let Some(wsn) = &skill.wsn else {
+        return read_skill(&skill.wid);
+    };
+    let id = wsn_content::stored_card_identity(&wsn.xml, "SkillCard")?.0;
+    let card = wsn_content::read_owned_card(wsn, &skill.origin, "SkillCard", 1)?;
+    Ok(SkillDefinition {
+        id: u32::try_from(id).map_err(|_| "invalid WSN skill ID")?,
+        name: card.selection.name,
+        description: card.description,
+        keycodes: card.selection.effect.keycodes.clone(),
+        backpack_compatible: true,
+        premium: card.premium,
+        rarity: card.rarity,
+        level: card.selection.level,
+        self_heal: card.selection.effect.self_heal,
+        effect: card.selection.effect,
+        events: card.selection.events,
+    })
 }
 
 pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
@@ -2588,7 +2649,7 @@ const RECYCLE_KEYCODE: &str = "リサイクル";
 
 fn read_stored_item(item: &BackpackItem) -> Result<CombatCard, String> {
     if let Some(wsn) = &item.wsn {
-        return wsn_content::read_item(&wsn.xml);
+        return wsn_content::read_owned_card(wsn, &item.origin, "ItemCard", 1);
     }
     let mut input = item.classic_wid.as_ref();
     let card = classic_binary::read_card(&mut input, 3, 1, 0, 0)?;
@@ -2833,7 +2894,7 @@ pub(crate) fn skill_status_view(
     let mut view = status.view(member, fallback_name);
     if let Some(member) = member.filter(|_| !status.vanished) {
         for (index, card) in member.skills.iter().enumerate() {
-            let target = read_skill(&card.wid).and_then(|skill| skill.effect.target(false));
+            let target = read_owned_skill(card).and_then(|skill| skill.effect.target(false));
             if !matches!(target, Ok("none")) {
                 view["skills"][index]["target"] = json!(target.ok());
             }
@@ -2922,6 +2983,7 @@ fn read_beast_record(input: &mut &[u8], embedded_depth: u8) -> Result<(u32, Comb
         CombatCard {
             description,
             selection: CardSelection {
+                wsn: None,
                 effect,
                 events,
                 level: 0,
@@ -3006,7 +3068,11 @@ fn matching_beast_quantity(
         if beast.name != name {
             return Ok(0);
         }
-        let stored = read_classic_beast(&beast.classic_wid)?;
+        let stored = if beast.wsn.is_some() {
+            wsn_content::read_owned_beast(beast, 1)?
+        } else {
+            read_classic_beast(&beast.classic_wid)?
+        };
         return Ok(if stored.matches_identity(name, description) {
             beast.quantity
         } else {
@@ -3484,6 +3550,8 @@ fn read_action(
 #[derive(Clone)]
 struct EventState {
     wsn_path: Option<PathBuf>,
+    wsn_identity: Option<[String; 2]>,
+    scenario_ignition: bool,
     wsn_variables: crate::wsn_expression::Variables,
     summary: PathBuf,
     title: String,
@@ -3642,6 +3710,8 @@ impl EventState {
     ) -> Self {
         Self {
             wsn_path: None,
+            wsn_identity: None,
+            scenario_ignition: false,
             wsn_variables: HashMap::new(),
             summary: summary.to_owned(),
             title: title.to_owned(),
@@ -3784,6 +3854,7 @@ impl EventState {
                 .map(|slot| Member {
                     classic_slot_coupons: Default::default(),
                     classic_attachments: Vec::new(),
+                    wsn_attachments: Vec::new(),
                     next_attachments: Vec::new(),
                     name: self.member_names.as_ref().map(|names| names[slot].clone()),
                     coupons: Default::default(),
@@ -3798,9 +3869,14 @@ impl EventState {
     }
 
     fn walk(&mut self, frames: &mut Vec<Frame>, area: &Area) -> Result<Outcome, String> {
-        let wsn = self.wsn_path.is_some();
+        let wsn = self.wsn_path.is_some()
+            || self
+                .card_activation
+                .as_ref()
+                .is_some_and(|card| card.wsn_scope.is_some());
         let mut visited = 0;
         while let Some((frame, callers)) = frames.split_last_mut() {
+            self.scenario_ignition = frame.scenario_ignition;
             let has_caller = !callers.is_empty();
             if frame.depth >= 64 {
                 return Err("NEXT event jumps exceed supported depth".into());
@@ -3814,6 +3890,7 @@ impl EventState {
                         let depth = frame.depth + 1;
                         frames.push(Frame {
                             depth,
+                            scenario_ignition: true,
                             ..Frame::entry(roots)
                         });
                     } else {
@@ -3845,7 +3922,9 @@ impl EventState {
                     if *complete {
                         self.inn_state.change_completion_stamp(&self.title, true);
                     }
-                    return Ok(Outcome::ScenarioEnd);
+                    return Ok(Outcome::ScenarioEnd {
+                        complete: *complete,
+                    });
                 }
                 Action::BreakEffect => {
                     self.effect_targets = None;
@@ -4012,7 +4091,7 @@ impl EventState {
                 }
                 Action::RedisplayClassic => self.redisplay_classic()?,
                 Action::ChangeClassicFlag(name, value) => {
-                    if let Some(flag) = self.variables()?.flags.get_mut(name) {
+                    if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = value.unwrap_or(!flag.value);
                     }
                 }
@@ -4371,8 +4450,7 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, count >= *minimum)?;
                 }
                 Action::BranchClassicStep(name) => {
-                    if let Some(step) = self.classic_steps.as_ref().map_err(Clone::clone)?.get(name)
-                    {
+                    if let Some(step) = self.event_step(name)? {
                         let value = step.value;
                         let selected = self.child(&node, |name| {
                             event::classic_value_label(name) == Some(value)
@@ -4386,10 +4464,9 @@ impl EventState {
                     }
                 }
                 Action::ChangeClassicStep(name, change) => {
-                    change.apply(
-                        self.classic_steps.as_mut().map_err(|error| error.clone())?,
-                        name,
-                    );
+                    if let Some(steps) = self.event_steps_mut(name)? {
+                        change.apply(steps, name);
+                    }
                 }
                 Action::BranchStep(name) => {
                     let value = self
@@ -4417,8 +4494,7 @@ impl EventState {
                         .min(step.count.saturating_sub(1));
                 }
                 Action::BranchClassicStepThreshold(name, minimum) => {
-                    if let Some(step) = self.classic_steps.as_ref().map_err(Clone::clone)?.get(name)
-                    {
+                    if let Some(step) = self.event_step(name)? {
                         frame.next = self.boolean_branch(&node, step.value >= *minimum)?;
                     }
                 }
@@ -4427,18 +4503,39 @@ impl EventState {
                         Some(Selected::Party(slot)) => Some(slot),
                         _ => None,
                     };
-                    event::substitute_classic_step(
-                        self.classic_steps.as_mut().map_err(|error| error.clone())?,
-                        source,
-                        destination,
-                        selected,
-                    );
+                    if self.wsn_path.is_some() {
+                        let value = self.event_step(source)?.map(|step| step.value);
+                        if let Some(steps) = self.event_steps_mut(destination)? {
+                            if let Some(value) = value {
+                                event::StepChange::Set(value).apply(steps, destination);
+                            } else if matches!(
+                                source.to_ascii_lowercase().as_str(),
+                                "??random" | "??selectedplayer"
+                            ) {
+                                event::substitute_classic_step(
+                                    steps,
+                                    source,
+                                    destination,
+                                    selected,
+                                );
+                            }
+                        }
+                    } else {
+                        event::substitute_classic_step(
+                            self.classic_steps.as_mut().map_err(|error| error.clone())?,
+                            source,
+                            destination,
+                            selected,
+                        );
+                    }
                 }
                 Action::CompareClassicSteps(first, second) => {
-                    let label = event::compare_classic_steps(
-                        self.classic_steps.as_ref().map_err(Clone::clone)?,
-                        first,
-                        second,
+                    let label = self.event_step(first)?.zip(self.event_step(second)?).map(
+                        |(first, second)| match first.value.cmp(&second.value) {
+                            std::cmp::Ordering::Less => "<",
+                            std::cmp::Ordering::Equal => "=",
+                            std::cmp::Ordering::Greater => ">",
+                        },
                     );
                     frame.next = self
                         .child(&node, |name| Some(name) == label)?
@@ -4520,22 +4617,12 @@ impl EventState {
                 }
                 Action::BranchFlag(name) => {
                     // Reboot follows the first child when the flag is undefined.
-                    if let Some(flag) = self.variables()?.flags.get(name) {
+                    if let Some(flag) = self.event_flag(name)? {
                         let found = flag.value;
                         frame.next = self.boolean_branch(&node, found)?;
                     }
                 }
-                Action::SetWsnVariable(assignment) => {
-                    let round = self.wsn_round();
-                    assignment.apply(
-                        &mut self.wsn_variables,
-                        self.classic_steps.as_mut().ok(),
-                        self.variables
-                            .as_mut()
-                            .map(|variables| &mut variables.flags),
-                        round,
-                    );
-                }
+                Action::SetWsnVariable(assignment) => self.assign_wsn(assignment)?,
                 Action::BranchWsnVariable(expression) => {
                     let result = self.wsn_condition(expression);
                     frame.next = self.boolean_branch(&node, result)?;
@@ -4549,20 +4636,18 @@ impl EventState {
                     }
                 }
                 Action::SetFlag(name, value) => {
-                    let current = self
-                        .variables()?
-                        .flags
-                        .get_mut(name)
-                        .ok_or_else(|| format!("undefined NEXT flag {name:?}"))?;
-                    current.value = *value;
+                    if let Some(flag) = self.event_flag_mut(name)? {
+                        flag.value = *value;
+                    } else if self.wsn_path.is_none() {
+                        return Err(format!("undefined NEXT flag {name:?}"));
+                    }
                 }
                 Action::ToggleFlag(name) => {
-                    let current = self
-                        .variables()?
-                        .flags
-                        .get_mut(name)
-                        .ok_or_else(|| format!("undefined NEXT flag {name:?}"))?;
-                    current.value = !current.value;
+                    if let Some(flag) = self.event_flag_mut(name)? {
+                        flag.value = !flag.value;
+                    } else if self.wsn_path.is_none() {
+                        return Err(format!("undefined NEXT flag {name:?}"));
+                    }
                 }
                 Action::Redisplay => {} // Card visibility is evaluated when displaying the area.
                 Action::Local {
@@ -4595,6 +4680,7 @@ impl EventState {
                 }
                 Action::ClassicPackage { id, call } => {
                     let package = match &self.wsn_path {
+                        Some(_) if self.foreign_card() => None,
                         Some(path) => crate::wsn::read_package(path, *id)?,
                         None => event::read_classic_package(&self.directory, *id)?,
                     };
@@ -4602,6 +4688,7 @@ impl EventState {
                         let returns = (*call || has_caller) && !node.children.is_empty();
                         let target_frame = Frame {
                             depth: frame.depth + usize::from(returns || !wsn),
+                            scenario_ignition: wsn || frame.scenario_ignition,
                             ..Frame::entry(event_actions::event_roots(&package))
                         };
                         if returns {
@@ -4681,11 +4768,7 @@ impl EventState {
     // Check contents gate a child before it contributes a branch or reply.
     fn check(&mut self, action: &Action) -> Result<bool, String> {
         match action {
-            Action::CheckFlag(name) => Ok(self
-                .variables()?
-                .flags
-                .get(name)
-                .is_some_and(|flag| flag.value)),
+            Action::CheckFlag(name) => Ok(self.event_flag(name)?.is_some_and(|flag| flag.value)),
             Action::CheckStep {
                 name,
                 value,
@@ -4696,10 +4779,7 @@ impl EventState {
                 .get(name)
                 .is_some_and(|step| comparison.matches(*value, step.value))),
             Action::CheckClassicStep(name, value, comparison) => Ok(self
-                .classic_steps
-                .as_ref()
-                .map_err(Clone::clone)?
-                .get(name)
+                .event_step(name)?
                 .is_some_and(|step| comparison.matches(*value, step.value))),
             Action::CheckWsnVariable(expression) => Ok(self.wsn_condition(expression)),
             _ => Ok(true),
@@ -4713,7 +4793,7 @@ impl EventState {
     }
 
     fn wsn_condition(&self, expression: &str) -> bool {
-        crate::wsn_expression::condition(expression, &self.wsn_variables, self.wsn_round())
+        self.evaluate_wsn(expression) == Ok(crate::wsn_expression::Value::Boolean(true))
     }
 
     fn child(
@@ -4771,18 +4851,15 @@ impl EventState {
         portrait: Portrait<'_>,
         columns: u32,
     ) -> Result<Option<Outcome>, String> {
-        let text = if self.wsn_path.is_some() {
-            scenario::expand_wsn_variables(
-                text,
-                self.variables.as_ref().map(|variables| &variables.flags),
-                self.classic_steps.as_ref().ok(),
-            )
+        let wsn = self.wsn_path.is_some() || self.foreign_card();
+        let text = if wsn {
+            self.expand_event_wsn_text(text)
         } else if text.contains(['%', '$']) {
             self.variables()?.expand_text(text, true)
         } else {
             text.to_owned()
         };
-        let text = if self.wsn_path.is_some() {
+        let text = if wsn {
             Cow::Borrowed(text.as_str())
         } else {
             scenario::expand_classic_steps(&text, self.classic_steps.as_ref().ok())
@@ -5540,7 +5617,7 @@ impl EventState {
             beast_pocket_free(beasts, status, false)
         };
         let count = quantity.min(free as u32);
-        beasts.extend(std::iter::repeat_n(card.clone(), count as usize));
+        beasts.extend((0..count).map(|_| card.new_instance()));
         Ok(quantity - count)
     }
 
@@ -6010,14 +6087,18 @@ impl EventState {
                     next_item_has_keycode(item, keycode)?
                 }
                 BackpackCard::ClassicBeast(beast) if search_beasts => {
-                    read_classic_beast(&beast.classic_wid)?.has_keycode(keycode)
+                    if beast.wsn.is_some() {
+                        wsn_content::read_owned_beast(beast, 1)?.has_keycode(keycode)
+                    } else {
+                        read_classic_beast(&beast.classic_wid)?.has_keycode(keycode)
+                    }
                 }
                 BackpackCard::NextBeast(beast) if search_beasts => {
                     let (name, _, keycodes) = read_beast_with_keycodes(&beast.next_wid)?;
                     name == keycode || keycodes.iter().any(|code| code == keycode)
                 }
                 BackpackCard::NextSkill(skill) if search_skills => {
-                    matches_skill(&read_skill(&skill.wid)?)
+                    matches_skill(&read_owned_skill(skill)?)
                 }
                 _ => false,
             };
@@ -6082,7 +6163,7 @@ impl EventState {
         scope: u8,
     ) -> Result<Option<SkillLearning>, String> {
         if self.wsn_path.is_some() {
-            self.give_wsn_cast_skill(id, quantity)?;
+            self.give_wsn_skill(id, quantity)?;
             return Ok(None);
         }
         if scope > if self.classic { 5 } else { 7 } {
@@ -6107,6 +6188,7 @@ impl EventState {
             name: skill.name.clone(),
             origin,
             wid: bytes.into(),
+            wsn: None,
             learned: true,
             remaining_uses: None,
             return_uses: None,
@@ -6169,24 +6251,60 @@ impl EventState {
         )
     }
 
-    fn give_wsn_cast_skill(&mut self, id: u32, quantity: u32) -> Result<(), String> {
+    fn give_wsn_skill(&mut self, id: u32, quantity: u32) -> Result<(), String> {
         if quantity == 0 {
             return Ok(());
         }
-        let Some(target) = self.card_search_selection() else {
+        let Some(target) = self
+            .card_search_selection()
+            .or_else(|| self.classic_selected_member())
+        else {
             return Ok(());
         };
-        if matches!(target, Selected::Party(_)) {
-            return Err("unsupported WSN skill grant to a party member".into());
+        let path = self.wsn_path.clone().ok_or("no WSN scenario path")?;
+        let Selected::Party(slot) = target else {
+            let level = self.cast_state(target)?.status.level;
+            if let Some(card) = wsn_content::load_combat_card(&path, "SkillCard", id, level)? {
+                let cast = self.cast_state(target)?;
+                let free =
+                    event::item_pocket_capacity(level).saturating_sub(cast.skill_cards.len());
+                cast.skill_cards
+                    .extend((0..free.min(quantity as usize)).map(|_| card.new_instance()));
+            }
+            return Ok(());
+        };
+        let Some(stored) = wsn_content::load_owned_card(&path, "SkillCard", id as i32)? else {
+            return Ok(());
+        };
+        let mut skill = BackpackSkill {
+            id,
+            name: stored.name,
+            origin: stored.origin,
+            wid: Default::default(),
+            wsn: stored.wsn,
+            learned: false,
+            remaining_uses: None,
+            return_uses: None,
+        };
+        let definition = read_owned_skill(&skill)?;
+        let member = &mut self.register_members()[usize::from(slot)];
+        let free = member
+            .pocket_capacity()
+            .saturating_sub(member.equipped_card_count());
+        let count = quantity.min(free as u32);
+        let overflow = quantity - count;
+        skill.remaining_uses = Some(skill_use_limit(member.level, definition.level));
+        member
+            .skills
+            .extend(std::iter::repeat_n(skill.clone(), count as usize));
+        skill.remaining_uses = None;
+        if overflow > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+            return Err("WSN skill grant exceeds supported quantity".into());
         }
-        let level = self.cast_state(target)?.status.level;
-        let path = self.wsn_path.as_deref().ok_or("no WSN scenario path")?;
-        if let Some(card) = wsn_content::load_combat_card(path, "SkillCard", id, level)? {
-            let cast = self.cast_state(target)?;
-            let free = event::item_pocket_capacity(level).saturating_sub(cast.skill_cards.len());
-            cast.skill_cards
-                .extend(std::iter::repeat_n(card, free.min(quantity as usize)));
-        }
+        self.inn_state.party.backpack.extend(std::iter::repeat_n(
+            BackpackCard::NextSkill(skill),
+            overflow as usize,
+        ));
         Ok(())
     }
 
@@ -6352,7 +6470,7 @@ impl EventState {
             return Ok(());
         };
         let matches = |card: &BackpackSkill| -> Result<bool, String> {
-            let card = read_skill(&card.wid)?;
+            let card = read_owned_skill(card)?;
             Ok(card.name == name && card.description == description)
         };
         let target = match scope {
@@ -6515,7 +6633,7 @@ impl EventState {
             if count == quantity {
                 break;
             }
-            if matches(&read_skill(&card.wid)?) {
+            if matches(&read_owned_skill(card)?) {
                 count += 1;
             }
         }
@@ -8320,7 +8438,7 @@ fn add_summons(
     classic: bool,
 ) {
     let free = beast_pocket_free(beasts, status, classic);
-    beasts.extend(cards.iter().take(free).cloned());
+    beasts.extend(cards.iter().take(free).map(CombatCard::new_instance));
 }
 
 fn classic_beast_grant_free(beasts: &[CombatCard], level: u8) -> usize {
@@ -8665,6 +8783,8 @@ mod tests {
         let mut session = Session {
             state: EventState {
                 wsn_path: None,
+                wsn_identity: None,
+                scenario_ignition: false,
                 wsn_variables: HashMap::new(),
                 summary: PathBuf::from("Summary.wsm"),
                 title: String::new(),
@@ -8750,6 +8870,8 @@ mod tests {
         let (nodes, _) = entry(&bytes).unwrap();
         let mut preview = EventState {
             wsn_path: None,
+            wsn_identity: None,
+            scenario_ignition: false,
             wsn_variables: HashMap::new(),
             summary: PathBuf::from("Summary.wsm"),
             title: String::new(),
@@ -8819,6 +8941,8 @@ mod tests {
     fn selected_coupon_branch_uses_the_slot_selected_by_the_party_branch() {
         let mut preview = EventState {
             wsn_path: None,
+            wsn_identity: None,
+            scenario_ignition: false,
             wsn_variables: HashMap::new(),
             summary: PathBuf::from("Summary.wsm"),
             title: String::new(),
@@ -8867,6 +8991,7 @@ mod tests {
             Member {
                 classic_slot_coupons: Default::default(),
                 classic_attachments: Vec::new(),
+                wsn_attachments: Vec::new(),
                 next_attachments: Vec::new(),
                 name: None,
                 coupons: Default::default(),
@@ -8879,6 +9004,7 @@ mod tests {
             Member {
                 classic_slot_coupons: Default::default(),
                 classic_attachments: Vec::new(),
+                wsn_attachments: Vec::new(),
                 next_attachments: Vec::new(),
                 name: None,
                 coupons: [("称号".into(), 0)].into(),

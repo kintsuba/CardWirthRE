@@ -48,6 +48,7 @@ struct EventTree {
 pub(crate) struct Scene {
     pub(crate) area_id: i32,
     pub(crate) wsn_path: Option<PathBuf>,
+    pub(crate) wsn_identity: Option<[String; 2]>,
     pub(crate) wsn_variables: crate::wsn_expression::Variables,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
@@ -124,6 +125,7 @@ impl Scene {
         Self {
             area_id: 0,
             wsn_path: None,
+            wsn_identity: None,
             wsn_variables: HashMap::new(),
             flags,
             steps: Ok(HashMap::new()),
@@ -192,6 +194,8 @@ pub struct Member {
     pub(crate) aptitudes: Option<MemberAptitudes>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) classic_attachments: Vec<Rc<[u8]>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) wsn_attachments: Vec<BackpackItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) next_attachments: Vec<Rc<[u8]>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -264,10 +268,17 @@ pub struct BackpackItem {
     pub(crate) remaining_uses: Option<u32>,
 }
 
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub(crate) struct WsnItem {
     pub(crate) xml: Arc<str>,
     pub(crate) image: Arc<[u8]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) scenario: Option<[String; 2]>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::wsn_variables::SavedValues::is_empty"
+    )]
+    pub(crate) variables: crate::wsn_variables::SavedValues,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -328,6 +339,8 @@ pub struct BackpackSkill {
     pub origin: PathBuf,
     #[serde(rename = "next_wid")]
     pub wid: Arc<[u8]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wsn: Option<WsnItem>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) learned: bool,
     #[serde(skip)]
@@ -1294,8 +1307,13 @@ impl Conversation {
                     -1,
                 ),
                 Kind::BranchWsnVariable(expression) => {
-                    let result =
-                        crate::wsn_expression::condition(expression, &scene.wsn_variables, -1);
+                    let result = crate::wsn_expression::condition(
+                        expression,
+                        &scene.wsn_variables,
+                        scene.steps.as_ref().ok(),
+                        scene.flags.as_ref().ok(),
+                        -1,
+                    );
                     next = self.boolean_child(node, result, scene)?;
                 }
                 Kind::CheckWsnVariable(_) if !self.check(id, scene)? => next = None,
@@ -1764,6 +1782,8 @@ impl Conversation {
             Kind::CheckWsnVariable(expression) => Ok(crate::wsn_expression::condition(
                 expression,
                 &scene.wsn_variables,
+                scene.steps.as_ref().ok(),
+                scene.flags.as_ref().ok(),
                 -1,
             )),
             _ => Ok(true),

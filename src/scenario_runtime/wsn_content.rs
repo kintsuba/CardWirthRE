@@ -1,5 +1,6 @@
 //! WSN XML readers for runtime events, battles, casts, and cards.
 
+use super::card_play::WsnCardScope;
 use super::*;
 use crate::wsn::{self, bool_value, child, display_text, elements, number, property, text, Files};
 use roxmltree::Node as Xml;
@@ -344,6 +345,8 @@ pub(super) fn read_card(
     let mental_key = mental.strip_prefix("Un");
     let mental_name =
         mental_key.map_or_else(|| mental.to_ascii_lowercase(), str::to_ascii_lowercase);
+    let local = crate::wsn_variables::Local::read(root)?;
+    let scenario = card_scenario(props);
     let effect = CardEffect {
         target: match text(props, "Target") {
             "" | "None" => 0,
@@ -392,6 +395,11 @@ pub(super) fn read_card(
     };
     Ok(CombatCard {
         selection: CardSelection {
+            wsn: Some(WsnCardScope {
+                scenario,
+                origin: None,
+                local,
+            }),
             effect,
             level,
             skill: kind == "SkillCard",
@@ -406,7 +414,10 @@ pub(super) fn read_card(
         premium: rarity == Some(2),
         owner_enhancements,
         saved_attachment: None,
-        checkpoint_source: None,
+        checkpoint_source: Some(CardSource::Wsn {
+            xml: root.document().input_text()[root.range()].into(),
+            depth,
+        }),
     })
 }
 
@@ -572,15 +583,28 @@ pub(super) fn motions(
 }
 
 pub(crate) fn load_wsn_item(path: &Path, id: i32) -> Result<BackpackItem, String> {
+    load_owned_card(path, "ItemCard", id)?.ok_or_else(|| format!("no WSN ItemCard with ID {id}"))
+}
+
+pub(super) fn load_owned_card(
+    path: &Path,
+    kind: &str,
+    id: i32,
+) -> Result<Option<BackpackItem>, String> {
     let mut files = Files::open(path)?;
-    let (file, xml) = load(&mut files, "ItemCard", id)?;
+    let Some((file, xml)) = files.resource(kind, id)? else {
+        return Ok(None);
+    };
     let doc = wsn::parse(&xml, &file)?;
     let root = doc.root_element();
-    let props = property(root, "ItemCard")?;
-    read_card(root, None, 1, 0)?;
+    let props = property(root, kind)?;
+    let scenario = match card_scenario(props) {
+        Some(identity) => identity,
+        None => wsn::scenario_identity(&mut files)?,
+    };
     let image = wsn::image(&mut files, &wsn::image_path(props))?;
     let name = text(props, "Name").to_owned();
-    Ok(BackpackItem {
+    Ok(Some(BackpackItem {
         id,
         name,
         quantity: 1,
@@ -589,21 +613,90 @@ pub(crate) fn load_wsn_item(path: &Path, id: i32) -> Result<BackpackItem, String
         wsn: Some(event::WsnItem {
             xml: xml.into(),
             image: image.into(),
+            scenario: Some(scenario),
+            variables: Default::default(),
         }),
         remaining_uses: None,
-    })
+    }))
 }
 
-pub(super) fn read_item(xml: &str) -> Result<CombatCard, String> {
-    let doc = wsn::parse(xml, "stored WSN item")?;
+fn card_scenario(props: Xml<'_, '_>) -> Option<[String; 2]> {
+    let scenario = text(props, "Scenario");
+    let author = text(props, "Author");
+    (!scenario.is_empty() || !author.is_empty()).then(|| [scenario.to_owned(), author.to_owned()])
+}
+
+pub(super) fn read_owned_card(
+    data: &event::WsnItem,
+    origin: &Path,
+    kind: &str,
+    level: u8,
+) -> Result<CombatCard, String> {
+    let doc = wsn::parse(&data.xml, "stored WSN card")?;
     let root = doc.root_element();
-    property(root, "ItemCard")?;
-    read_card(root, None, 1, 0)
+    property(root, kind)?;
+    let needs_linked_cards = root.descendants().any(|node| {
+        node.has_tag_name("LinkId") && !matches!(node.text().unwrap_or_default(), "" | "0")
+    });
+    let mut files = needs_linked_cards
+        .then(|| Files::open(origin).ok())
+        .flatten();
+    let mut card = read_card(root, files.as_mut(), level, 0)?;
+    let scope = card.selection.wsn.as_mut().unwrap();
+    if data.scenario.is_some() {
+        scope.scenario.clone_from(&data.scenario);
+    }
+    if scope.scenario.is_none() {
+        scope.scenario = Files::open(origin)
+            .ok()
+            .and_then(|mut files| wsn::scenario_identity(&mut files).ok());
+    }
+    if scope.scenario.is_none() {
+        scope.origin = Some(origin.canonicalize().unwrap_or_else(|_| origin.to_owned()));
+    }
+    if let Some(local) = &mut scope.local {
+        local.apply(&data.variables);
+    }
+    Ok(card)
+}
+
+pub(super) fn read_owned_beast(item: &BackpackItem, level: u8) -> Result<CombatCard, String> {
+    let data = item.wsn.as_ref().ok_or("missing WSN beast data")?;
+    let mut card = read_owned_card(data, &item.origin, "BeastCard", level)?;
+    card.attached = true;
+    if card.uses == Some(0) && !card.has_keycode(RECYCLE_KEYCODE) {
+        card.uses = None;
+        card.limit = None;
+    }
+    card.uses = item.remaining_uses.or(card.uses);
+    card.saved_attachment = Some(SavedAttachment::Wsn(item.clone()));
+    Ok(card)
+}
+
+pub(super) fn stored_beast(card: &CombatCard) -> Option<BackpackItem> {
+    let SavedAttachment::Wsn(item) = card.saved_attachment.as_ref()? else {
+        return None;
+    };
+    let mut item = item.clone();
+    item.remaining_uses = card.uses;
+    if let Some(local) = card
+        .selection
+        .wsn
+        .as_ref()
+        .and_then(|scope| scope.local.as_ref())
+    {
+        item.wsn.as_mut().unwrap().variables = local.values();
+    }
+    Some(item)
 }
 
 pub(super) fn item_identity(xml: &str) -> Result<(i32, String), String> {
-    let doc = wsn::parse(xml, "stored WSN item")?;
-    let props = property(doc.root_element(), "ItemCard")?;
+    stored_card_identity(xml, "ItemCard")
+}
+
+pub(super) fn stored_card_identity(xml: &str, kind: &str) -> Result<(i32, String), String> {
+    let doc = wsn::parse(xml, "stored WSN card")?;
+    let props = property(doc.root_element(), kind)?;
     Ok((
         number(text(props, "Id"), "item ID")?,
         text(props, "Name").to_owned(),
@@ -625,22 +718,9 @@ pub(super) fn load_combat_card(
 }
 
 pub(super) fn load_granted_beast(path: &Path, id: u32) -> Result<Option<CombatCard>, String> {
-    let Some(mut card) = load_combat_card(path, "BeastCard", id, 0)? else {
-        return Ok(None);
-    };
-    card.attached = true;
-    if card.uses == Some(0)
-        && !card
-            .selection
-            .effect
-            .keycodes
-            .iter()
-            .any(|code| code == RECYCLE_KEYCODE)
-    {
-        card.uses = None;
-        card.limit = None;
-    }
-    Ok(Some(card))
+    load_owned_card(path, "BeastCard", id as i32)?
+        .map(|item| read_owned_beast(&item, 1))
+        .transpose()
 }
 
 pub(super) fn card_identity(

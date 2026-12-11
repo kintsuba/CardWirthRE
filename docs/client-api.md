@@ -269,11 +269,11 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 {"version":1,"command":"close_camp"}
 ```
 
-`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。Classicでは操作待ちのエリア、NEXTではキャンプを開いていて `restrictions.backpack` が `false` のときに利用できます。セッションがない場合や条件を満たさない場合はエラーです。
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いていて `restrictions.backpack` が `false` のときに利用できます。セッションがない場合や条件を満たさない場合はエラーです。
 
 ### 冒険の保存・再開
 
-NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`save_adventure` は冒険を宿に保存してプレイを続けます。`suspend` は保存してセッションを閉じます。会話中や戦闘中、保存が禁止されている場面、宿を指定せずに開始したセッションでは保存できません。
+NEXTとWSNの操作待ちのエリアで応答の `can_save` が `true` の場合、`save_adventure` は冒険を宿に保存してプレイを続けます。`suspend` は保存してセッションを閉じます。会話中や戦闘中、保存が禁止されている場面、宿を指定せずに開始したセッションでは保存できません。
 
 ```json
 {"version":1,"command":"save_adventure"}
@@ -283,7 +283,9 @@ NEXTの操作待ちのエリアで応答の `can_save` が `true` の場合、`s
 {"version":1,"command":"resume","inn_path":"inn.json"}
 ```
 
-`resume` は指定した宿に中断データがあれば新たにセッションを開きます。応答にはエリアの状態と、素材の基準になる `scenario_path`（`Summary.wsm` の絶対パス）が含まれます。キャンプ中に保存していれば `camp_open` は `true` です。中断データや元のシナリオを読み取れない場合はエラーです。
+`resume` は指定した宿に中断データがあれば新たにセッションを開きます。応答にはエリアの状態と、素材の基準になる `scenario_path`（NEXTでは `Summary.wsm`、WSNでは `.wsn` または `Summary.xml` の絶対パス）が含まれます。NEXTのキャンプ中に保存していれば `camp_open` は `true` です。中断データや元のシナリオを読み取れない場合はエラーです。
+
+WSNの中断・再開では、カードごとのフラグ、ステップ、コモン変数と使用回数、プレイ中のシナリオ変数を保存時点から引き継ぎます。シナリオを終了して帰宿すると、カード内変数は各定義の `initialize` に従って保存または初期化されます。
 
 ## 宿と編成
 

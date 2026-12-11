@@ -1,0 +1,177 @@
+use super::*;
+use crate::wsn_expression::{Assignment, EvaluationError, Tables, Value as VariableValue};
+
+impl EventState {
+    fn local_variables(&self) -> Option<&crate::wsn_variables::Local> {
+        if self.scenario_ignition {
+            return None;
+        }
+        self.card_activation
+            .as_ref()?
+            .wsn_scope
+            .as_ref()?
+            .local
+            .as_ref()
+    }
+
+    fn local_variables_mut(&mut self) -> Option<&mut crate::wsn_variables::Local> {
+        if self.scenario_ignition {
+            return None;
+        }
+        self.card_activation
+            .as_mut()?
+            .wsn_scope
+            .as_mut()?
+            .local
+            .as_mut()
+    }
+
+    pub(super) fn foreign_card(&self) -> bool {
+        !self.scenario_ignition
+            && self
+                .card_activation
+                .as_ref()
+                .is_some_and(|card| card.wsn_scope.is_some() && card.foreign_wsn)
+    }
+
+    pub(super) fn event_flag(&mut self, name: &str) -> Result<Option<&Flag>, String> {
+        self.variables()?;
+        let foreign = self.foreign_card();
+        let scenario = self.variables.as_ref().unwrap();
+        Ok(self
+            .local_variables()
+            .and_then(|local| local.flags.get(name))
+            .or_else(|| (!foreign).then(|| scenario.flags.get(name)).flatten()))
+    }
+
+    pub(super) fn event_flag_mut(&mut self, name: &str) -> Result<Option<&mut Flag>, String> {
+        if self
+            .local_variables()
+            .is_some_and(|local| local.flags.contains_key(name))
+        {
+            return Ok(self.local_variables_mut().unwrap().flags.get_mut(name));
+        }
+        if self.foreign_card() {
+            return Ok(None);
+        }
+        Ok(self.variables()?.flags.get_mut(name))
+    }
+
+    pub(super) fn event_step(&self, name: &str) -> Result<Option<&ClassicStep>, String> {
+        if let Some(step) = self
+            .local_variables()
+            .and_then(|local| local.steps.get(name))
+        {
+            return Ok(Some(step));
+        }
+        if self.foreign_card() {
+            return Ok(None);
+        }
+        Ok(self.classic_steps.as_ref().map_err(Clone::clone)?.get(name))
+    }
+
+    pub(super) fn event_steps_mut(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<&mut HashMap<String, ClassicStep>>, String> {
+        if self
+            .local_variables()
+            .is_some_and(|local| local.steps.contains_key(name))
+        {
+            return Ok(Some(&mut self.local_variables_mut().unwrap().steps));
+        }
+        if self.foreign_card() {
+            return Ok(None);
+        }
+        self.classic_steps
+            .as_mut()
+            .map(Some)
+            .map_err(|error| error.clone())
+    }
+
+    pub(super) fn evaluate_wsn(&self, expression: &str) -> Result<VariableValue, EvaluationError> {
+        let local = self
+            .local_variables()
+            .map_or_else(Tables::default, |local| Tables {
+                variants: Some(&local.variants),
+                flags: Some(&local.flags),
+                steps: Some(&local.steps),
+            });
+        let scenario = Tables {
+            variants: Some(&self.wsn_variables),
+            flags: self.variables.as_ref().map(|variables| &variables.flags),
+            steps: self.classic_steps.as_ref().ok(),
+        };
+        crate::wsn_expression::evaluate_scoped(expression, self.wsn_round(), &|kind, name| {
+            if let Some(value) = local.get(kind, name) {
+                return Ok(value);
+            }
+            let value = scenario
+                .get(kind, name)
+                .ok_or(EvaluationError::InvalidExpression)?;
+            if self.foreign_card() {
+                return Err(EvaluationError::DifferentScenario);
+            }
+            Ok(value)
+        })
+    }
+
+    pub(super) fn assign_wsn(&mut self, assignment: &Assignment) -> Result<(), String> {
+        let local = self
+            .local_variables()
+            .is_some_and(|local| local.variants.contains_key(&assignment.variable));
+        if local || (!self.foreign_card() && self.wsn_variables.contains_key(&assignment.variable))
+        {
+            if let Ok(value) = self.evaluate_wsn(&assignment.expression) {
+                let table = if local {
+                    &mut self.local_variables_mut().unwrap().variants
+                } else {
+                    &mut self.wsn_variables
+                };
+                table.insert(assignment.variable.clone(), value);
+            }
+        }
+        if self.event_step(&assignment.step)?.is_some() {
+            if let Ok(VariableValue::Number(value)) = self.evaluate_wsn(&assignment.expression) {
+                if let Some(steps) = self.event_steps_mut(&assignment.step)? {
+                    event::StepChange::Set(value as i32).apply(steps, &assignment.step);
+                }
+            }
+        }
+        if self.event_flag(&assignment.flag)?.is_some() {
+            if let Ok(VariableValue::Boolean(value)) = self.evaluate_wsn(&assignment.expression) {
+                if let Some(flag) = self.event_flag_mut(&assignment.flag)? {
+                    flag.value = value;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn expand_event_wsn_text(&self, text: &str) -> String {
+        let local = self.local_variables();
+        let scenario = !self.foreign_card();
+        scenario::expand_variables(text, &['%', '$', '@'], |marker, name| match marker {
+            '%' => local
+                .and_then(|local| local.flags.get(name))
+                .or_else(|| {
+                    scenario
+                        .then(|| self.variables.as_ref()?.flags.get(name))
+                        .flatten()
+                })
+                .map(|flag| Cow::Borrowed(flag.label())),
+            '$' => local
+                .and_then(|local| local.steps.get(name))
+                .or_else(|| {
+                    scenario
+                        .then(|| self.classic_steps.as_ref().ok()?.get(name))
+                        .flatten()
+                })
+                .map(|step| Cow::Borrowed(step.label())),
+            _ => local
+                .and_then(|local| local.variants.get(name))
+                .or_else(|| scenario.then(|| self.wsn_variables.get(name)).flatten())
+                .map(|value| Cow::Owned(value.display())),
+        })
+    }
+}

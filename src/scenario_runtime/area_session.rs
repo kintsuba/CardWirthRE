@@ -115,6 +115,7 @@ impl Session {
         event::Scene {
             area_id: self.area.id as i32,
             wsn_path: self.state.wsn_path.clone(),
+            wsn_identity: self.state.wsn_identity.clone(),
             wsn_variables: self.state.wsn_variables.clone(),
             flags: Ok(flags),
             steps: self.state.classic_steps.clone(),
@@ -303,6 +304,7 @@ fn with_area_cards<T>(
     let temporary_scene = event::Scene {
         area_id: scene.area_id,
         wsn_path: scene.wsn_path.clone(),
+        wsn_identity: scene.wsn_identity.clone(),
         wsn_variables: HashMap::new(),
         flags: Err(String::new()),
         steps: Err(String::new()),
@@ -392,6 +394,8 @@ impl EventState {
     ) -> Self {
         Self {
             wsn_path: scene.wsn_path,
+            wsn_identity: scene.wsn_identity,
+            scenario_ignition: false,
             wsn_variables: scene.wsn_variables,
             summary: path.to_owned(),
             title: title.to_owned(),
@@ -494,7 +498,7 @@ impl EventState {
                         slot,
                         name: card.selection.name.as_str().into(),
                     });
-                    state.item_cards.push(card.clone());
+                    state.item_cards.push(card.new_instance());
                 }
                 state.deck.discard_hand = true;
                 return Ok(());

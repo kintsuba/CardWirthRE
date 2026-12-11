@@ -5,7 +5,9 @@ mod scenario;
 mod scenario_runtime;
 mod skill;
 mod wsn;
+mod wsn_checkpoint;
 mod wsn_expression;
+mod wsn_variables;
 
 use scenario::Format;
 use serde_json::{json, Value};
@@ -93,8 +95,10 @@ fn open_event(
     let mut scene = event::Scene::new(summary.flags);
     if let Some(path) = &wsn_path {
         scene.wsn_variables = wsn::read_variables(path)?;
+        scene.wsn_identity = Some([summary.title.clone(), summary.author]);
     }
     scene.steps = summary.steps;
+    wsn_variables::restore_scenario(&mut scene, &inn_state)?;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     scene.party_beasts = scenario_runtime::load_party_beasts(&inn_state.party)?;
     let (path, (mut conversation, cards)) = open_area(
@@ -223,6 +227,13 @@ fn view(session: &AreaSession) -> Result<Value, String> {
             .write_classic_view(&mut result, &session.status);
     }
     result["sounds"] = json!(session.conversation.sounds);
+    if session.scene.wsn_path.is_some()
+        && result["phase"] == "area"
+        && result["finished"] != true
+        && session.inn.is_some()
+    {
+        result["can_save"] = json!(true);
+    }
     if result["phase"] == "area" && !session.status.is_empty() {
         let members = session.inn_state.party.members.as_ref().unwrap();
         result["skill_members"] = Value::Array(
@@ -407,6 +418,19 @@ fn advance_area_with_budget(
             .party
             .remove_vanished_members(&session.status);
         session.inn_state.party.remove_timed_coupons();
+        wsn_variables::reset_party_cards(&mut session.inn_state.party)?;
+        if let (Some(path), Some(identity)) = (&session.scene.wsn_path, &session.scene.wsn_identity)
+        {
+            wsn_variables::save_scenario(
+                path,
+                identity,
+                session.conversation.completes_scenario(),
+                session.scene.flags.as_ref().map_err(Clone::clone)?,
+                session.scene.steps.as_ref().map_err(Clone::clone)?,
+                &session.scene.wsn_variables,
+                &mut session.inn_state,
+            )?;
+        }
     } else if !session.conversation.awaits_choice() && !session.conversation.game_over {
         scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
@@ -452,11 +476,12 @@ fn finish_area_action_with_budget(
 ) -> Result<Value, String> {
     let mut result = next_view(&session.title, result, &battle);
     if result["finished"] == true {
-        let (inn_state, status) = battle.battle_party();
+        let (mut inn_state, status) = battle.battle_party();
         if !matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
         ) {
+            wsn_variables::reset_party_cards(&mut inn_state.party)?;
             if let Some(inn) = &session.inn {
                 inn.save(&inn_state)?;
                 result["inn_saved"] = json!(true);
@@ -671,6 +696,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
                         &card.name,
                         session.scene.flags.as_ref().ok(),
                         session.scene.steps.as_ref().ok(),
+                        Some(&session.scene.wsn_variables),
                     )
                     .into()
                 } else {
@@ -716,11 +742,12 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         Format::Classic
     };
     let steps = session.scene.steps.as_ref().ok();
-    let message = if wsn_path.is_some() && message.contains(['%', '$']) {
+    let message = if wsn_path.is_some() && message.contains(['%', '$', '@']) {
         std::borrow::Cow::Owned(scenario::expand_wsn_variables(
             message,
             session.scene.flags.as_ref().ok(),
             steps,
+            Some(&session.scene.wsn_variables),
         ))
     } else {
         scenario::expand_classic_steps(message, steps)
@@ -869,6 +896,11 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                 inn.discard_checkpoint()?;
                 return Ok(json!({"adventure_discarded": true}));
             }
+            if inn.checkpoint().is_some_and(wsn_checkpoint::is_wsn) {
+                let (opened, result) = wsn_checkpoint::resume(inn)?;
+                *session = Some(Session::Area(opened));
+                return Ok(result);
+            }
             let (opened, title, mut result) = scenario_runtime::resume_next(inn)?;
             result["scenario_path"] = json!(opened.summary_path());
             let result = next_view(&title, result, &opened);
@@ -879,13 +911,13 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             Ok(result)
         }
         Some(command @ ("save_adventure" | "suspend")) => {
-            let Some(Session::Next {
-                session: adventure, ..
-            }) = session.as_mut()
-            else {
-                return Err("no active NEXT session".into());
-            };
-            adventure.save_adventure()?;
+            match session.as_mut() {
+                Some(Session::Next { session, .. }) => session.save_adventure()?,
+                Some(Session::Area(session)) if session.scene.wsn_path.is_some() => {
+                    wsn_checkpoint::save(session)?;
+                }
+                _ => return Err("no active NEXT session".into()),
+            }
             if command == "suspend" {
                 *session = None;
                 Ok(json!({"adventure_saved": true, "finished": true, "phase": "suspended"}))
@@ -937,11 +969,15 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
             }
             let (inn, mut inn_state) = if let Some(path) = inn_path {
                 let (inn, state) = inn::Inn::open(Path::new(path), money)?;
-                if inn.checkpoint().is_some() {
-                    return Err(
-                        "this inn has a saved NEXT adventure; use resume or discard_adventure"
-                            .into(),
-                    );
+                if let Some(checkpoint) = inn.checkpoint() {
+                    let format = if wsn_checkpoint::is_wsn(checkpoint) {
+                        "WSN"
+                    } else {
+                        "NEXT"
+                    };
+                    return Err(format!(
+                        "this inn has a saved {format} adventure; use resume or discard_adventure"
+                    ));
                 }
                 (Some(inn), state)
             } else {
@@ -1021,6 +1057,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                             .map(|level| event::Member {
                                 classic_slot_coupons: Default::default(),
                                 classic_attachments: Vec::new(),
+                                wsn_attachments: Vec::new(),
                                 next_attachments: Vec::new(),
                                 name: None,
                                 coupons: Default::default(),

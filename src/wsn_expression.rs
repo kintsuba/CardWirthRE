@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::event::StepChange;
 use crate::scenario::{ClassicStep, Flag};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) enum Value {
     Number(f64),
     Boolean(bool),
@@ -52,49 +52,153 @@ impl Assignment {
     pub(crate) fn apply(
         &self,
         variables: &mut Variables,
-        steps: Option<&mut HashMap<String, ClassicStep>>,
-        flags: Option<&mut HashMap<String, Flag>>,
+        mut steps: Option<&mut HashMap<String, ClassicStep>>,
+        mut flags: Option<&mut HashMap<String, Flag>>,
         round: i64,
     ) {
+        let evaluate = |variables: &Variables,
+                        steps: Option<&HashMap<String, ClassicStep>>,
+                        flags: Option<&HashMap<String, Flag>>| {
+            evaluate_scoped(&self.expression, round, &|kind, name| {
+                Tables {
+                    variants: Some(variables),
+                    steps,
+                    flags,
+                }
+                .get(kind, name)
+                .ok_or(EvaluationError::InvalidExpression)
+            })
+        };
         if variables.contains_key(&self.variable) {
-            if let Some(value) = evaluate(&self.expression, variables, round) {
+            if let Ok(value) = evaluate(variables, steps.as_deref(), flags.as_deref()) {
                 variables.insert(self.variable.clone(), value);
             }
         }
-        if let Some(steps) = steps.filter(|steps| steps.contains_key(&self.step)) {
-            if let Some(Value::Number(value)) = evaluate(&self.expression, variables, round) {
-                StepChange::Set(value as i32).apply(steps, &self.step);
+        if steps
+            .as_deref()
+            .is_some_and(|steps| steps.contains_key(&self.step))
+        {
+            if let Ok(Value::Number(value)) =
+                evaluate(variables, steps.as_deref(), flags.as_deref())
+            {
+                StepChange::Set(value as i32).apply(steps.as_deref_mut().unwrap(), &self.step);
             }
         }
-        if let Some(flag) = flags.and_then(|flags| flags.get_mut(&self.flag)) {
-            if let Some(Value::Boolean(value)) = evaluate(&self.expression, variables, round) {
-                flag.value = value;
+        if flags
+            .as_deref()
+            .is_some_and(|flags| flags.contains_key(&self.flag))
+        {
+            if let Ok(Value::Boolean(value)) =
+                evaluate(variables, steps.as_deref(), flags.as_deref())
+            {
+                flags
+                    .as_deref_mut()
+                    .unwrap()
+                    .get_mut(&self.flag)
+                    .unwrap()
+                    .value = value;
             }
         }
     }
 }
 
-pub(crate) fn condition(expression: &str, variables: &Variables, round: i64) -> bool {
-    evaluate(expression, variables, round) == Some(Value::Boolean(true))
+#[derive(Clone, Copy)]
+pub(crate) enum VariableKind {
+    Variant,
+    Flag,
+    Step,
 }
 
+#[derive(Default)]
+pub(crate) struct Tables<'a> {
+    pub(crate) variants: Option<&'a Variables>,
+    pub(crate) flags: Option<&'a HashMap<String, Flag>>,
+    pub(crate) steps: Option<&'a HashMap<String, ClassicStep>>,
+}
+
+impl Tables<'_> {
+    pub(crate) fn get(&self, kind: VariableKind, name: &str) -> Option<Value> {
+        match kind {
+            VariableKind::Variant => self.variants?.get(name).cloned(),
+            VariableKind::Flag => Some(Value::Boolean(self.flags?.get(name)?.value)),
+            VariableKind::Step => Some(Value::Number(f64::from(self.steps?.get(name)?.value))),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum EvaluationError {
+    InvalidExpression,
+    DifferentScenario,
+}
+
+pub(crate) fn condition(
+    expression: &str,
+    variables: &Variables,
+    steps: Option<&HashMap<String, ClassicStep>>,
+    flags: Option<&HashMap<String, Flag>>,
+    round: i64,
+) -> bool {
+    evaluate_scoped(expression, round, &|kind, name| {
+        Tables {
+            variants: Some(variables),
+            steps,
+            flags,
+        }
+        .get(kind, name)
+        .ok_or(EvaluationError::InvalidExpression)
+    }) == Ok(Value::Boolean(true))
+}
+
+#[cfg(test)]
 fn evaluate(expression: &str, variables: &Variables, round: i64) -> Option<Value> {
+    evaluate_scoped(expression, round, &|_, name| {
+        variables
+            .get(name)
+            .cloned()
+            .ok_or(EvaluationError::InvalidExpression)
+    })
+    .ok()
+}
+
+type Lookup<'a> = dyn Fn(VariableKind, &str) -> Result<Value, EvaluationError> + 'a;
+
+pub(crate) fn evaluate_scoped(
+    expression: &str,
+    round: i64,
+    lookup: &Lookup<'_>,
+) -> Result<Value, EvaluationError> {
     let mut parser = Parser {
         rest: expression,
-        variables,
+        lookup,
+        error: EvaluationError::InvalidExpression,
         round,
     };
-    let value = parser.expression(0, 0)?;
-    parser.rest.trim().is_empty().then_some(value)
+    let value = parser.expression(0, 0).ok_or(parser.error)?;
+    if !parser.rest.trim().is_empty() {
+        return Err(EvaluationError::InvalidExpression);
+    }
+    Ok(value)
 }
 
 struct Parser<'a> {
     rest: &'a str,
-    variables: &'a Variables,
+    lookup: &'a Lookup<'a>,
+    error: EvaluationError,
     round: i64,
 }
 
 impl Parser<'_> {
+    fn variable(&mut self, kind: VariableKind, name: &str) -> Option<Value> {
+        match (self.lookup)(kind, name) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.error = error;
+                None
+            }
+        }
+    }
+
     fn symbol(&mut self, symbol: &str) -> bool {
         let rest = self.rest.trim_start();
         if let Some(tail) = rest.strip_prefix(symbol) {
@@ -182,7 +286,7 @@ impl Parser<'_> {
         }
         if self.symbol("@\"") {
             let name = self.literal()?;
-            return self.variables.get(&name).cloned();
+            return self.variable(VariableKind::Variant, &name);
         }
         if self.symbol("\"") {
             return self.literal().map(Value::Text);
@@ -226,7 +330,9 @@ impl Parser<'_> {
             return None;
         }
         match (word.as_str(), value) {
-            ("var", Value::Text(name)) => self.variables.get(&name).cloned(),
+            ("var", Value::Text(name)) => self.variable(VariableKind::Variant, &name),
+            ("flagvalue", Value::Text(name)) => self.variable(VariableKind::Flag, &name),
+            ("stepvalue", Value::Text(name)) => self.variable(VariableKind::Step, &name),
             ("str", value) => Some(Value::Text(value.display())),
             ("int", Value::Number(value)) => Value::number(value.trunc()),
             ("int", Value::Text(value)) => Value::number(value.trim().parse::<f64>().ok()?.trunc()),

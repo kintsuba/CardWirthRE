@@ -14,6 +14,7 @@ pub(super) enum CardSource {
     Beast { data: Rc<[u8]>, depth: u8 },
     Skill(Arc<[u8]>),
     ClassicAttachment(Rc<[u8]>),
+    Wsn { xml: Rc<str>, depth: u8 },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -22,6 +23,13 @@ struct SavedCard {
     uses: Option<u32>,
     limit: Option<u32>,
     attached: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::wsn_variables::SavedValues::is_empty"
+    )]
+    variables: crate::wsn_variables::SavedValues,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wsn_attachment: Option<BackpackItem>,
 }
 
 impl SavedCard {
@@ -38,10 +46,17 @@ impl SavedCard {
             uses: card.uses,
             limit: card.limit,
             attached: card.attached,
+            variables: card
+                .selection
+                .wsn
+                .as_ref()
+                .and_then(|scope| scope.local.as_ref())
+                .map_or_else(Default::default, |local| local.values()),
+            wsn_attachment: wsn_content::stored_beast(card),
         })
     }
 
-    fn restore(self, level: u8) -> Result<CombatCard, String> {
+    fn restore(self, level: u8, wsn_path: Option<&Path>) -> Result<CombatCard, String> {
         let mut card = match &self.source {
             CardSource::Cast { kind, data } => {
                 let mut input = data.as_ref();
@@ -67,7 +82,23 @@ impl SavedCard {
             CardSource::ClassicAttachment(data) => {
                 classic_binary::read_classic_attachment(data, level)?
             }
+            CardSource::Wsn { xml, depth } => {
+                let doc = crate::wsn::parse(xml, "checkpoint WSN card")?;
+                let mut files = wsn_path.map(crate::wsn::Files::open).transpose()?;
+                wsn_content::read_card(doc.root_element(), files.as_mut(), level, *depth)?
+            }
         };
+        if let Some(attachment) = self.wsn_attachment {
+            card = wsn_content::read_owned_beast(&attachment, level)?;
+        }
+        if let Some(local) = card
+            .selection
+            .wsn
+            .as_mut()
+            .and_then(|scope| scope.local.as_mut())
+        {
+            local.apply(&self.variables);
+        }
         card.uses = self.uses;
         card.limit = self.limit;
         card.attached = self.attached;
@@ -79,8 +110,15 @@ fn capture_cards(cards: &[CombatCard]) -> Result<Vec<SavedCard>, String> {
     cards.iter().map(SavedCard::capture).collect()
 }
 
-fn restore_cards(cards: Vec<SavedCard>, level: u8) -> Result<Vec<CombatCard>, String> {
-    cards.into_iter().map(|card| card.restore(level)).collect()
+fn restore_cards(
+    cards: Vec<SavedCard>,
+    level: u8,
+    wsn_path: Option<&Path>,
+) -> Result<Vec<CombatCard>, String> {
+    cards
+        .into_iter()
+        .map(|card| card.restore(level, wsn_path))
+        .collect()
 }
 
 #[derive(Deserialize, Serialize)]
@@ -108,11 +146,22 @@ impl SavedCompanion {
         })
     }
 
-    fn restore(self, directory: &Path) -> Result<companions::Companion, String> {
-        let wid = find_wid(directory, self.id, Header::Cast)?;
-        let (_, profile) = read_cast_status(&mut &wid.bytes[wid.offset..])?;
+    fn restore(
+        self,
+        directory: &Path,
+        wsn_path: Option<&Path>,
+    ) -> Result<companions::Companion, String> {
+        let (name, profile) = if let Some(path) = wsn_path {
+            let companion = wsn_content::load_companion(path, self.id)?
+                .ok_or("missing WSN companion in checkpoint")?;
+            (companion.name, companion.profile)
+        } else {
+            let wid = find_wid(directory, self.id, Header::Cast)?;
+            let (_, profile) = read_cast_status(&mut &wid.bytes[wid.offset..])?;
+            (wid.name, profile)
+        };
         let level = self.status.level;
-        let item_cards = restore_cards(self.items, level)?;
+        let item_cards = restore_cards(self.items, level, wsn_path)?;
         let items = item_cards
             .iter()
             .enumerate()
@@ -123,7 +172,7 @@ impl SavedCompanion {
             .collect();
         Ok(companions::Companion {
             id: self.id,
-            name: wid.name,
+            name,
             profile,
             state: CastState {
                 coupons: self.coupons,
@@ -132,8 +181,8 @@ impl SavedCompanion {
                 deck: BattleDeck::default(),
                 items,
                 item_cards,
-                skill_cards: restore_cards(self.skills, level)?,
-                beasts: restore_cards(self.beasts, level)?,
+                skill_cards: restore_cards(self.skills, level, wsn_path)?,
+                beasts: restore_cards(self.beasts, level, wsn_path)?,
             },
         })
     }
@@ -330,7 +379,7 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
         let level = state.status[usize::from(slot)].level;
         state
             .party_beasts
-            .insert(slot, restore_cards(cards, level)?);
+            .insert(slot, restore_cards(cards, level, None)?);
     }
     for companion in checkpoint.companions {
         if companion.status.hp() > companion.status.max_hp() {
@@ -339,7 +388,7 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
         state
             .classic_companions
             .0
-            .push(companion.restore(directory)?);
+            .push(companion.restore(directory, None)?);
     }
     state.selected = match checkpoint.selected {
         Some(Selected::Party(slot)) if usize::from(slot) < party_size => checkpoint.selected,
@@ -368,4 +417,56 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
     };
     let result = session.advance(session.state.clone(), Vec::new())?;
     Ok((session, summary.title, result))
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct WsnFighters {
+    companions: Vec<SavedCompanion>,
+    party_beasts: HashMap<u8, Vec<SavedCard>>,
+}
+
+impl WsnFighters {
+    pub(crate) fn capture(scene: &event::Scene) -> Result<Self, String> {
+        Ok(Self {
+            companions: scene
+                .companions
+                .0
+                .iter()
+                .map(SavedCompanion::capture)
+                .collect::<Result<_, _>>()?,
+            party_beasts: scene
+                .party_beasts
+                .iter()
+                .map(|(&slot, beasts)| Ok::<_, String>((slot, capture_cards(beasts)?)))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    pub(crate) fn restore(
+        self,
+        scene: &mut event::Scene,
+        status: &[MemberStatus],
+    ) -> Result<(), String> {
+        let path = scene
+            .wsn_path
+            .as_deref()
+            .ok_or("missing WSN checkpoint path")?;
+        scene.party_beasts = self
+            .party_beasts
+            .into_iter()
+            .map(|(slot, beasts)| {
+                let level = status
+                    .get(usize::from(slot))
+                    .ok_or("invalid WSN beast owner")?
+                    .level;
+                Ok::<_, String>((slot, restore_cards(beasts, level, Some(path))?))
+            })
+            .collect::<Result<_, _>>()?;
+        scene.companions.0 = self
+            .companions
+            .into_iter()
+            .map(|companion| companion.restore(Path::new("."), Some(path)))
+            .collect::<Result<_, _>>()?;
+        Ok(())
+    }
 }

@@ -1,0 +1,18 @@
+<Area><Property><Id>1</Id><Name>検証室</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Set type="Variant" variant="入場"><Expression>VAR("入場") + 1</Expression></Set>
+</Contents></Event></Events><MenuCards>
+<MenuCard><Property><Name>札を受け取る</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><Get type="Item" id="1" number="2" targets="Selected"/></Contents></Event></Events>
+</MenuCard><MenuCard><Property><Name>場面の変数</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><Talk type="Message"><Text>@共通@ / $段階$ / %状態% / @型@ / @共有@ / @入場@</Text></Talk></Contents></Event></Events>
+</MenuCard><MenuCard><Property><Name>場面の変数を変える</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine><Start/><Set type="Variant" variant="共通"><Expression>8</Expression></Set>
+<Set type="Step" step="段階" value="8"/>
+<Set type="Flag" flag="状態" value="False"/>
+<Set type="Variant" variant="型"><Expression>TRUE</Expression></Set><Set type="Variant" variant="共有"><Expression>7</Expression></Set></ContentsLine></Contents></Event></Events>
+</MenuCard>
+<MenuCard><Property><Name>帰宿</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><End complete="True"/></Contents></Event></Events>
+</MenuCard>
+</MenuCards></Area>

@@ -239,7 +239,7 @@ fn read_next_defaults(input: &mut &[u8]) -> Result<NextVariables, String> {
     Ok(NextVariables { flags, steps })
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ClassicStep {
     pub value: i32,
     pub(crate) labels: Vec<String>,
@@ -306,10 +306,12 @@ pub(crate) fn expand_wsn_variables(
     text: &str,
     flags: Option<&HashMap<String, Flag>>,
     steps: Option<&HashMap<String, ClassicStep>>,
+    variants: Option<&crate::wsn_expression::Variables>,
 ) -> String {
-    expand_variables(text, &['%', '$'], |marker, name| match marker {
+    expand_variables(text, &['%', '$', '@'], |marker, name| match marker {
         '%' => Some(Cow::Borrowed(flags?.get(name)?.label())),
-        _ => Some(Cow::Borrowed(steps?.get(name)?.label())),
+        '$' => Some(Cow::Borrowed(steps?.get(name)?.label())),
+        _ => Some(Cow::Owned(variants?.get(name)?.display())),
     })
 }
 

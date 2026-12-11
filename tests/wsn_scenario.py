@@ -899,6 +899,191 @@ def check_item_branch(root):
         assert reply["result"]["message"] == expected, (scope, item, quantity, invert, reply)
 
 
+def local_variables_fixture(path, policy, author="検証係", complete=True, kind="ItemCard"):
+    def variables(initialize, value, flag, prefix):
+        labels = "".join(f"<Value{i}>{prefix}{i}</Value{i}>" for i in range(10))
+        return f"""<Flags><Flag default="{flag}" initialize="{initialize}"><Name>状態</Name>
+<True>{prefix}真</True><False>{prefix}偽</False></Flag></Flags>
+<Steps><Step default="{value}" initialize="{initialize}"><Name>段階</Name>{labels}</Step></Steps>
+<Variants><Variant defaulttype="Number" defaultvalue="{value}" initialize="{initialize}"><Name>共通</Name></Variant>
+<Variant defaulttype="Number" defaultvalue="0" initialize="{initialize}"><Name>型</Name></Variant>"""
+
+    def assignments(value, flag, kind_value):
+        return f"""<Set type="Variant" variant="共通"><Expression>{value}</Expression></Set>
+<Set type="Step" step="段階" value="{value}"/>
+<Set type="Flag" flag="状態" value="{flag}"/>
+<Set type="Variant" variant="型"><Expression>{kind_value}</Expression></Set>"""
+
+    def menu(label, action):
+        return f"""<MenuCard><Property><Name>{label}</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>{action}</Contents></Event></Events>
+</MenuCard>"""
+
+    def choice(label, value, flag, kind_value):
+        return (f'<ContentsLine><Start name="{label}"/>'
+                + assignments(value, flag, kind_value) + '</ContentsLine>')
+
+    title = "変数の検証"
+    if kind == "SkillCard":
+        grant = '<Get type="Skill" id="1" number="2" targets="Selected"/>'
+    else:
+        grant = '<Get type="Item" id="1" number="2" targets="Selected"/>'
+    init = variables("None", 9, "True", "場面")
+    summary = f"""<Summary dataVersion="4" wsnversion="4"><Property><Name>{title}</Name><Author>{author}</Author>
+<StartAreaId>1</StartAreaId></Property>{init}
+<Variant defaulttype="Number" defaultvalue="9" initialize="Complete"><Name>共有</Name></Variant>
+<Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>入場</Name></Variant>
+</Variants></Summary>"""
+    report = '<Talk type="Message"><Text>@共通@ / $段階$ / %状態% / @型@ / @共有@ / @入場@</Text></Talk>'
+    set_global = ('<ContentsLine><Start/>' + assignments(8, "False", "TRUE")
+                  + '<Set type="Variant" variant="共有"><Expression>7</Expression></Set></ContentsLine>')
+    area = f"""<Area><Property><Id>1</Id><Name>検証室</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Set type="Variant" variant="入場"><Expression>VAR("入場") + 1</Expression></Set>
+</Contents></Event></Events><MenuCards>
+{menu("札を受け取る", grant)}{menu("場面の変数", report)}{menu("場面の変数を変える", set_global)}
+{menu("帰宿", f'<End complete="{str(complete)}"/>')}
+</MenuCards></Area>"""
+    local = variables(policy, 0, "False", "札") + "</Variants>"
+    if policy == "Default":
+        local = local.replace(' initialize="Default"', '')
+    expression = 'VAR("共有") &gt; 0'
+    check = f"""<Branch type="Variant"><Expression>{expression}</Expression><Contents>
+<Talk type="Message" name="○"><Text>同じ作品 / @共通@ / $段階$ / %状態% / @型@ / @共有@</Text>
+<Contents>{choice("2にする", 2, "True", "&quot;文字列&quot;")}{choice("5にする", 5, "False", "TRUE")}</Contents>
+</Talk>
+<Talk type="Message" name="×"><Text>別作品 / @共通@ / $段階$ / %状態% / @型@ / @共有@</Text></Talk>
+</Contents></Branch>"""
+    card = f"""<{kind}><Property><Id>1</Id><Name>観測札</Name><Target>None</Target>
+<Level>1</Level><UseLimit max="10">10</UseLimit></Property>{local}
+<Events><Event><Contents>{check}</Contents></Event></Events></{kind}>"""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", summary)
+        archive.writestr("Area/01.xml", area)
+        archive.writestr(f"{kind}/01.xml", card)
+
+
+def check_local_variables(root):
+    click = lambda index: dict(command="click", id=index)
+    choose = lambda index: dict(command="choose", id=index)
+    use = lambda index: dict(command="use_item", member_slot=0, item_index=index)
+    equip = dict(command="equip_item", member_slot=0, backpack_index=0)
+    unequip = dict(command="unequip_item", member_slot=0, item_index=0)
+    inventory = dict(command="adventure_inventory")
+    initial = "同じ作品 / 0 / 札0 / 札偽 / 0 / "
+    value_a = "同じ作品 / 2 / 札2 / 札真 / 文字列 / "
+    value_b = "同じ作品 / 5 / 札5 / 札偽 / TRUE / "
+
+    def results(*requests):
+        replies = engine_requests(*requests)
+        assert all("result" in reply for reply in replies), replies
+        return [reply["result"] for reply in replies]
+
+    for policy, complete in (("EventExit", True), ("Leave", True), ("Default", True), ("None", True), ("None", False)):
+        path = root / f"local-{policy}-{complete}.wsn"
+        inn_path = root / f"local-{policy}-{complete}.json"
+        local_variables_fixture(path, policy, complete=complete)
+        inn_path.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7,
+            party=dict(money=0, backpack=[], members=[dict(name="試験者", coupons={})]))), encoding="utf-8")
+        start = dict(command="start", path=str(path), inn_path=str(inn_path))
+        resume = dict(command="resume", inn_path=str(inn_path))
+        first = results(start, click(0), use(0), choose(0), use(1), choose(1), click(2),
+                        unequip, dict(command="suspend"))
+        assert first[0]["can_save"]
+        assert first[2]["message"] == first[4]["message"] == initial + "9"
+        assert first[-1]["phase"] == "suspended"
+        second = results(resume, inventory, click(1), choose(0), equip, use(1), choose(0),
+                         use(0), choose(1), unequip, click(3))
+        assert second[2]["message"] == "8 / 場面8 / 場面偽 / TRUE / 7 / 1"
+        assert second[1]["backpack"][0]["remaining_uses"] == 9
+        expected_a, expected_b = (initial, initial) if policy == "EventExit" else (value_a, value_b)
+        assert second[5]["message"] == expected_a + "7"
+        assert second[7]["message"] == expected_b + "7"
+        assert second[-1]["finished"] and second[-1]["inn_saved"]
+        saved = json.loads(inn_path.read_text(encoding="utf-8"))
+        assert ("変数の検証" in saved.get("completion_stamps", [])) == complete
+        third = results(start, inventory, click(1), choose(0), equip, use(1), choose(0), use(0))
+        fallback = "9" if complete else "7"
+        assert third[2]["message"] == f"8 / 場面8 / 場面偽 / TRUE / {fallback} / 2"
+        assert third[1]["backpack"][0]["remaining_uses"] == 8
+        assert third[1]["pockets"][0][0]["remaining_uses"] == 8
+        expected_a, expected_b = (value_a, value_b) if policy == "None" else (initial, initial)
+        assert third[5]["message"] == expected_b + fallback
+        assert third[7]["message"] == expected_a + fallback
+
+        if policy == "None" and complete:
+            foreign = root / "local-foreign.wsn"
+            local_variables_fixture(foreign, "None", author="別の作者")
+            other = results(dict(start, path=str(foreign)), use(0), choose(0), equip, use(1))
+            assert other[1]["message"] == "別作品 / 2 / 札2 / 札真 / 文字列 / @共有@"
+            assert other[-1]["message"] == "別作品 / 5 / 札5 / 札偽 / TRUE / @共有@"
+
+    old_inn = root / "local-old-inn.json"
+    old_path = root / "local-old-inn.wsn"
+    local_variables_fixture(old_path, "None")
+    with ZipFile(old_path) as archive:
+        xml = archive.read("ItemCard/01.xml").decode()
+    old_card = dict(id=1, name="観測札", quantity=1, origin=str(old_path), wsn=dict(xml=xml, image=[]))
+    old_inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7,
+        party=dict(money=0, backpack=[], members=[dict(name="試験者", coupons={}, items=[old_card])]))),
+        encoding="utf-8")
+    _, old = results(dict(command="start", path=str(old_path), inn_path=str(old_inn)), use(0))
+    assert old["message"] == initial + "9"
+
+    skill_path = root / "local-skill.wsn"
+    local_variables_fixture(skill_path, "None", kind="SkillCard")
+    use_skill = dict(command="use_skill", member_slot=0, skill_index=0)
+    skills = results(dict(start, path=str(skill_path)), click(0), use_skill, choose(0),
+                     use_skill)
+    assert skills[2]["message"].startswith(initial)
+    assert skills[-1]["message"].startswith(value_a)
+
+
+def check_local_beasts(root):
+    path = root / "local-beasts.wsn"
+    inn = root / "local-beasts.json"
+    area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property><MenuCards>
+<MenuCard><Property><Name>札を受け取る</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Get type="Beast" id="1" targets="Selected" number="2"/>
+</Contents></Event></Events></MenuCard>
+<MenuCard><Property><Name>訓練</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Start type="Battle" id="1"/>
+</Contents></Event></Events></MenuCard></MenuCards></Area>"""
+    battle = """<Battle><Property><Id>1</Id><Name>訓練</Name></Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+<Events><Event><Ignitions><Number>6</Number></Ignitions><Contents><End complete="False"/>
+</Contents></Event></Events></Battle>"""
+    enemy = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
+<Life max="9999">9999</Life><Status><Bind duration="20"/></Status></Property></CastCard>"""
+    beast = """<BeastCard><Property><Id>1</Id><Name>記録係</Name><Target>None</Target>
+<UseLimit>3</UseLimit><Attachment>True</Attachment></Property>
+<Variants><Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>回数</Name></Variant></Variants>
+<Events><Event><Contents><Set type="Variant" variant="回数"><Expression>VAR("回数") + 1</Expression>
+</Set></Contents></Event></Events></BeastCard>"""
+    with ZipFile(path, "w") as archive:
+        for name, data in (("Summary.xml", SUMMARY), ("Area/01.xml", area), ("Battle/01.xml", battle),
+                           ("CastCard/01.xml", enemy), ("BeastCard/01.xml", beast)):
+            archive.writestr(name, data)
+
+    start = dict(command="start", path=str(path), inn_path=str(inn), member_levels=[8])
+    battle_commands = [dict(command="click", id=1),
+        dict(command="set_battle_action", member_slot=0, hand_index=0),
+        dict(command="start_battle_round")]
+    for run in (1, 2):
+        if run == 1:
+            replies = engine_requests(start, dict(command="click", id=0), dict(command="suspend"))
+            assert replies[-1]["result"]["phase"] == "suspended", replies
+            replies = engine_requests(dict(command="resume", inn_path=str(inn)), *battle_commands)
+        else:
+            replies = engine_requests(start, *battle_commands)
+        assert replies[-1]["result"]["inn_saved"], replies
+        cards = json.loads(inn.read_text(encoding="utf-8"))["party"]["members"][0]["wsn_attachments"]
+        assert [card["wsn"]["variables"]["variants"]["回数"]["Number"] for card in cards] == [run, run]
+        assert [card["remaining_uses"] for card in cards] == [3 - run, 3 - run]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
@@ -924,5 +1109,7 @@ if __name__ == "__main__":
             check_item_loss(Path(directory))
             check_item_branch(Path(directory))
             check_money_branch(Path(directory))
+            check_local_variables(Path(directory))
+            check_local_beasts(Path(directory))
             check_random_portrait(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

@@ -94,7 +94,7 @@ impl Files {
         }
     }
 
-    fn summary(&mut self) -> Result<String, String> {
+    pub(crate) fn summary(&mut self) -> Result<String, String> {
         let name = match self {
             Self::Directory { summary, .. } | Self::Archive { summary, .. } => summary.clone(),
         };
@@ -370,19 +370,20 @@ pub(crate) fn read_portrait(path: &Path, name: &str) -> Result<Vec<u8>, String> 
     image(&mut Files::open(path)?, name)
 }
 
+pub(crate) fn scenario_identity(files: &mut Files) -> Result<[String; 2], String> {
+    let xml = files.summary()?;
+    let doc = parse(&xml, "Summary.xml")?;
+    let props = property(doc.root_element(), "Summary")?;
+    Ok([
+        text(props, "Name").to_owned(),
+        text(props, "Author").to_owned(),
+    ])
+}
+
 pub(crate) fn read_variables(path: &Path) -> Result<crate::wsn_expression::Variables, String> {
     let xml = Files::open(path)?.summary()?;
     let doc = parse(&xml, "Summary.xml")?;
-    Ok(elements(child(doc.root_element(), "Variants"))
-        .filter_map(|variable| {
-            let kind = variable.attribute("defaulttype").unwrap_or("String");
-            let value = variable.attribute("defaultvalue").unwrap_or_default();
-            Some((
-                text(variable, "Name").to_owned(),
-                crate::wsn_expression::Value::from_default(kind, value)?,
-            ))
-        })
-        .collect())
+    Ok(crate::wsn_variables::variants(doc.root_element(), false))
 }
 
 pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>, String> {
@@ -406,7 +407,7 @@ pub(crate) fn read_info_card(path: &Path, id: u32) -> Result<Option<(String, Str
     )))
 }
 
-fn flags(root: Xml<'_, '_>) -> Result<HashMap<String, Flag>, String> {
+pub(crate) fn flags(root: Xml<'_, '_>) -> Result<HashMap<String, Flag>, String> {
     elements(child(root, "Flags"))
         .map(|flag| {
             let value = bool_value(flag.attribute("default").unwrap_or("False"), "flag default")?;
@@ -422,13 +423,13 @@ fn flags(root: Xml<'_, '_>) -> Result<HashMap<String, Flag>, String> {
         .collect()
 }
 
-fn steps(root: Xml<'_, '_>) -> Result<HashMap<String, ClassicStep>, String> {
+pub(crate) fn steps(root: Xml<'_, '_>) -> Result<HashMap<String, ClassicStep>, String> {
     elements(child(root, "Steps"))
         .map(|step| {
             let value = number(step.attribute("default").unwrap_or("0"), "step default")?;
             let mut labels: Vec<_> = step
                 .children()
-                .filter(|node| node.has_tag_name("Value"))
+                .filter(|node| node.is_element() && node.tag_name().name().starts_with("Value"))
                 .map(|node| node.text().unwrap_or_default().to_owned())
                 .collect();
             if labels.is_empty() {
