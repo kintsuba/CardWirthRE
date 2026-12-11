@@ -302,7 +302,7 @@ pub(crate) fn expand_variables<'a>(
     output
 }
 
-pub(crate) fn expand_wsn_message(
+pub(crate) fn expand_wsn_variables(
     text: &str,
     flags: Option<&HashMap<String, Flag>>,
     steps: Option<&HashMap<String, ClassicStep>>,

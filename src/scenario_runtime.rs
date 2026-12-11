@@ -4640,7 +4640,7 @@ impl EventState {
         columns: u32,
     ) -> Result<Option<Outcome>, String> {
         let text = if self.wsn_path.is_some() {
-            scenario::expand_wsn_message(
+            scenario::expand_wsn_variables(
                 text,
                 self.variables.as_ref().map(|variables| &variables.flags),
                 self.classic_steps.as_ref().ok(),

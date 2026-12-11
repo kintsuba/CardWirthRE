@@ -580,7 +580,17 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         let cards: Vec<_> = visible_cards(session)?
             .into_iter()
             .map(|(id, card)| {
-                let mut view = json!({"id":id,"label":card.name,"description":card.description,"image_path":card.image_path});
+                let label = if card.expand_variables {
+                    scenario::expand_wsn_variables(
+                        &card.name,
+                        session.scene.flags.as_ref().ok(),
+                        session.scene.steps.as_ref().ok(),
+                    )
+                    .into()
+                } else {
+                    std::borrow::Cow::Borrowed(card.name.as_str())
+                };
+                let mut view = json!({"id":id,"label":label,"description":card.description,"image_path":card.image_path});
                 if !card.image.is_empty() {
                     view["image"] = json!(card.image);
                 }
@@ -621,7 +631,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     };
     let steps = session.scene.steps.as_ref().ok();
     let message = if wsn_path.is_some() && message.contains(['%', '$']) {
-        std::borrow::Cow::Owned(scenario::expand_wsn_message(
+        std::borrow::Cow::Owned(scenario::expand_wsn_variables(
             message,
             session.scene.flags.as_ref().ok(),
             steps,

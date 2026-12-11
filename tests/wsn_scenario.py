@@ -446,6 +446,28 @@ def check_battle(root):
     assert saved["gossips"] == ["訓練場を制覇"]
 
 
+def check_menu_card_name(root):
+    path = root / "menu-card-name.wsn"
+    area = """<Area><Property><Id>7</Id><Name>中庭</Name></Property>
+<MenuCards>
+<MenuCard><Property><Name spchars="true">$段階$・%開門%</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Start/><Set type="Step" step="段階" value="1"/><Set type="Flag" flag="開門" value="True"/>
+</ContentsLine></Contents></Event></Events></MenuCard>
+<MenuCard><Property><Name spchars="false">$段階$</Name></Property></MenuCard>
+<MenuCard><Property><Name>%開門%</Name></Property></MenuCard>
+</MenuCards></Area>"""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY)
+        archive.writestr("Area/01.xml", area)
+    before, after = engine_requests(
+        dict(command="start", path=str(path), member_levels=[1]),
+        dict(command="click", id=0),
+    )
+    assert [card["label"] for card in before["result"]["cards"]] == ["最初・閉", "$段階$", "%開門%"]
+    assert [card["label"] for card in after["result"]["cards"]] == ["到着・開", "$段階$", "%開門%"]
+
+
 def check_beast_grant(root):
     path = root / "beast-grant.wsn"
     area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
@@ -637,6 +659,7 @@ if __name__ == "__main__":
             check_rated_selection(Path(directory))
             check_battle(Path(directory))
             check_beast_grant(Path(directory))
+            check_menu_card_name(Path(directory))
             check_info_cards(Path(directory))
             check_item_loss(Path(directory))
             check_item_branch(Path(directory))

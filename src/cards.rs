@@ -5,6 +5,7 @@ use crate::event::{decode, read_field, read_i32, read_triggered, take, Conversat
 #[derive(Clone)]
 pub struct Card {
     pub name: String,
+    pub expand_variables: bool,
     pub description: String,
     pub flag: String,
     pub image_path: String,
@@ -196,6 +197,7 @@ fn read_card(input: &mut &[u8]) -> Result<Card, String> {
     };
     Ok(Card {
         name,
+        expand_variables: false,
         description,
         flag,
         image_path,

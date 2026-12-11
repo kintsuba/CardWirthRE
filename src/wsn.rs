@@ -458,6 +458,12 @@ pub(crate) fn open_area(
             let image_path = image_path(property);
             Ok(Card {
                 name: text(property, "Name").to_owned(),
+                expand_variables: bool_value(
+                    child(property, "Name")
+                        .and_then(|name| name.attribute("spchars"))
+                        .unwrap_or("False"),
+                    "menu card name spchars",
+                )?,
                 description: display_text(text(property, "Description")),
                 flag: text(property, "Flag").to_owned(),
                 image: image(&mut files, &image_path)?,
