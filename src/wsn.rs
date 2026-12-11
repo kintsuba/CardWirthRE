@@ -494,12 +494,12 @@ pub(crate) struct Background {
 #[derive(Clone)]
 enum CellContent {
     Image(String),
-    Color(BackgroundContent),
+    Ready(BackgroundContent),
 }
 
 impl Background {
     fn supports(cell: Xml<'_, '_>) -> bool {
-        matches!(cell.tag_name().name(), "BgImage" | "ColorCell")
+        matches!(cell.tag_name().name(), "BgImage" | "ColorCell" | "TextCell")
     }
 
     fn parse(cell: Xml<'_, '_>) -> Result<Self, String> {
@@ -516,7 +516,8 @@ impl Background {
                 CellContent::Image(image_path(cell)),
                 bool_value(cell.attribute("mask").unwrap_or("False"), "background mask")?,
             ),
-            "ColorCell" => (CellContent::Color(parse_color_cell(cell)?), false),
+            "ColorCell" => (CellContent::Ready(parse_color_cell(cell)?), false),
+            "TextCell" => (CellContent::Ready(parse_text_cell(cell)?), false),
             tag => return Err(format!("unsupported WSN background cell {tag}")),
         };
         Ok(Self {
@@ -550,7 +551,7 @@ impl Background {
                     }
                 }
             }
-            CellContent::Color(content) => content.clone(),
+            CellContent::Ready(content) => content.clone(),
         };
         Ok(std::rc::Rc::new(BackgroundCell::wsn(
             self.flag.clone(),
@@ -561,6 +562,66 @@ impl Background {
             self.foreground,
         )))
     }
+}
+
+fn parse_text_cell(cell: Xml<'_, '_>) -> Result<BackgroundContent, String> {
+    let font = child(cell, "Font");
+    let font_attr = |name| font.and_then(|node| node.attribute(name));
+    let size = u32::try_from(number(
+        font_attr("size").unwrap_or("12"),
+        "text cell font size",
+    )?)
+    .map_err(|_| "negative WSN text cell font size")?;
+    let mut style = 0;
+    for (bit, name) in ["bold", "italic", "underline", "strike"]
+        .into_iter()
+        .enumerate()
+    {
+        if bool_value(font_attr(name).unwrap_or("False"), name)? {
+            style |= 1 << bit;
+        }
+    }
+    if bool_value(
+        child(cell, "Vertical")
+            .and_then(|node| node.text())
+            .unwrap_or("False"),
+        "text cell vertical",
+    )? {
+        style |= 0x20;
+    }
+    let antialias = bool_value(
+        child(cell, "Antialias")
+            .and_then(|node| node.text())
+            .unwrap_or("False"),
+        "text cell antialias",
+    )?;
+    let mut border = None;
+    if let Some(node) = child(cell, "Bordering") {
+        let kind = match node.attribute("type").unwrap_or("None") {
+            "None" => None,
+            "Outline" => Some(0),
+            "Inline" => Some(1),
+            value => return Err(format!("unsupported WSN text cell border type {value}")),
+        };
+        if let Some(kind) = kind {
+            let width = u32::try_from(number(
+                node.attribute("width").unwrap_or("1"),
+                "text cell border width",
+            )?)
+            .map_err(|_| "negative WSN text cell border width")?;
+            border = Some((kind, color_channels(child(node, "Color"), [255; 4])?, width));
+            style |= 0x10;
+        }
+    }
+    Ok(BackgroundContent::Text {
+        text: display_text(text(cell, "Text")),
+        font: text(cell, "Font").to_owned(),
+        size,
+        rgba: color_channels(child(cell, "Color"), [0, 0, 0, 255])?,
+        style,
+        border,
+        antialias,
+    })
 }
 
 fn parse_color_cell(cell: Xml<'_, '_>) -> Result<BackgroundContent, String> {

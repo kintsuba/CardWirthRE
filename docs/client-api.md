@@ -201,6 +201,11 @@ WSNの開始要求
 
 色セルは `kind: "color"` のレイヤーです。位置・寸法に加え、`rgba`（RGBA 各成分は 0〜255）、`blend`（0 通常、2 加算、3 減算、4 乗算）、`gradient`（0 なし、1 左から右、2 上から下）を返します。グラデーションがある場合は `end_rgba` に終点の色を返します。
 
+文字セルは `kind: "text"` のレイヤーです。位置・寸法に加え、本文の `text`、書体名の `font`、大きさの `font_size`、文字色の `rgba`、書式の `style` を返します。`style` は太字 1、斜体 2、下線 4、取り消し線 8、縁取り 16、縦書き 32 のビットの組み合わせです。縁取りがあれば `border` に `kind`（0 外側、1 内側）、`rgba`、`width` が入ります。WSN でアンチエイリアスの指定が有効なら `antialias: true` が入ります。
+
+```json
+{"kind":"text","text":"ﾉ","font":"游明朝 Demibold","font_size":999,"rgba":[255,255,255,255],"style":1,"x":55,"y":-417,"width":890,"height":813,"mask":false,"foreground":false}
+```
 
 WSNの会話でシナリオ内の画像を表示する場合、`portrait` に相対パスを、`portrait_image` に画像のバイト値（0〜255）の配列を返します。画像がないときは `portrait_image` を省略します。冒険者の台詞には `speaker_slot` が入ります。WSN の会話で画像指定が `??Random` で終わる場合も、行動可能な冒険者を優先して話者を選びます。話者を選べたときは `portrait` が空になり、`spans` の `#I` は話者名に展開されます。
 

@@ -78,7 +78,13 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 <ColorCell><BlendMode>Normal</BlendMode><Color r="20" g="40" b="60" a="128"/>
 <Gradient direction="TopToBottom"><EndColor r="80" g="100" b="120"/></Gradient>
 <Flag>開門</Flag><Location left="4" top="5"/><Size width="32" height="64"/><Layer>201</Layer>
-</ColorCell></BgImages></Change>
+</ColorCell>
+<TextCell cellname="一閃"><Text>一閃\n続き</Text>
+<Font size="999" bold="true" underline="true">游明朝 Demibold</Font>
+<Vertical>True</Vertical><Antialias>True</Antialias><Color r="255" g="240" b="220" a="200"/>
+<Bordering type="Outline" width="2"><Color r="12" g="34" b="56" a="128"/></Bordering>
+<Flag>開門</Flag><Location left="55" top="-417"/><Size width="890" height="813"/><Layer>201</Layer>
+</TextCell></BgImages></Change>
 <Reverse type="Flag" flag="開門"/><Redisplay/>
 <Get type="Money" value="50"/>
 <Effect targetm="Party" resisttype="Unfail" effecttype="None" sound="足音.wav">
@@ -214,10 +220,15 @@ def check(root):
         assert result["sounds"] == ["足音.wav"]
         assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(ART)]
         layers = guard["result"]["background_layers"]
-        assert layers[-2]["image_bytes"] == list(INNER_ART)
-        assert layers[-1] == dict(kind="color", blend=0, gradient=2, rgba=[20, 40, 60, 128],
+        assert [layer["kind"] for layer in layers] == ["embedded_image", "embedded_image", "color", "text"]
+        assert layers[1]["image_bytes"] == list(INNER_ART)
+        assert layers[2] == dict(kind="color", blend=0, gradient=2, rgba=[20, 40, 60, 128],
                                   end_rgba=[80, 100, 120, 255], x=4, y=5, width=32, height=64,
                                   mask=False, foreground=True)
+        assert layers[3] == dict(kind="text", text="一閃\n続き", font="游明朝 Demibold",
+                                 font_size=999, style=0x35, rgba=[255, 240, 220, 200], antialias=True,
+                                 border=dict(kind=0, width=2, rgba=[12, 34, 56, 128]),
+                                 x=55, y=-417, width=890, height=813, mask=False, foreground=True), layers[3]
         assert guard["result"]["portrait_image"] == list(INNER_ART)
         assert passage["result"]["message"] == "通れます。"
         assert end["result"]["inn_saved"] and end["result"]["money"] == 40

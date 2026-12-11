@@ -378,6 +378,8 @@ pub(crate) enum BackgroundContent {
         rgba: [u8; 4],
         style: u8,
         border: Option<(u8, [u8; 4], u32)>,
+        #[serde(default)]
+        antialias: bool,
     },
     Color {
         blend: u8,
@@ -425,6 +427,7 @@ impl BackgroundLayer {
                 rgba,
                 style,
                 border,
+                antialias,
             } => {
                 view["kind"] = json!("text");
                 view["text"] = json!(text);
@@ -434,6 +437,9 @@ impl BackgroundLayer {
                 view["style"] = json!(style);
                 if let Some((kind, rgba, width)) = border {
                     view["border"] = json!({"kind":kind,"rgba":rgba,"width":width});
+                }
+                if *antialias {
+                    view["antialias"] = json!(true);
                 }
             }
             BackgroundContent::Color {
@@ -7465,6 +7471,7 @@ pub(crate) fn read_classic_backgrounds(
                                 rgba,
                                 style,
                                 border,
+                                antialias: false,
                             }),
                         )
                     }
@@ -7589,6 +7596,7 @@ fn read_backgrounds(input: &mut &[u8]) -> Result<Vec<Rc<BackgroundCell>>, String
                         rgba,
                         style,
                         border,
+                        antialias: false,
                     }),
                 )
             }
