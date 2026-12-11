@@ -446,6 +446,50 @@ def check_battle(root):
     assert saved["gossips"] == ["訓練場を制覇"]
 
 
+def check_cast_grant(root):
+    path = root / "cast-grant.wsn"
+    area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Start/><Get type="Cast" id="2" startaction="Now"/><Get type="Cast" id="2" startaction="Now"/>
+<Talk type="Message"><Text>同行者が加入した。</Text></Talk><Start type="Battle" id="1"/>
+</ContentsLine></Contents></Event></Events></Area>"""
+    battle = """<Battle><Property><Id>1</Id><Name>訓練</Name></Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+<Events><Event><Ignitions><Number>-1</Number></Ignitions><Contents>
+<Get type="Cast" id="3" {timing}/>
+</Contents></Event></Events></Battle>"""
+    enemy = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
+<Life max="9999">9999</Life><Status><Bind duration="20"/></Status></Property></CastCard>"""
+    companion = """<CastCard><Property><Id>{id}</Id><Name>{name}</Name><Level>1</Level>
+<Life max="50">50</Life></Property><BeastCards><BeastCard><Property><Name>合図</Name>
+<Target>Enemy</Target><ResistType>Unfail</ResistType><UseLimit>0</UseLimit></Property>
+<Motions><Motion type="Damage" element="All" damagetype="Fixed" value="1"/></Motions>
+</BeastCard></BeastCards></CastCard>"""
+    for timing, immediate in (("", True), ('startaction="Now"', True),
+                              ('startaction="CurrentRound"', True), ('startaction="NextRound"', False)):
+        with ZipFile(path, "w") as archive:
+            archive.writestr("Summary.xml", SUMMARY)
+            archive.writestr("Area/01.xml", area)
+            archive.writestr("Battle/01.xml", battle.format(timing=timing))
+            archive.writestr("CastCard/01.xml", enemy)
+            archive.writestr("CastCard/02.xml", companion.format(id=2, name="案内役"))
+            archive.writestr("CastCard/03.xml", companion.format(id=3, name="援軍"))
+        joined, ready, _, first, _, second = engine_requests(
+            dict(command="start", path=str(path), member_levels=[8]),
+            dict(command="choose", id=0),
+            dict(command="set_battle_action", member_slot=0, hand_index=0),
+            dict(command="start_battle_round"),
+            dict(command="set_battle_action", member_slot=0, hand_index=0),
+            dict(command="start_battle_round"),
+        )
+        assert joined["result"]["companions"] == [{"id": 2, "name": "案内役"}], joined
+        assert ready["result"]["battle_round"] == 1, ready
+        for reply, expected in ((first, [2, 3] if immediate else [2]), (second, [2, 3])):
+            actors = [action["actor"]["id"] for action in reply["result"]["battle_actions"]
+                      if action["actor"]["side"] == "companion" and action["card"]["name"] == "合図"]
+            assert sorted(actors) == expected, (timing, actors, reply)
+
+
 def check_menu_card_name(root):
     path = root / "menu-card-name.wsn"
     area = """<Area><Property><Id>7</Id><Name>中庭</Name></Property>
@@ -660,6 +704,7 @@ if __name__ == "__main__":
             check_battle(Path(directory))
             check_beast_grant(Path(directory))
             check_menu_card_name(Path(directory))
+            check_cast_grant(Path(directory))
             check_info_cards(Path(directory))
             check_item_loss(Path(directory))
             check_item_branch(Path(directory))

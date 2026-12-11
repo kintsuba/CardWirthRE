@@ -41,7 +41,7 @@ pub(crate) use area_session::{
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
 pub(crate) use classic_binary::{import_classic_party_profiles, read_classic_beast};
-pub(crate) use companions::Companions;
+pub(crate) use companions::{CompanionStart, Companions};
 pub(crate) use event_effect::{read_classic_effect, read_wsn_effect, EventEffect};
 pub(crate) use inventory::{load_party_beasts, save_party_beasts};
 pub(crate) use next_checkpoint::resume_next;
@@ -127,6 +127,7 @@ enum Action {
         scope: u8,
     },
     BranchCast(Option<u32>),
+    WsnJoinCast(u32, CompanionStart),
     ChangeCast {
         id: Option<u32>,
         join: bool,
@@ -4038,6 +4039,14 @@ impl EventState {
                 Action::BranchCast(id) => {
                     let present = id.is_some_and(|id| self.classic_companions.get(id).is_some());
                     frame.next = self.boolean_branch(&node, present)?;
+                }
+                Action::WsnJoinCast(id, timing) => {
+                    let path = self.wsn_path.as_deref().ok_or("no WSN scenario path")?;
+                    if self.classic_companions.join_wsn(path, *id)? {
+                        if let Some(battle) = self.battle.clone() {
+                            self.activate_wsn_companion(&battle, *id, *timing)?;
+                        }
+                    }
                 }
                 Action::ChangeCast { id, join } => {
                     if let Some(id) = *id {

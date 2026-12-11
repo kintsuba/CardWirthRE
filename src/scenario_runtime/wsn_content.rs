@@ -108,9 +108,30 @@ pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
 
 type Cast = (String, BattleProfile, CastState, Rc<[u8]>);
 
+pub(super) fn load_companion(
+    path: &Path,
+    id: u32,
+) -> Result<Option<companions::Companion>, String> {
+    let mut files = Files::open(path)?;
+    let Some((file, xml)) = files.resource("CastCard", id as i32)? else {
+        return Ok(None);
+    };
+    let (name, profile, state, _) = parse_cast(&mut files, &file, &xml)?;
+    Ok(Some(companions::Companion {
+        id,
+        name,
+        profile,
+        state,
+    }))
+}
+
 fn read_cast(files: &mut Files, id: i32) -> Result<Cast, String> {
     let (file, xml) = load(files, "CastCard", id)?;
-    let doc = wsn::parse(&xml, &file)?;
+    parse_cast(files, &file, &xml)
+}
+
+fn parse_cast(files: &mut Files, file: &str, xml: &str) -> Result<Cast, String> {
+    let doc = wsn::parse(xml, file)?;
     let root = doc.root_element();
     let props = property(root, "CastCard")?;
     let level = integer(Some(text(props, "Level")), 1, "cast level")?.clamp(1, 255) as u8;

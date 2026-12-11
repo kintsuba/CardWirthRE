@@ -3,6 +3,13 @@
 use super::classic_binary::{find_wid_optional, read_cast};
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(crate) enum CompanionStart {
+    Now,
+    CurrentRound,
+    NextRound,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Companions(pub(super) Vec<Companion>);
 
@@ -75,6 +82,28 @@ impl Companions {
         self.change_in_format(directory, cast_id, join, true)
     }
 
+    pub(crate) fn join_wsn(&mut self, path: &Path, id: u32) -> Result<bool, String> {
+        if !self.can_join(id) {
+            return Ok(false);
+        }
+        let Some(companion) = wsn_content::load_companion(path, id)? else {
+            return Ok(false);
+        };
+        self.0.retain(|cast| cast.id != id);
+        self.0.push(companion);
+        Ok(true)
+    }
+
+    fn can_join(&self, id: u32) -> bool {
+        self.get(id).is_none()
+            && self
+                .0
+                .iter()
+                .filter(|cast| !cast.state.status.vanished)
+                .count()
+                < 6
+    }
+
     pub(super) fn change_in_format(
         &mut self,
         directory: &Path,
@@ -84,14 +113,7 @@ impl Companions {
     ) -> Result<(), String> {
         if !join {
             self.0.retain(|companion| companion.id != cast_id);
-        } else if self
-            .0
-            .iter()
-            .filter(|companion| !companion.state.status.vanished)
-            .count()
-            < 6
-            && self.get(cast_id).is_none()
-        {
+        } else if self.can_join(cast_id) {
             self.0.retain(|companion| companion.id != cast_id);
             let cast = if classic {
                 find_wid_optional(directory, cast_id, 2)?

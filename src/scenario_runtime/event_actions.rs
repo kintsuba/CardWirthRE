@@ -80,6 +80,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::CheckFlag(name) => Action::CheckFlag(name.clone()),
         Kind::BranchPartyNumber(minimum) => Action::BranchClassicPartyNumber(*minimum),
         Kind::BranchCast(id) => Action::BranchCast(u32::try_from(*id).ok()),
+        Kind::WsnJoinCast(id, timing) => Action::WsnJoinCast(*id, *timing),
         Kind::BranchInfo(id) => Action::BranchInfo(*id),
         Kind::GiveInfo(id) => Action::GiveInfo(*id),
         Kind::RemoveInfo(id) => Action::RemoveInfo(*id),

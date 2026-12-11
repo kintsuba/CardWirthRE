@@ -367,6 +367,7 @@ pub(crate) enum Kind {
     CompareFlags(String, String),
     BranchPartyNumber(i32),
     BranchCast(i32),
+    WsnJoinCast(u32, scenario_runtime::CompanionStart),
     BranchInfo(u32),
     GiveInfo(u32),
     RemoveInfo(u32),
@@ -1207,6 +1208,10 @@ impl Conversation {
                     next = self.boolean_child(node, scene.companions.contains(*id), scene)?;
                 }
                 Kind::ChangeCast { id, join } => scene.companions.change(directory, *id, *join)?,
+                Kind::WsnJoinCast(id, _) => {
+                    let path = scene.wsn_path.as_deref().ok_or("no WSN scenario path")?;
+                    scene.companions.join_wsn(path, *id)?;
+                }
                 Kind::BranchInfo(id) => {
                     let found = scene.info_cards.iter().any(|card| card.id == *id);
                     next = self.boolean_child(node, found, scene)?;

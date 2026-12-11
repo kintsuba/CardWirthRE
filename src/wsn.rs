@@ -747,6 +747,20 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Effect", "Break") => Kind::BreakEffect,
         ("Branch", "Area") => Kind::BranchArea,
         ("Branch", "IsBattle") => Kind::BranchIsBattle,
+        ("Get", "Cast") => {
+            use crate::scenario_runtime::CompanionStart;
+            let timing = match xml.attribute("startaction").unwrap_or("Now") {
+                "Now" => CompanionStart::Now,
+                "CurrentRound" => CompanionStart::CurrentRound,
+                "NextRound" => CompanionStart::NextRound,
+                _ => return Ok(unsupported()),
+            };
+            let id = number(xml.attribute("id").unwrap_or("0"), "companion cast ID")?;
+            Kind::WsnJoinCast(
+                u32::try_from(id).map_err(|_| "negative WSN cast ID")?,
+                timing,
+            )
+        }
         ("Branch", "Cast") => Kind::BranchCast(number(
             xml.attribute("id").unwrap_or("0"),
             "companion cast ID",

@@ -378,6 +378,7 @@ pub(super) struct BattleRound {
     pub(super) previous_music: Option<String>,
     orders: Vec<Option<Order>>,
     companions: Vec<u32>,
+    recruited_this_round: Vec<u32>,
     actions: Vec<Value>,
     escape: Option<bool>,
     escape_event_running: bool,
@@ -392,6 +393,7 @@ pub(super) struct BattleRound {
 impl BattleRound {
     pub(super) fn remove_companion(&mut self, id: u32) {
         self.companions.retain(|&member| member != id);
+        self.recruited_this_round.retain(|&member| member != id);
         let actor = Selected::Companion(id);
         self.enhancements.remove(&actor);
         if let Some(queue) = &mut self.queue {
@@ -876,6 +878,7 @@ impl EventState {
         // Classic recruits can appear in event branches immediately. Their first
         // action is in the next round prepared after the recruitment.
         self.battle_round.companions.clear();
+        self.battle_round.recruited_this_round.clear();
         for companion in &mut self.classic_companions.0 {
             let state = &mut companion.state;
             state.beasts.retain(|card| !card.exhausted_beast());
@@ -992,6 +995,126 @@ impl EventState {
         })
     }
 
+    pub(super) fn activate_wsn_companion(
+        &mut self,
+        battle: &Battle,
+        id: u32,
+        timing: CompanionStart,
+    ) -> Result<(), String> {
+        let actor = Selected::Companion(id);
+        if matches!(timing, CompanionStart::NextRound)
+            || (matches!(timing, CompanionStart::CurrentRound) && self.battle_round.queue.is_some())
+            || self.battle_round.end_event_started
+            || !self.fighter_matches(actor, battle, LifeStatus::Alive)?
+        {
+            return Ok(());
+        }
+        self.battle_round.companions.push(id);
+        self.battle_round.recruited_this_round.push(id);
+        if self.battle_round.queue.is_some() {
+            // Reboot appends a recruit to the fighters that still get to act.
+            let enemies = self.living_enemies(battle)?;
+            let mut actions = self.beast_round_actions(actor)?;
+            if let Some(action) = self.cast_round_action(actor, &[], &enemies)? {
+                self.apply_action_bonuses(&action)?;
+                actions.push(action);
+            }
+            self.battle_round.queue.as_mut().unwrap().extend(actions);
+        }
+        Ok(())
+    }
+
+    fn cast_round_action(
+        &mut self,
+        actor: Selected,
+        living_party: &[usize],
+        enemies: &[usize],
+    ) -> Result<Option<QueuedAction>, String> {
+        let cast = self.cast_state(actor)?;
+        if !active(&cast.status) {
+            return Ok(None);
+        }
+        if cast.deck.hand.is_empty() {
+            cast.draw();
+        }
+        let fallback = if matches!(actor, Selected::Enemy(_)) {
+            auto_order(&cast.deck, living_party, |slot| Selected::Party(slot as u8))
+        } else {
+            auto_order(&cast.deck, enemies, Selected::Enemy)
+        };
+        let equipped: Vec<_> = cast
+            .deck
+            .hand
+            .iter()
+            .enumerate()
+            .filter_map(|(index, card)| {
+                cast.card(card)
+                    .filter(|card| card.available())
+                    .map(|card| (index, card.selection.clone()))
+            })
+            .collect();
+        let mut order = None;
+        for (hand_index, card) in equipped {
+            if let Some(target) = self.auto_card_target(actor, &card)? {
+                order = Some(Order { hand_index, target });
+                break;
+            }
+        }
+        let Some(order) = order.or(fallback) else {
+            return Ok(None);
+        };
+        Ok(Some(QueuedAction {
+            actor,
+            target: order.target,
+            index: order.hand_index,
+            card: self.cast_state(actor)?.deck.hand[order.hand_index].clone(),
+        }))
+    }
+
+    fn beast_round_actions(&mut self, actor: Selected) -> Result<Vec<QueuedAction>, String> {
+        let beasts = self.beasts_mut(actor)?.clone();
+        let mut actions = Vec::new();
+        for (index, beast) in beasts.into_iter().enumerate() {
+            if !beast.available() {
+                continue;
+            }
+            if let Some(target) = self.auto_card_target(actor, &beast.selection)? {
+                actions.push(QueuedAction {
+                    actor,
+                    target,
+                    index,
+                    card: BattleCard::Beast {
+                        slot: index as u32,
+                        name: beast.selection.name.into(),
+                    },
+                });
+            }
+        }
+        Ok(actions)
+    }
+
+    fn apply_action_bonuses(&mut self, action: &QueuedAction) -> Result<(), String> {
+        let bonuses = match action.card {
+            BattleCard::Action(5) => Some([0, 0, 5]),
+            BattleCard::Action(6) => Some([5, 0, 0]),
+            BattleCard::Item { .. } | BattleCard::Skill { .. } => match action.actor {
+                Selected::Party(slot) => self
+                    .party_battle_card(usize::from(slot), &action.card)
+                    .ok()
+                    .map(|card| card.effect.enhancements),
+                Selected::Enemy(_) | Selected::Companion(_) => self
+                    .cast_state(action.actor)?
+                    .card(&action.card)
+                    .map(|card| card.selection.effect.enhancements),
+            },
+            _ => None,
+        };
+        if let Some(bonuses) = bonuses {
+            self.battle_round.enhancements.insert(action.actor, bonuses);
+        }
+        Ok(())
+    }
+
     fn queue_battle_round(&mut self, battle: &Battle) -> Result<(), String> {
         let enemies = self.living_enemies(battle)?;
         let living_party: Vec<_> = self
@@ -1035,71 +1158,16 @@ impl EventState {
         for actor in cast_members {
             let initiative = self.fighter_profile(actor).initiative();
             initiatives.insert(actor, initiative);
-            let cast = self.cast_state(actor)?;
-            if !active(&cast.status) {
-                continue;
-            }
-            if cast.deck.hand.is_empty() {
-                cast.draw();
-            }
-            let fallback = if matches!(actor, Selected::Enemy(_)) {
-                auto_order(&cast.deck, &living_party, |slot| {
-                    Selected::Party(slot as u8)
-                })
-            } else {
-                auto_order(&cast.deck, &enemies, Selected::Enemy)
-            };
-            let equipped: Vec<_> = cast
-                .deck
-                .hand
-                .iter()
-                .enumerate()
-                .filter_map(|(index, card)| {
-                    cast.card(card)
-                        .filter(|card| card.available())
-                        .map(|card| (index, card.selection.clone()))
-                })
-                .collect();
-            let mut order = None;
-            for (hand_index, card) in equipped {
-                if let Some(target) = self.auto_card_target(actor, &card)? {
-                    order = Some(Order { hand_index, target });
-                    break;
-                }
-            }
-            if let Some(order) = order.or(fallback) {
-                actions.push((
-                    initiative,
-                    QueuedAction {
-                        actor,
-                        target: order.target,
-                        index: order.hand_index,
-                        card: self.cast_state(actor)?.deck.hand[order.hand_index].clone(),
-                    },
-                ));
+            if let Some(action) = self.cast_round_action(actor, &living_party, &enemies)? {
+                actions.push((initiative, action));
             }
         }
         for (actor, initiative) in initiatives {
-            let beasts = self.beasts_mut(actor)?.clone();
-            for (index, beast) in beasts.into_iter().enumerate() {
-                if !beast.available() {
-                    continue;
-                }
-                if let Some(target) = self.auto_card_target(actor, &beast.selection)? {
-                    actions.push((
-                        initiative,
-                        QueuedAction {
-                            actor,
-                            target,
-                            index,
-                            card: BattleCard::Beast {
-                                slot: index as u32,
-                                name: beast.selection.name.into(),
-                            },
-                        },
-                    ));
-                }
-            }
+            actions.extend(
+                self.beast_round_actions(actor)?
+                    .into_iter()
+                    .map(|action| (initiative, action)),
+            );
         }
         // On equal initiative Reboot takes the later fighter first and uses their beasts first.
         actions.sort_by_key(|(initiative, action)| {
@@ -1112,33 +1180,38 @@ impl EventState {
                         + companions.iter().position(|&member| member == id).unwrap()
                 }
             };
+            let late_order = match action.actor {
+                Selected::Companion(id) => self
+                    .battle_round
+                    .recruited_this_round
+                    .iter()
+                    .position(|&member| member == id),
+                _ => None,
+            };
+            // Reboot appends recruits after the fighters already ordered for this round.
+            let order = late_order.map_or(
+                (
+                    false,
+                    std::cmp::Reverse(*initiative),
+                    std::cmp::Reverse(fighter_order),
+                ),
+                |index| {
+                    (
+                        true,
+                        std::cmp::Reverse(0),
+                        std::cmp::Reverse(usize::MAX - index),
+                    )
+                },
+            );
             (
-                std::cmp::Reverse(*initiative),
-                std::cmp::Reverse(fighter_order),
+                order,
                 !matches!(action.card, BattleCard::Beast { .. }),
                 action.index,
             )
         });
         self.battle_round.enhancements.clear();
         for (_, action) in &actions {
-            let bonuses = match action.card {
-                BattleCard::Action(5) => Some([0, 0, 5]),
-                BattleCard::Action(6) => Some([5, 0, 0]),
-                BattleCard::Item { .. } | BattleCard::Skill { .. } => match action.actor {
-                    Selected::Party(slot) => self
-                        .party_battle_card(usize::from(slot), &action.card)
-                        .ok()
-                        .map(|card| card.effect.enhancements),
-                    Selected::Enemy(_) | Selected::Companion(_) => self
-                        .cast_state(action.actor)?
-                        .card(&action.card)
-                        .map(|card| card.selection.effect.enhancements),
-                },
-                _ => None,
-            };
-            if let Some(bonuses) = bonuses {
-                self.battle_round.enhancements.insert(action.actor, bonuses);
-            }
+            self.apply_action_bonuses(action)?;
         }
         self.battle_round.queue = Some(actions.into_iter().map(|(_, action)| action).collect());
         Ok(())
