@@ -949,6 +949,10 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             name: attr("gossip").to_owned(),
             add: tag == "Get",
         },
+        ("Branch", "Money") => Kind::BranchMoney(number(
+            xml.attribute("value").unwrap_or("0"),
+            "money threshold",
+        )?),
         ("Get" | "Lose", "Money") => {
             let amount = i64::from(value("money value")?);
             Kind::ChangeMoney(if tag == "Get" { amount } else { -amount })

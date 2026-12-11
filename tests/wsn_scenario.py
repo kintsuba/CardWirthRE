@@ -441,6 +441,25 @@ def check_item_loss(root):
         assert json.loads(save.read_bytes())["party"]["members"][0].get("items", []) == []
 
 
+def check_money_branch(root):
+    area = """<Area><Property><Id>7</Id><Name>港</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Branch type="Money" value="500"><Contents>
+<Talk type="Message" name="×"><Text>資金不足。</Text></Talk>
+<ContentsLine><Lose type="Money" name="○" value="500"/>
+<Talk type="Message"><Text>借りられた。</Text></Talk></ContentsLine>
+</Contents></Branch></Contents></Event></Events></Area>"""
+    path = root / "money-branch.wsn"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY)
+        archive.writestr("Area/01.xml", area)
+
+    for money, remaining, expected in ((499, 499, "資金不足。"), (500, 0, "借りられた。")):
+        reply, = engine_requests(dict(command="start", path=str(path), money=money))
+        assert reply["result"]["message"] == expected
+        assert reply["result"]["money"] == remaining
+
+
 def check_item_branch(root):
     cases = (
         ("Field", 1, 2, False, "所持"),
@@ -489,4 +508,5 @@ if __name__ == "__main__":
             check_info_cards(Path(directory))
             check_item_loss(Path(directory))
             check_item_branch(Path(directory))
+            check_money_branch(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")
