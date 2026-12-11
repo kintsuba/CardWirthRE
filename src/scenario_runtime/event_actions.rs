@@ -24,17 +24,17 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::WsnRandomMessage(text) => Action::Message {
             text: text.clone(),
             portrait: "??Random".into(),
-            columns: 1,
+            columns: node.selection_columns,
         },
         Kind::Message(text, portrait) => Action::Message {
             text: text.clone(),
             portrait: portrait.clone(),
-            columns: 1,
+            columns: node.selection_columns,
         },
         Kind::Dialogue(speaker, lines) => Action::Dialogue {
             speaker: speaker.clone(),
             lines: lines.clone(),
-            columns: 1,
+            columns: node.selection_columns,
             select_speaker: false,
         },
         Kind::Music(track) => Action::Music(track.clone()),

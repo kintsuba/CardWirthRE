@@ -353,6 +353,7 @@ pub(crate) struct Node {
     pub(crate) name: String,
     pub(crate) kind: Kind,
     pub(crate) children: Vec<usize>,
+    pub(crate) selection_columns: u32,
 }
 
 pub(crate) enum Kind {
@@ -862,6 +863,11 @@ impl Conversation {
         self.dialogue_line
             .map(|(slot, _)| slot)
             .or(self.message_speaker)
+    }
+
+    pub(crate) fn selection_columns(&self) -> u32 {
+        self.current
+            .map_or(1, |id| self.tree.nodes[id].selection_columns)
     }
 
     pub(crate) fn selected_slot(&self) -> Option<u8> {
@@ -2718,6 +2724,7 @@ fn read_node(
         name,
         kind,
         children,
+        selection_columns: 1,
     });
     Ok(id)
 }

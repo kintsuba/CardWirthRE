@@ -120,6 +120,16 @@ WSNの開始要求
 {"version":1,"command":"start","path":"Scenario\\風待ちの塔.wsn"}
 ```
 
+WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `Talk/Dialog` の選択肢の列数を表します。省略時や1未満の値は1列として扱います。配列順に左から右へ並べ、行が埋まったら次の行へ進みます。条件で表示されない選択肢がある場合は、`id` が飛ぶことがあります。選択時は表示位置から番号を作らず、応答の `id` を使います。この項目を省略するエンジンの応答にも対応できます。
+
+検証用シナリオ「WSN 会話の列数」の開始応答から表示に必要な項目を抜粋します。「先へ」を選ぶと3列の台詞へ進みます。
+
+```json
+{"version":1,"result":{"phase":"message","message":"2列のメッセージ","selection_columns":2,
+ "choices":[{"id":1,"label":"先へ"},{"id":2,"label":"やめる"},{"id":3,"label":"閉じる"}]}}
+{"version":1,"command":"choose","id":1}
+```
+
 ### choose
 
 選択肢が提示されたら、選んだ要素の `choices[].id` を整数の `id` として渡します。以下は `message` の「OK」を選ぶ例です。応答はその選択の結果なので、次に描画する画面は新しい応答を見て決めます。

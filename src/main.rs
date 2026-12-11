@@ -755,6 +755,9 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     let mut result = json!({"title":title,"phase":"message","finished":false,"message":message,
         "spans":message_spans(&message, format, selected_name, speaker_name, session.inn_state.name.as_deref()),
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
+    if wsn_path.is_some() {
+        result["selection_columns"] = json!(conversation.selection_columns());
+    }
     if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
         let image = wsn::read_portrait(path, portrait)?;
         if !image.is_empty() {

@@ -1,0 +1,25 @@
+<Area>
+  <Property><Id>1</Id><Name>談話室</Name></Property>
+  <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+    <Talk type="Message" columns="2"><Text>2列のメッセージ</Text><Contents>
+      <Check type="Flag" name="非表示の選択肢" flag="非表示"/>
+      <Talk type="Dialog" targetm="Selected" columns="3" name="先へ">
+        <Dialogs><Dialog><Text>3列の台詞</Text></Dialog></Dialogs>
+        <Contents>
+          <End name="終了" complete="False"/>
+          <Talk type="Message" columns="4" name="続ける"><Text>4列のメッセージ</Text><Contents>
+            <End name="一番目" complete="False"/>
+            <End name="二番目" complete="False"/>
+            <End name="三番目" complete="False"/>
+            <Talk type="Message" name="四番目" columns="0"><Text>四番目を選びました。</Text></Talk>
+            <End name="五番目" complete="False"/>
+          </Contents></Talk>
+          <End name="ここまで" complete="False"/>
+          <End name="切り上げる" complete="False"/>
+        </Contents>
+      </Talk>
+      <End name="やめる" complete="False"/>
+      <End name="閉じる" complete="False"/>
+    </Contents></Talk>
+  </Contents></Event></Events>
+</Area>

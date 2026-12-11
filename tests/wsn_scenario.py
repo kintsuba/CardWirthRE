@@ -315,35 +315,56 @@ def check_rated_selection(root):
 def check_background_variables(root):
     modes = ("<UpdateType>Variables</UpdateType>", "", "<UpdateType>Fixed</UpdateType>",
              "<UpdateType>All</UpdateType>")
-    cells = "".join(f"""<TextCell><Text>@info@ / @進度@ / %開門% / $段階$ / @未定義@</Text>
+    cells = "".join(f"""<TextCell><Text>#m / @info@ / @進度@ / %開門% / $段階$ / @未定義@</Text>
 {mode}<Location left="0" top="{i * 20}"/><Size width="480" height="20"/></TextCell>"""
                     for i, mode in enumerate(modes))
     summary = SUMMARY.replace("</Variants>", """<Variant defaulttype="String"
 defaultvalue="準備中"><Name>info</Name></Variant></Variants>""")
-    area = f"""<Area><Property><Id>7</Id></Property><BgImages>{cells}</BgImages>
+    area = f"""<Area><Property><Id>7</Id></Property>
 <MenuCards><MenuCard><Property><Name>前進</Name></Property>
-<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
-<Set type="Variant" variant="info"><Expression>"Progress:[#..]1/3"</Expression></Set>
-<Call type="Package" call="3"/><Redisplay/>
-</ContentsLine></Contents></Event></Events></MenuCard></MenuCards>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Branch type="Select" method="Valued"><Coupons><Coupon value="1">＿２</Coupon></Coupons><Contents>
+<ContentsLine><Start name="○"/>
+<Set type="Variant" variant="info"><Expression>"Progress:[#..]1/3"</Expression></Set>
+<Call type="Package" call="3"/><Get type="Item" id="1" targets="Selected"/><Redisplay/>
+</ContentsLine><End name="×" complete="False"/>
+</Contents></Branch></Contents></Event></Events></MenuCard></MenuCards>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Branch type="Select" method="Valued"><Coupons><Coupon value="1">＿１</Coupon></Coupons><Contents>
+<ContentsLine><Start name="○"/><Change type="BgImage"><BgImages>{cells}</BgImages></Change>
 <Set type="Variant" variant="info"><Expression>"Progress:[...]0/3"</Expression></Set>
+</ContentsLine><End name="×" complete="False"/>
+</Contents></Branch>
 </Contents></Event></Events></Area>"""
+    card = """<ItemCard><Property><Id>1</Id><Name>札内変数</Name><Target>None</Target>
+<UseLimit max="2">2</UseLimit></Property>
+<Variants><Variant defaulttype="Number" defaultvalue="99"><Name>進度</Name></Variant></Variants>
+<Events><Event><Contents><ContentsLine><Redisplay/><Talk type="Message"><Text>札内 @進度@</Text></Talk>
+</ContentsLine></Contents></Event></Events></ItemCard>"""
     path = root / "background-variables.wsn"
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         archive.writestr("Summary.xml", summary)
         archive.writestr("Area/01.xml", area)
         archive.writestr("Package/03.xml", PACKAGE)
-    arrival, advanced = engine_requests(dict(command="start", path=str(path)), dict(command="click", id=0))
+        archive.writestr("ItemCard/01.xml", card)
+    inn = root / "background-variables.json"
+    inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7, party=dict(
+        money=0, backpack=[], members=[dict(name=name, coupons={}) for name in ("リサ", "ロアン")],
+    ))), encoding="utf-8")
+    arrival, advanced, used = engine_requests(
+        dict(command="start", path=str(path), inn_path=str(inn)),
+        dict(command="click", id=0), dict(command="use_item", member_slot=1, item_index=0),
+    )
     initial = "Progress:[...]0/3 / 2 / 閉 / 最初 / @未定義@"
     updated = "Progress:[#..]1/3 / 3 / 開 / 到着 / @未定義@"
     fixed = "準備中 / 2 / 閉 / 最初 / @未定義@"
     assert [cell["text"] for cell in arrival["result"]["background_layers"]] == [
-        initial, initial, fixed, initial
+        f"リサ / {initial}", f"リサ / {initial}", f"リサ / {fixed}", f"リサ / {initial}"
     ]
-    assert [cell["text"] for cell in advanced["result"]["background_layers"]] == [
-        updated, updated, fixed, updated
-    ]
+    expected = [f"リサ / {updated}", f"リサ / {updated}", f"リサ / {fixed}", f"ロアン / {updated}"]
+    assert [cell["text"] for cell in advanced["result"]["background_layers"]] == expected
+    assert used["result"]["message"] == "札内 99", used
+    assert [cell["text"] for cell in used["result"]["background_layers"]] == expected
 
 
 def check_common_minimum():
@@ -357,6 +378,25 @@ def check_common_minimum():
         "1000 / 1000 / 上限到達",
         "1000 / 1000 / 上限到達",
     ]
+
+
+def check_dialogue_columns():
+    scenario = (Path(__file__).resolve().parents[1] / "clients" / "Scenario" / "検証用"
+                / "イベントと画面" / "WSN 会話の列数" / "Summary.xml")
+    opening, dialogue, four, selected = (
+        reply["result"] for reply in engine_requests(
+            dict(command="start", path=str(scenario), member_levels=[1]),
+            dict(command="choose", id=1), dict(command="choose", id=1),
+            dict(command="choose", id=3),
+        )
+    )
+    assert [view["selection_columns"] for view in (opening, dialogue, four, selected)] == [2, 3, 4, 1]
+    assert opening["choices"] == [
+        dict(id=1, label="先へ"), dict(id=2, label="やめる"), dict(id=3, label="閉じる"),
+    ]
+    assert (dialogue["message"], four["message"], selected["message"]) == (
+        "3列の台詞", "4列のメッセージ", "四番目を選びました。",
+    )
 
 
 def check_battle(root):
@@ -1116,6 +1156,7 @@ if __name__ == "__main__":
             check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
             check_background_variables(Path(directory))
+            check_dialogue_columns()
             check_common_minimum()
             check_battle(Path(directory))
             check_effect_ignition(Path(directory))

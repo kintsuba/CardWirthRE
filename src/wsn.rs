@@ -750,10 +750,19 @@ fn content(
             .collect::<Result<Vec<_>, _>>()?
     };
     let id = nodes.len();
+    let selection_columns = if xml.has_tag_name("Talk") {
+        xml.attribute("columns")
+            .and_then(|value| value.trim().parse::<i64>().ok())
+            .unwrap_or(1)
+            .clamp(1, i64::from(u32::MAX)) as u32
+    } else {
+        1
+    };
     nodes.push(Node {
         name: xml.attribute("name").unwrap_or_default().to_owned(),
         kind: kind(xml)?,
         children,
+        selection_columns,
     });
     Ok(id)
 }

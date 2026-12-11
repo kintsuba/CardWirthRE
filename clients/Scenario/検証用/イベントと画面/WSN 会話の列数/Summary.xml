@@ -1,0 +1,8 @@
+<Summary dataVersion="3">
+  <Property>
+    <Name>WSN 会話の列数</Name><Author>検証係</Author>
+    <Description>2列のメッセージ、3列の台詞、4列のメッセージを順に確認する。</Description>
+    <Level min="1" max="10"/><StartAreaId>1</StartAreaId>
+  </Property>
+  <Flags><Flag default="False"><Name>非表示</Name><True>真</True><False>偽</False></Flag></Flags>
+</Summary>
