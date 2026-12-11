@@ -284,6 +284,17 @@ def check_battle(root):
 <Event><Ignitions><Number>6</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="5"/>
 <Lose type="BgImage" cellname="幕"/>
+<Replace type="BgImage" cellname="イカスミ" ignoreeffectbooster="True"><BgImages>
+<BgImage cellname="イカスミ"><ImagePath>Material/奥.bmp</ImagePath>
+<Location left="51" top="0"/><Size width="64" height="64"/></BgImage>
+<ColorCell><BlendMode>Normal</BlendMode><Color r="20" g="40" b="60"/>
+<Location left="52" top="0"/><Size width="64" height="64"/></ColorCell>
+<BgImage><ImagePath>skip.jpDc</ImagePath>
+<Location left="53" top="0"/><Size width="64" height="64"/></BgImage>
+</BgImages></Replace>
+<Replace type="BgImage" cellname="存在しない"><BgImages>
+<ColorCell><Location left="90" top="0"/><Size width="64" height="64"/></ColorCell>
+</BgImages></Replace>
 <Branch type="Item" id="2" number="1" targets="Field"><Contents>
 <Talk type="Message" name="○"><Text>番兵が討伐の証を持っている。</Text></Talk>
 <Talk type="Message" name="×"><Text>討伐の証は見つからない。</Text></Talk>
@@ -310,6 +321,14 @@ def check_battle(root):
 <Location left="20" top="0"/><Size width="64" height="64"/></BgImage>
 <BgImage cellname="残す"><ImagePath>Material/塔.bmp</ImagePath>
 <Location left="30" top="0"/><Size width="64" height="64"/></BgImage>
+<BgImage cellname="イカスミ"><ImagePath>Material/奥.bmp</ImagePath>
+<Location left="50" top="0"/><Size width="64" height="64"/></BgImage>
+<BgImage cellname="残す"><ImagePath>Material/塔.bmp</ImagePath>
+<Location left="60" top="0"/><Size width="64" height="64"/></BgImage>
+<BgImage cellname="イカスミ"><ImagePath>keep.JPTX</ImagePath>
+<Location left="65" top="0"/><Size width="64" height="64"/></BgImage>
+<BgImage cellname="イカスミ"><ImagePath>Material/奥.bmp</ImagePath>
+<Location left="70" top="0"/><Size width="64" height="64"/></BgImage>
 <BgImage cellname="探索用"><ImagePath>Material/奥.bmp</ImagePath>
 <Location left="40" top="0"/><Size width="64" height="64"/></BgImage>
 </BgImages></Change><Lose type="BgImage" cellname="探索用"/><Lose type="BgImage"/>
@@ -335,7 +354,7 @@ def check_battle(root):
         dict(command="set_battle_action", member_slot=0, hand_index=0), turn, choose,
         order | dict(enemy_id=7), order, turn, choose, choose,
     )
-    assert [cell["x"] for cell in preparation["result"]["background_layers"]] == [0, 10, 20, 30]
+    assert [cell["x"] for cell in preparation["result"]["background_layers"]] == [0, 10, 20, 30, 50, 60, 65, 70]
     assert opening["result"]["message"] == "戦闘開始。"
     assert opening["result"]["speaker_slot"] == 0
     first_round = ready["result"]
@@ -344,7 +363,10 @@ def check_battle(root):
     assert (enemy["x"], enemy["y"], enemy["targetable"]) == (20, 30, True)
     assert first_round["battle_hands"][0][1]["name"] == "試練の札"
     assert round_end["result"]["message"] == "番兵が討伐の証を持っている。"
-    assert [cell["x"] for cell in round_end["result"]["background_layers"]] == [0, 30]
+    layers = round_end["result"]["background_layers"]
+    assert [cell["x"] for cell in layers] == [0, 30, 51, 52, 60, 65]
+    assert layers[2]["image_bytes"] == list(INNER_ART)
+    assert layers[3]["kind"] == "color"
     assert second["result"]["battle_round"] == 2
     assert "invalid battle target" in invalid["error"]
     assert "result" in ordered

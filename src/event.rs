@@ -392,8 +392,9 @@ pub(crate) enum Kind {
     },
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     WsnBackground(Vec<crate::wsn::Background>),
-    WsnRemoveBackground {
+    WsnReplaceBackground {
         name: String,
+        cells: Vec<crate::wsn::Background>,
         ignore_effect_booster: bool,
     },
     Redisplay,
@@ -1266,20 +1267,26 @@ impl Conversation {
                         .wsn_path
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
-                    let cells = crate::wsn::read_backgrounds(path, cells)?;
+                    let cells = crate::wsn::read_backgrounds(path, cells, false)?;
                     scenario_runtime::change_classic_background(&mut scene.backgrounds, &cells);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
-                Kind::WsnRemoveBackground {
+                Kind::WsnReplaceBackground {
                     name,
+                    cells,
                     ignore_effect_booster,
                 } => {
-                    scenario_runtime::remove_wsn_background(
+                    let path = scene
+                        .wsn_path
+                        .as_deref()
+                        .ok_or("missing WSN scenario path")?;
+                    if scenario_runtime::replace_wsn_background(
                         &mut scene.backgrounds,
+                        path,
                         name,
+                        cells,
                         *ignore_effect_booster,
-                    );
-                    if !name.is_empty() {
+                    )? {
                         scene.redisplay(inn_state, status, self.selected_slot());
                     }
                 }

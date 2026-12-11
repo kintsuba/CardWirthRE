@@ -140,8 +140,9 @@ enum Action {
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     ChangeClassicBackground(Vec<Rc<BackgroundCell>>),
     ChangeWsnBackground(Vec<crate::wsn::Background>),
-    RemoveWsnBackground {
+    ReplaceWsnBackground {
         name: String,
+        cells: Vec<crate::wsn::Background>,
         ignore_effect_booster: bool,
     },
     WsnUnsupported(String),
@@ -493,11 +494,7 @@ impl BackgroundCell {
             }) => path,
             _ => return false,
         };
-        Path::new(path).extension().is_some_and(|extension| {
-            ["jpy1", "jptx", "jpdc"]
-                .iter()
-                .any(|kind| extension.eq_ignore_ascii_case(kind))
-        })
+        is_effect_booster_path(path)
     }
 
     fn is_visible(&self, flag_enabled: impl FnOnce(&str) -> bool) -> bool {
@@ -559,16 +556,38 @@ pub(crate) fn change_classic_background(
     }
 }
 
-pub(crate) fn remove_wsn_background(
+pub(crate) fn is_effect_booster_path(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|extension| {
+        ["jpy1", "jptx", "jpdc"]
+            .iter()
+            .any(|kind| extension.eq_ignore_ascii_case(kind))
+    })
+}
+
+pub(crate) fn replace_wsn_background(
     backgrounds: &mut Vec<Rc<BackgroundCell>>,
+    path: &Path,
     name: &str,
+    cells: &[crate::wsn::Background],
     ignore_effect_booster: bool,
-) {
-    if !name.is_empty() {
-        backgrounds.retain(|cell| {
-            cell.name != name || (ignore_effect_booster && cell.is_effect_booster())
-        });
+) -> Result<bool, String> {
+    if name.is_empty() {
+        return Ok(false);
     }
+    let matches = |cell: &Rc<BackgroundCell>| {
+        cell.name == name && !(ignore_effect_booster && cell.is_effect_booster())
+    };
+    let Some(index) = backgrounds.iter().position(matches) else {
+        return Ok(false);
+    };
+    let replacements = if cells.is_empty() {
+        Vec::new()
+    } else {
+        crate::wsn::read_backgrounds(path, cells, ignore_effect_booster)?
+    };
+    backgrounds.retain(|cell| !matches(cell));
+    backgrounds.splice(index..index, replacements);
+    Ok(true)
 }
 
 pub(crate) fn write_background_view(
@@ -3844,13 +3863,26 @@ impl EventState {
                         .wsn_path
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
-                    self.backgrounds = crate::wsn::read_backgrounds(path, cells)?;
+                    self.backgrounds = crate::wsn::read_backgrounds(path, cells, false)?;
                 }
-                Action::RemoveWsnBackground {
+                Action::ReplaceWsnBackground {
                     name,
+                    cells,
                     ignore_effect_booster,
                 } => {
-                    remove_wsn_background(&mut self.backgrounds, name, *ignore_effect_booster);
+                    let path = self
+                        .wsn_path
+                        .as_deref()
+                        .ok_or("missing WSN scenario path")?;
+                    if replace_wsn_background(
+                        &mut self.backgrounds,
+                        path,
+                        name,
+                        cells,
+                        *ignore_effect_booster,
+                    )? {
+                        self.redisplay_classic()?;
+                    }
                 }
                 Action::WsnUnsupported(kind) => {
                     return Err(format!("unsupported WSN event content: {kind}"))

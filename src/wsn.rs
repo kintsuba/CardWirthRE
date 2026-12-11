@@ -539,9 +539,18 @@ fn color_channels(element: Option<Xml<'_, '_>>, defaults: [u8; 4]) -> Result<[u8
 pub(crate) fn read_backgrounds(
     path: &Path,
     cells: &[Background],
+    ignore_effect_booster: bool,
 ) -> Result<Vec<std::rc::Rc<BackgroundCell>>, String> {
     let mut files = Files::open(path)?;
-    cells.iter().map(|cell| cell.load(&mut files)).collect()
+    cells
+        .iter()
+        .filter(|cell| {
+            !ignore_effect_booster
+                || !matches!(&cell.content, CellContent::Image(path)
+            if crate::scenario_runtime::is_effect_booster_path(path))
+        })
+        .map(|cell| cell.load(&mut files))
+        .collect()
 }
 
 pub(crate) fn read_package(path: &Path, id: i32) -> Result<Option<Conversation>, String> {
@@ -763,27 +772,35 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             )?,
         },
         ("End", "BadEnd") => Kind::BadEnd,
-        ("Lose", "BgImage") => Kind::WsnRemoveBackground {
-            name: attr("cellname").to_owned(),
-            ignore_effect_booster: bool_value(
-                xml.attribute("ignoreeffectbooster").unwrap_or("False"),
-                "background removal effect booster setting",
-            )?,
-        },
-        ("Change", "BgImage") => {
-            let cells: Vec<_> = elements(child(xml, "BgImages")).collect();
+        ("Change" | "Lose" | "Replace", "BgImage") => {
+            let name = attr("cellname");
+            let cells: Vec<_> = if tag == "Change" || (tag == "Replace" && !name.is_empty()) {
+                elements(child(xml, "BgImages")).collect()
+            } else {
+                Vec::new()
+            };
             if let Some(cell) = cells.iter().find(|cell| !Background::supports(**cell)) {
                 return Ok(Kind::WsnUnsupported(format!(
-                    "Change/BgImage ({})",
+                    "{tag}/BgImage ({})",
                     cell.tag_name().name()
                 )));
             }
-            Kind::WsnBackground(
-                cells
-                    .into_iter()
-                    .map(Background::parse)
-                    .collect::<Result<_, _>>()?,
-            )
+            let cells = cells
+                .into_iter()
+                .map(Background::parse)
+                .collect::<Result<_, _>>()?;
+            if tag == "Change" {
+                Kind::WsnBackground(cells)
+            } else {
+                Kind::WsnReplaceBackground {
+                    name: name.to_owned(),
+                    cells,
+                    ignore_effect_booster: bool_value(
+                        xml.attribute("ignoreeffectbooster").unwrap_or("False"),
+                        "background effect booster setting",
+                    )?,
+                }
+            }
         }
         ("Change", "Area") => Kind::ChangeArea(number(attr("id"), "area ID")?),
         ("Redisplay", "") => Kind::Redisplay,
