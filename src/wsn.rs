@@ -1048,19 +1048,25 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                     .collect::<Result<_, String>>()?,
             })
         }
-        ("Lose", "Skill") => Kind::SkillCard {
-            operation: crate::scenario_runtime::CardOperation::Remove,
-            id: number(attr("id"), "skill ID")?
-                .try_into()
-                .map_err(|_| "negative skill ID")?,
-            quantity: number(xml.attribute("number").unwrap_or("1"), "skill quantity")?
-                .try_into()
-                .map_err(|_| "negative skill quantity")?,
-            scope: match card_scope() {
-                Some(scope) => scope,
-                None => return Ok(unsupported()),
-            },
-        },
+        ("Lose", "Skill") | ("Get", "Skill") if tag == "Lose" || attr("targets") == "Selected" => {
+            Kind::SkillCard {
+                operation: if tag == "Get" {
+                    crate::scenario_runtime::CardOperation::Grant
+                } else {
+                    crate::scenario_runtime::CardOperation::Remove
+                },
+                id: number(attr("id"), "skill ID")?
+                    .try_into()
+                    .map_err(|_| "negative skill ID")?,
+                quantity: number(xml.attribute("number").unwrap_or("1"), "skill quantity")?
+                    .try_into()
+                    .map_err(|_| "negative skill quantity")?,
+                scope: match card_scope() {
+                    Some(scope) => scope,
+                    None => return Ok(unsupported()),
+                },
+            }
+        }
         ("Get", "Item") => Kind::GetItem {
             id: number(attr("id"), "item ID")?,
             quantity: number(xml.attribute("number").unwrap_or("1"), "item quantity")?,

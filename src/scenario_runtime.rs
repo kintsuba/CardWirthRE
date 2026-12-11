@@ -5958,6 +5958,10 @@ impl EventState {
         quantity: u32,
         scope: u8,
     ) -> Result<Option<SkillLearning>, String> {
+        if self.wsn_path.is_some() {
+            self.give_wsn_cast_skill(id, quantity)?;
+            return Ok(None);
+        }
         if scope > if self.classic { 5 } else { 7 } {
             return Err(format!("unsupported skill grant scope {scope}"));
         }
@@ -6040,6 +6044,27 @@ impl EventState {
                 remaining: unassigned,
             }),
         )
+    }
+
+    fn give_wsn_cast_skill(&mut self, id: u32, quantity: u32) -> Result<(), String> {
+        if quantity == 0 {
+            return Ok(());
+        }
+        let Some(target) = self.card_search_selection() else {
+            return Ok(());
+        };
+        if matches!(target, Selected::Party(_)) {
+            return Err("unsupported WSN skill grant to a party member".into());
+        }
+        let level = self.cast_state(target)?.status.level;
+        let path = self.wsn_path.as_deref().ok_or("no WSN scenario path")?;
+        if let Some(card) = wsn_content::load_combat_card(path, "SkillCard", id, level)? {
+            let cast = self.cast_state(target)?;
+            let free = event::item_pocket_capacity(level).saturating_sub(cast.skill_cards.len());
+            cast.skill_cards
+                .extend(std::iter::repeat_n(card, free.min(quantity as usize)));
+        }
+        Ok(())
     }
 
     fn grant_cast_skills(

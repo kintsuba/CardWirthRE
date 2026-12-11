@@ -490,6 +490,46 @@ def check_cast_grant(root):
             assert sorted(actors) == expected, (timing, actors, reply)
 
 
+def check_battle_skill_grant(root):
+    path = root / "battle-skill-grant.wsn"
+    area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Start type="Battle" id="1"/>
+</Contents></Event></Events></Area>"""
+    battle = """<Battle><Property><Id>1</Id><Name>訓練</Name></Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+<Events><Event><Ignitions><Number>5</Number></Ignitions><Contents><ContentsLine>
+<Branch type="RandomSelect"><CastRanges><CastRange>Enemy</CastRange></CastRanges></Branch>
+<Lose name="○" type="Skill" id="1" targets="Selected" number="1"/>
+<Get type="Skill" id="2" targets="Selected" number="1"/>
+<Effect targetm="Selected" effecttype="None" resisttype="Unfail">
+<Motions><Motion type="DealSkillCard" element="All"/></Motions>
+</Effect>
+</ContentsLine></Contents></Event></Events></Battle>"""
+    enemy = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
+<Life max="50">50</Life></Property><SkillCards>
+<SkillCard><Property><LinkId>1</LinkId></Property></SkillCard></SkillCards></CastCard>"""
+    skill = """<SkillCard><Property><Id>{id}</Id><Name>{name}</Name><Level>1</Level>
+<Target>Enemy</Target><ResistType>Unfail</ResistType></Property>
+<Motions><Motion type="Damage" element="All" damagetype="Fixed" value="1"/></Motions></SkillCard>"""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY)
+        archive.writestr("Area/01.xml", area)
+        archive.writestr("Battle/01.xml", battle)
+        archive.writestr("CastCard/01.xml", enemy)
+        archive.writestr("SkillCard/01.xml", skill.format(id=1, name="古い技能"))
+        archive.writestr("SkillCard/02.xml", skill.format(id=2, name="新しい技能"))
+    ready, _, round_result = engine_requests(
+        dict(command="start", path=str(path), member_levels=[8]),
+        dict(command="set_battle_action", member_slot=0, hand_index=0),
+        dict(command="start_battle_round"),
+    )
+    assert ready["result"]["battle_round"] == 1, ready
+    enemy_action, = [action for action in round_result["result"]["battle_actions"]
+                     if action["actor"]["side"] == "enemy"]
+    assert enemy_action["card"]["name"] == "新しい技能", enemy_action
+
+
 def check_menu_card_name(root):
     path = root / "menu-card-name.wsn"
     area = """<Area><Property><Id>7</Id><Name>中庭</Name></Property>
@@ -705,6 +745,7 @@ if __name__ == "__main__":
             check_beast_grant(Path(directory))
             check_menu_card_name(Path(directory))
             check_cast_grant(Path(directory))
+            check_battle_skill_grant(Path(directory))
             check_info_cards(Path(directory))
             check_item_loss(Path(directory))
             check_item_branch(Path(directory))

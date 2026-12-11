@@ -596,13 +596,24 @@ pub(super) fn item_identity(xml: &str) -> Result<(i32, String), String> {
     ))
 }
 
-pub(super) fn load_granted_beast(path: &Path, id: u32) -> Result<Option<CombatCard>, String> {
+pub(super) fn load_combat_card(
+    path: &Path,
+    kind: &str,
+    id: u32,
+    owner_level: u8,
+) -> Result<Option<CombatCard>, String> {
     let mut files = Files::open(path)?;
-    let Some((file, xml)) = files.resource("BeastCard", id as i32)? else {
+    let Some((file, xml)) = files.resource(kind, id as i32)? else {
         return Ok(None);
     };
     let doc = wsn::parse(&xml, &file)?;
-    let mut card = read_card(doc.root_element(), Some(&mut files), 0, 0)?;
+    read_card(doc.root_element(), Some(&mut files), owner_level, 0).map(Some)
+}
+
+pub(super) fn load_granted_beast(path: &Path, id: u32) -> Result<Option<CombatCard>, String> {
+    let Some(mut card) = load_combat_card(path, "BeastCard", id, 0)? else {
+        return Ok(None);
+    };
     card.attached = true;
     if card.uses == Some(0)
         && !card
