@@ -4647,12 +4647,22 @@ impl EventState {
         portrait: Portrait<'_>,
         columns: u32,
     ) -> Result<Option<Outcome>, String> {
-        let text = if text.contains(['%', '$']) {
+        let text = if self.wsn_path.is_some() {
+            scenario::expand_wsn_message(
+                text,
+                self.variables.as_ref().map(|variables| &variables.flags),
+                self.classic_steps.as_ref().ok(),
+            )
+        } else if text.contains(['%', '$']) {
             self.variables()?.expand_text(text, true)
         } else {
             text.to_owned()
         };
-        let text = scenario::expand_classic_steps(&text, self.classic_steps.as_ref().ok());
+        let text = if self.wsn_path.is_some() {
+            Cow::Borrowed(text.as_str())
+        } else {
+            scenario::expand_classic_steps(&text, self.classic_steps.as_ref().ok())
+        };
         let mut replies = Vec::new();
         let mut first = None;
         for (id, child) in node.children.iter().enumerate() {

@@ -204,8 +204,10 @@ WSNの開始要求
 
 WSNの会話でシナリオ内の画像を表示する場合、`portrait` に相対パスを、`portrait_image` に画像のバイト値（0〜255）の配列を返します。画像がないときは `portrait_image` を省略します。冒険者の台詞には `speaker_slot` が入ります。WSN の会話で画像指定が `??Random` で終わる場合も、行動可能な冒険者を優先して話者を選びます。話者を選べたときは `portrait` が空になり、`spans` の `#I` は話者名に展開されます。
 
+WSN の会話では、`%フラグ名%` と `$ステップ名$` を発話時の表示名に展開してから、`message` と `spans` を生成します。フラグの表示名が空の場合は、その箇所に文字が入りません。
+
 ```json
-{"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"#I、見つけた。","spans":[{"color":"white","text":"レン、見つけた。"}],"choices":[{"id":0,"label":"OK"}],"portrait":"","speaker_slot":0}}
+{"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"#I、冒険者達が来ました。","spans":[{"color":"white","text":"レン、冒険者達が来ました。"}],"choices":[{"id":0,"label":"OK"}],"portrait":"","speaker_slot":0}}
 ```
 
 WSNの会話応答例です。

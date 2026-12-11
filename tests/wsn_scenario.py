@@ -30,13 +30,13 @@ OPENING = """<Area><Property><Id>7</Id><Name>塔の入口</Name></Property>
 <Events>
 <Event><Ignitions><Number>2</Number></Ignitions><Contents><End type="BadEnd"/></Contents></Event>
 <Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
-<Start/><Talk type="Message"><Text>門はまだ閉じています。</Text></Talk>
+<Start/><Talk type="Message"><Text>門はまだ%開門%じています。</Text></Talk>
 <Call type="Package" call="3"/>
 </ContentsLine></Contents></Event></Events></Area>"""
 DESTINATION = """<Area><Property><Id>8</Id><Name>塔の中</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
 <Branch type="Variant"><Expression>VAR("進度") = 3</Expression><Contents>
-<Talk type="Message" name="○"><Text>門の奥へ入りました。</Text><Contents>
+<Talk type="Message" name="○"><Text>%開門%いた門の奥へ入りました。</Text><Contents>
 <Effect name="未対応の効果"/><End name="帰宿する" complete="True"/>
 <Change type="Area" name="奥を探索する" id="9"/>
 <Check type="Step" name="未到着" step="段階" value="0" comparison="="/>
@@ -133,7 +133,7 @@ FILES = {
     "Summary.xml": SUMMARY.encode(),
     "Area/01.xml": OPENING.encode(),
     "Area/01_copy.xml": OPENING.encode(),
-    "Area/02.xml": DESTINATION.replace("門の奥へ入りました。", "重複した古いエリア").encode(),
+    "Area/02.xml": DESTINATION.replace("%開門%いた門の奥へ入りました。", "重複した古いエリア").encode(),
     "Area/02_current.xml": DESTINATION.encode(),
     "Area/03.xml": EXPLORATION.encode(),
     "Package/01.xml": PACKAGE.encode(),
@@ -189,7 +189,8 @@ def check(root):
         assert veranda["result"]["cards"] == [
             dict(id=0, label="門", description="塔の門です。", image_path="Material/塔.bmp", image=list(ART))
         ]
-        assert hall["result"]["message"] == "門の奥へ入りました。"
+        assert hall["result"]["message"] == "開いた門の奥へ入りました。"
+        assert hall["result"]["spans"] == [{"text": "開いた門の奥へ入りました。", "color": "white"}]
         assert "到着済み" in [choice["label"] for choice in hall["result"]["choices"]]
         assert "未到着" not in [choice["label"] for choice in hall["result"]["choices"]]
         assert "回数を確認" in [choice["label"] for choice in hall["result"]["choices"]]

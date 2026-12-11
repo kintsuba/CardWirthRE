@@ -619,7 +619,16 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     } else {
         Format::Classic
     };
-    let message = scenario::expand_classic_steps(message, session.scene.steps.as_ref().ok());
+    let steps = session.scene.steps.as_ref().ok();
+    let message = if wsn_path.is_some() && message.contains(['%', '$']) {
+        std::borrow::Cow::Owned(scenario::expand_wsn_message(
+            message,
+            session.scene.flags.as_ref().ok(),
+            steps,
+        ))
+    } else {
+        scenario::expand_classic_steps(message, steps)
+    };
     let mut result = json!({"title":title,"phase":"message","finished":false,"message":message,
         "spans":message_spans(&message, format, selected_name, speaker_name, session.inn_state.name.as_deref()),
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
