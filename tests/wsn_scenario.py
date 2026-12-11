@@ -67,6 +67,7 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 <ContentsLine>
 <Get type="Coupon" name="○" targets="Selected" coupon="：探索中" value="0"/>
 <Get type="Coupon" targets="Selected" coupon="塔の探索者" value="5"/>
+<Get type="Coupon" targets="CouponHolder" holdingcoupon="塔の探索者" coupon="塔の発見者" value="1"/>
 <Set type="StepDown" step="段階"/>
 <Branch type="MultiStep" step="段階"><Contents>
 <ContentsLine>
@@ -221,7 +222,7 @@ def check(root):
         assert end["result"]["inn_saved"] and end["result"]["money"] == 40
         saved = json.loads(explore_save.read_bytes())
         assert saved["completion_stamps"] == ["風待ちの塔"]
-        assert saved["party"]["members"][0]["coupons"] == {"塔の探索者": 5}
+        assert saved["party"]["members"][0]["coupons"] == {"塔の探索者": 5, "塔の発見者": 1}
 
         refused_save = root / f"{source.stem}-refused.json"
         *_, refused = engine_requests(start | dict(inn_path=str(refused_save), member_levels=[1]), *approach)

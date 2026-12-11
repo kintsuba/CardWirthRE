@@ -146,6 +146,15 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             scope: *scope,
         },
         Kind::BranchGossip(name) => Action::BranchGossip(name.clone()),
+        Kind::ChangeWsnCouponHolders {
+            holding,
+            name,
+            value,
+        } => Action::ChangeWsnCouponHolders {
+            holding: holding.clone(),
+            name: name.clone(),
+            value: *value,
+        },
         Kind::ChangeGossip { name, add } => Action::ChangeGossip {
             name: name.clone(),
             add: *add,

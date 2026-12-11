@@ -1103,24 +1103,38 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             }
         }
         ("Get" | "Lose", "Coupon")
-            if matches!(attr("targets"), "Selected" | "Random" | "Party")
-                && !bool_value(
-                    xml.attribute("spchars").unwrap_or("False"),
-                    "coupon spchars",
-                )? =>
+            if !bool_value(
+                xml.attribute("spchars").unwrap_or("False"),
+                "coupon spchars",
+            )? =>
         {
-            Kind::ChangeCoupon {
-                name: attr("coupon").to_owned(),
-                value: if tag == "Get" {
-                    Some(value("coupon value")?)
-                } else {
-                    None
+            let name = attr("coupon").to_owned();
+            let value = (tag == "Get")
+                .then(|| number(xml.attribute("value").unwrap_or("0"), "coupon value"))
+                .transpose()?;
+            match attr("targets") {
+                "Selected" | "Random" | "Party" => Kind::ChangeCoupon {
+                    name,
+                    value,
+                    scope: match attr("targets") {
+                        "Selected" => 0,
+                        "Random" => 1,
+                        _ => 2,
+                    },
                 },
-                scope: match attr("targets") {
-                    "Selected" => 0,
-                    "Random" => 1,
-                    _ => 2,
-                },
+                "CouponHolder"
+                    if !name.is_empty()
+                        && !name.starts_with('＠')
+                        && !attr("holdingcoupon").is_empty() =>
+                {
+                    Kind::ChangeWsnCouponHolders {
+                        holding: attr("holdingcoupon").to_owned(),
+                        name,
+                        value,
+                    }
+                }
+                "CouponHolder" => Kind::Start,
+                _ => unsupported(),
             }
         }
         ("Hide", "Party") => Kind::PartyVisibility(false),

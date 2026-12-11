@@ -411,6 +411,11 @@ pub(crate) enum Kind {
         value: Option<i32>,
         scope: u8,
     },
+    ChangeWsnCouponHolders {
+        holding: String,
+        name: String,
+        value: Option<i32>,
+    },
     BranchGossip(String),
     ChangeGossip {
         name: String,
@@ -1404,6 +1409,13 @@ impl Conversation {
                 Kind::BranchGossip(name) => {
                     next = self.boolean_child(node, inn_state.gossips.contains(name), scene)?;
                 }
+                Kind::ChangeWsnCouponHolders {
+                    holding,
+                    name,
+                    value,
+                } => {
+                    change_wsn_party_coupons(&mut inn_state.party, status, holding, name, *value);
+                }
                 Kind::ChangeGossip { name, add } => {
                     inn_state.change_gossip(name, *add);
                 }
@@ -1787,6 +1799,23 @@ pub(crate) fn change_classic_coupon(
         coupons.insert(name.to_owned(), value.clamp(-9999, 9999));
     } else {
         coupons.remove(name);
+    }
+}
+
+pub(crate) fn change_wsn_party_coupons(
+    party: &mut Party,
+    status: &[MemberStatus],
+    holding: &str,
+    name: &str,
+    value: Option<i32>,
+) {
+    let Some(members) = &mut party.members else {
+        return;
+    };
+    for slot in classic_member_candidates(status, Some(members), true) {
+        if has_party_coupon(members, slot, holding) {
+            members[usize::from(slot)].change_coupon(name, value);
+        }
     }
 }
 

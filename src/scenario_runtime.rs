@@ -146,6 +146,11 @@ enum Action {
         ignore_effect_booster: bool,
     },
     WsnUnsupported(String),
+    ChangeWsnCouponHolders {
+        holding: String,
+        name: String,
+        value: Option<i32>,
+    },
     SetWsnVariable(crate::wsn_expression::Assignment),
     BranchWsnVariable(String),
     CheckWsnVariable(String),
@@ -3957,6 +3962,33 @@ impl EventState {
                 }
                 Action::ChangeClassicCoupon { name, value, scope } => {
                     self.change_classic_coupon(name, *value, *scope)?;
+                }
+                Action::ChangeWsnCouponHolders {
+                    holding,
+                    name,
+                    value,
+                } => {
+                    event::change_wsn_party_coupons(
+                        &mut self.inn_state.party,
+                        &self.status,
+                        holding,
+                        name,
+                        *value,
+                    );
+                    if let Some(battle) = self.battle.clone() {
+                        for (index, enemy) in battle.enemies.iter().enumerate() {
+                            if !self.enemy_visible(index, enemy)? {
+                                continue;
+                            }
+                            let cast = self.enemy_state(index)?;
+                            if !cast.status.vanished
+                                && !cast.coupons.contains_key("：Ｒ")
+                                && cast.coupons.contains_key(holding)
+                            {
+                                event::change_classic_coupon(&mut cast.coupons, name, *value);
+                            }
+                        }
+                    }
                 }
                 Action::RemoveCoupon { name, scope } => {
                     self.change_coupon(name, *scope, false, None)?;
