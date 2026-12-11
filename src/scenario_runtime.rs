@@ -5210,6 +5210,16 @@ impl EventState {
     }
 
     fn give_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
+        if let Some(path) = &self.wsn_path {
+            if quantity != 0 {
+                if let Some(card) = wsn_content::load_granted_beast(path, id)? {
+                    if let Some(target) = self.card_search_selection() {
+                        self.grant_beasts_to(target, &card, quantity)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
         if self.classic {
             return self.give_classic_beast(id, quantity, scope);
         }
@@ -5381,7 +5391,7 @@ impl EventState {
         card: &CombatCard,
         quantity: u32,
     ) -> Result<u32, String> {
-        let classic = self.classic;
+        let use_classic_capacity = self.classic || self.wsn_path.is_some();
         let (beasts, status) = match target {
             Selected::Party(slot) => (
                 self.party_beasts.entry(slot).or_default(),
@@ -5392,7 +5402,7 @@ impl EventState {
                 (&mut cast.beasts, &cast.status)
             }
         };
-        let free = if classic {
+        let free = if use_classic_capacity {
             classic_beast_grant_free(beasts, status.level)
         } else {
             beast_pocket_free(beasts, status, false)

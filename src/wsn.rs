@@ -766,23 +766,27 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             };
             Kind::BranchStatus(status, target)
         }
-        ("Branch" | "Lose", "Beast") => Kind::BeastCard {
-            operation: if tag == "Branch" {
-                crate::scenario_runtime::CardOperation::Branch
-            } else {
-                crate::scenario_runtime::CardOperation::Remove
-            },
-            id: number(attr("id"), "beast ID")?
-                .try_into()
-                .map_err(|_| "negative beast ID")?,
-            quantity: number(xml.attribute("number").unwrap_or("1"), "beast quantity")?
-                .try_into()
-                .map_err(|_| "negative beast quantity")?,
-            scope: match card_scope() {
-                Some(scope) => scope,
-                None => return Ok(unsupported()),
-            },
-        },
+        ("Branch" | "Lose", "Beast") | ("Get", "Beast")
+            if tag != "Get" || attr("targets") == "Selected" =>
+        {
+            Kind::BeastCard {
+                operation: match tag {
+                    "Branch" => crate::scenario_runtime::CardOperation::Branch,
+                    "Get" => crate::scenario_runtime::CardOperation::Grant,
+                    _ => crate::scenario_runtime::CardOperation::Remove,
+                },
+                id: number(attr("id"), "beast ID")?
+                    .try_into()
+                    .map_err(|_| "negative beast ID")?,
+                quantity: number(xml.attribute("number").unwrap_or("1"), "beast quantity")?
+                    .try_into()
+                    .map_err(|_| "negative beast quantity")?,
+                scope: match card_scope() {
+                    Some(scope) => scope,
+                    None => return Ok(unsupported()),
+                },
+            }
+        }
         ("Branch", "Random") => Kind::BranchRandom(value("random branch")?.clamp(0, 100) as u32),
         ("Branch", "RandomSelect") => {
             let ranges = elements(child(xml, "CastRanges")).fold(0, |ranges, range| {

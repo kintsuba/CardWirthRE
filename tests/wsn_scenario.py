@@ -446,6 +446,26 @@ def check_battle(root):
     assert saved["gossips"] == ["訓練場を制覇"]
 
 
+def check_beast_grant(root):
+    path = root / "beast-grant.wsn"
+    area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Start/><Get type="Beast" id="1" targets="Selected" number="2"/>
+<Branch type="Beast" id="1" targets="Selected" number="2"><Contents>
+<Talk type="Message" name="○"><Text>選択した冒険者が召喚獣を2枚得た。</Text></Talk>
+<Talk type="Message" name="×"><Text>召喚獣が足りない。</Text></Talk>
+</Contents></Branch>
+</ContentsLine></Contents></Event></Events></Area>"""
+    beast = """<BeastCard><Property><Id>1</Id><Name>守り手</Name>
+<UseLimit>0</UseLimit><Attachment>False</Attachment></Property></BeastCard>"""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY)
+        archive.writestr("Area/01.xml", area)
+        archive.writestr("BeastCard/01.xml", beast)
+    reply, = engine_requests(dict(command="start", path=str(path), member_levels=[8]))
+    assert reply["result"]["message"] == "選択した冒険者が召喚獣を2枚得た。", reply
+
+
 def check_info_cards(root):
     area = """<Area><Property><Id>7</Id><Name>談話室</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
@@ -616,6 +636,7 @@ if __name__ == "__main__":
             check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
             check_battle(Path(directory))
+            check_beast_grant(Path(directory))
             check_info_cards(Path(directory))
             check_item_loss(Path(directory))
             check_item_branch(Path(directory))
