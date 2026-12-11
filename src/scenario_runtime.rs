@@ -403,7 +403,7 @@ impl BackgroundLayer {
         })
     }
 
-    fn view(&self) -> Value {
+    fn view(&self, expanded_text: Option<&str>) -> Value {
         let mut view = self.bounds_view();
         view["mask"] = json!(self.mask);
         view["foreground"] = json!(self.foreground);
@@ -430,7 +430,7 @@ impl BackgroundLayer {
                 antialias,
             } => {
                 view["kind"] = json!("text");
-                view["text"] = json!(text);
+                view["text"] = json!(expanded_text.unwrap_or(text));
                 view["font"] = json!(font);
                 view["font_size"] = json!(size);
                 view["rgba"] = json!(rgba);
@@ -468,6 +468,49 @@ pub(crate) struct BackgroundCell {
     layer: Option<BackgroundLayer>,
     classic_visible: Option<bool>,
     classic_text_fixed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wsn_text: Option<WsnText>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WsnText {
+    refresh_names: bool,
+    #[serde(default)]
+    names: BTreeMap<String, String>,
+}
+
+impl WsnText {
+    pub(crate) fn new(refresh_names: bool) -> Self {
+        Self {
+            refresh_names,
+            names: BTreeMap::new(),
+        }
+    }
+}
+
+pub(crate) struct BackgroundVariables<'a> {
+    pub(crate) flags: Option<&'a HashMap<String, Flag>>,
+    pub(crate) steps: Option<&'a HashMap<String, ClassicStep>>,
+    pub(crate) common: Option<&'a crate::wsn_expression::Variables>,
+}
+
+impl BackgroundVariables<'_> {
+    fn expand<'a>(&'a self, text: &str, names: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
+        let markers: &[_] = if self.common.is_some() {
+            &['%', '$', '@', '#']
+        } else {
+            &['%', '$', '#']
+        };
+        text.contains(markers).then(|| {
+            scenario::expand_variables(text, markers, |marker, name| match marker {
+                '%' => Some(Cow::Borrowed(self.flags?.get(name)?.label())),
+                '$' => Some(Cow::Borrowed(self.steps?.get(name)?.label())),
+                '@' => Some(Cow::Owned(self.common?.get(name)?.display())),
+                '#' => names(name).map(Cow::Borrowed),
+                _ => None,
+            })
+        })
+    }
 }
 
 impl BackgroundCell {
@@ -478,6 +521,7 @@ impl BackgroundCell {
         bounds: (i32, i32, u32, i32),
         mask: bool,
         foreground: bool,
+        wsn_text: Option<WsnText>,
     ) -> Self {
         let (x, y, width, height) = bounds;
         Self {
@@ -494,6 +538,7 @@ impl BackgroundCell {
             }),
             classic_visible: None,
             classic_text_fixed: false,
+            wsn_text,
         }
     }
 
@@ -605,13 +650,14 @@ pub(crate) fn write_background_view(
     view: &mut Value,
     cells: &[Rc<BackgroundCell>],
     flag_enabled: impl Fn(&str) -> bool,
+    variables: &BackgroundVariables<'_>,
 ) {
     let layers: Vec<_> = cells
         .iter()
         .filter(|cell| cell.is_visible(&flag_enabled))
-        .filter_map(|cell| cell.layer.as_ref())
+        .filter_map(|cell| cell.layer.as_ref().map(|layer| (cell, layer)))
         .collect();
-    if let [layer] = layers.as_slice() {
+    if let [(_, layer)] = layers.as_slice() {
         if let BackgroundContent::Image(path) = &layer.content {
             if layer.covers_area() {
                 view["background"] = json!({
@@ -622,46 +668,69 @@ pub(crate) fn write_background_view(
         }
     }
     if !layers.is_empty() {
-        view["background_layers"] = Value::Array(layers.iter().map(|layer| layer.view()).collect());
+        view["background_layers"] = Value::Array(
+            layers
+                .into_iter()
+                .map(|(cell, layer)| {
+                    let expanded = match (&cell.wsn_text, &layer.content) {
+                        (Some(wsn), BackgroundContent::Text { text, .. }) => {
+                            variables.expand(text, |name| {
+                                wsn.names
+                                    .get(&name.to_ascii_lowercase())
+                                    .map(String::as_str)
+                            })
+                        }
+                        _ => None,
+                    };
+                    layer.view(expanded.as_deref())
+                })
+                .collect(),
+        );
     }
 }
 
-pub(crate) fn redisplay_classic_backgrounds<'a>(
+pub(crate) fn redisplay_backgrounds<'a>(
     cells: &mut [Rc<BackgroundCell>],
-    steps: Option<&HashMap<String, ClassicStep>>,
-    flags: Option<&HashMap<String, Flag>>,
+    variables: &BackgroundVariables<'_>,
     mut names: impl FnMut(&str) -> ClassicBackgroundNames<'a>,
 ) {
     for cell in cells {
         let visible = cell.flag.is_empty()
-            || flags
+            || variables
+                .flags
                 .and_then(|flags| flags.get(&cell.flag))
                 .is_none_or(|flag| flag.value);
-        let fix_text = visible && !cell.classic_text_fixed;
-        if cell.classic_visible == Some(visible) && !fix_text {
+        let update_text = visible
+            && (!cell.classic_text_fixed
+                || cell.wsn_text.as_ref().is_some_and(|wsn| wsn.refresh_names));
+        if cell.classic_visible == Some(visible) && !update_text {
             continue;
         }
         let cell = Rc::make_mut(cell);
         cell.classic_visible = Some(visible);
-        if fix_text {
+        if update_text {
             if let Some(BackgroundLayer {
                 content: BackgroundContent::Text { text, .. },
                 ..
             }) = &mut cell.layer
             {
-                if text.contains(['%', '$', '#']) {
+                if let Some(wsn) = &mut cell.wsn_text {
+                    if text.contains('#') {
+                        let names = names(text);
+                        wsn.names = ["m", "r", "u", "y", "t", "c"]
+                            .into_iter()
+                            .filter_map(|key| {
+                                names
+                                    .lookup(key)
+                                    .map(|value| (key.to_owned(), value.to_owned()))
+                            })
+                            .collect();
+                    }
+                } else {
                     let names = names(text);
-                    *text = scenario::expand_variables(text, &['%', '$', '#'], |marker, name| {
-                        if marker == '#' {
-                            return names.lookup(name).map(Cow::Borrowed);
-                        }
-                        let label = if marker == '%' {
-                            flags?.get(name)?.label()
-                        } else {
-                            steps?.get(name)?.label()
-                        };
-                        Some(Cow::Borrowed(label))
-                    });
+                    if let Some(expanded) = variables.expand(text, |name| names.lookup(name)) {
+                        *text = expanded;
+                    }
                 }
             }
             cell.classic_text_fixed = true;
@@ -3883,6 +3952,7 @@ impl EventState {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     self.backgrounds = crate::wsn::read_backgrounds(path, cells, false)?;
+                    self.redisplay_classic()?;
                 }
                 Action::ReplaceWsnBackground {
                     name,
@@ -6828,12 +6898,22 @@ impl EventState {
         if self.backgrounds.iter().any(|cell| !cell.flag.is_empty()) {
             let _ = self.variables();
         }
-        write_background_view(view, &self.backgrounds, |name| {
-            self.variables
-                .as_ref()
-                .and_then(|variables| variables.flags.get(name))
-                .is_some_and(|flag| flag.value)
-        });
+        let variables = BackgroundVariables {
+            flags: self.variables.as_ref().map(|variables| &variables.flags),
+            steps: self.classic_steps.as_ref().ok(),
+            common: self.wsn_path.as_ref().map(|_| &self.wsn_variables),
+        };
+        write_background_view(
+            view,
+            &self.backgrounds,
+            |name| {
+                variables
+                    .flags
+                    .and_then(|flags| flags.get(name))
+                    .is_some_and(|flag| flag.value)
+            },
+            &variables,
+        );
     }
 
     fn redisplay_classic(&mut self) -> Result<(), String> {
@@ -6859,10 +6939,13 @@ impl EventState {
         let card = self.card_activation.as_ref().and_then(CardActivation::name);
         let inn = &self.inn_state;
         let status = &self.status;
-        redisplay_classic_backgrounds(
+        redisplay_backgrounds(
             &mut self.backgrounds,
-            self.classic_steps.as_ref().ok(),
-            Some(flags),
+            &BackgroundVariables {
+                flags: Some(flags),
+                steps: self.classic_steps.as_ref().ok(),
+                common: self.wsn_path.as_ref().map(|_| &self.wsn_variables),
+            },
             |text| classic_background_names(text, inn, status, slot, selected, card),
         );
         Ok(())
@@ -7538,6 +7621,7 @@ pub(crate) fn read_classic_backgrounds(
             layer,
             classic_visible: None,
             classic_text_fixed: false,
+            wsn_text: None,
         }));
     }
     Ok(cells)
@@ -7653,6 +7737,7 @@ fn read_backgrounds(input: &mut &[u8]) -> Result<Vec<Rc<BackgroundCell>>, String
             layer,
             classic_visible: None,
             classic_text_fixed: false,
+            wsn_text: None,
         }));
     }
     Ok(cells)
@@ -8436,7 +8521,7 @@ mod tests {
         let mut input = cell.as_slice();
         let cells = read_backgrounds(&mut input).unwrap();
         let image = cells[0].layer.as_ref().unwrap();
-        assert_eq!(image.view()["image_path"], "Scene.bmp");
+        assert_eq!(image.view(None)["image_path"], "Scene.bmp");
         assert!(image.covers_area());
         assert!(input.is_empty());
         assert!(read_backgrounds(&mut &cell[..cell.len() - 1]).is_err());

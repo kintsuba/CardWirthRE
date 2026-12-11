@@ -141,10 +141,13 @@ impl Scene {
         status: &[MemberStatus],
         selected: Option<u8>,
     ) {
-        scenario_runtime::redisplay_classic_backgrounds(
+        scenario_runtime::redisplay_backgrounds(
             &mut self.backgrounds,
-            self.steps.as_ref().ok(),
-            self.flags.as_ref().ok(),
+            &scenario_runtime::BackgroundVariables {
+                flags: self.flags.as_ref().ok(),
+                steps: self.steps.as_ref().ok(),
+                common: self.wsn_path.as_ref().map(|_| &self.wsn_variables),
+            },
             |text| {
                 scenario_runtime::classic_background_names(
                     text,

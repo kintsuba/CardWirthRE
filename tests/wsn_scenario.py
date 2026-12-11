@@ -312,6 +312,40 @@ def check_rated_selection(root):
         assert reply["result"]["message"] == "前の選択を引き継いだ。"
 
 
+def check_background_variables(root):
+    modes = ("<UpdateType>Variables</UpdateType>", "", "<UpdateType>Fixed</UpdateType>",
+             "<UpdateType>All</UpdateType>")
+    cells = "".join(f"""<TextCell><Text>@info@ / @進度@ / %開門% / $段階$ / @未定義@</Text>
+{mode}<Location left="0" top="{i * 20}"/><Size width="480" height="20"/></TextCell>"""
+                    for i, mode in enumerate(modes))
+    summary = SUMMARY.replace("</Variants>", """<Variant defaulttype="String"
+defaultvalue="準備中"><Name>info</Name></Variant></Variants>""")
+    area = f"""<Area><Property><Id>7</Id></Property><BgImages>{cells}</BgImages>
+<MenuCards><MenuCard><Property><Name>前進</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Set type="Variant" variant="info"><Expression>"Progress:[#..]1/3"</Expression></Set>
+<Call type="Package" call="3"/><Redisplay/>
+</ContentsLine></Contents></Event></Events></MenuCard></MenuCards>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Set type="Variant" variant="info"><Expression>"Progress:[...]0/3"</Expression></Set>
+</Contents></Event></Events></Area>"""
+    path = root / "background-variables.wsn"
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("Summary.xml", summary)
+        archive.writestr("Area/01.xml", area)
+        archive.writestr("Package/03.xml", PACKAGE)
+    arrival, advanced = engine_requests(dict(command="start", path=str(path)), dict(command="click", id=0))
+    initial = "Progress:[...]0/3 / 2 / 閉 / 最初 / @未定義@"
+    updated = "Progress:[#..]1/3 / 3 / 開 / 到着 / @未定義@"
+    fixed = "準備中 / 2 / 閉 / 最初 / @未定義@"
+    assert [cell["text"] for cell in arrival["result"]["background_layers"]] == [
+        initial, initial, fixed, initial
+    ]
+    assert [cell["text"] for cell in advanced["result"]["background_layers"]] == [
+        updated, updated, fixed, updated
+    ]
+
+
 def check_battle(root):
     # Use the normal card API to hit the enemy, then reopen the inn in a new engine.
     strike = """<ItemCard><Property>
@@ -343,9 +377,12 @@ def check_battle(root):
 <Location left="51" top="0"/><Size width="64" height="64"/></BgImage>
 <ColorCell><BlendMode>Normal</BlendMode><Color r="20" g="40" b="60"/>
 <Location left="52" top="0"/><Size width="64" height="64"/></ColorCell>
+<TextCell><Text>@進度@</Text><UpdateType>Variables</UpdateType>
+<Location left="54" top="0"/><Size width="64" height="64"/></TextCell>
 <BgImage><ImagePath>skip.jpDc</ImagePath>
 <Location left="53" top="0"/><Size width="64" height="64"/></BgImage>
 </BgImages></Replace>
+<Set type="Variant" variant="進度"><Expression>VAR("進度") + 1</Expression></Set>
 <Replace type="BgImage" cellname="存在しない"><BgImages>
 <ColorCell><Location left="90" top="0"/><Size width="64" height="64"/></ColorCell>
 </BgImages></Replace>
@@ -433,9 +470,10 @@ def check_battle(root):
     assert round_end["result"]["message"] == "番兵が討伐の証を持っている。"
     assert round_end["result"]["speaker_enemy_id"] == 0
     layers = round_end["result"]["background_layers"]
-    assert [cell["x"] for cell in layers] == [0, 30, 51, 52, 60, 65]
+    assert [cell["x"] for cell in layers] == [0, 30, 51, 52, 54, 60, 65]
     assert layers[2]["image_bytes"] == list(INNER_ART)
     assert layers[3]["kind"] == "color"
+    assert layers[4]["kind"] == "text" and layers[4]["text"] == "3"
     assert second["result"]["battle_round"] == 2
     assert "invalid battle target" in invalid["error"]
     assert "result" in ordered
@@ -760,6 +798,7 @@ if __name__ == "__main__":
             check(Path(directory))
             check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
+            check_background_variables(Path(directory))
             check_battle(Path(directory))
             check_beast_grant(Path(directory))
             check_menu_card_name(Path(directory))

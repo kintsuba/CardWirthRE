@@ -203,6 +203,8 @@ WSNの開始要求
 
 文字セルは `kind: "text"` のレイヤーです。位置・寸法に加え、本文の `text`、書体名の `font`、大きさの `font_size`、文字色の `rgba`、書式の `style` を返します。`style` は太字 1、斜体 2、下線 4、取り消し線 8、縁取り 16、縦書き 32 のビットの組み合わせです。縁取りがあれば `border` に `kind`（0 外側、1 内側）、`rgba`、`width` が入ります。WSN でアンチエイリアスの指定が有効なら `antialias: true` が入ります。
 
+WSN の文字セルの `text` にはコモン変数（`@名前@`）、フラグ（`%名前%`）、ステップ（`$名前$`）を展開した本文が入ります。更新方法が `Variables`（省略時も同じ）または `All` の場合は応答時点の変数値を使い、`Fixed` の場合はセルの初回表示時に展開した本文を保持します。たとえばコモン変数 `info` が `Progress:[...]0/3` のとき、`@info@` を参照するセルは `{"kind":"text","text":"Progress:[...]0/3",…}` を返します。
+
 ```json
 {"kind":"text","text":"ﾉ","font":"游明朝 Demibold","font_size":999,"rgba":[255,255,255,255],"style":1,"x":55,"y":-417,"width":890,"height":813,"mask":false,"foreground":false}
 ```

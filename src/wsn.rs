@@ -12,7 +12,7 @@ use crate::event::{
     StepComparison,
 };
 use crate::scenario::{ClassicStep, Flag, Format, NextVariables, Summary, MAX_IMAGE_BYTES};
-use crate::scenario_runtime::{BackgroundCell, BackgroundContent};
+use crate::scenario_runtime::{BackgroundCell, BackgroundContent, WsnText};
 
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EVENT_DEPTH: usize = 64;
@@ -489,6 +489,7 @@ pub(crate) struct Background {
     bounds: (i32, i32, u32, i32),
     mask: bool,
     foreground: bool,
+    text_update: Option<WsnText>,
 }
 
 #[derive(Clone)]
@@ -535,6 +536,11 @@ impl Background {
             foreground: text(cell, "Layer")
                 .parse::<i32>()
                 .is_ok_and(|layer| layer > 200),
+            text_update: match (cell.tag_name().name(), text(cell, "UpdateType")) {
+                ("TextCell", "" | "Variables") => Some(WsnText::new(false)),
+                ("TextCell", "All") => Some(WsnText::new(true)),
+                _ => None,
+            },
         })
     }
 
@@ -560,6 +566,7 @@ impl Background {
             self.bounds,
             self.mask,
             self.foreground,
+            self.text_update.clone(),
         )))
     }
 }

@@ -200,7 +200,20 @@ fn view(session: &AreaSession) -> Result<Value, String> {
         }
     }
     result["party_visible"] = json!(session.scene.party_visible);
-    scenario_runtime::write_background_view(&mut result, &session.scene.backgrounds, |_| true);
+    scenario_runtime::write_background_view(
+        &mut result,
+        &session.scene.backgrounds,
+        |_| true,
+        &scenario_runtime::BackgroundVariables {
+            flags: session.scene.flags.as_ref().ok(),
+            steps: session.scene.steps.as_ref().ok(),
+            common: session
+                .scene
+                .wsn_path
+                .as_ref()
+                .map(|_| &session.scene.wsn_variables),
+        },
+    );
     if session.conversation.ends_scenario() {
         session.inn_state.party.write_view(&mut result);
     } else {
