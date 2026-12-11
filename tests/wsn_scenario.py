@@ -441,6 +441,36 @@ def check_item_loss(root):
         assert json.loads(save.read_bytes())["party"]["members"][0].get("items", []) == []
 
 
+def check_random_portrait(root):
+    area = """<Area><Property><Id>7</Id><Name>港</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Talk type="Message" path="Material/??Random"><Text>#I：何だろう。</Text></Talk>
+<Talk type="Message"><ImagePaths><ImagePath>Material/??Random</ImagePath></ImagePaths>
+<Text>#I：そうか。</Text></Talk>
+<Talk type="Message"><Text>語り手なし。</Text></Talk>
+</ContentsLine></Contents></Event></Events></Area>"""
+    path = root / "random-portrait.wsn"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY)
+        archive.writestr("Area/01.xml", area)
+
+    save = root / "random-portrait.json"
+    names = ["レン", "ミラ"]
+    save.write_text(json.dumps(dict(
+        format="reiwa-cardwirth-inn", version=7, name="検証宿",
+        party=dict(money=0, backpack=[], members=[dict(name=name, coupons={}) for name in names]),
+        adventurers=[], last_adventurer_id=0,
+    )), encoding="utf-8")
+    start = dict(command="start", path=str(path), inn_path=str(save))
+    choose = dict(command="choose", id=0)
+    first, second, plain = engine_requests(start, choose, choose)
+    for reply, line in ((first, "何だろう。"), (second, "そうか。")):
+        view = reply["result"]
+        assert view["portrait"] == "" and "portrait_image" not in view
+        assert view["spans"] == [dict(color="white", text=f'{names[view["speaker_slot"]]}：{line}')]
+    assert "speaker_slot" not in plain["result"]
+
+
 def check_money_branch(root):
     area = """<Area><Property><Id>7</Id><Name>港</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
@@ -509,4 +539,5 @@ if __name__ == "__main__":
             check_item_loss(Path(directory))
             check_item_branch(Path(directory))
             check_money_branch(Path(directory))
+            check_random_portrait(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

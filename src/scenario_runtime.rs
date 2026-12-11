@@ -4518,6 +4518,10 @@ impl EventState {
                 }
                 self.selected
             }
+            "??Random" if self.wsn_path.is_some() => {
+                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                    .map(Selected::Party)
+            }
             "??Random" => self.random_party_member(None),
             "??Unselected" => self.random_party_member(self.selected),
             _ => return Portrait::Image(path),

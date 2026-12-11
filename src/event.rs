@@ -20,6 +20,7 @@ pub struct Conversation {
     jump_depth: usize,
     selected: Option<scenario_runtime::Selected>,
     dialogue_line: Option<(u8, usize)>,
+    message_speaker: Option<u8>,
     member_selection: Option<Vec<u8>>,
     skill_learning: Option<scenario_runtime::SkillLearning>,
     pub bgm: Vec<String>,
@@ -444,6 +445,7 @@ pub(crate) enum Kind {
         scope: u8,
     },
     Message(String, String),
+    WsnRandomMessage(String),
     Dialogue(DialogueSpeaker, Vec<DialogueLine>),
     End {
         complete: bool,
@@ -779,6 +781,7 @@ impl Conversation {
         let node = &self.tree.nodes[self.current?];
         match &node.kind {
             Kind::Message(text, portrait) => Some((text, portrait)),
+            Kind::WsnRandomMessage(text) => Some((text, "")),
             Kind::Dialogue(_, lines) => {
                 let (_, line) = self.dialogue_line?;
                 Some((&lines[line].text, ""))
@@ -788,7 +791,9 @@ impl Conversation {
     }
 
     pub(crate) fn speaker_slot(&self) -> Option<u8> {
-        self.dialogue_line.map(|(slot, _)| slot)
+        self.dialogue_line
+            .map(|(slot, _)| slot)
+            .or(self.message_speaker)
     }
 
     pub(crate) fn selected_slot(&self) -> Option<u8> {
@@ -948,6 +953,7 @@ impl Conversation {
         self.waits_ms.clear();
         self.current = None;
         self.dialogue_line = None;
+        self.message_speaker = None;
         self.member_selection = None;
         self.skill_learning = None;
         loop {
@@ -964,7 +970,13 @@ impl Conversation {
             let node = &tree.nodes[id];
             next = self.child(node, scene, |_| true)?;
             match &node.kind {
-                Kind::Message(text, _) if self.shows_message(node, text, scene)? => {
+                Kind::Message(text, _) | Kind::WsnRandomMessage(text)
+                    if self.shows_message(node, text, scene)? =>
+                {
+                    if matches!(node.kind, Kind::WsnRandomMessage(_)) {
+                        self.message_speaker =
+                            classic_random_member(status, inn_state.party.members.as_deref());
+                    }
                     self.current = Some(id);
                     return Ok(());
                 }
@@ -1510,7 +1522,7 @@ impl Conversation {
                         next = self.boolean_child(node, found, scene)?;
                     }
                 }
-                Kind::Start | Kind::Message(_, _) => (),
+                Kind::Start | Kind::Message(_, _) | Kind::WsnRandomMessage(_) => (),
                 Kind::ChangeArea(id) => {
                     self.area_change = Some(*id);
                     return Ok(());
@@ -2170,6 +2182,7 @@ pub(crate) fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation 
         jump_depth: 0,
         selected: None,
         dialogue_line: None,
+        message_speaker: None,
         member_selection: None,
         skill_learning: None,
         bgm: Vec::new(),

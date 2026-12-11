@@ -21,6 +21,11 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::BadEnd => Action::BadEnd,
         Kind::BranchIsBattle => Action::BranchIsBattle,
         Kind::BreakEffect => Action::BreakEffect,
+        Kind::WsnRandomMessage(text) => Action::Message {
+            text: text.clone(),
+            portrait: "??Random".into(),
+            columns: 1,
+        },
         Kind::Message(text, portrait) => Action::Message {
             text: text.clone(),
             portrait: portrait.clone(),

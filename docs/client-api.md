@@ -202,7 +202,11 @@ WSNの開始要求
 色セルは `kind: "color"` のレイヤーです。位置・寸法に加え、`rgba`（RGBA 各成分は 0〜255）、`blend`（0 通常、2 加算、3 減算、4 乗算）、`gradient`（0 なし、1 左から右、2 上から下）を返します。グラデーションがある場合は `end_rgba` に終点の色を返します。
 
 
-WSNの会話でシナリオ内の画像を表示する場合、`portrait` に相対パスを、`portrait_image` に画像のバイト値（0〜255）の配列を返します。画像がないときは `portrait_image` を省略します。冒険者の台詞には `speaker_slot` が入ります。
+WSNの会話でシナリオ内の画像を表示する場合、`portrait` に相対パスを、`portrait_image` に画像のバイト値（0〜255）の配列を返します。画像がないときは `portrait_image` を省略します。冒険者の台詞には `speaker_slot` が入ります。WSN の会話で画像指定が `??Random` で終わる場合も、行動可能な冒険者を優先して話者を選びます。話者を選べたときは `portrait` が空になり、`spans` の `#I` は話者名に展開されます。
+
+```json
+{"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"#I、見つけた。","spans":[{"color":"white","text":"レン、見つけた。"}],"choices":[{"id":0,"label":"OK"}],"portrait":"","speaker_slot":0}}
+```
 
 WSNの会話応答例です。
 

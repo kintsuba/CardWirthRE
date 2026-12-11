@@ -712,14 +712,19 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 _ => return Ok(unsupported()),
             },
         ),
-        ("Talk", "Message") => Kind::Message(
-            display_text(text(xml, "Text")),
-            if child(xml, "ImagePaths").is_some() {
+        ("Talk", "Message") => {
+            let portrait = if child(xml, "ImagePaths").is_some() {
                 image_path(xml)
             } else {
                 attr("path").replace('\\', "/")
-            },
-        ),
+            };
+            let text = display_text(text(xml, "Text"));
+            if portrait.ends_with("??Random") {
+                Kind::WsnRandomMessage(text)
+            } else {
+                Kind::Message(text, portrait)
+            }
+        }
         ("Talk", "Dialog") => {
             let speaker = match attr("targetm") {
                 "Selected" => DialogueSpeaker::Selected,
