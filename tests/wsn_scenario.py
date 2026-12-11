@@ -296,7 +296,10 @@ def check_battle(root):
 <ColorCell><Location left="90" top="0"/><Size width="64" height="64"/></ColorCell>
 </BgImages></Replace>
 <Branch type="Item" id="2" number="1" targets="Field"><Contents>
-<Talk type="Message" name="○"><Text>番兵が討伐の証を持っている。</Text></Talk>
+<Branch type="Coupon" name="○" targets="Field" coupon="番兵の称号"><Contents>
+<Talk type="Message" name="○" path="??Selected"><Text>番兵が討伐の証を持っている。</Text></Talk>
+<Talk type="Message" name="×"><Text>称号を持つ番兵がいない。</Text></Talk>
+</Contents></Branch>
 <Talk type="Message" name="×"><Text>討伐の証は見つからない。</Text></Talk>
 </Contents></Branch>
 </ContentsLine></Contents></Event>
@@ -307,7 +310,7 @@ def check_battle(root):
 </Events></Battle>"""
     cast = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
 <Life max="12">12</Life><Status><Bind duration="10"/></Status>
-<ImagePath>Material/奥.bmp</ImagePath></Property>
+<ImagePath>Material/奥.bmp</ImagePath><Coupons><Coupon value="0">番兵の称号</Coupon></Coupons></Property>
 <ItemCards><ItemCard><Property><LinkId>2</LinkId></Property></ItemCard></ItemCards></CastCard>"""
     area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
@@ -363,6 +366,7 @@ def check_battle(root):
     assert (enemy["x"], enemy["y"], enemy["targetable"]) == (20, 30, True)
     assert first_round["battle_hands"][0][1]["name"] == "試練の札"
     assert round_end["result"]["message"] == "番兵が討伐の証を持っている。"
+    assert round_end["result"]["speaker_enemy_id"] == 0
     layers = round_end["result"]["background_layers"]
     assert [cell["x"] for cell in layers] == [0, 30, 51, 52, 60, 65]
     assert layers[2]["image_bytes"] == list(INNER_ART)

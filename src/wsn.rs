@@ -999,7 +999,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             call: true,
         },
         ("Branch", "Coupon")
-            if matches!(attr("targets"), "Selected" | "Random" | "Party")
+            if matches!(attr("targets"), "Selected" | "Random" | "Party" | "Field")
                 && child(xml, "Coupons").is_none()
                 && !bool_value(xml.attribute("invert").unwrap_or("False"), "coupon invert")?
                 && !bool_value(
@@ -1012,6 +1012,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 scope: match attr("targets") {
                     "Selected" => 0,
                     "Random" => 1,
+                    "Field" => 3,
                     _ => 2,
                 },
             }
