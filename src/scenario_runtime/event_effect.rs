@@ -8,6 +8,13 @@ const EXCLUDED_TARGET: &str = "＠効果対象外";
 const EVENT_TARGET: &str = "＠イベント対象";
 const CARD_USER: &str = "＠使用者";
 
+pub(super) fn is_effect_coupon(name: &str) -> bool {
+    matches!(
+        name,
+        EFFECT_TARGET | EXCLUDED_TARGET | EVENT_TARGET | CARD_USER
+    )
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum EffectTargetScope {
     Selected,

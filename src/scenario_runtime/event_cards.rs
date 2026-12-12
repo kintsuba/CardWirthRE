@@ -254,6 +254,189 @@ pub(crate) fn write_summons(view: &mut Value, party_beasts: &PartyBeasts, slot: 
     }
 }
 
+pub(super) trait WsnItemSearch {
+    fn selected_target(&self, selected: Option<Selected>) -> Option<Selected>;
+    fn party_candidates(&self) -> Vec<u8>;
+    fn random_party_member(&self) -> Option<Selected>;
+    fn companions(&self) -> &Companions;
+    fn item_enemies(&mut self) -> Result<Vec<Selected>, String>;
+    fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String>;
+    fn party(&self) -> &Party;
+    fn cast(&mut self, target: Selected) -> Result<&CastState, String>;
+}
+
+impl WsnItemSearch for EventState {
+    fn selected_target(&self, selected: Option<Selected>) -> Option<Selected> {
+        self.resolve_classic_member(selected)
+    }
+
+    fn party_candidates(&self) -> Vec<u8> {
+        self.classic_card_candidates()
+    }
+
+    fn random_party_member(&self) -> Option<Selected> {
+        event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+            .map(Selected::Party)
+    }
+
+    fn companions(&self) -> &Companions {
+        &self.classic_companions
+    }
+
+    fn item_enemies(&mut self) -> Result<Vec<Selected>, String> {
+        Ok(self
+            .visible_card_search_enemies()?
+            .into_iter()
+            .map(Selected::Enemy)
+            .filter(|&enemy| !self.fighter_reversed(enemy))
+            .collect())
+    }
+
+    fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
+        EventState::item_identity(self, id)
+    }
+
+    fn party(&self) -> &Party {
+        &self.inn_state.party
+    }
+
+    fn cast(&mut self, target: Selected) -> Result<&CastState, String> {
+        self.cast_state(target).map(|cast| &*cast)
+    }
+}
+
+fn companion_item_targets(companions: &Companions) -> impl Iterator<Item = Selected> + '_ {
+    companions
+        .0
+        .iter()
+        .filter(|cast| !cast.state.status.vanished && !cast.state.coupons.contains_key("：Ｒ"))
+        .map(|cast| Selected::Companion(cast.id))
+}
+
+pub(super) fn wsn_item_branch(
+    search: &mut impl WsnItemSearch,
+    branch: WsnItemBranch,
+    initial: Option<Selected>,
+) -> Result<(bool, SelectionUpdate<Selected>), String> {
+    let mut selected = initial;
+    let result = |found, selected| Ok((found, SelectionUpdate::between(initial, selected)));
+    use WsnItemScope::{
+        Backpack, Companions, Enemy, Field, FieldCasts, Party, PartyAndBackpack, Random,
+    };
+    let WsnItemBranch {
+        id,
+        quantity,
+        scope,
+        invert,
+    } = branch;
+    let Some((name, description)) = search.item_identity(id)? else {
+        return result(false, selected);
+    };
+    if scope == WsnItemScope::Selected {
+        selected = search.selected_target(selected);
+        let Some(target) = selected else {
+            return result(false, selected);
+        };
+        let count = count_wsn_items(search, Some(target), &name, &description)?;
+        return result((count >= quantity) != invert, selected);
+    }
+    // None represents the backpack. Field tests each holder separately.
+    let mut holders: Vec<_> = match scope {
+        Party | Random | PartyAndBackpack | Field | FieldCasts => search
+            .party_candidates()
+            .into_iter()
+            .map(Selected::Party)
+            .map(Some)
+            .collect(),
+        _ => Vec::new(),
+    };
+    if matches!(scope, Backpack | PartyAndBackpack | Field) {
+        holders.push(None);
+    }
+    if matches!(scope, Enemy | Field | FieldCasts) {
+        holders.extend(search.item_enemies()?.into_iter().map(Some));
+    }
+    if scope == Companions {
+        holders.extend(companion_item_targets(search.companions()).map(Some));
+    }
+
+    let mut total = 0_u32;
+    let mut first_member = None;
+    for holder in holders {
+        let count = count_wsn_items(search, holder, &name, &description)?;
+        let found = (count >= quantity) != invert;
+        match scope {
+            Party if !found => {
+                selected = holder;
+                return result(false, selected);
+            }
+            Party => {}
+            PartyAndBackpack => {
+                total = total.saturating_add(count);
+                if first_member.is_none() && found {
+                    first_member = holder;
+                }
+            }
+            _ if found => {
+                return result(true, holder.or(selected));
+            }
+            _ => {}
+        }
+    }
+    match scope {
+        Party => result(true, search.random_party_member().or(selected)),
+        PartyAndBackpack => result((total >= quantity) != invert, first_member.or(selected)),
+        _ => result(false, selected),
+    }
+}
+
+fn count_wsn_items(
+    search: &mut impl WsnItemSearch,
+    holder: Option<Selected>,
+    name: &str,
+    description: &str,
+) -> Result<u32, String> {
+    match holder {
+        None => search
+            .party()
+            .backpack
+            .iter()
+            .try_fold(0_u32, |count, card| {
+                Ok(count.saturating_add(matching_item_quantity(card, name, description)?))
+            }),
+        Some(Selected::Party(slot)) => search
+            .party()
+            .members
+            .as_ref()
+            .and_then(|members| members.get(usize::from(slot)))
+            .into_iter()
+            .flat_map(|member| &member.items)
+            .try_fold(0, |count, card| {
+                Ok(count + u32::from(equipped_item_matches(card, name, description)?))
+            }),
+        Some(cast) => Ok(search
+            .cast(cast)?
+            .item_cards
+            .iter()
+            .filter(|card| card.matches_identity(name, description))
+            .count() as u32),
+    }
+}
+
+pub(super) fn classic_item_identity(
+    directory: &Path,
+    wsn_files: Option<&crate::wsn::Files>,
+    id: u32,
+) -> Result<Option<(String, String)>, String> {
+    if let Some(files) = wsn_files {
+        wsn_content::card_identity(files, "ItemCard", id)
+    } else {
+        crate::cards::find_item_optional(directory, id as i32)?
+            .map(|(name, bytes)| Ok((name, crate::cards::classic_item_description(&bytes)?)))
+            .transpose()
+    }
+}
+
 impl EventState {
     fn load_shared_card(&self, id: u32, header: Header) -> Result<NextCardStack, String> {
         let wid = find_wid(&self.directory, id, header)?;
@@ -608,133 +791,10 @@ impl EventState {
     }
 
     pub(super) fn wsn_item_branch(&mut self, branch: WsnItemBranch) -> Result<bool, String> {
-        use WsnItemScope::{
-            Backpack, Companions, Enemy, Field, FieldCasts, Party, PartyAndBackpack, Random,
-        };
-        let WsnItemBranch {
-            id,
-            quantity,
-            scope,
-            invert,
-        } = branch;
-        let Some((name, description)) = self.item_identity(id)? else {
-            return Ok(false);
-        };
-        if scope == WsnItemScope::Selected {
-            let Some(target) = self.classic_selected_member() else {
-                return Ok(false);
-            };
-            let count = self.count_wsn_items(Some(target), &name, &description)?;
-            return Ok((count >= quantity) != invert);
-        }
-        // None represents the backpack. Field tests each holder separately.
-        let mut holders: Vec<_> = match scope {
-            Party | Random | PartyAndBackpack | Field | FieldCasts => self
-                .classic_card_candidates()
-                .into_iter()
-                .map(Selected::Party)
-                .map(Some)
-                .collect(),
-            _ => Vec::new(),
-        };
-        if matches!(scope, Backpack | PartyAndBackpack | Field) {
-            holders.push(None);
-        }
-        if matches!(scope, Enemy | Field | FieldCasts) {
-            holders.extend(
-                self.visible_card_search_enemies()?
-                    .into_iter()
-                    .map(Selected::Enemy)
-                    .filter(|&enemy| !self.fighter_reversed(enemy))
-                    .map(Some),
-            );
-        }
-        if scope == Companions {
-            holders.extend(
-                self.classic_companions
-                    .0
-                    .iter()
-                    .map(|cast| Selected::Companion(cast.id))
-                    .filter(|&cast| !self.fighter_vanished(cast) && !self.fighter_reversed(cast))
-                    .map(Some),
-            );
-        }
-
-        let mut total = 0_u32;
-        let mut first_member = None;
-        for holder in holders {
-            let count = self.count_wsn_items(holder, &name, &description)?;
-            let found = (count >= quantity) != invert;
-            match scope {
-                Party if !found => {
-                    self.selected = holder;
-                    return Ok(false);
-                }
-                Party => {}
-                PartyAndBackpack => {
-                    total = total.saturating_add(count);
-                    if first_member.is_none() && found {
-                        first_member = holder;
-                    }
-                }
-                _ if found => {
-                    self.selected = holder.or(self.selected);
-                    return Ok(true);
-                }
-                _ => {}
-            }
-        }
-        match scope {
-            Party => {
-                self.selected = event::classic_random_member(
-                    &self.status,
-                    self.inn_state.party.members.as_deref(),
-                )
-                .map(Selected::Party)
-                .or(self.selected);
-                Ok(true)
-            }
-            PartyAndBackpack => {
-                self.selected = first_member.or(self.selected);
-                Ok((total >= quantity) != invert)
-            }
-            _ => Ok(false),
-        }
-    }
-
-    fn count_wsn_items(
-        &mut self,
-        holder: Option<Selected>,
-        name: &str,
-        description: &str,
-    ) -> Result<u32, String> {
-        match holder {
-            None => self
-                .inn_state
-                .party
-                .backpack
-                .iter()
-                .try_fold(0_u32, |count, card| {
-                    Ok(count.saturating_add(matching_item_quantity(card, name, description)?))
-                }),
-            Some(Selected::Party(slot)) => self
-                .inn_state
-                .party
-                .members
-                .as_ref()
-                .and_then(|members| members.get(usize::from(slot)))
-                .into_iter()
-                .flat_map(|member| &member.items)
-                .try_fold(0, |count, card| {
-                    Ok(count + u32::from(equipped_item_matches(card, name, description)?))
-                }),
-            Some(cast) => Ok(self
-                .cast_state(cast)?
-                .item_cards
-                .iter()
-                .filter(|card| card.matches_identity(name, description))
-                .count() as u32),
-        }
+        let selected = self.selected;
+        let (found, selection) = wsn_item_branch(self, branch, selected)?;
+        selection.apply_to(&mut self.selected);
+        Ok(found)
     }
 
     pub(super) fn has_item(&mut self, id: u32, quantity: u32, scope: u8) -> Result<bool, String> {
@@ -1113,12 +1173,8 @@ impl EventState {
     }
 
     fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
-        if let Some(path) = &self.wsn_files {
-            wsn_content::card_identity(path, "ItemCard", id)
-        } else if self.classic {
-            crate::cards::find_item_optional(&self.directory, id as i32)?
-                .map(|(name, bytes)| Ok((name, crate::cards::classic_item_description(&bytes)?)))
-                .transpose()
+        if self.classic || self.wsn_files.is_some() {
+            classic_item_identity(&self.directory, self.wsn_files.as_deref(), id)
         } else {
             self.shared_card_identity(id, Header::Item).map(Some)
         }

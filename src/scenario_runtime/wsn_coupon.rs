@@ -20,37 +20,187 @@ pub(crate) struct WsnCouponBranch {
     pub(crate) multi: bool,
 }
 
+pub(super) trait CouponSearch {
+    fn selected_target(&self, selected: Option<Selected>) -> Option<Selected>;
+    fn coupon_targets(&mut self, scope: WsnCouponScope) -> Result<Vec<Selected>, String>;
+    fn has_coupon(&mut self, target: Selected, name: &str) -> Result<bool, String>;
+    fn expand_name(&self, name: &str, selected: Option<Selected>) -> String;
+}
+
+pub(super) fn coupon_branch<'a, C: CouponSearch, T: Copy>(
+    search: &mut C,
+    branch: &WsnCouponBranch,
+    initial_selection: Option<Selected>,
+    children: impl IntoIterator<Item = (T, &'a str)>,
+    mut check: impl FnMut(&mut C, T, Option<Selected>) -> Result<bool, String>,
+) -> Result<(Option<T>, SelectionUpdate<Selected>), String> {
+    use WsnCouponScope::{Companions, Selected as SelectedScope};
+
+    let mut selected = initial_selection;
+    let children = children.into_iter();
+    let expand = |search: &C, name: &str, selected| {
+        if branch.spchars {
+            search.expand_name(name, selected)
+        } else {
+            name.to_owned()
+        }
+    };
+    let label = if !branch.multi && branch.names.is_empty() {
+        "×"
+    } else {
+        // Boolean substitutions see the selection before scope resolution.
+        let names: Vec<_> = branch
+            .names
+            .iter()
+            .map(|name| expand(search, name, selected))
+            .collect();
+        let targets = if branch.scope == SelectedScope {
+            selected = search.selected_target(selected);
+            selected.into_iter().collect()
+        } else {
+            search.coupon_targets(branch.scope)?
+        };
+        if branch.multi {
+            let mut fallback = None;
+            for (child, name) in children {
+                if !check(search, child, selected)? {
+                    continue;
+                }
+                let name = expand(search, name, selected);
+                if name.is_empty() {
+                    fallback.get_or_insert(child);
+                    if targets.is_empty() {
+                        break;
+                    }
+                } else if match_coupons(search, &targets, &[name], branch, &mut selected)? {
+                    return Ok((
+                        Some(child),
+                        SelectionUpdate::between(initial_selection, selected),
+                    ));
+                }
+            }
+            return Ok((
+                fallback,
+                SelectionUpdate::between(initial_selection, selected),
+            ));
+        }
+        let found = if targets.is_empty() && branch.scope != Companions {
+            selected = None;
+            branch.scope != SelectedScope
+        } else if names.len() == 1 && names[0] == event::CLASSIC_MP3_COUPON {
+            !branch.invert
+        } else {
+            match_coupons(search, &targets, &names, branch, &mut selected)?
+        };
+        if found {
+            "○"
+        } else {
+            "×"
+        }
+    };
+    for (child, name) in children {
+        if name == label && check(search, child, selected)? {
+            return Ok((
+                Some(child),
+                SelectionUpdate::between(initial_selection, selected),
+            ));
+        }
+    }
+    Ok((None, SelectionUpdate::between(initial_selection, selected)))
+}
+
+fn match_coupons(
+    search: &mut impl CouponSearch,
+    targets: &[Selected],
+    names: &[String],
+    branch: &WsnCouponBranch,
+    selection: &mut Option<Selected>,
+) -> Result<bool, String> {
+    let every_target = branch.scope == WsnCouponScope::Party;
+    let every_name = !branch.multi && branch.all;
+    let invert = !branch.multi && branch.invert;
+    let mut found = false;
+    let mut selected = None;
+    for &target in targets {
+        let mut matched = every_name;
+        for name in names {
+            matched = name == event::CLASSIC_MP3_COUPON || search.has_coupon(target, name)?;
+            if matched != every_name {
+                break;
+            }
+        }
+        found = matched != invert;
+        if found != every_target {
+            selected = Some(target);
+            break;
+        }
+    }
+    if branch.scope != WsnCouponScope::Selected && (!branch.multi || found) {
+        *selection = selected;
+    }
+    Ok(found)
+}
+
+pub(super) fn party_coupon_targets(
+    party: &Party,
+    status: &[MemberStatus],
+    scope: WsnCouponScope,
+) -> Vec<Selected> {
+    use WsnCouponScope::{Field, Party, Random};
+    if !matches!(scope, Random | Party | Field) {
+        return Vec::new();
+    }
+    event::member_candidates(status, true)
+        .into_iter()
+        .filter(|&slot| scope != Party || !party.member_reversed(slot))
+        .map(Selected::Party)
+        .collect()
+}
+
+pub(super) fn companion_coupon_targets(
+    companions: &Companions,
+) -> impl Iterator<Item = Selected> + '_ {
+    companions
+        .0
+        .iter()
+        .filter(|cast| !cast.state.status.vanished)
+        .map(|cast| Selected::Companion(cast.id))
+}
+
 impl EventState {
     pub(super) fn wsn_coupon_branch(
         &mut self,
         node: &Node,
         branch: &WsnCouponBranch,
     ) -> Result<Option<Rc<Node>>, String> {
-        use WsnCouponScope::{Companions, Enemy, Field, Party, Random};
+        let initial_selection = self.selected;
+        let result = coupon_branch(
+            self,
+            branch,
+            initial_selection,
+            node.children
+                .iter()
+                .map(|child| (child, child.name.as_str())),
+            |state, child, selected| {
+                state.selected = selected;
+                state.check(&child.action)
+            },
+        );
+        self.selected = initial_selection;
+        let (child, selection) = result?;
+        selection.apply_to(&mut self.selected);
+        Ok(child.cloned())
+    }
+}
 
-        if !branch.multi && branch.names.is_empty() {
-            return self.child(node, |name| name == "×");
-        }
-        let expand = |state: &Self, name: &str| {
-            if branch.spchars {
-                state.expand_wsn_coupon_name(name)
-            } else {
-                name.to_owned()
-            }
-        };
-        // In the boolean branch, substitutions see the selection before scope resolution.
-        let names: Vec<_> = branch.names.iter().map(|name| expand(self, name)).collect();
-        let scope = branch.scope;
-        let mut targets = match scope {
-            WsnCouponScope::Selected => self.classic_selected_member().into_iter().collect(),
-            Random | Party | Field => self
-                .member_candidates(true)
-                .into_iter()
-                .map(Selected::Party)
-                .filter(|&target| scope != Party || !self.fighter_reversed(target))
-                .collect(),
-            Enemy | Companions => Vec::new(),
-        };
+impl CouponSearch for EventState {
+    fn selected_target(&self, selected: Option<Selected>) -> Option<Selected> {
+        self.resolve_classic_member(selected)
+    }
+
+    fn coupon_targets(&mut self, scope: WsnCouponScope) -> Result<Vec<Selected>, String> {
+        use WsnCouponScope::{Companions, Enemy, Field};
+        let mut targets = party_coupon_targets(&self.inn_state.party, &self.status, scope);
         if matches!(scope, Field | Enemy) {
             targets.extend(
                 self.visible_card_search_enemies()?
@@ -59,85 +209,21 @@ impl EventState {
             );
         }
         if scope == Companions {
-            targets.extend(
-                self.classic_companions
-                    .0
-                    .iter()
-                    .map(|cast| Selected::Companion(cast.id))
-                    .filter(|&target| !self.fighter_vanished(target)),
-            );
+            targets.extend(companion_coupon_targets(&self.classic_companions));
         }
-
-        if branch.multi {
-            let mut fallback = None;
-            for child in &node.children {
-                if !self.check(&child.action)? {
-                    continue;
-                }
-                let name = expand(self, &child.name);
-                if name.is_empty() {
-                    fallback.get_or_insert_with(|| child.clone());
-                    if targets.is_empty() {
-                        break;
-                    }
-                } else if self.match_wsn_coupons(&targets, &[name], branch)? {
-                    return Ok(Some(child.clone()));
-                }
-            }
-            return Ok(fallback);
-        }
-        let found = if targets.is_empty() && scope != Companions {
-            self.selected = None;
-            scope != WsnCouponScope::Selected
-        } else if names.len() == 1 && names[0] == event::CLASSIC_MP3_COUPON {
-            !branch.invert
-        } else {
-            self.match_wsn_coupons(&targets, &names, branch)?
-        };
-        self.child(node, |name| name == if found { "○" } else { "×" })
+        Ok(targets)
     }
 
-    fn match_wsn_coupons(
-        &mut self,
-        targets: &[Selected],
-        names: &[String],
-        branch: &WsnCouponBranch,
-    ) -> Result<bool, String> {
-        let every_target = branch.scope == WsnCouponScope::Party;
-        let every_name = !branch.multi && branch.all;
-        let invert = !branch.multi && branch.invert;
-        let mut found = false;
-        let mut selected = None;
-        for &target in targets {
-            let mut matched = every_name;
-            for name in names {
-                matched =
-                    name == event::CLASSIC_MP3_COUPON || self.fighter_has_coupon(target, name)?;
-                if matched != every_name {
-                    break;
-                }
-            }
-            found = matched != invert;
-            if found != every_target {
-                selected = Some(target);
-                break;
-            }
-        }
-        if branch.scope != WsnCouponScope::Selected && (!branch.multi || found) {
-            self.selected = selected;
-        }
-        Ok(found)
+    fn has_coupon(&mut self, target: Selected, name: &str) -> Result<bool, String> {
+        self.fighter_has_coupon(target, name)
     }
 
-    fn expand_wsn_coupon_name(&self, name: &str) -> String {
-        let slot = match self.selected {
+    fn expand_name(&self, name: &str, selection: Option<Selected>) -> String {
+        let slot = match selection {
             Some(Selected::Party(slot)) => Some(slot),
             _ => None,
         };
-        let selected = match self
-            .selected
-            .filter(|&target| !self.fighter_vanished(target))
-        {
+        let selected = match selection.filter(|&target| !self.fighter_vanished(target)) {
             Some(Selected::Party(slot)) => self.inn_state.party.member_name(slot),
             Some(Selected::Enemy(index)) => self
                 .battle

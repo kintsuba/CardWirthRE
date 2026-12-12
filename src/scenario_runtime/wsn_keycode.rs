@@ -96,64 +96,130 @@ impl WsnKeycodeBranch {
     }
 }
 
+pub(super) trait KeycodeSearch {
+    fn selected_target(&self, selected: Option<Selected>) -> Option<Selected>;
+    fn party_candidates(&self) -> Vec<u8>;
+    fn member_keycode(
+        &mut self,
+        owner: Selected,
+        branch: &WsnKeycodeBranch,
+    ) -> Result<Option<WsnSelectedCard>, String>;
+    fn backpack_keycode(
+        &self,
+        branch: &WsnKeycodeBranch,
+    ) -> Result<Option<WsnSelectedCard>, String>;
+    fn card_is_in_hand(&mut self, card: &WsnSelectedCard) -> Result<bool, String>;
+}
+
+pub(super) struct KeycodeResult {
+    pub(super) found: bool,
+    pub(super) member: SelectionUpdate<Selected>,
+    // A successful search can replace the selected card. Other outcomes keep it.
+    pub(super) card: Option<WsnSelectedCard>,
+}
+
+pub(super) fn keycode_branch(
+    search: &mut impl KeycodeSearch,
+    branch: &WsnKeycodeBranch,
+    initial: Option<Selected>,
+    selected_card: Option<&WsnSelectedCard>,
+) -> Result<KeycodeResult, String> {
+    use WsnKeycodeScope::*;
+
+    let mut selected = initial;
+    let result = |found, selected, card| KeycodeResult {
+        found,
+        member: SelectionUpdate::between(initial, selected),
+        card,
+    };
+    if branch.keycode.is_empty() {
+        return Ok(result(false, selected, None));
+    }
+    let mut targets = match branch.scope {
+        Selected => {
+            selected = search.selected_target(selected);
+            selected.into_iter().map(Some).collect()
+        }
+        Party | PartyAndBackpack => search
+            .party_candidates()
+            .into_iter()
+            .map(super::Selected::Party)
+            .map(Some)
+            .collect(),
+        Backpack => Vec::new(),
+        SelectedCard => {
+            let card = selected_card.filter(|card| branch.matches(card));
+            let eligible = if let Some(card) = card {
+                branch.includes(card.kind) || (branch.hand && search.card_is_in_hand(card)?)
+            } else {
+                false
+            };
+            if eligible && !branch.invert {
+                selected = card.and_then(|card| card.owner).or(selected);
+            }
+            return Ok(result(eligible != branch.invert, selected, None));
+        }
+    };
+    if matches!(branch.scope, Backpack | PartyAndBackpack) {
+        targets.push(None);
+    }
+    for owner in targets {
+        let found = match owner {
+            Some(owner) => search.member_keycode(owner, branch)?,
+            None => search.backpack_keycode(branch)?,
+        };
+        if found.is_some() != branch.invert {
+            return Ok(result(
+                true,
+                owner.or(selected),
+                found.filter(|_| branch.select_card),
+            ));
+        }
+    }
+    Ok(result(false, selected, None))
+}
+
+impl KeycodeSearch for EventState {
+    fn selected_target(&self, selected: Option<Selected>) -> Option<Selected> {
+        self.resolve_classic_member(selected)
+    }
+
+    fn party_candidates(&self) -> Vec<u8> {
+        self.classic_card_candidates()
+    }
+
+    fn member_keycode(
+        &mut self,
+        owner: Selected,
+        branch: &WsnKeycodeBranch,
+    ) -> Result<Option<WsnSelectedCard>, String> {
+        self.find_member_keycode(owner, branch)
+    }
+
+    fn backpack_keycode(
+        &self,
+        branch: &WsnKeycodeBranch,
+    ) -> Result<Option<WsnSelectedCard>, String> {
+        find_backpack_keycode(&self.inn_state.party, branch)
+    }
+
+    fn card_is_in_hand(&mut self, card: &WsnSelectedCard) -> Result<bool, String> {
+        self.selected_card_is_in_hand(card)
+    }
+}
+
 impl EventState {
     pub(super) fn wsn_keycode_branch(&mut self, branch: &WsnKeycodeBranch) -> Result<bool, String> {
-        use WsnKeycodeScope::*;
-
-        if branch.keycode.is_empty() {
-            return Ok(false);
+        let selected = self.selected;
+        let card = matches!(branch.scope, WsnKeycodeScope::SelectedCard)
+            .then(|| self.wsn_selected_card.clone())
+            .flatten();
+        let result = keycode_branch(self, branch, selected, card.as_ref())?;
+        result.member.apply_to(&mut self.selected);
+        if let Some(card) = result.card {
+            self.wsn_selected_card = Some(card);
         }
-        let mut targets = match branch.scope {
-            WsnKeycodeScope::Selected => self
-                .classic_selected_member()
-                .into_iter()
-                .map(Some)
-                .collect(),
-            Party | PartyAndBackpack => self
-                .classic_card_candidates()
-                .into_iter()
-                .map(super::Selected::Party)
-                .map(Some)
-                .collect(),
-            Backpack => Vec::new(),
-            SelectedCard => {
-                let found = self
-                    .wsn_selected_card
-                    .clone()
-                    .filter(|card| branch.matches(card));
-                let eligible = if let Some(card) = &found {
-                    branch.includes(card.kind)
-                        || (branch.hand && self.selected_card_is_in_hand(card)?)
-                } else {
-                    false
-                };
-                if eligible && !branch.invert {
-                    if let Some(owner) = found.and_then(|card| card.owner) {
-                        self.selected = Some(owner);
-                    }
-                }
-                return Ok(eligible != branch.invert);
-            }
-        };
-        if matches!(branch.scope, Backpack | PartyAndBackpack) {
-            targets.push(None);
-        }
-        for owner in targets {
-            let found = match owner {
-                Some(owner) => self.find_member_keycode(owner, branch)?,
-                None => self.find_backpack_keycode(branch)?,
-            };
-            if found.is_some() != branch.invert {
-                self.selected = owner.or(self.selected);
-                if branch.select_card {
-                    if let Some(card) = found {
-                        self.wsn_selected_card = Some(card);
-                    }
-                }
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(result.found)
     }
 
     fn selected_card_is_in_hand(&mut self, card: &WsnSelectedCard) -> Result<bool, String> {
@@ -216,91 +282,12 @@ impl EventState {
                 }
             }
         }
-        if let Selected::Party(slot) = owner {
-            let member = self
-                .inn_state
-                .party
-                .members
-                .as_ref()
-                .and_then(|members| members.get(usize::from(slot)));
-            if branch.skill {
-                for (index, skill) in member
-                    .into_iter()
-                    .flat_map(|member| &member.skills)
-                    .enumerate()
-                {
-                    let source = BattleCard::Skill {
-                        slot: index as u32,
-                        name: skill.name.as_str().into(),
-                    };
-                    let card = skill_keycodes(skill)?.held(owner, Some(&source));
-                    if branch.matches(&card) {
-                        return Ok(Some(card));
-                    }
-                }
+        match owner {
+            Selected::Party(_) => {
+                find_party_keycode(&self.inn_state.party, &self.party_beasts, owner, branch)
             }
-            if branch.item {
-                for (index, item) in member
-                    .into_iter()
-                    .flat_map(|member| &member.items)
-                    .enumerate()
-                {
-                    let source = BattleCard::Item {
-                        slot: index as u32,
-                        name: item.name().into(),
-                    };
-                    let card = item_keycodes(item)?.held(owner, Some(&source));
-                    if branch.matches(&card) {
-                        return Ok(Some(card));
-                    }
-                }
-            }
-            if branch.beast {
-                for (index, beast) in self
-                    .party_beasts
-                    .get(&slot)
-                    .into_iter()
-                    .flatten()
-                    .enumerate()
-                {
-                    let source = BattleCard::Beast {
-                        slot: index as u32,
-                        name: beast.selection.name.as_str().into(),
-                    };
-                    let card = WsnSelectedCard::from_selection(&beast.selection, Kind::Beast)
-                        .held(owner, Some(&source));
-                    if branch.matches(&card) {
-                        return Ok(Some(card));
-                    }
-                }
-            }
-        } else {
-            let cast = self.cast_state(owner)?;
-            for (kind, cards) in [
-                (Kind::Skill, &cast.skill_cards),
-                (Kind::Item, &cast.item_cards),
-                (Kind::Beast, &cast.beasts),
-            ] {
-                if !branch.includes(kind) {
-                    continue;
-                }
-                for (index, card) in cards.iter().enumerate() {
-                    let slot = index as u32;
-                    let name = card.selection.name.as_str().into();
-                    let source = match kind {
-                        Kind::Skill => BattleCard::Skill { slot, name },
-                        Kind::Item => BattleCard::Item { slot, name },
-                        _ => BattleCard::Beast { slot, name },
-                    };
-                    let card = WsnSelectedCard::from_selection(&card.selection, kind)
-                        .held(owner, Some(&source));
-                    if branch.matches(&card) {
-                        return Ok(Some(card));
-                    }
-                }
-            }
+            cast => find_cast_keycode(self.cast_state(cast)?, owner, branch),
         }
-        Ok(None)
     }
 
     fn keycode_battle_card(
@@ -341,39 +328,131 @@ impl EventState {
         };
         Ok(found.map(|found| found.held(owner, Some(card))))
     }
+}
 
-    fn find_backpack_keycode(
-        &self,
-        branch: &WsnKeycodeBranch,
-    ) -> Result<Option<WsnSelectedCard>, String> {
-        for (index, card) in self.inn_state.party.backpack.iter().enumerate() {
-            let mut card = match card {
-                BackpackCard::NextSkill(card) if branch.skill => skill_keycodes(card)?,
-                BackpackCard::ClassicItem(card) if branch.item => {
-                    WsnSelectedCard::from_selection(&read_stored_item(card)?.selection, Kind::Item)
-                }
-                BackpackCard::NextItem(card) if branch.item => next_item_keycodes(card)?,
-                BackpackCard::ClassicBeast(card) if branch.beast => {
-                    let card = if card.wsn.is_some() {
-                        wsn_content::read_owned_beast(card, 1)?
-                    } else {
-                        read_classic_beast(&card.classic_wid)?
-                    };
-                    WsnSelectedCard::from_selection(&card.selection, Kind::Beast)
-                }
-                BackpackCard::NextBeast(card) if branch.beast => {
-                    let (name, _, codes) = read_beast_with_keycodes(&card.next_wid)?;
-                    WsnSelectedCard::new(name, codes, Kind::Beast)
-                }
-                _ => continue,
+pub(super) fn find_party_keycode(
+    party: &Party,
+    party_beasts: &PartyBeasts,
+    owner: Selected,
+    branch: &WsnKeycodeBranch,
+) -> Result<Option<WsnSelectedCard>, String> {
+    let Selected::Party(slot) = owner else {
+        unreachable!("party member required")
+    };
+    let member = party
+        .members
+        .as_ref()
+        .and_then(|members| members.get(usize::from(slot)));
+    if branch.skill {
+        for (index, skill) in member
+            .into_iter()
+            .flat_map(|member| &member.skills)
+            .enumerate()
+        {
+            let source = BattleCard::Skill {
+                slot: index as u32,
+                name: skill.name.as_str().into(),
             };
+            let card = skill_keycodes(skill)?.held(owner, Some(&source));
             if branch.matches(&card) {
-                card.backpack_index = Some(index);
                 return Ok(Some(card));
             }
         }
-        Ok(None)
     }
+    if branch.item {
+        for (index, item) in member
+            .into_iter()
+            .flat_map(|member| &member.items)
+            .enumerate()
+        {
+            let source = BattleCard::Item {
+                slot: index as u32,
+                name: item.name().into(),
+            };
+            let card = item_keycodes(item)?.held(owner, Some(&source));
+            if branch.matches(&card) {
+                return Ok(Some(card));
+            }
+        }
+    }
+    if branch.beast {
+        for (index, beast) in party_beasts.get(&slot).into_iter().flatten().enumerate() {
+            let source = BattleCard::Beast {
+                slot: index as u32,
+                name: beast.selection.name.as_str().into(),
+            };
+            let card = WsnSelectedCard::from_selection(&beast.selection, Kind::Beast)
+                .held(owner, Some(&source));
+            if branch.matches(&card) {
+                return Ok(Some(card));
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn find_cast_keycode(
+    cast: &CastState,
+    owner: Selected,
+    branch: &WsnKeycodeBranch,
+) -> Result<Option<WsnSelectedCard>, String> {
+    for (kind, cards) in [
+        (Kind::Skill, &cast.skill_cards),
+        (Kind::Item, &cast.item_cards),
+        (Kind::Beast, &cast.beasts),
+    ] {
+        if !branch.includes(kind) {
+            continue;
+        }
+        for (index, card) in cards.iter().enumerate() {
+            let slot = index as u32;
+            let name = card.selection.name.as_str().into();
+            let source = match kind {
+                Kind::Skill => BattleCard::Skill { slot, name },
+                Kind::Item => BattleCard::Item { slot, name },
+                _ => BattleCard::Beast { slot, name },
+            };
+            let card =
+                WsnSelectedCard::from_selection(&card.selection, kind).held(owner, Some(&source));
+            if branch.matches(&card) {
+                return Ok(Some(card));
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn find_backpack_keycode(
+    party: &Party,
+    branch: &WsnKeycodeBranch,
+) -> Result<Option<WsnSelectedCard>, String> {
+    for (index, card) in party.backpack.iter().enumerate() {
+        let mut card = match card {
+            BackpackCard::NextSkill(card) if branch.skill => skill_keycodes(card)?,
+            BackpackCard::ClassicItem(card) if branch.item => {
+                WsnSelectedCard::from_selection(&read_stored_item(card)?.selection, Kind::Item)
+            }
+            BackpackCard::NextItem(card) if branch.item => next_item_keycodes(card)?,
+            BackpackCard::ClassicBeast(card) if branch.beast => {
+                let card = if card.wsn.is_some() {
+                    wsn_content::read_owned_beast(card, 1)?
+                } else {
+                    read_classic_beast(&card.classic_wid)?
+                };
+                WsnSelectedCard::from_selection(&card.selection, Kind::Beast)
+            }
+            BackpackCard::NextBeast(card) if branch.beast => {
+                let (name, _, codes) = read_beast_with_keycodes(&card.next_wid)?;
+                WsnSelectedCard::new(name, codes, Kind::Beast)
+            }
+            _ => continue,
+        };
+        if branch.matches(&card) {
+            card.backpack_index = Some(index);
+            return Ok(Some(card));
+        }
+    }
+    Ok(None)
 }
 
 fn hand_for_search(deck: &BattleDeck, status: &MemberStatus) -> Vec<BattleCard> {

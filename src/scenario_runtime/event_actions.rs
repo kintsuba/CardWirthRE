@@ -10,7 +10,7 @@ pub(super) fn event_roots(event: &event::Conversation) -> Roots {
         .collect()
 }
 
-pub(super) fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
+fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
     let node = &nodes[index];
     let action = match &node.kind {
         Kind::Start => Action::Start,

@@ -1684,39 +1684,41 @@ impl Conversation {
                     }
                 }
                 Kind::WsnCouponBranch(branch) => {
-                    (next, self.selected) = scenario_runtime::area_wsn_coupon_branch(
-                        directory,
+                    let party = (inn_state as &InnState, status as &[_]);
+                    let children = node
+                        .children
+                        .iter()
+                        .map(|&child| (child, tree.nodes[child].name.as_str()));
+                    let (child, selection) = scenario_runtime::area_wsn_coupon_branch(
                         scene,
-                        inn_state,
-                        status,
+                        party,
                         self.selected,
-                        &tree.nodes,
-                        id,
                         branch,
+                        children,
+                        |id, selected| self.check_with_selection(id, scene, party, selected),
                     )?;
+                    next = child;
+                    selection.apply_to(&mut self.selected);
                 }
                 Kind::WsnKeycodeBranch(branch) => {
-                    let (found, selected) = scenario_runtime::area_wsn_keycode_branch(
-                        directory,
+                    let (found, selection) = scenario_runtime::area_wsn_keycode_branch(
                         scene,
-                        inn_state,
-                        status,
+                        (inn_state, status),
                         self.selected,
                         branch,
                     )?;
-                    self.selected = selected;
+                    selection.apply_to(&mut self.selected);
                     next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::WsnItemBranch(branch) => {
-                    let (found, selected) = scenario_runtime::area_wsn_item_branch(
+                    let (found, selection) = scenario_runtime::area_wsn_item_branch(
                         directory,
                         scene,
-                        inn_state,
-                        status,
+                        (inn_state, status),
                         self.selected,
                         *branch,
                     )?;
-                    self.selected = selected;
+                    selection.apply_to(&mut self.selected);
                     next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::SearchItem {
@@ -1890,9 +1892,18 @@ impl Conversation {
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
     ) -> bool {
+        Self::wsn_condition_with_selection(expression, scene, party, self.selected)
+    }
+
+    fn wsn_condition_with_selection(
+        expression: &str,
+        scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
+        selected: Option<scenario_runtime::Selected>,
+    ) -> bool {
         let references = scenario_runtime::WsnReferences::area(
             party,
-            self.selected,
+            selected,
             &scene.companions,
             &scene.party_beasts,
             scene.wsn_selected_card.as_ref(),
@@ -1912,6 +1923,16 @@ impl Conversation {
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
     ) -> Result<bool, String> {
+        self.check_with_selection(node, scene, party, self.selected)
+    }
+
+    fn check_with_selection(
+        &self,
+        node: usize,
+        scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
+        selected: Option<scenario_runtime::Selected>,
+    ) -> Result<bool, String> {
         match &self.tree.nodes[node].kind {
             Kind::CheckFlag(name) => Ok(scene
                 .flags
@@ -1925,7 +1946,9 @@ impl Conversation {
                 .map_err(Clone::clone)?
                 .get(name)
                 .is_some_and(|step| comparison.matches(*reference, step.value))),
-            Kind::CheckWsnVariable(expression) => Ok(self.wsn_condition(expression, scene, party)),
+            Kind::CheckWsnVariable(expression) => Ok(Self::wsn_condition_with_selection(
+                expression, scene, party, selected,
+            )),
             _ => Ok(true),
         }
     }

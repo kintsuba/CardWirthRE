@@ -22,6 +22,7 @@ use crate::skill::{
     TimedCondition,
 };
 
+mod area_queries;
 mod area_session;
 mod background;
 mod battle_round;
@@ -44,9 +45,11 @@ mod wsn_coupon;
 mod wsn_keycode;
 mod wsn_references;
 
+pub(crate) use area_queries::{
+    area_wsn_coupon_branch, area_wsn_item_branch, area_wsn_keycode_branch,
+};
 pub(crate) use area_session::{
-    area_beasts, area_has_keycode, area_items, area_skills, area_wsn_coupon_branch,
-    area_wsn_item_branch, area_wsn_keycode_branch, select_area_cast, AreaSkillResult,
+    area_beasts, area_has_keycode, area_items, area_skills, select_area_cast, AreaSkillResult,
 };
 pub(crate) use background::{
     change_classic_background, classic_background_names, is_effect_booster_path,
@@ -74,6 +77,32 @@ pub(crate) use wsn_content::load_wsn_item;
 pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponScope};
 pub(crate) use wsn_keycode::{WsnKeycodeBranch, WsnKeycodeScope, WsnSelectedCard};
 pub(crate) use wsn_references::{AreaParty, WsnReferences};
+
+pub(crate) enum SelectionUpdate<T> {
+    Keep,
+    Set(T),
+    Clear,
+}
+
+impl<T: PartialEq> SelectionUpdate<T> {
+    fn between(before: Option<T>, after: Option<T>) -> Self {
+        if before == after {
+            Self::Keep
+        } else if let Some(target) = after {
+            Self::Set(target)
+        } else {
+            Self::Clear
+        }
+    }
+
+    pub(crate) fn apply_to(self, selected: &mut Option<T>) {
+        match self {
+            Self::Keep => {}
+            Self::Set(target) => *selected = Some(target),
+            Self::Clear => *selected = None,
+        }
+    }
+}
 
 use background::{embedded_image_parts, read_backgrounds};
 use battle_round::{

@@ -197,36 +197,16 @@ impl EventState {
         text: &str,
         names: Option<&ClassicBackgroundNames<'_>>,
     ) -> String {
-        let local = self.local_variables();
-        let scenario = !self.foreign_card();
-        let markers: &[_] = if names.is_some() {
-            &['%', '$', '@', '#']
-        } else {
-            &['%', '$', '@']
-        };
-        scenario::expand_variables(text, markers, |marker, name| match marker {
-            '#' => names?.lookup(name).map(Cow::Borrowed),
-            '%' => local
-                .and_then(|local| local.flags.get(name))
-                .or_else(|| {
-                    scenario
-                        .then(|| self.variables.as_ref()?.flags.get(name))
-                        .flatten()
-                })
-                .map(|flag| Cow::Borrowed(flag.label())),
-            '$' => local
-                .and_then(|local| local.steps.get(name))
-                .or_else(|| {
-                    scenario
-                        .then(|| self.classic_steps.as_ref().ok()?.get(name))
-                        .flatten()
-                })
-                .map(|step| Cow::Borrowed(step.label())),
-            _ => local
-                .and_then(|local| local.variants.get(name))
-                .or_else(|| scenario.then(|| self.wsn_variables.get(name)).flatten())
-                .map(|value| Cow::Owned(value.display())),
-        })
+        expand_wsn_text(
+            text,
+            names,
+            self.local_wsn_tables(),
+            if self.foreign_card() {
+                Tables::default()
+            } else {
+                self.scenario_wsn_tables()
+            },
+        )
     }
 }
 
@@ -265,4 +245,35 @@ impl EventState {
         }
         Ok(self.variables.as_mut().unwrap())
     }
+}
+
+pub(super) fn expand_wsn_text(
+    text: &str,
+    names: Option<&ClassicBackgroundNames<'_>>,
+    local: Tables<'_>,
+    scenario: Tables<'_>,
+) -> String {
+    let markers: &[_] = if names.is_some() {
+        &['%', '$', '@', '#']
+    } else {
+        &['%', '$', '@']
+    };
+    scenario::expand_variables(text, markers, |marker, name| match marker {
+        '#' => names?.lookup(name).map(Cow::Borrowed),
+        '%' => local
+            .flags
+            .and_then(|flags| flags.get(name))
+            .or_else(|| scenario.flags?.get(name))
+            .map(|flag| Cow::Borrowed(flag.label())),
+        '$' => local
+            .steps
+            .and_then(|steps| steps.get(name))
+            .or_else(|| scenario.steps?.get(name))
+            .map(|step| Cow::Borrowed(step.label())),
+        _ => local
+            .variants
+            .and_then(|variants| variants.get(name))
+            .or_else(|| scenario.variants?.get(name))
+            .map(|value| Cow::Owned(value.display())),
+    })
 }

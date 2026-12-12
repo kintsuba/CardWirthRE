@@ -267,14 +267,17 @@ impl EventState {
     }
 
     pub(super) fn classic_selected_member(&mut self) -> Option<Selected> {
-        self.selected = self
-            .selected
+        self.selected = self.resolve_classic_member(self.selected);
+        self.selected
+    }
+
+    pub(super) fn resolve_classic_member(&self, selected: Option<Selected>) -> Option<Selected> {
+        selected
             .filter(|&fighter| !self.fighter_vanished(fighter))
             .or_else(|| {
                 event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
                     .map(Selected::Party)
-            });
-        self.selected
+            })
     }
 
     pub(super) fn selected_or_random(&mut self) -> Result<Option<u8>, String> {

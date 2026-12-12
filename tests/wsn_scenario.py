@@ -334,6 +334,11 @@ def check_coupon_branches(root):
     def then(setup, content):
         return f'<ContentsLine>{setup}{content}</ContentsLine>'
 
+    def check(kind, name, attrs="", expression="", result="確認済み"):
+        value = f"<Expression>{expression}</Expression>" if expression else ""
+        return (f'<ContentsLine><Check type="{kind}" name="{name}" {attrs}>{value}</Check>'
+                f'{talk(result, speaker=True)}</ContentsLine>')
+
     join = '<Get type="Cast" id="1"/>'
     reverse = '<Get type="Coupon" targets="Party" coupon="：Ｒ" value="0"/>'
     cases = [
@@ -348,6 +353,17 @@ def check_coupon_branches(root):
                        branch('name="○" targets="Random" coupon="印#m" spchars="True"'))), "×", None),
         (select('<Branch type="MultiCoupon" targets="Party"><Contents>'
                 f'{talk("甲", "甲")}{talk("既定", speaker=True)}</Contents></Branch>'), "既定", 1),
+        # A boolean child sees the decisive member. False checks fall through in file order.
+        (select(branch('targets="Random" coupon="甲"',
+                       check("Flag", "○", 'flag="開門"', result="旗が閉じている")
+                       + check("Step", "○", 'step="段階" value="1" comparison="="', result="値が異なる")
+                       + check("Variant", "○", expression='SELECTED() = 1 AND VAR("進度") = 2')
+                       + talk("後続", "○"))), "確認済み", 0),
+        # MultiCoupon checks the child before testing its name. An early default is a fallback.
+        (select('<Branch type="MultiCoupon" targets="Random" spchars="True"><Contents>'
+                + talk("早い既定") + check("Flag", "乙", 'flag="開門"', result="未成立")
+                + check("Variant", "印#m", expression="SELECTED() = 2")
+                + talk("後続", "甲") + '</Contents></Branch>'), "確認済み", 1),
         (select(branch('targets="Random" coupon="＠ＭＰ３"', talk("○", "○", True))), "○", 1),
         (then(join, branch('targets="Field" coupon="同行者の印"')), "×", None),
         (then(join, branch('targets="Npc" coupon="同行者の印"',
@@ -439,7 +455,12 @@ def check_keycode_branches(root):
     picked = 'targetkc="SelectedCard"'
     selected_name = talk("○ #c", "○")
     has_not = ' condition="HasNot" selectcard="True"'
+    keep_selected = branch(f'{picked} keyCode="付札"', talk("○ #m #c", "○"), name="×")
+    find_missing = branch('targetkc="PartyAndBackpack" keyCode="未登録" selectcard="True"',
+                          no=keep_selected, name="○")
     cases = [
+        (select("１", grant("Item", 1) + grant("Item", 2)
+                + branch(selected + ' selectcard="True"', find_missing)), "○ 甲子 付札"),
         (select("１", both + branch(selected + has_not,
             branch(f'{picked} keyCode="無札" effectCardType="Item"', selected_name, name="○"))), "○ 無札"),
         (select("１", both + branch(selected + ' invert="True"')), "×"),
@@ -843,6 +864,11 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     remove = '<Lose type="Item" id="1" number="1" targets="Backpack"/><Lose type="Cast" id="2"/>'
     # Change both collections before attempting to load the malformed cast.
     fail = remove + '<Get type="Cast" id="99"/>'
+    # Find a different card and member in the failed area event before changing inventory.
+    fail_area = select("１", '<Get type="Item" id="3" targets="Selected"/>'
+                       '<Branch type="KeyCode" targetkc="Selected" keyCode="失敗札" selectcard="True">'
+                       f'<Contents><ContentsLine><Start name="○"/>{fail}</ContentsLine>'
+                       '</Contents></Branch>')
     setup = ('<Get type="Item" id="1" targets="Backpack"/><Get type="Cast" id="2"/>'
              + select("２", '<Get type="Item" id="2" targets="Selected"/>'
                     '<Get type="Item" id="3" targets="Selected"/>' + marker))
@@ -862,7 +888,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
 {menu("比較", probe)}
 {menu("戦闘", select("２", '<Start type="Battle" id="1"/>'))}
 {menu("確認", message("帰着"))}
-{menu("失敗", fail)}
+{menu("失敗", fail_area)}
 {menu("失敗する戦闘", '<Start type="Battle" id="2"/>')}
 {menu("中断の準備", select("１", marker))}
 {menu("札と同行者を外す", remove)}
@@ -905,7 +931,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     (opened, area_entry, area_true, area_false, area_idle,
      battle_entry, battle_suspend, battle_true, battle_false, battle_ready, _, _, victory,
      after_battle, _, _, card_entry, card_suspend, card_true, card_false, card_done,
-     after_card, _, before_errors, failed_click, after_click, failed_card, after_use,
+     after_card, _, before_errors, failed_click, after_click, after_failed_selection, _, failed_card, after_use,
      failed_battle, after_start, before_suspend, marker_report, _, prepared, suspended) = engine_requests(
         start, click(0), choose, choose, choose,
         click(1), suspend, choose, choose, choose,
@@ -914,7 +940,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
         dict(command="start_battle_round"),
         click(2), choose, click(5), use(0), suspend, choose, choose, choose,
         click(2), choose, inventory,
-        click(3), inventory, use(1), inventory, click(4), inventory,
+        click(3), inventory, click(2), choose, use(1), inventory, click(4), inventory,
         click(5), click(2), choose, click(5), suspend,
     )
     for route, views, entry, updated, card in (
@@ -933,6 +959,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     assert result(victory)["battle_result"] == "victory" and result(victory)["phase"] == "area"
     assert shown(after_battle) == "帰着 / 4 / 戦闘 / 閉 / #m / #c"
     assert shown(after_card) == "帰着 / 5 / 使用 / 開 / #m / #c"
+    assert shown(after_failed_selection) == shown(after_card)
     assert shown(marker_report) == "帰着 / 5 / 使用 / 開 / #m / 目印"
 
     for denied in (battle_suspend, card_suspend):
