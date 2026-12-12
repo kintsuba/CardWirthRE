@@ -289,7 +289,7 @@ impl Session {
                     area = destination;
                     state.leave_battle();
                     state.battle_round.clear_result_context();
-                    state.backgrounds = area.backgrounds.clone();
+                    compose_background(&mut state.backgrounds, &area.backgrounds, true);
                     state.moved_menu_cards.clear();
                     state.selected = None;
                     // Area entry replaces the current event, including its callers.
@@ -667,6 +667,8 @@ impl EventState {
         status: Vec<MemberStatus>,
         member_names: Option<Vec<String>>,
     ) -> Self {
+        let mut backgrounds = Vec::new();
+        compose_background(&mut backgrounds, &area.backgrounds, true);
         Self {
             wsn_files: None,
             wsn_identity: None,
@@ -706,7 +708,7 @@ impl EventState {
             movements: Vec::new(),
             visual_playback: None,
             waits_ms: Vec::new(),
-            backgrounds: area.backgrounds.clone(),
+            backgrounds,
             moved_menu_cards: HashMap::new(),
             restrictions: Restrictions::default(),
             party_visible: true,

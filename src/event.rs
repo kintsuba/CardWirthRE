@@ -1410,7 +1410,7 @@ impl Conversation {
                     }
                 }
                 Kind::ChangeBackground(cells) => {
-                    scenario_runtime::change_classic_background(&mut scene.backgrounds, cells);
+                    scenario_runtime::compose_background(&mut scene.backgrounds, cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
                 Kind::WsnBackground(cells) => {
@@ -1419,7 +1419,7 @@ impl Conversation {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
-                    scenario_runtime::change_classic_background(&mut scene.backgrounds, &cells);
+                    scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
                 Kind::WsnReplaceBackground {
@@ -2414,12 +2414,11 @@ pub fn open_area(
     scene.area_id = expected_area_id;
     let cards = crate::cards::read_cards(&mut input)
         .map_err(|error| format!("{}: {error}", path.display()));
-    scene.backgrounds = if cards.is_ok() && !input.is_empty() {
-        scenario_runtime::read_classic_backgrounds(&mut input)
-            .map_err(|error| format!("{}: {error}", path.display()))?
-    } else {
-        Vec::new()
-    };
+    if cards.is_ok() && !input.is_empty() {
+        let cells = scenario_runtime::read_classic_backgrounds(&mut input)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
+    }
     Ok((conversation, cards))
 }
 pub fn area_id(path: &Path) -> Result<i32, String> {

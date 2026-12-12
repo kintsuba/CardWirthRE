@@ -543,10 +543,11 @@ pub(crate) fn open_area(
         })
         .collect();
     scene.area_id = id;
-    scene.backgrounds = elements(child(root, "BgImages"))
+    let cells = elements(child(root, "BgImages"))
         .filter(|cell| Background::supports(*cell))
         .map(|cell| Background::parse(cell)?.load(files))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
     Ok(Some((entry, cards)))
 }
 

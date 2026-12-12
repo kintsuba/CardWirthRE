@@ -264,13 +264,16 @@ impl EventState {
                     };
                     frame.next = self.boolean_branch(&node, result)?;
                 }
-                Action::ChangeBackground(cells) => self.change_background(cells),
+                Action::ChangeBackground(cells) => {
+                    compose_background(&mut self.backgrounds, cells, true);
+                }
                 Action::ChangeWsnBackground(cells) => {
                     let path = self
                         .wsn_files
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
-                    self.backgrounds = crate::wsn::read_backgrounds(path, cells, false)?;
+                    let cells = crate::wsn::read_backgrounds(path, cells, false)?;
+                    compose_background(&mut self.backgrounds, &cells, false);
                     self.redisplay_classic()?;
                 }
                 Action::ReplaceWsnBackground {
@@ -296,7 +299,7 @@ impl EventState {
                     return Err(format!("unsupported WSN event content: {kind}"))
                 }
                 Action::ChangeClassicBackground(cells) => {
-                    change_classic_background(&mut self.backgrounds, cells);
+                    compose_background(&mut self.backgrounds, cells, false);
                     self.redisplay_classic()?;
                 }
                 Action::RedisplayClassic => self.redisplay_classic()?,

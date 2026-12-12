@@ -54,9 +54,9 @@ pub(crate) use area_session::{
     AreaState,
 };
 pub(crate) use background::{
-    change_classic_background, classic_background_names, is_effect_booster_path,
-    read_classic_backgrounds, redisplay_backgrounds, replace_wsn_background, write_background_view,
-    BackgroundCell, BackgroundContent, BackgroundVariables, ClassicBackgroundNames, WsnText,
+    classic_background_names, compose_background, is_effect_booster_path, read_classic_backgrounds,
+    redisplay_backgrounds, replace_wsn_background, write_background_view, BackgroundCell,
+    BackgroundContent, BackgroundVariables, ClassicBackgroundNames, WsnText,
 };
 pub(crate) use card_play::{
     classic_item_view, equipped_item_view, read_owned_skill, skill_status_view,

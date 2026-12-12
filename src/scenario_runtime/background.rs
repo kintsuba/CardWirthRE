@@ -41,9 +41,11 @@ pub(crate) enum BackgroundContent {
 
 impl BackgroundLayer {
     fn covers_area(&self) -> bool {
-        !self.mask
-            && !self.foreground
-            && (self.x, self.y, self.width, self.height) == (0, 0, 632, 420)
+        !self.foreground && !self.mask && self.has_full_area_size()
+    }
+
+    fn has_full_area_size(&self) -> bool {
+        (self.x, self.y, self.width, self.height) == (0, 0, 632, 420)
     }
 
     fn bounds_view(&self) -> Value {
@@ -233,28 +235,36 @@ pub(super) fn embedded_image_parts(image: &[u8]) -> (&[u8], Option<String>) {
         .unwrap_or((image, None))
 }
 
-fn replaces_background(cell: &BackgroundCell) -> bool {
-    cell.name.is_empty()
-        && cell.layer.as_ref().is_some_and(|layer| {
-            layer.covers_area()
-                && matches!(
-                    layer.content,
-                    BackgroundContent::Image(_) | BackgroundContent::EmbeddedImage { .. }
-                )
-        })
+fn is_reset_image(layer: &BackgroundLayer) -> bool {
+    match &layer.content {
+        BackgroundContent::Image(path) => !path.is_empty(),
+        BackgroundContent::EmbeddedImage { .. } => true,
+        _ => false,
+    }
 }
 
-pub(crate) fn change_classic_background(
+pub(crate) fn compose_background(
     backgrounds: &mut Vec<Rc<BackgroundCell>>,
     cells: &[Rc<BackgroundCell>],
+    next: bool,
 ) {
     let mut cells = cells.iter().cloned();
     if let Some(mut first) = cells.next() {
-        if replaces_background(&first) {
+        if first.name.is_empty()
+            && first.layer.as_ref().is_some_and(|layer| {
+                // NEXT treats the first full backdrop as opaque even if it has a mask.
+                layer.has_full_area_size()
+                    && is_reset_image(layer)
+                    && if next { !layer.foreground } else { !layer.mask }
+            })
+        {
             backgrounds.clear();
-            if !first.flag.is_empty() {
-                // Classic ignores a flag on the first full-area, unmasked image.
-                Rc::make_mut(&mut first).flag.clear();
+            if !first.flag.is_empty() || first.layer.as_ref().is_some_and(|layer| layer.mask) {
+                let cell = Rc::make_mut(&mut first);
+                cell.flag.clear();
+                if let Some(layer) = &mut cell.layer {
+                    layer.mask = false;
+                }
             }
         }
         backgrounds.push(first);
@@ -723,16 +733,6 @@ fn read_color_cell_rgba(input: &mut &[u8]) -> Result<[u8; 4], String> {
 }
 
 impl EventState {
-    pub(super) fn change_background(&mut self, cells: &[Rc<BackgroundCell>]) {
-        if cells
-            .first()
-            .is_some_and(|cell| cell.flag.is_empty() && replaces_background(cell))
-        {
-            self.backgrounds.clear();
-        }
-        self.backgrounds.extend(cells.iter().cloned());
-    }
-
     pub(super) fn move_background(
         &mut self,
         area: &Area,

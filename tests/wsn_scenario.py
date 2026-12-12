@@ -697,6 +697,10 @@ def check_battle(root):
 </Contents></Branch></Contents></Event>
 <Event><Ignitions><Number>6</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="5"/>
+<Change type="BgImage"><BgImages>
+<BgImage><ImagePath>Material/塔.bmp</ImagePath>
+<Location left="80" top="0"/><Size width="64" height="64"/></BgImage>
+</BgImages></Change>
 <Lose type="BgImage" cellname="幕"/>
 <Replace type="BgImage" cellname="イカスミ" ignoreeffectbooster="True"><BgImages>
 <BgImage cellname="イカスミ"><ImagePath>Material/奥.bmp</ImagePath>
@@ -806,7 +810,7 @@ def check_battle(root):
     assert round_end["result"]["message"] == "番兵が討伐の証を持っている。"
     assert round_end["result"]["speaker_enemy_id"] == 0
     layers = round_end["result"]["background_layers"]
-    assert [cell["x"] for cell in layers] == [0, 30, 51, 52, 54, 60, 65]
+    assert [cell["x"] for cell in layers] == [0, 30, 51, 52, 54, 60, 65, 80]
     assert layers[2]["image_bytes"] == list(INNER_ART)
     assert layers[3]["kind"] == "color"
     assert layers[4]["kind"] == "text" and layers[4]["text"] == "3"
