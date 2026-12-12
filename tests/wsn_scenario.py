@@ -1380,10 +1380,12 @@ def write_audio_fixture(path):
         return f"""<MenuCard><Property><Name>{name}</Name></Property>
 <Events>{event(1, f'<Start type="Battle" id="{id}"/>')}</Events></MenuCard>"""
 
-    opening = r"""
+    secondary_bgm = '<Play type="Bgm" path="Material/sub.wav" channel="1" volume="65" loopcount="3" fadein="240"/>'
+    opening = rf"""
 <Set type="Flag" flag="開門" value="True"/>
 <Play type="Bgm" path="Material\main.wav"/>
-<Play type="Bgm" path="Material/sub.wav" channel="1" volume="65" loopcount="3" fadein="240"/>
+<Play type="Bgm" path="Material/main.wav" channel="0" volume="100" loopcount="0" fadein="0"/>
+{secondary_bgm}
 <Play type="Bgm" path="Material/invalid.wav" channel="-1"/>
 <Play type="Bgm" path="Material/invalid.wav" channel="2"/>
 <Play type="Sound" path="Material/effect.wav" channel="0" volume="100" loopcount="1" fadein="0"/>
@@ -1397,7 +1399,9 @@ def write_audio_fixture(path):
     destination = f"""<Area><Property><Id>8</Id><Name>音声の確認</Name></Property>
 <Events>{event(1, '<Play type="Sound" path="Material/effect.wav"/>')}</Events>
 <MenuCards>{menu(1, "BGMを継続する戦闘")}{menu(2, "副音声を変更する戦闘")}
-{menu(3, "逃走イベントから戻る戦闘")}</MenuCards></Area>"""
+{menu(3, "逃走イベントから戻る戦闘")}
+<MenuCard><Property><Name>副音声を再開</Name></Property><Events>{event(1, secondary_bgm)}</Events></MenuCard>
+</MenuCards></Area>"""
     enemy = """<CastCard><Property><Id>1</Id><Name>試験相手</Name><Level>1</Level>
 <Life max="20">20</Life><Status><Bind duration="10"/></Status></Property></CastCard>"""
     def battle(id, music, round_contents):
@@ -1470,18 +1474,20 @@ def check_audio(root):
     secondary_effect = audio("sound", "sub-effect", channel=1, volume=35, loopcount=2, fadein=80)
     restored = sub | dict(fadein=0)
     battle_music = audio("bgm", "battle", channel=1, volume=55, loopcount=2, fadein=300)
-    replies = engine_requests(start, continue_bgm, turn, choose, replace_bgm, turn, dict(command="suspend"))
+    restart_sub = dict(command="click", id=3)
+    replies = engine_requests(start, continue_bgm, turn, choose, restart_sub, replace_bgm, turn, dict(command="suspend"))
     assert all("result" in reply for reply in replies), replies
-    opening, continuing, stopped, returned, replacing, restored_area, suspended = [
+    opening, continuing, stopped, returned, restarted, replacing, restored_area, suspended = [
         reply["result"] for reply in replies
     ]
-    assert opening["audio"] == [main, sub, effect, secondary_effect, effect]
-    assert opening["bgm"] == [main["path"]]
+    assert opening["audio"] == [main, main, sub, effect, secondary_effect, effect]
+    assert opening["bgm"] == [main["path"], main["path"]]
     assert opening["sounds"] == [effect["path"], effect["path"]]
     assert continuing["phase"] == "battle" and "audio" not in continuing and not continuing["bgm"]
     assert stopped["phase"] == "message"
     assert stopped["audio"] == [audio("bgm", "", channel=1, fadein=150)] and not stopped["bgm"]
-    assert returned["battle_result"] == "victory" and returned["audio"] == [restored]
+    assert returned["battle_result"] == "victory" and "audio" not in returned
+    assert restarted["audio"] == [sub]
     assert replacing["audio"] == [battle_music] and not replacing["bgm"]
     assert restored_area["battle_result"] == "victory" and restored_area["audio"] == [restored]
     assert suspended["phase"] == "suspended"

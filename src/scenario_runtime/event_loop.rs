@@ -140,7 +140,7 @@ impl EventState {
                 }
                 Action::Music(track) => self.play_music(track),
                 Action::Sound(sound) => self.play_sound(sound),
-                Action::WsnAudio(audio) => self.emit_wsn_audio(audio),
+                Action::WsnAudio(audio) => self.play_wsn_event_audio(audio),
                 Action::Wait(value) => {
                     // NEXT v7 uses tenths of a second or negative milliseconds.
                     let millis = u64::from(value.unsigned_abs()) * if *value < 0 { 1 } else { 100 };

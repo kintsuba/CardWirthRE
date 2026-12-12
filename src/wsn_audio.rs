@@ -121,6 +121,13 @@ impl Audio {
         Ok(Self { kind, playback })
     }
 
+    pub(crate) fn bgm_channel(&self) -> Option<usize> {
+        match self.kind {
+            Kind::Bgm => self.playback.index(),
+            Kind::Sound => None,
+        }
+    }
+
     pub(crate) fn emit(
         &self,
         music: &mut Music,

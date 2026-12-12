@@ -875,6 +875,18 @@ impl EventState {
         );
     }
 
+    pub(super) fn play_wsn_event_audio(&mut self, audio: &crate::wsn_audio::Audio) {
+        self.emit_wsn_audio(audio);
+        if let (Some(channel), Some(PreviousMusic::Wsn(previous))) =
+            (audio.bgm_channel(), &mut self.battle_round.previous_music)
+        {
+            if previous.index() == Some(channel) {
+                // An explicit BGM command updates the track to keep after battle.
+                *previous = self.wsn_music.on_channel(channel);
+            }
+        }
+    }
+
     pub(super) fn play_sound(&mut self, path: &str) {
         if self.wsn_files.is_some() {
             self.emit_wsn_audio(&crate::wsn_audio::Audio::sound(path));
