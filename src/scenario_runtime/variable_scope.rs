@@ -1,5 +1,13 @@
 use super::*;
-use crate::wsn_expression::{Assignment, EvaluationError, Tables, Value as VariableValue};
+use crate::wsn_expression::{
+    Assignment, AssignmentTables, AssignmentValue, EvaluationError, Tables, Value as VariableValue,
+    VariableKind,
+};
+
+enum AssignmentScope {
+    Card,
+    Scenario,
+}
 
 impl EventState {
     fn local_variables(&self) -> Option<&crate::wsn_variables::Local> {
@@ -89,19 +97,26 @@ impl EventState {
             .map_err(|error| error.clone())
     }
 
-    pub(super) fn evaluate_wsn(&self, expression: &str) -> Result<VariableValue, EvaluationError> {
-        let local = self
-            .local_variables()
+    fn local_wsn_tables(&self) -> Tables<'_> {
+        self.local_variables()
             .map_or_else(Tables::default, |local| Tables {
                 variants: Some(&local.variants),
                 flags: Some(&local.flags),
                 steps: Some(&local.steps),
-            });
-        let scenario = Tables {
+            })
+    }
+
+    fn scenario_wsn_tables(&self) -> Tables<'_> {
+        Tables {
             variants: Some(&self.wsn_variables),
             flags: self.variables.as_ref().map(|variables| &variables.flags),
             steps: self.classic_steps.as_ref().ok(),
-        };
+        }
+    }
+
+    pub(super) fn evaluate_wsn(&self, expression: &str) -> Result<VariableValue, EvaluationError> {
+        let local = self.local_wsn_tables();
+        let scenario = self.scenario_wsn_tables();
         crate::wsn_expression::evaluate_with_references(
             expression,
             self.wsn_round(),
@@ -120,35 +135,57 @@ impl EventState {
     }
 
     pub(super) fn assign_wsn(&mut self, assignment: &Assignment) -> Result<(), String> {
-        let local = self
-            .local_variables()
-            .is_some_and(|local| local.variants.contains_key(&assignment.variable));
-        if local || (!self.foreign_card() && self.wsn_variables.contains_key(&assignment.variable))
-        {
-            if let Ok(value) = self.evaluate_wsn(&assignment.expression) {
-                let table = if local {
-                    &mut self.local_variables_mut().unwrap().variants
-                } else {
-                    &mut self.wsn_variables
-                };
-                table.insert(assignment.variable.clone(), value);
-            }
+        assignment.apply_to(
+            self,
+            Self::locate_assignment,
+            Self::evaluate_wsn,
+            Self::write_assignment,
+        )
+    }
+
+    fn locate_assignment(
+        &mut self,
+        kind: VariableKind,
+        name: &str,
+    ) -> Result<Option<AssignmentScope>, String> {
+        if let VariableKind::Flag = kind {
+            self.variables()?;
         }
-        if self.event_step(&assignment.step)?.is_some() {
-            if let Ok(VariableValue::Number(value)) = self.evaluate_wsn(&assignment.expression) {
-                if let Some(steps) = self.event_steps_mut(&assignment.step)? {
-                    event::StepChange::Set(value.to_step()).apply(steps, &assignment.step);
+        if self.local_wsn_tables().contains(kind, name) {
+            return Ok(Some(AssignmentScope::Card));
+        }
+        if self.foreign_card() {
+            return Ok(None);
+        }
+        if let VariableKind::Step = kind {
+            self.classic_steps.as_ref().map_err(Clone::clone)?;
+        }
+        Ok(self
+            .scenario_wsn_tables()
+            .contains(kind, name)
+            .then_some(AssignmentScope::Scenario))
+    }
+
+    fn write_assignment(&mut self, scope: AssignmentScope, name: &str, value: AssignmentValue) {
+        let mut tables = match scope {
+            AssignmentScope::Card => {
+                let local = self.local_variables_mut().unwrap();
+                AssignmentTables {
+                    variants: &mut local.variants,
+                    steps: Some(&mut local.steps),
+                    flags: Some(&mut local.flags),
                 }
             }
-        }
-        if self.event_flag(&assignment.flag)?.is_some() {
-            if let Ok(VariableValue::Boolean(value)) = self.evaluate_wsn(&assignment.expression) {
-                if let Some(flag) = self.event_flag_mut(&assignment.flag)? {
-                    flag.value = value;
-                }
-            }
-        }
-        Ok(())
+            AssignmentScope::Scenario => AssignmentTables {
+                variants: &mut self.wsn_variables,
+                steps: self.classic_steps.as_mut().ok(),
+                flags: self
+                    .variables
+                    .as_mut()
+                    .map(|variables| &mut variables.flags),
+            },
+        };
+        tables.write(name, value);
     }
 
     pub(super) fn expand_event_wsn_text(&self, text: &str) -> String {

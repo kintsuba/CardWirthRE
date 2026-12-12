@@ -831,9 +831,13 @@ def check_event_execution_paths(root):
     clear_member = f"""<Branch type="Coupon" targets="Random" coupon="存在しない称号"><Contents>
 {message("予期しない称号分岐", "○")}{message("偽", "×")}</Contents></Branch>"""
     probe = message("入口") + select("１", f"""
-<Set type="Variant" variant="進度"><Expression>VAR("進度") + 1</Expression></Set>
-<Reverse type="Flag" flag="開門"/>
-<Set type="StepUp" step="段階"/>
+<Set type="Variant" variant="開始段階"><Expression>STEPVALUE("段階")</Expression></Set>
+<Set type="Variant" variant="進度" step="段階" flag="開門"><Expression>
+IF(STEPVALUE("段階") = VAR("開始段階"),
+   IF(VAR("進度") = STEPVALUE("段階") + 2, VAR("進度") + 1, STEPVALUE("段階") + 1.5),
+   NOT FLAGVALUE("開門"))
+</Expression></Set>
+<Set type="Variant" variant="進度" step="段階" flag="開門"><Expression>1 / 0</Expression></Set>
 <Branch type="Variant"><Expression>VAR("進度") &gt; 2</Expression><Contents>
 {message("真", "○", clear_member)}{message("予期しない変数分岐", "×")}</Contents></Branch>""")
     remove = '<Lose type="Item" id="1" number="1" targets="Backpack"/><Lose type="Cast" id="2"/>'
@@ -865,7 +869,8 @@ def check_event_execution_paths(root):
 </MenuCards></Area>"""
     with ZipFile(path, "w") as archive:
         for file, xml in {
-            "Summary.xml": SUMMARY.replace("<Value>到着</Value>", "<Value>到着</Value><Value>戦闘</Value><Value>使用</Value>"),
+            "Summary.xml": SUMMARY.replace("<Value>到着</Value>", "<Value>到着</Value><Value>戦闘</Value><Value>使用</Value>")
+            .replace("</Variants>", '<Variant defaulttype="Number" defaultvalue="0"><Name>開始段階</Name></Variant></Variants>'),
             "Area/01.xml": area,
             "Battle/01.xml": battle(1, probe, finish),
             "Battle/02.xml": battle(2, fail),
@@ -917,11 +922,12 @@ def check_event_execution_paths(root):
         ("battle", (battle_entry, battle_true, battle_false), "3 / 到着 / 開 / 乙子", "4 / 戦闘 / 閉", "目印"),
         ("item", (card_entry, card_true, card_false), "4 / 戦闘 / 閉 / 乙子", "5 / 使用 / 開", "比較札"),
     ):
-        assert [shown(view) for view in views] == [
+        actual = [shown(view) for view in views]
+        assert actual == [
             f"入口 / {entry} / {card}",
             f"真 / {updated} / 甲子 / {card}",
             f"偽 / {updated} / #m / {card}",
-        ], route
+        ], (route, actual)
     assert result(area_idle)["phase"] == result(card_done)["phase"] == "area"
     assert result(battle_ready)["phase"] == "battle"
     assert result(victory)["battle_result"] == "victory" and result(victory)["phase"] == "area"
@@ -1586,9 +1592,8 @@ def local_variables_fixture(path, policy, author="検証係", complete=True, kin
 <Variant defaulttype="Number" defaultvalue="0" initialize="{initialize}"><Name>型</Name></Variant>"""
 
     def assignments(value, flag, kind_value):
-        return f"""<Set type="Variant" variant="共通"><Expression>{value}</Expression></Set>
-<Set type="Step" step="段階" value="{value}"/>
-<Set type="Flag" flag="状態" value="{flag}"/>
+        return f"""<Set type="Variant" variant="共通" step="段階" flag="状態"><Expression>{value}</Expression></Set>
+<Set type="Variant" step="段階" flag="状態"><Expression>{flag}</Expression></Set>
 <Set type="Variant" variant="型"><Expression>{kind_value}</Expression></Set>"""
 
     def menu(label, action):
@@ -1633,7 +1638,10 @@ def local_variables_fixture(path, policy, author="検証係", complete=True, kin
 <Talk type="Message" name="○"><Text>同じ作品 / @共通@ / $段階$ / %状態% / @参照した型@ / @共有@</Text>
 <Contents>{choice("2にする", 2, "True", "&quot;文字列&quot;")}{choice("5にする", 5, "False", "TRUE")}</Contents>
 </Talk>
-<Talk type="Message" name="×"><Text>別作品 / @共通@ / $段階$ / %状態% / @参照した型@ / @共有@</Text></Talk>
+<ContentsLine><Start name="×"/>
+<Set type="Variant" variant="共有"><Expression>99</Expression></Set>
+<Talk type="Message"><Text>別作品 / @共通@ / $段階$ / %状態% / @参照した型@ / @共有@</Text></Talk>
+</ContentsLine>
 </Contents></Branch></ContentsLine>"""
     card = f"""<{kind}><Property><Id>1</Id><Name>観測札</Name><Target>None</Target>
 <Level>1</Level><UseLimit max="10">10</UseLimit></Property>{local}
@@ -1695,9 +1703,10 @@ def check_local_variables(root):
         if policy == "None" and complete:
             foreign = root / "local-foreign.wsn"
             local_variables_fixture(foreign, "None", author="別の作者")
-            other = results(dict(start, path=str(foreign)), use(0), choose(0), equip, use(1))
+            other = results(dict(start, path=str(foreign)), use(0), choose(0), equip, use(1), choose(0), click(1))
             assert other[1]["message"] == "別作品 / 2 / 札2 / 札真 / 文字列 / @共有@"
-            assert other[-1]["message"] == "別作品 / 5 / 札5 / 札偽 / TRUE / @共有@"
+            assert other[4]["message"] == "別作品 / 5 / 札5 / 札偽 / TRUE / @共有@"
+            assert other[-1]["message"] == "9 / 場面9 / 場面真 / 0 / 9 / 1"
 
     old_inn = root / "local-old-inn.json"
     old_path = root / "local-old-inn.wsn"

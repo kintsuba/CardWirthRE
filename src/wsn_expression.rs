@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::rc::Rc;
 
 use dec::{Context, Decimal, Rounding};
@@ -202,54 +203,95 @@ impl Assignment {
     pub(crate) fn apply(
         &self,
         variables: &mut Variables,
-        mut steps: Option<&mut HashMap<String, ClassicStep>>,
-        mut flags: Option<&mut HashMap<String, Flag>>,
+        steps: Option<&mut HashMap<String, ClassicStep>>,
+        flags: Option<&mut HashMap<String, Flag>>,
         reference: &Reference<'_>,
     ) {
-        let evaluate = |variables: &Variables,
-                        steps: Option<&HashMap<String, ClassicStep>>,
-                        flags: Option<&HashMap<String, Flag>>| {
-            evaluate_with_references(
-                &self.expression,
-                -1,
-                &|kind, name| {
-                    Tables {
-                        variants: Some(variables),
-                        steps,
-                        flags,
-                    }
-                    .get(kind, name)
-                    .ok_or_else(|| kind.missing())
-                },
-                reference,
-            )
+        let mut tables = AssignmentTables {
+            variants: variables,
+            steps,
+            flags,
         };
-        if variables.contains_key(&self.variable) {
-            if let Ok(value) = evaluate(variables, steps.as_deref(), flags.as_deref()) {
-                variables.insert(self.variable.clone(), value);
-            }
+        self.apply_to(
+            &mut tables,
+            |tables, kind, name| {
+                Ok::<_, Infallible>(tables.view().contains(kind, name).then_some(()))
+            },
+            |tables, expression| {
+                let view = tables.view();
+                evaluate_with_references(
+                    expression,
+                    -1,
+                    &|kind, name| view.get(kind, name).ok_or_else(|| kind.missing()),
+                    reference,
+                )
+            },
+            |tables, (), name, value| tables.write(name, value),
+        )
+        .unwrap();
+    }
+
+    pub(crate) fn apply_to<State, Destination, Error>(
+        &self,
+        state: &mut State,
+        locate: impl Fn(&mut State, VariableKind, &str) -> Result<Option<Destination>, Error>,
+        evaluate: impl Fn(&State, &str) -> Result<Value, EvaluationError>,
+        write: impl Fn(&mut State, Destination, &str, AssignmentValue),
+    ) -> Result<(), Error> {
+        use VariableKind::{Flag, Step, Variant};
+        for (kind, name) in [
+            (Variant, &self.variable),
+            (Step, &self.step),
+            (Flag, &self.flag),
+        ] {
+            let Some(destination) = locate(state, kind, name)? else {
+                continue;
+            };
+            // Each evaluation observes the writes to earlier destinations.
+            let value = match (kind, evaluate(state, &self.expression)) {
+                (Variant, Ok(value)) => AssignmentValue::Variant(value),
+                (Step, Ok(Value::Number(value))) => AssignmentValue::Step(value.to_step()),
+                (Flag, Ok(Value::Boolean(value))) => AssignmentValue::Flag(value),
+                _ => continue,
+            };
+            write(state, destination, name, value);
         }
-        if steps
-            .as_deref()
-            .is_some_and(|steps| steps.contains_key(&self.step))
-        {
-            if let Ok(Value::Number(value)) =
-                evaluate(variables, steps.as_deref(), flags.as_deref())
-            {
-                StepChange::Set(value.to_step()).apply(steps.as_deref_mut().unwrap(), &self.step);
-            }
+        Ok(())
+    }
+}
+
+pub(crate) enum AssignmentValue {
+    Variant(Value),
+    Step(i32),
+    Flag(bool),
+}
+
+pub(crate) struct AssignmentTables<'a> {
+    pub(crate) variants: &'a mut Variables,
+    pub(crate) steps: Option<&'a mut HashMap<String, ClassicStep>>,
+    pub(crate) flags: Option<&'a mut HashMap<String, Flag>>,
+}
+
+impl AssignmentTables<'_> {
+    fn view(&self) -> Tables<'_> {
+        Tables {
+            variants: Some(self.variants),
+            steps: self.steps.as_deref(),
+            flags: self.flags.as_deref(),
         }
-        if flags
-            .as_deref()
-            .is_some_and(|flags| flags.contains_key(&self.flag))
-        {
-            if let Ok(Value::Boolean(value)) =
-                evaluate(variables, steps.as_deref(), flags.as_deref())
-            {
-                flags
+    }
+
+    pub(crate) fn write(&mut self, name: &str, value: AssignmentValue) {
+        match value {
+            AssignmentValue::Variant(value) => *self.variants.get_mut(name).unwrap() = value,
+            AssignmentValue::Step(value) => {
+                StepChange::Set(value).apply(self.steps.as_deref_mut().unwrap(), name);
+            }
+            AssignmentValue::Flag(value) => {
+                self.flags
                     .as_deref_mut()
                     .unwrap()
-                    .get_mut(&self.flag)
+                    .get_mut(name)
                     .unwrap()
                     .value = value;
             }
@@ -272,6 +314,14 @@ pub(crate) struct Tables<'a> {
 }
 
 impl Tables<'_> {
+    pub(crate) fn contains(&self, kind: VariableKind, name: &str) -> bool {
+        match kind {
+            VariableKind::Variant => self.variants.is_some_and(|table| table.contains_key(name)),
+            VariableKind::Flag => self.flags.is_some_and(|table| table.contains_key(name)),
+            VariableKind::Step => self.steps.is_some_and(|table| table.contains_key(name)),
+        }
+    }
+
     pub(crate) fn get(&self, kind: VariableKind, name: &str) -> Option<Value> {
         match kind {
             VariableKind::Variant => self.variants?.get(name).cloned(),
@@ -905,7 +955,57 @@ fn binary(operator: &str, left: Value, right: Value) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{evaluate, Number, Value, Variables};
+    use std::cell::RefCell;
+
+    use super::{evaluate, Assignment, ClassicStep, Flag, HashMap, Number, Value, Variables};
+
+    #[test]
+    fn assignment_evaluates_once_per_existing_destination_in_write_order() {
+        let mut variants = Variables::from([("variant".into(), Value::integer(0))]);
+        let mut steps = HashMap::from([(
+            "step".into(),
+            ClassicStep {
+                value: 0,
+                labels: vec!["0".into(), "1".into(), "2".into()],
+            },
+        )]);
+        let mut flags = HashMap::from([(
+            "flag".into(),
+            Flag {
+                value: false,
+                on: "on".into(),
+                off: "off".into(),
+            },
+        )]);
+        let mut assignment = Assignment {
+            expression: r#"IF(STEPVALUE("step") = 0, TESTROLL(), TESTROLL() = STEPVALUE("step"))"#
+                .into(),
+            variable: "variant".into(),
+            step: "step".into(),
+            flag: "flag".into(),
+        };
+        let rolls = RefCell::new([4, 5, 2].into_iter());
+        let roll = |name: &str, arguments: &[Value]| {
+            assert_eq!(name, "testroll");
+            assert!(arguments.is_empty());
+            Some(Value::integer(
+                rolls.borrow_mut().next().expect("unexpected extra roll"),
+            ))
+        };
+        assignment.apply(&mut variants, Some(&mut steps), Some(&mut flags), &roll);
+        assert_eq!(rolls.take().next(), None);
+        assert_eq!(variants["variant"], Value::integer(4));
+        assert_eq!(steps["step"].value, 2);
+        assert!(flags["flag"].value);
+
+        assignment.step = "missing".into();
+        *rolls.borrow_mut() = [1, 1, 0].into_iter();
+        assignment.apply(&mut variants, Some(&mut steps), Some(&mut flags), &roll);
+        assert_eq!(rolls.take().next(), Some(0));
+        assert_eq!(variants["variant"], Value::Boolean(false));
+        assert_eq!(steps["step"].value, 2);
+        assert!(!flags["flag"].value);
+    }
 
     #[test]
     fn decimal_arithmetic_rounds_to_28_digits_and_keeps_remainder_sign() {
