@@ -761,3 +761,363 @@ fn same_local_card(card: &CombatCard, local: &crate::wsn_variables::Local) -> bo
         .and_then(|scope| scope.local.as_ref())
         .is_some_and(|stored| Rc::ptr_eq(&stored.identity, &local.identity))
 }
+
+pub(crate) struct SkillDefinition {
+    pub id: u32,
+    pub name: String,
+    pub(super) description: String,
+    pub(super) keycodes: Vec<String>,
+    pub backpack_compatible: bool,
+    pub(super) premium: bool,
+    pub(super) rarity: Option<u8>,
+    pub(crate) level: i32,
+    pub(crate) self_heal: Option<u32>,
+    pub(super) effect: CardEffect,
+    pub(super) events: Vec<Roots>,
+}
+
+impl SkillDefinition {
+    pub(super) fn cast_card(&self, data: std::sync::Arc<[u8]>, owner_level: u8) -> CombatCard {
+        let uses = Some(u32::from(skill_use_limit(owner_level, self.level)));
+        CombatCard {
+            selection: CardSelection {
+                wsn: None,
+                effect: self.effect.clone(),
+                events: self.events.clone(),
+                level: self.level,
+                skill: true,
+                name: self.name.clone(),
+            },
+            description: self.description.clone(),
+            uses,
+            limit: uses,
+            price: 0,
+            attached: false,
+            saved_attachment: None,
+            checkpoint_source: Some(CardSource::Skill(data)),
+            premium: self.premium,
+            rarity: self.rarity,
+            owner_enhancements: self.effect.enhancements,
+        }
+    }
+}
+
+pub(crate) fn validate_wsn_beast(item: &BackpackItem) -> Result<(), String> {
+    let data = item.wsn.as_ref().ok_or("missing WSN beast data")?;
+    let (id, name) = wsn_content::stored_card_identity(&data.xml, "BeastCard")?;
+    if item.quantity != 1
+        || id != item.id
+        || name != item.name
+        || !item.origin.is_absolute()
+        || !item.classic_wid.is_empty()
+        || data.image.len() > scenario::MAX_IMAGE_BYTES
+    {
+        return Err("inn has an invalid WSN beast".into());
+    }
+    let card = wsn_content::read_owned_beast(item, 1)?;
+    if item
+        .remaining_uses
+        .is_some_and(|uses| card.limit.is_some_and(|limit| uses > limit))
+    {
+        return Err("inn has invalid WSN beast uses".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn read_owned_skill(skill: &BackpackSkill) -> Result<SkillDefinition, String> {
+    let Some(wsn) = &skill.wsn else {
+        return read_skill(&skill.wid);
+    };
+    let id = wsn_content::stored_card_identity(&wsn.xml, "SkillCard")?.0;
+    let card = wsn_content::read_owned_card(wsn, &skill.origin, "SkillCard", 1)?;
+    Ok(SkillDefinition {
+        id: u32::try_from(id).map_err(|_| "invalid WSN skill ID")?,
+        name: card.selection.name,
+        description: card.description,
+        keycodes: card.selection.effect.keycodes.clone(),
+        backpack_compatible: true,
+        premium: card.premium,
+        rarity: card.rarity,
+        level: card.selection.level,
+        self_heal: card.selection.effect.self_heal,
+        effect: card.selection.effect,
+        events: card.selection.events,
+    })
+}
+
+pub(super) const RECYCLE_KEYCODE: &str = "リサイクル";
+
+pub(super) fn read_stored_item(item: &BackpackItem) -> Result<CombatCard, String> {
+    if let Some(wsn) = &item.wsn {
+        return wsn_content::read_owned_card(wsn, &item.origin, "ItemCard", 1);
+    }
+    let mut input = item.classic_wid.as_ref();
+    let card = classic_binary::read_card(&mut input, 3, 1, 0, 0)?;
+    if !input.is_empty() {
+        return Err("unexpected data after classic item".into());
+    }
+    Ok(card)
+}
+
+pub(crate) fn stored_item_identity(item: &BackpackItem) -> Result<Option<(i32, String)>, String> {
+    match &item.wsn {
+        Some(wsn)
+            if item.classic_wid.is_empty() && wsn.image.len() <= scenario::MAX_IMAGE_BYTES =>
+        {
+            wsn_content::item_identity(&wsn.xml).map(Some)
+        }
+        Some(_) => Err("inn has an invalid WSN item".into()),
+        None => crate::cards::read_item_identity(&item.classic_wid),
+    }
+}
+
+pub(super) fn stored_item_matches(
+    item: &BackpackItem,
+    name: &str,
+    description: &str,
+) -> Result<bool, String> {
+    if item.wsn.is_some() {
+        return Ok(read_stored_item(item)?.matches_identity(name, description));
+    }
+    crate::cards::classic_item_matches(&item.classic_wid, name, description)
+}
+
+pub(super) fn stored_item_has_keycode(item: &BackpackItem, keycode: &str) -> Result<bool, String> {
+    if item.wsn.is_some() {
+        return Ok(read_stored_item(item)?.has_keycode(keycode));
+    }
+    crate::cards::classic_item_has_keycode(&item.classic_wid, keycode)
+}
+
+#[derive(Clone)]
+pub(super) struct ItemUse {
+    pub(super) initial_uses: Option<u32>,
+    pub(super) max_uses: u32,
+    pub(super) price: i64,
+    pub(super) recycle: bool,
+    pub(super) premium: bool,
+    pub(super) rarity: Option<u8>,
+    pub(super) effect: CardEffect,
+    pub(super) events: Vec<Roots>,
+    pub(super) owner_enhancements: [i32; 3],
+}
+
+impl ItemUse {
+    pub(super) fn remaining(&self, remaining_uses: Option<u32>) -> Option<u32> {
+        remaining_uses.or(self.initial_uses)
+    }
+
+    fn check_available(&self, remaining_uses: Option<u32>) -> Result<(), String> {
+        if self.remaining(remaining_uses) == Some(0) {
+            return Err("the item has no uses left".into());
+        }
+        self.effect.check_supported()
+    }
+
+    pub(super) fn for_equipped(item: &EquippedItem) -> Result<Self, String> {
+        match item {
+            EquippedItem::Next(item) => Self::read(&item.next_wid),
+            EquippedItem::Classic(item) => Self::read_stored(item),
+        }
+    }
+
+    pub(super) fn read_stored(item: &BackpackItem) -> Result<Self, String> {
+        let card = read_stored_item(item)?;
+        let recycle = card
+            .selection
+            .effect
+            .keycodes
+            .iter()
+            .any(|code| code == RECYCLE_KEYCODE);
+        Ok(Self {
+            initial_uses: card.uses,
+            max_uses: card.limit.unwrap_or(0),
+            price: card.price,
+            recycle,
+            premium: card.premium,
+            rarity: card.rarity,
+            effect: card.selection.effect,
+            events: card.selection.events,
+            owner_enhancements: card.owner_enhancements,
+        })
+    }
+}
+
+pub(crate) fn skill_status_view(
+    status: &MemberStatus,
+    member: Option<&Member>,
+    fallback_name: Option<&str>,
+) -> Value {
+    let mut view = status.view(member, fallback_name);
+    if let Some(member) = member.filter(|_| !status.vanished) {
+        for (index, card) in member.skills.iter().enumerate() {
+            let target = read_owned_skill(card).and_then(|skill| skill.effect.target(false));
+            if !matches!(target, Ok("none")) {
+                view["skills"][index]["target"] = json!(target.ok());
+            }
+        }
+    }
+    view
+}
+
+pub(crate) fn equipped_item_view(item: &EquippedItem) -> Value {
+    match item {
+        EquippedItem::Next(item) => item_view(item),
+        EquippedItem::Classic(item) => {
+            let mut view = classic_item_view(item);
+            view.as_object_mut().unwrap().remove("quantity");
+            view
+        }
+    }
+}
+
+pub(crate) fn classic_item_view(item: &BackpackItem) -> Value {
+    let mut view = json!({"id": item.id, "name": item.name, "quantity": item.quantity});
+    if let Ok(definition) = ItemUse::read_stored(item) {
+        view["kind"] = json!("item");
+        write_item_use_view(&mut view, definition, item.remaining_uses);
+    }
+    view
+}
+
+pub(super) fn write_item_use_view(
+    view: &mut Value,
+    definition: ItemUse,
+    remaining_uses: Option<u32>,
+) {
+    view["remaining_uses"] = json!(definition.remaining(remaining_uses));
+    view["max_uses"] = json!(definition.max_uses);
+    let usable = definition.effect.check_supported().is_ok()
+        && (!definition.effect.motions.as_ref().unwrap().is_empty()
+            || !definition.events.is_empty());
+    view["usable"] = json!(usable);
+    if let Ok(target @ "ally") = definition.effect.target(false) {
+        view["target"] = json!(target);
+    } else if usable && definition.effect.target(false).is_err() {
+        view["target"] = Value::Null;
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct CardEffect {
+    pub(super) target: u8,
+    pub(super) all: bool,
+    pub(super) spell: bool,
+    pub(super) attribute: Option<EffectAttribute>,
+    pub(super) check: u8,
+    pub(super) success_rate: i32,
+    pub(super) physical: i32,
+    pub(super) mental: i32,
+    pub(super) enhancements: [i32; 3],
+    pub(super) motions: Option<Vec<AttributedMotion>>,
+    pub(super) sound: Option<EffectSound>,
+    pub(super) effect_sound: Option<EffectSound>,
+    pub(super) keycodes: Vec<String>,
+    pub(super) self_heal: Option<u32>,
+}
+
+impl CardEffect {
+    fn check_supported(&self) -> Result<(), String> {
+        if self.target <= 4 && self.attribute.is_some() && self.check <= 2 && self.motions.is_some()
+        {
+            Ok(())
+        } else {
+            Err("unsupported NEXT card effect".into())
+        }
+    }
+
+    pub(super) fn target(&self, battle: bool) -> Result<&'static str, String> {
+        self.check_supported()?;
+        match (self.target, self.all) {
+            (0 | 1, _) | (2 | 4, true) => Ok("none"),
+            (3, _) if !battle => Err("card requires an enemy".into()),
+            (3, true) => Ok("none"),
+            (2 | 4, false) if !battle => Ok("ally"),
+            (2, false) => Ok("ally"),
+            (3, false) => Ok("enemy"),
+            (4, false) => Ok("either"),
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl Session {
+    pub(crate) fn skill_action(
+        &mut self,
+        slot: usize,
+        index: usize,
+        action: PocketAction,
+        target: Option<Selected>,
+    ) -> Result<Value, String> {
+        let mut state = self.pocket_action_state(slot)?;
+        state.restrictions.check_pocket_action(action)?;
+        if action == PocketAction::Use {
+            return self.play_field_card(state, slot, index, false, target);
+        }
+        if action == PocketAction::Equip {
+            state.register_members();
+        }
+        let healed = state.status[slot].apply_skill_action(
+            &mut state.inn_state.party,
+            slot,
+            index,
+            action,
+            false,
+        )?;
+        let mut view = self.advance(state, Vec::new())?;
+        if let Some(healed) = healed {
+            view["skill_used"] =
+                json!({"member_slot": slot, "skill_index": index, "hp_recovered": healed});
+        }
+        Ok(view)
+    }
+
+    pub(crate) fn item_action(
+        &mut self,
+        slot: usize,
+        index: usize,
+        action: PocketAction,
+        target: Option<Selected>,
+    ) -> Result<Value, String> {
+        let mut state = self.pocket_action_state(slot)?;
+        state.restrictions.check_pocket_action(action)?;
+        let healed = match action {
+            PocketAction::Equip => {
+                state.equip_item(slot, index)?;
+                None
+            }
+            PocketAction::Unequip => {
+                let items = &mut state.register_members()[slot].items;
+                if index >= items.len() {
+                    return Err("unknown equipped NEXT item".into());
+                }
+                let item = items.remove(index);
+                match item {
+                    EquippedItem::Next(card) => state.store_shared_card(card, Header::Item)?,
+                    EquippedItem::Classic(card) => {
+                        state.inn_state.party.store_classic_item(card)?
+                    }
+                }
+                None
+            }
+            PocketAction::Use => return self.play_field_card(state, slot, index, true, target),
+        };
+        let _: Option<u32> = healed;
+        self.advance(state, Vec::new())
+    }
+
+    fn pocket_action_state(&self, slot: usize) -> Result<EventState, String> {
+        if self.pending.is_some() || self.finished || self.state.battle.is_some() {
+            return Err("not in area".into());
+        }
+        if !self
+            .state
+            .status
+            .get(slot)
+            .is_some_and(|status| !status.vanished)
+        {
+            return Err("unknown party member".into());
+        }
+        Ok(self.state.clone())
+    }
+}

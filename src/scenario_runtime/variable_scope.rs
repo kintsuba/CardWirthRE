@@ -192,3 +192,40 @@ impl EventState {
         })
     }
 }
+
+impl NextVariables {
+    pub(super) fn expand_text(&self, text: &str, expand_step_labels: bool) -> String {
+        scenario::expand_variables(text, &['%', '$'], |marker, name| match marker {
+            '%' => self.flags.get(name).map(|flag| Cow::Borrowed(flag.label())),
+            _ => self.steps.get(name).and_then(|step| match &step.labels {
+                None => Some(Cow::Owned(step.value.to_string())),
+                Some(labels) => labels.get(step.value as usize).map(|label| {
+                    if expand_step_labels && step.expand_label {
+                        Cow::Owned(self.expand_text(label, false))
+                    } else {
+                        Cow::Borrowed(label.as_str())
+                    }
+                }),
+            }),
+        })
+    }
+}
+
+impl EventState {
+    fn wsn_round(&self) -> i64 {
+        self.battle
+            .as_ref()
+            .map_or(-1, |_| i64::from(self.battle_round.number))
+    }
+
+    pub(super) fn wsn_condition(&self, expression: &str) -> bool {
+        self.evaluate_wsn(expression) == Ok(crate::wsn_expression::Value::Boolean(true))
+    }
+
+    pub(super) fn variables(&mut self) -> Result<&mut NextVariables, String> {
+        if self.variables.is_none() {
+            self.variables = Some(crate::scenario::inspect(&self.summary)?.next_variables?);
+        }
+        Ok(self.variables.as_mut().unwrap())
+    }
+}

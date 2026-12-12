@@ -1,0 +1,202 @@
+//! Scenario menu layout and visual updates.
+
+use super::*;
+
+pub(super) enum CoordinateTransform {
+    Absolute(i32, i32),
+    Relative(i32, i32),
+    Percentage(i32, i32),
+}
+
+impl CoordinateTransform {
+    pub(super) fn read(input: &mut &[u8]) -> Result<Self, String> {
+        let mode = byte(input, "NEXT coordinate mode")?;
+        let x = signed_number(input, "NEXT horizontal coordinate")?;
+        let y = signed_number(input, "NEXT vertical coordinate")?;
+        match mode {
+            0 => Ok(Self::Absolute(x, y)),
+            1 => Ok(Self::Relative(x, y)),
+            2 => Ok(Self::Percentage(x, y)),
+            _ => Err(format!("unsupported NEXT coordinate mode {mode}")),
+        }
+    }
+
+    pub(super) fn apply(&self, x: i64, y: i64) -> (i64, i64) {
+        match *self {
+            Self::Absolute(a, b) => (i64::from(a), i64::from(b)),
+            Self::Relative(a, b) => (x + i64::from(a), y + i64::from(b)),
+            Self::Percentage(a, b) => {
+                let scale =
+                    |value: i64, percent: i32| (value * i64::from(percent) + 50).div_euclid(100);
+                (scale(x, a), scale(y, b))
+            }
+        }
+    }
+}
+
+impl MenuPosition {
+    // Reboot set_autospread for normal 80×110 menu cards.
+    fn auto(index: usize, count: usize) -> Self {
+        let (index, count, y) = if count <= 6 {
+            (index, count, 85)
+        } else {
+            let first_row = count.div_ceil(2);
+            if index < first_row {
+                (index, first_row, 27)
+            } else {
+                (index - first_row, count - first_row, 142)
+            }
+        };
+        Self {
+            x: (637 - 85 * count as i32).div_euclid(2) + 85 * index as i32,
+            y,
+            scale: 100,
+        }
+    }
+}
+
+impl EventState {
+    pub(super) fn card_visible(&mut self, card: &MenuCard) -> Result<bool, String> {
+        if card.flag.is_empty() {
+            return Ok(true);
+        }
+        self.variables()?
+            .flags
+            .get(&card.flag)
+            .map(|flag| flag.value)
+            .ok_or_else(|| format!("undefined NEXT menu card flag {:?}", card.flag))
+    }
+
+    fn visible_menu<'a>(&mut self, area: &'a Area) -> Result<Vec<(usize, &'a MenuCard)>, String> {
+        let mut visible = Vec::new();
+        for (id, card) in area.cards()?.iter().enumerate() {
+            if self.card_visible(card)? {
+                visible.push((id, card));
+            }
+        }
+        Ok(visible)
+    }
+
+    pub(super) fn move_menu_cards(
+        &mut self,
+        area: &Area,
+        group: &str,
+        transform: &CoordinateTransform,
+        flip: bool,
+    ) -> Result<(), String> {
+        let layout = self.menu_layout(area)?;
+        let mut cards = Vec::new();
+        for (id, card) in area.cards()?.iter().enumerate() {
+            if card.group != group {
+                continue;
+            }
+            let position = layout.get(&id).copied().unwrap_or_else(|| {
+                self.moved_menu_cards
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(card.position)
+            });
+            let x = i64::from(position.x);
+            let y = i64::from(position.y);
+            let (x, y) = match *transform {
+                CoordinateTransform::Percentage(a, b) => (
+                    (x * i64::from(a)).div_euclid(100),
+                    (y * i64::from(b)).div_euclid(100),
+                ),
+                _ => transform.apply(x, y),
+            };
+            let clamp = |value: i64| value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            let next = MenuPosition {
+                x: clamp(x),
+                y: clamp(y),
+                scale: position.scale,
+            };
+            self.moved_menu_cards.insert(id, next);
+            if layout.contains_key(&id) && (position.x, position.y) != (next.x, next.y) {
+                cards.push(json!({
+                    "id": id,
+                    "from": { "x": position.x, "y": position.y },
+                    "to": { "x": next.x, "y": next.y },
+                }));
+            }
+        }
+        if !cards.is_empty() {
+            self.record_movement(
+                area,
+                json!({
+                    "kind": "menu_cards",
+                    "animation": if flip { "flip" } else { "slide" },
+                    "cards": cards,
+                }),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_movement(&mut self, area: &Area, movement: Value) -> Result<(), String> {
+        if self.visual_playback.is_some() {
+            self.record_visual_event(area, movement.clone())?;
+        }
+        self.movements.push(movement);
+        Ok(())
+    }
+
+    pub(super) fn record_visual_event(
+        &mut self,
+        area: &Area,
+        mut event: Value,
+    ) -> Result<(), String> {
+        let mut scene = json!({});
+        if self.battle.is_none() {
+            scene["cards"] = json!(self.area_cards_view(area)?);
+        }
+        self.write_background_view(&mut scene);
+        event["scene"] = scene;
+        self.visual_playback.as_mut().unwrap().push(event);
+        Ok(())
+    }
+
+    fn menu_layout(&mut self, area: &Area) -> Result<HashMap<usize, MenuPosition>, String> {
+        let visible = self.visible_menu(area)?;
+        let mut layout = HashMap::new();
+        for (index, &(id, card)) in visible.iter().enumerate() {
+            let position = self.moved_menu_cards.get(&id).copied().unwrap_or_else(|| {
+                if area.auto_arrange {
+                    MenuPosition::auto(index, visible.len())
+                } else {
+                    card.position
+                }
+            });
+            layout.insert(id, position);
+        }
+        Ok(layout)
+    }
+
+    pub(super) fn area_cards_view(&mut self, area: &Area) -> Result<Vec<Value>, String> {
+        let layout = self.menu_layout(area)?;
+        let mut cards = Vec::new();
+        for (id, card) in area.cards()?.iter().enumerate() {
+            let Some(position) = layout.get(&id) else {
+                continue;
+            };
+            let label = if card.expand_variables {
+                self.variables()?.expand_text(&card.name, true)
+            } else {
+                card.name.clone()
+            };
+            cards.push(json!({
+                "id": id, "label": label, "description": card.description,
+                "image_path": card.image_path,
+                "x": position.x, "y": position.y, "scale": position.scale,
+            }));
+        }
+        Ok(cards)
+    }
+
+    pub(super) fn area_view(&mut self, area: &Area) -> Result<Value, String> {
+        Ok(json!({
+            "phase": "area", "finished": false, "cards": self.area_cards_view(area)?,
+            "bgm": self.bgm, "sounds": self.sounds,
+        }))
+    }
+}

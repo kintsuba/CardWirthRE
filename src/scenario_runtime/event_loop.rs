@@ -1,0 +1,1178 @@
+//! Event frames, command execution, and continuation across choices.
+
+use super::*;
+
+enum Portrait<'a> {
+    Image(&'a str),
+    PartyMember(u8),
+    Enemy(usize),
+    Companion(u32),
+}
+
+#[derive(Clone)]
+pub(super) struct Frame {
+    pub(super) roots: Roots,
+    pub(super) next: Option<Continuation>,
+    pub(super) depth: usize,
+    pub(super) package_path: Option<Rc<Path>>,
+    pub(super) scenario_ignition: bool,
+}
+
+#[derive(Clone)]
+pub(super) enum Continuation {
+    Node(Rc<Node>),
+    Children(Rc<Node>),
+    Effect(Box<event_effect::EffectIgnition>),
+}
+
+impl Frame {
+    pub(super) fn entry(roots: Roots) -> Self {
+        Self {
+            next: roots.first().cloned().map(Continuation::Node),
+            roots,
+            depth: 0,
+            package_path: None,
+            scenario_ignition: false,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Choice {
+    pub(super) id: usize,
+    pub(super) next: Option<Rc<Node>>,
+}
+
+#[derive(Clone)]
+pub(super) struct Pending {
+    pub(super) input: PendingInput,
+    pub(super) frames: Vec<Frame>,
+}
+
+#[derive(Clone)]
+pub(super) enum PendingInput {
+    Message(Vec<Choice>),
+    SkillLearning(SkillLearning),
+    MemberSelection(Vec<u8>, Rc<Node>),
+}
+
+pub(super) enum Outcome {
+    Message(Vec<Choice>, Value),
+    SkillLearning(SkillLearning),
+    MemberSelection(Vec<u8>, Rc<Node>),
+    AreaChange(u32),
+    ClassicAreaChange(i32),
+    BattleStart(u32),
+    Complete,
+    Defeat,
+    ScenarioEnd { complete: bool },
+    GameOver,
+}
+
+impl EventState {
+    pub(super) fn walk(&mut self, frames: &mut Vec<Frame>, area: &Area) -> Result<Outcome, String> {
+        let wsn = self.wsn_path.is_some()
+            || self
+                .card_activation
+                .as_ref()
+                .is_some_and(|card| card.wsn_scope.is_some());
+        let mut visited = 0;
+        while let Some((frame, callers)) = frames.split_last_mut() {
+            self.scenario_ignition = frame.scenario_ignition;
+            let has_caller = !callers.is_empty();
+            if frame.depth >= 64 {
+                return Err("NEXT event jumps exceed supported depth".into());
+            }
+            let next = match frame.next.take() {
+                Some(Continuation::Node(node)) => Some(node),
+                Some(Continuation::Children(parent)) => self.child(&parent, |_| true)?,
+                Some(Continuation::Effect(mut ignition)) => {
+                    if let Some(roots) = self.resume_effect_ignition(&mut ignition, area)? {
+                        frame.next = Some(Continuation::Effect(ignition));
+                        let depth = frame.depth + 1;
+                        frames.push(Frame {
+                            depth,
+                            scenario_ignition: true,
+                            ..Frame::entry(roots)
+                        });
+                    } else {
+                        frames.pop();
+                        if self.party_environment.can_game_over(&self.status)
+                            && self.inn_state.party.classic_game_over(&self.status)
+                        {
+                            return Ok(if self.battle.is_some() {
+                                Outcome::Complete
+                            } else {
+                                Outcome::GameOver
+                            });
+                        }
+                    }
+                    continue;
+                }
+                None => None,
+            };
+            let Some(node) = next else {
+                frames.pop();
+                continue;
+            };
+            visited += 1;
+            if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
+                return Err("WSN event exceeds supported action count".into());
+            }
+            frame.next = Some(Continuation::Children(node.clone()));
+            match &node.action {
+                Action::Start => {}
+                Action::End { complete } => {
+                    if *complete {
+                        self.inn_state.change_completion_stamp(&self.title, true);
+                    }
+                    return Ok(Outcome::ScenarioEnd {
+                        complete: *complete,
+                    });
+                }
+                Action::BreakEffect => {
+                    self.effect_targets = None;
+                    if let Some(card) = &mut self.card_activation {
+                        card.interrupted = true;
+                    }
+                    return Ok(Outcome::Complete);
+                }
+                Action::Music(track) => self.play_music(track),
+                Action::Sound(sound) => self.play_sound(sound),
+                Action::WsnAudio(audio) => self.emit_wsn_audio(audio),
+                Action::Wait(value) => {
+                    // NEXT v7 uses tenths of a second or negative milliseconds.
+                    let millis = u64::from(value.unsigned_abs()) * if *value < 0 { 1 } else { 100 };
+                    self.waits_ms.push(millis);
+                    if self.visual_playback.is_some() {
+                        self.record_visual_event(
+                            area,
+                            json!({ "kind": "wait", "millis": millis }),
+                        )?;
+                    }
+                }
+                Action::ClassicWait(value) => self.waits_ms.push(event::classic_wait_ms(*value)),
+                Action::ElapseTime => {
+                    self.elapse_party_time();
+                    if !self.status.is_empty() && self.party_defeated() {
+                        if self.battle.is_none() {
+                            return Ok(Outcome::GameOver);
+                        }
+                        if let Some(card) = &mut self.card_activation {
+                            card.interrupted = true;
+                        }
+                        self.battle_round.resolving = true;
+                        return Ok(Outcome::Complete);
+                    }
+                }
+                Action::ChangeArea(id) => return Ok(Outcome::AreaChange(*id)),
+                Action::ChangeClassicArea(id) => return Ok(Outcome::ClassicAreaChange(*id)),
+                Action::StartBattle(id) => return Ok(Outcome::BattleStart(*id)),
+                Action::BadEnd => {
+                    return Ok(if self.classic && self.battle.is_some() {
+                        if self.party_environment.can_game_over(&self.status) {
+                            Outcome::Defeat
+                        } else {
+                            Outcome::Complete
+                        }
+                    } else {
+                        Outcome::GameOver
+                    });
+                }
+                Action::BranchIsBattle => {
+                    frame.next = self.boolean_branch(&node, self.battle.is_some())?;
+                }
+                Action::BranchArea | Action::BranchBattle => {
+                    // The current area remains the originating area while in battle.
+                    let id = if matches!(node.action, Action::BranchArea) {
+                        Some(area.id)
+                    } else {
+                        self.battle
+                            .as_ref()
+                            .map(|battle| battle.id)
+                            .or(self.battle_round.result_battle_id)
+                    };
+                    let mut target = match id {
+                        Some(id) if self.classic => self.child(&node, |name| {
+                            event::classic_value_label(name) == i32::try_from(id).ok()
+                        })?,
+                        Some(id) => {
+                            self.child(&node, |name| name.parse::<u32>().ok() == Some(id))?
+                        }
+                        None => None,
+                    };
+                    if target.is_none() {
+                        target = self.child(&node, |name| matches!(name, "Default" | "-1"))?;
+                    }
+                    frame.next = target.map(Continuation::Node);
+                }
+                Action::SelectMember {
+                    all,
+                    random,
+                    classic,
+                } => {
+                    let candidates = if *classic {
+                        event::classic_member_candidates(
+                            &self.status,
+                            self.inn_state.party.members.as_deref(),
+                            *all,
+                        )
+                    } else {
+                        self.member_candidates(*all)
+                    };
+                    if !random {
+                        return Ok(Outcome::MemberSelection(candidates, node));
+                    }
+                    self.selected = random_slot(&candidates).map(Selected::Party);
+                    frame.next = self.boolean_branch(&node, self.selected.is_some())?;
+                }
+                Action::SelectRatedMember(selection) => {
+                    let slot =
+                        selection.select(&self.status, self.inn_state.party.members.as_deref());
+                    if let Some(slot) = slot {
+                        self.selected = Some(Selected::Party(slot));
+                    }
+                    frame.next = self.boolean_branch(&node, slot.is_some())?;
+                }
+                Action::BranchAbility(check) => {
+                    let result = match self.selected {
+                        Some(fighter @ (Selected::Enemy(_) | Selected::Companion(_)))
+                            if check.uses_selected() =>
+                        {
+                            let aptitude = self
+                                .fighter_profile(fighter)
+                                .aptitude(check.physical, check.mental);
+                            !self.fighter_reversed(fighter)
+                                && check
+                                    .roll(&self.cast_state(fighter)?.status, aptitude)
+                                    .unwrap_or(false)
+                        }
+                        _ => {
+                            let mut selected = match self.selected {
+                                Some(Selected::Party(slot)) => Some(slot),
+                                _ => None,
+                            };
+                            let result = check.party(
+                                &self.status,
+                                self.inn_state.party.members.as_deref(),
+                                &mut selected,
+                            );
+                            self.selected = selected.map(Selected::Party);
+                            result
+                        }
+                    };
+                    frame.next = self.boolean_branch(&node, result)?;
+                }
+                Action::ChangeBackground(cells) => self.change_background(cells),
+                Action::ChangeWsnBackground(cells) => {
+                    let path = self
+                        .wsn_path
+                        .as_deref()
+                        .ok_or("missing WSN scenario path")?;
+                    self.backgrounds = crate::wsn::read_backgrounds(path, cells, false)?;
+                    self.redisplay_classic()?;
+                }
+                Action::ReplaceWsnBackground {
+                    name,
+                    cells,
+                    ignore_effect_booster,
+                } => {
+                    let path = self
+                        .wsn_path
+                        .as_deref()
+                        .ok_or("missing WSN scenario path")?;
+                    if replace_wsn_background(
+                        &mut self.backgrounds,
+                        path,
+                        name,
+                        cells,
+                        *ignore_effect_booster,
+                    )? {
+                        self.redisplay_classic()?;
+                    }
+                }
+                Action::WsnUnsupported(kind) => {
+                    return Err(format!("unsupported WSN event content: {kind}"))
+                }
+                Action::ChangeClassicBackground(cells) => {
+                    change_classic_background(&mut self.backgrounds, cells);
+                    self.redisplay_classic()?;
+                }
+                Action::RedisplayClassic => self.redisplay_classic()?,
+                Action::ChangeClassicFlag(name, value) => {
+                    if let Some(flag) = self.event_flag_mut(name)? {
+                        flag.value = value.unwrap_or(!flag.value);
+                    }
+                }
+                Action::MoveBackground {
+                    name,
+                    position,
+                    size,
+                } => self.move_background(area, name, position.as_ref(), size.as_ref())?,
+                Action::RemoveBackground(name) => {
+                    self.replace_background(name, &[]);
+                }
+                Action::ReplaceBackground(name, cells) => self.replace_background(name, cells),
+                Action::MoveMenuCards {
+                    group,
+                    position,
+                    flip,
+                } => {
+                    if let Some(position) = position
+                        .as_ref()
+                        .filter(|_| !group.is_empty() && self.battle.is_none())
+                    {
+                        self.move_menu_cards(area, group, position, *flip)?;
+                    }
+                }
+                Action::RestrictOperations(restrictions) => self.restrictions = *restrictions,
+                Action::PartyVisibility(visible) => self.party_visible = *visible,
+                Action::PartySize(threshold) => {
+                    let size = self.member_candidates(true).len() as u32;
+                    frame.next = self.boolean_branch(&node, size >= *threshold)?;
+                }
+                Action::Coupon {
+                    name,
+                    scope,
+                    invert,
+                } => {
+                    let found = self.branch_coupon(name, *scope, *invert)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::GiveCoupon {
+                    name,
+                    value,
+                    scope,
+                    invert,
+                } => {
+                    self.change_coupon(name, *scope, *invert, Some(*value))?;
+                }
+                Action::WsnCouponBranch(branch) => {
+                    frame.next = self
+                        .wsn_coupon_branch(&node, branch)?
+                        .map(Continuation::Node);
+                }
+                Action::BranchClassicCoupon { name, scope } => {
+                    let found = self.branch_coupon_in_format(name, *scope, false, true)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::ChangeClassicCoupon { name, value, scope } => {
+                    self.change_classic_coupon(name, *value, *scope)?;
+                }
+                Action::ChangeEffectTargets {
+                    scope,
+                    holding,
+                    add,
+                } => {
+                    self.change_wsn_effect_targets(*scope, holding, *add)?;
+                }
+                Action::ChangeWsnCouponHolders {
+                    holding,
+                    name,
+                    value,
+                } => {
+                    event::change_wsn_party_coupons(
+                        &mut self.inn_state.party,
+                        &self.status,
+                        holding,
+                        name,
+                        *value,
+                    );
+                    if let Some(battle) = self.battle.clone() {
+                        for (index, enemy) in battle.enemies.iter().enumerate() {
+                            if !self.enemy_visible(index, enemy)? {
+                                continue;
+                            }
+                            let cast = self.enemy_state(index)?;
+                            if !cast.status.vanished
+                                && !cast.coupons.contains_key("：Ｒ")
+                                && cast.coupons.contains_key(holding)
+                            {
+                                event::change_classic_coupon(&mut cast.coupons, name, *value);
+                            }
+                        }
+                    }
+                }
+                Action::RemoveCoupon { name, scope } => {
+                    self.change_coupon(name, *scope, false, None)?;
+                }
+                Action::BranchGossip(name) => {
+                    frame.next =
+                        self.boolean_branch(&node, self.inn_state.gossips.contains(name))?;
+                }
+                Action::BranchCompletionStamp(title) => {
+                    frame.next = self
+                        .boolean_branch(&node, self.inn_state.completion_stamps.contains(title))?;
+                }
+                Action::ChangeCompletionStamp { title, add } => {
+                    self.inn_state.change_completion_stamp(title, *add);
+                }
+                Action::ChangeGossip { name, add } => {
+                    self.inn_state.change_gossip(name, *add);
+                }
+                Action::CharacterEffect {
+                    target,
+                    motions,
+                    sound,
+                    check,
+                    attribute,
+                } => {
+                    if self.apply_character_effect(*target, motions, *check, *attribute)? {
+                        if let Some(sound) = sound {
+                            self.play_effect_sound(sound);
+                        }
+                    }
+                    if self.status.iter().any(|status| status.vanished) && self.party_defeated() {
+                        return Ok(if self.battle.is_some() {
+                            Outcome::Complete
+                        } else {
+                            Outcome::GameOver
+                        });
+                    }
+                }
+                Action::EventEffect(effect) => {
+                    if effect.ignites() {
+                        let ignition = self.start_effect_ignition(effect, area)?;
+                        let depth = frame.depth + 1;
+                        frames.push(Frame {
+                            next: Some(Continuation::Effect(Box::new(ignition))),
+                            depth,
+                            ..Frame::entry(Roots::default())
+                        });
+                        continue;
+                    }
+                    self.apply_event_effect(effect)?;
+                    if self.status.iter().any(|status| status.vanished)
+                        && self.party_environment.can_game_over(&self.status)
+                        && self.inn_state.party.classic_game_over(&self.status)
+                    {
+                        return Ok(if self.battle.is_some() {
+                            Outcome::Complete
+                        } else {
+                            Outcome::GameOver
+                        });
+                    }
+                }
+                Action::BranchCast(id) => {
+                    let present = id.is_some_and(|id| self.classic_companions.get(id).is_some());
+                    frame.next = self.boolean_branch(&node, present)?;
+                }
+                Action::WsnJoinCast(id, timing) => {
+                    let path = self.wsn_path.as_deref().ok_or("no WSN scenario path")?;
+                    if self.classic_companions.join_wsn(path, *id)? {
+                        if let Some(battle) = self.battle.clone() {
+                            self.activate_wsn_companion(&battle, *id, *timing)?;
+                        }
+                    }
+                }
+                Action::ChangeCast { id, join } => {
+                    if let Some(id) = *id {
+                        self.classic_companions.change_in_format(
+                            &self.directory,
+                            id,
+                            *join,
+                            self.classic,
+                        )?;
+                        if !join {
+                            let fighter = Selected::Companion(id);
+                            self.battle_round.remove_companion(id);
+                            if let Some(card) = &mut self.card_activation {
+                                card.fighter_left(fighter);
+                            }
+                            if self.selected == Some(fighter) {
+                                self.selected = None;
+                            }
+                        }
+                    }
+                }
+                Action::GiveItem {
+                    id,
+                    quantity,
+                    scope,
+                } => self.give_item(*id, *quantity, *scope)?,
+                Action::GiveClassicItem {
+                    id,
+                    quantity,
+                    scope,
+                } => {
+                    self.give_classic_item(*id, *quantity, *scope)?;
+                }
+                Action::GiveSkill {
+                    id,
+                    quantity,
+                    scope,
+                } => {
+                    if let Some(learning) = self.give_skill(*id, *quantity, *scope)? {
+                        return Ok(Outcome::SkillLearning(learning));
+                    }
+                }
+                Action::WsnItemBranch(branch) => {
+                    let found = self.wsn_item_branch(*branch)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::BranchItem {
+                    id,
+                    quantity,
+                    scope,
+                } => {
+                    let found = self.has_item(*id, *quantity, *scope)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::RemoveItem {
+                    id,
+                    quantity,
+                    scope,
+                } => self.remove_item(*id, *quantity, *scope)?,
+                Action::GiveInfo(id) => {
+                    InfoCard::grant(
+                        &mut self.info_cards,
+                        &self.directory,
+                        *id,
+                        self.classic,
+                        self.wsn_path.as_deref(),
+                    )?;
+                }
+                Action::BranchInfo(id) => {
+                    let found = self.info_cards.iter().any(|card| card.id == *id);
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::RemoveInfo(id) => self.info_cards.retain(|card| card.id != *id),
+                Action::BeastCard {
+                    operation,
+                    id,
+                    quantity,
+                    scope,
+                } => match operation {
+                    CardOperation::Grant => self.give_beast(*id, *quantity, *scope)?,
+                    CardOperation::Branch => {
+                        let found = self.has_beast(*id, *quantity, *scope)?;
+                        frame.next = self.boolean_branch(&node, found)?;
+                    }
+                    CardOperation::Remove => self.remove_beast(*id, *quantity, *scope)?,
+                },
+                Action::BranchSkill {
+                    id,
+                    quantity,
+                    scope,
+                } => {
+                    let found = self.branch_skill(*id, *quantity, *scope)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::RemoveSkill {
+                    id,
+                    quantity,
+                    scope,
+                } => self.remove_skill(*id, *quantity, *scope)?,
+                Action::WsnKeycodeBranch(branch) => {
+                    let found = self.wsn_keycode_branch(branch)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::BranchKeycode {
+                    keycode,
+                    scope,
+                    category,
+                } => {
+                    let found = self.has_keycode(*scope, *category, keycode)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::BranchStatus { status, scope } => {
+                    let result = self.branch_status(*status, *scope)?;
+                    frame.next = self.boolean_branch(&node, result)?;
+                }
+                Action::BranchClassicStatus(condition, target) => {
+                    let condition = self.classic_compatibility.status(*condition);
+                    let result = if matches!(target, event::StatusTarget::Selected) {
+                        if let Some(fighter) = self.classic_selected_member() {
+                            let reversed = self.fighter_reversed(fighter);
+                            let status = match fighter {
+                                Selected::Party(slot) => &self.status[usize::from(slot)],
+                                cast => &self.cast_state(cast)?.status,
+                            };
+                            status.matches_classic_life_status(condition, reversed)
+                        } else {
+                            false
+                        }
+                    } else {
+                        let (result, decisive) = target.party_result(
+                            condition,
+                            &self.status,
+                            self.inn_state.party.members.as_deref(),
+                        );
+                        self.selected = decisive.map(Selected::Party).or(self.selected);
+                        result
+                    };
+                    frame.next = self.boolean_branch(&node, result)?;
+                }
+                Action::BranchRandom(percent) => {
+                    frame.next = self.boolean_branch(&node, random_below(100) < *percent)?;
+                }
+                Action::SelectClassicRandomCast(selection) => {
+                    let found = self.select_classic_random_cast(*selection)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::SelectRandomCast {
+                    ranges,
+                    levels,
+                    status,
+                } => {
+                    let found = self.select_random_cast(*ranges, *levels, *status)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
+                Action::BranchMoney(amount) => {
+                    frame.next =
+                        self.boolean_branch(&node, self.inn_state.party.money >= *amount)?;
+                }
+                Action::BranchLevel { average, minimum } => {
+                    let level = if *average {
+                        let total: u32 = self
+                            .status
+                            .iter()
+                            .map(|member| u32::from(member.level))
+                            .sum();
+                        total.checked_div(self.status.len() as u32)
+                    } else {
+                        self.selected_or_random()?
+                            .map(|slot| u32::from(self.status[usize::from(slot)].level))
+                    };
+                    frame.next =
+                        self.boolean_branch(&node, level.is_some_and(|level| level >= *minimum))?;
+                }
+                Action::BranchClassicLevel { average, minimum } => {
+                    let level = if *average {
+                        event::classic_average_level(
+                            &self.status,
+                            self.inn_state.party.members.as_deref(),
+                        )
+                    } else {
+                        match self.classic_selected_member() {
+                            Some(Selected::Party(slot)) => {
+                                Some(i32::from(self.status[usize::from(slot)].level))
+                            }
+                            Some(cast) => Some(i32::from(self.cast_state(cast)?.status.level)),
+                            None => None,
+                        }
+                    };
+                    frame.next =
+                        self.boolean_branch(&node, level.is_some_and(|level| level >= *minimum))?;
+                }
+                Action::BranchRound {
+                    reference,
+                    comparison,
+                } => {
+                    let matched = self.battle.is_some()
+                        && reference.cmp(&i64::from(self.battle_round.number)) == *comparison;
+                    frame.next = self.boolean_branch(&node, matched)?;
+                }
+                Action::ChangeMoney(amount) => self.inn_state.party.change_money(*amount),
+                Action::BranchClassicPartyNumber(minimum) => {
+                    let count = self.inn_state.party.members.as_ref().map_or(0, Vec::len) as i32;
+                    frame.next = self.boolean_branch(&node, count >= *minimum)?;
+                }
+                Action::BranchClassicStep(name) => {
+                    if let Some(step) = self.event_step(name)? {
+                        let value = step.value;
+                        let selected = self.child(&node, |name| {
+                            event::classic_value_label(name) == Some(value)
+                        })?;
+                        frame.next = match selected {
+                            Some(child) => Some(Continuation::Node(child)),
+                            None => self
+                                .child(&node, |name| event::classic_value_label(name) == Some(-1))?
+                                .map(Continuation::Node),
+                        };
+                    }
+                }
+                Action::ChangeClassicStep(name, change) => {
+                    if let Some(steps) = self.event_steps_mut(name)? {
+                        change.apply(steps, name);
+                    }
+                }
+                Action::BranchStep(name) => {
+                    let value = self
+                        .variables()?
+                        .steps
+                        .get(name)
+                        .ok_or_else(|| format!("undefined NEXT step {name:?}"))?
+                        .value;
+                    let selected = self.child(&node, |name| name.parse() == Ok(value))?;
+                    frame.next = match selected {
+                        Some(child) => Some(Continuation::Node(child)),
+                        None => self
+                            .child(&node, |name| name == "Default")?
+                            .map(Continuation::Node),
+                    };
+                }
+                Action::SetStep(name, value) => {
+                    let step = self
+                        .variables()?
+                        .steps
+                        .get_mut(name)
+                        .ok_or_else(|| format!("undefined NEXT step {name:?}"))?;
+                    step.value = u32::try_from(*value)
+                        .unwrap_or(0)
+                        .min(step.count.saturating_sub(1));
+                }
+                Action::BranchClassicStepThreshold(name, minimum) => {
+                    if let Some(step) = self.event_step(name)? {
+                        frame.next = self.boolean_branch(&node, step.value >= *minimum)?;
+                    }
+                }
+                Action::SubstituteClassicStep(source, destination) => {
+                    let selected = match self.selected {
+                        Some(Selected::Party(slot)) => Some(slot),
+                        _ => None,
+                    };
+                    if self.wsn_path.is_some() {
+                        let value = self.event_step(source)?.map(|step| step.value);
+                        if let Some(steps) = self.event_steps_mut(destination)? {
+                            if let Some(value) = value {
+                                event::StepChange::Set(value).apply(steps, destination);
+                            } else if matches!(
+                                source.to_ascii_lowercase().as_str(),
+                                "??random" | "??selectedplayer"
+                            ) {
+                                event::substitute_classic_step(
+                                    steps,
+                                    source,
+                                    destination,
+                                    selected,
+                                );
+                            }
+                        }
+                    } else {
+                        event::substitute_classic_step(
+                            self.classic_steps.as_mut().map_err(|error| error.clone())?,
+                            source,
+                            destination,
+                            selected,
+                        );
+                    }
+                }
+                Action::CompareClassicSteps(first, second) => {
+                    let label = self.event_step(first)?.zip(self.event_step(second)?).map(
+                        |(first, second)| match first.value.cmp(&second.value) {
+                            std::cmp::Ordering::Less => "<",
+                            std::cmp::Ordering::Equal => "=",
+                            std::cmp::Ordering::Greater => ">",
+                        },
+                    );
+                    frame.next = self
+                        .child(&node, |name| Some(name) == label)?
+                        .map(Continuation::Node);
+                }
+                Action::BranchStepThreshold(name, minimum) => {
+                    if let Some(step) = self.variables()?.steps.get(name) {
+                        let meets_threshold = i64::from(step.value) >= i64::from(*minimum);
+                        frame.next = self.boolean_branch(&node, meets_threshold)?;
+                    }
+                }
+                Action::StepUp(name) => {
+                    if let Some(step) = self.variables()?.steps.get_mut(name) {
+                        if step.value < step.count.saturating_sub(1) {
+                            step.value += 1;
+                        }
+                    }
+                }
+                Action::StepDown(name) => {
+                    if let Some(step) = self.variables()?.steps.get_mut(name) {
+                        step.value = step.value.saturating_sub(1);
+                    }
+                }
+                Action::SubstituteStep {
+                    source,
+                    destination,
+                } => {
+                    let selected = self.selected;
+                    let steps = &mut self.variables()?.steps;
+                    let source_value = steps.get(source).map(|step| step.value);
+                    let step = steps
+                        .get_mut(destination)
+                        .ok_or_else(|| format!("undefined NEXT step {destination:?}"))?;
+                    let value = match source_value {
+                        Some(value) => value,
+                        None if source.eq_ignore_ascii_case("??SelectedPlayer") => match selected {
+                            Some(Selected::Party(slot)) => u32::from(slot) + 1,
+                            _ => 0,
+                        },
+                        None if source.eq_ignore_ascii_case("??Random") => {
+                            random_below(step.count.max(1))
+                        }
+                        None => return Err(format!("undefined NEXT step {source:?}")),
+                    };
+                    step.value = value.min(step.count.saturating_sub(1));
+                }
+                Action::CompareSteps(first, second) => {
+                    let steps = &self.variables()?.steps;
+                    frame.next = if let (Some(first), Some(second)) =
+                        (steps.get(first), steps.get(second))
+                    {
+                        let branch = match first.value.cmp(&second.value) {
+                            std::cmp::Ordering::Less => "<",
+                            std::cmp::Ordering::Equal => "=",
+                            std::cmp::Ordering::Greater => ">",
+                        };
+                        self.child(&node, |name| name == branch)?
+                            .map(Continuation::Node)
+                    } else {
+                        None
+                    };
+                }
+                Action::SubstituteFlag {
+                    source,
+                    destination,
+                } => {
+                    event::substitute_flag(&mut self.variables()?.flags, source, destination);
+                }
+                Action::CompareFlags(first, second) => {
+                    let flags = &self.variables()?.flags;
+                    frame.next = if let (Some(first), Some(second)) =
+                        (flags.get(first), flags.get(second))
+                    {
+                        let equal = first.value == second.value;
+                        self.boolean_branch(&node, equal)?
+                    } else {
+                        None
+                    };
+                }
+                Action::BranchFlag(name) => {
+                    // Reboot follows the first child when the flag is undefined.
+                    if let Some(flag) = self.event_flag(name)? {
+                        let found = flag.value;
+                        frame.next = self.boolean_branch(&node, found)?;
+                    }
+                }
+                Action::SetWsnVariable(assignment) => self.assign_wsn(assignment)?,
+                Action::BranchWsnVariable(expression) => {
+                    let result = self.wsn_condition(expression);
+                    frame.next = self.boolean_branch(&node, result)?;
+                }
+                Action::CheckFlag(_)
+                | Action::CheckStep { .. }
+                | Action::CheckClassicStep(..)
+                | Action::CheckWsnVariable(_) => {
+                    if !self.check(&node.action)? {
+                        frame.next = None;
+                    }
+                }
+                Action::SetFlag(name, value) => {
+                    if let Some(flag) = self.event_flag_mut(name)? {
+                        flag.value = *value;
+                    } else if self.wsn_path.is_none() {
+                        return Err(format!("undefined NEXT flag {name:?}"));
+                    }
+                }
+                Action::ToggleFlag(name) => {
+                    if let Some(flag) = self.event_flag_mut(name)? {
+                        flag.value = !flag.value;
+                    } else if self.wsn_path.is_none() {
+                        return Err(format!("undefined NEXT flag {name:?}"));
+                    }
+                }
+                Action::Redisplay => {} // Card visibility is evaluated when displaying the area.
+                Action::Local {
+                    target,
+                    call,
+                    classic,
+                } => {
+                    let start = frame
+                        .roots
+                        .iter()
+                        .find(|root| root.name == *target)
+                        .cloned();
+                    let Some(start) = start else {
+                        if *classic {
+                            continue;
+                        }
+                        return Err(format!("undefined NEXT event start {target:?}"));
+                    };
+                    let returns = *call && (!classic || !node.children.is_empty());
+                    let target_frame = Frame {
+                        next: Some(Continuation::Node(start)),
+                        depth: frame.depth + usize::from(returns || !wsn),
+                        ..frame.clone()
+                    };
+                    if returns {
+                        frames.push(target_frame);
+                    } else {
+                        *frame = target_frame;
+                    }
+                }
+                Action::ClassicPackage { id, call } => {
+                    let package = match &self.wsn_path {
+                        Some(_) if self.foreign_card() => None,
+                        Some(path) => crate::wsn::read_package(path, *id)?,
+                        None => event::read_classic_package(&self.directory, *id)?,
+                    };
+                    if let Some(package) = package {
+                        let returns = (*call || has_caller) && !node.children.is_empty();
+                        let target_frame = Frame {
+                            depth: frame.depth + usize::from(returns || !wsn),
+                            scenario_ignition: wsn || frame.scenario_ignition,
+                            ..Frame::entry(event_actions::event_roots(&package))
+                        };
+                        if returns {
+                            frames.push(target_frame);
+                        } else {
+                            *frame = target_frame;
+                        }
+                    }
+                }
+                Action::Package { id, call } => {
+                    let wid = find_wid(&self.directory, *id, Header::Package)?;
+                    let roots = package(&wid).map_err(|error| at(&wid.path, error))?;
+                    let target_frame = Frame {
+                        depth: frame.depth + 1,
+                        package_path: Some(Rc::from(wid.path.as_path())),
+                        ..Frame::entry(roots)
+                    };
+                    if *call {
+                        frames.push(target_frame);
+                    } else {
+                        *frame = target_frame;
+                    }
+                }
+                Action::Message {
+                    text,
+                    portrait,
+                    columns,
+                } => {
+                    let portrait = self.message_portrait(portrait);
+                    if let Some(outcome) = self.message(&node, text, portrait, *columns)? {
+                        return Ok(outcome);
+                    }
+                }
+                Action::Dialogue {
+                    speaker,
+                    lines,
+                    columns,
+                    select_speaker,
+                } => {
+                    let slot = match speaker {
+                        DialogueSpeaker::Selected => self.selected_or_random()?,
+                        DialogueSpeaker::Random | DialogueSpeaker::Unselected => {
+                            let except = match speaker {
+                                DialogueSpeaker::Unselected => self.selected,
+                                _ => None,
+                            };
+                            match self.random_party_member(except) {
+                                Some(Selected::Party(slot)) => Some(slot),
+                                _ => None,
+                            }
+                        }
+                        DialogueSpeaker::Rated { initial, weights } => {
+                            self.rated_speaker(*initial, weights)?
+                        }
+                    };
+                    if let Some(slot) = slot {
+                        let text = self.dialogue_text(lines, slot)?;
+                        if *select_speaker {
+                            self.selected = Some(Selected::Party(slot));
+                        }
+                        let Some(text) = text else { continue };
+                        if let Some(outcome) =
+                            self.message(&node, text, Portrait::PartyMember(slot), *columns)?
+                        {
+                            return Ok(outcome);
+                        }
+                    }
+                }
+                Action::Unsupported(label) => {
+                    return Err(format!("unsupported NEXT content: {label} ({})", node.name));
+                }
+            }
+        }
+        Ok(Outcome::Complete)
+    }
+
+    // Check contents gate a child before it contributes a branch or reply.
+    pub(super) fn check(&mut self, action: &Action) -> Result<bool, String> {
+        match action {
+            Action::CheckFlag(name) => Ok(self.event_flag(name)?.is_some_and(|flag| flag.value)),
+            Action::CheckStep {
+                name,
+                value,
+                comparison,
+            } => Ok(self
+                .variables()?
+                .steps
+                .get(name)
+                .is_some_and(|step| comparison.matches(*value, step.value))),
+            Action::CheckClassicStep(name, value, comparison) => Ok(self
+                .event_step(name)?
+                .is_some_and(|step| comparison.matches(*value, step.value))),
+            Action::CheckWsnVariable(expression) => Ok(self.wsn_condition(expression)),
+            _ => Ok(true),
+        }
+    }
+
+    pub(super) fn child(
+        &mut self,
+        node: &Node,
+        matches: impl Fn(&str) -> bool,
+    ) -> Result<Option<Rc<Node>>, String> {
+        for child in &node.children {
+            if matches(&child.name) && self.check(&child.action)? {
+                return Ok(Some(child.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn boolean_branch(
+        &mut self,
+        node: &Node,
+        result: bool,
+    ) -> Result<Option<Continuation>, String> {
+        let branch = if result { "○" } else { "×" };
+        Ok(self
+            .child(node, |name| name == branch)?
+            .map(Continuation::Node))
+    }
+
+    fn message_portrait<'a>(&mut self, path: &'a str) -> Portrait<'a> {
+        let speaker = match path {
+            "??Selected" => {
+                if self.selected.is_none() {
+                    self.selected = self.random_party_member(None);
+                }
+                self.selected
+            }
+            "??Random" if self.wsn_path.is_some() => {
+                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                    .map(Selected::Party)
+            }
+            "??Random" => self.random_party_member(None),
+            "??Unselected" => self.random_party_member(self.selected),
+            _ => return Portrait::Image(path),
+        };
+        match speaker {
+            Some(Selected::Party(slot)) => Portrait::PartyMember(slot),
+            Some(Selected::Enemy(index)) => Portrait::Enemy(index),
+            Some(Selected::Companion(id)) => Portrait::Companion(id),
+            None => Portrait::Image(""),
+        }
+    }
+
+    fn message(
+        &mut self,
+        node: &Node,
+        text: &str,
+        portrait: Portrait<'_>,
+        columns: u32,
+    ) -> Result<Option<Outcome>, String> {
+        let wsn = self.wsn_path.is_some() || self.foreign_card();
+        let text = if wsn {
+            self.expand_event_wsn_text(text)
+        } else if text.contains(['%', '$']) {
+            self.variables()?.expand_text(text, true)
+        } else {
+            text.to_owned()
+        };
+        let text = if wsn {
+            Cow::Borrowed(text.as_str())
+        } else {
+            scenario::expand_classic_steps(&text, self.classic_steps.as_ref().ok())
+        };
+        let mut replies = Vec::new();
+        let mut first = None;
+        for (id, child) in node.children.iter().enumerate() {
+            if !self.check(&child.action)? {
+                continue;
+            }
+            first.get_or_insert_with(|| child.clone());
+            if !child.name.is_empty() {
+                replies.push((
+                    Choice {
+                        id,
+                        next: Some(child.clone()),
+                    },
+                    child.name.as_str(),
+                ));
+            }
+        }
+        if text.is_empty() && replies.len() <= 1 {
+            return Ok(None);
+        }
+        if replies.is_empty() {
+            replies.push((Choice { id: 0, next: first }, "OK"));
+        }
+        let choices: Vec<_> = replies
+            .iter()
+            .map(|(choice, label)| json!({"id": choice.id, "label": label}))
+            .collect();
+        let mut view = json!({
+            "phase": "message",
+            "finished": false,
+            "message": text,
+            "portrait": "",
+            "choices": choices,
+            "selection_columns": columns.max(1),
+            "bgm": self.bgm,
+            "sounds": self.sounds,
+        });
+        match portrait {
+            Portrait::Image(path) => {
+                view["portrait"] = json!(path);
+                if let Some(scenario) = self.wsn_path.as_deref().filter(|_| !path.is_empty()) {
+                    let image = crate::wsn::read_portrait(scenario, path)?;
+                    if !image.is_empty() {
+                        view["portrait_image"] = json!(image);
+                    }
+                }
+            }
+            Portrait::PartyMember(slot) => view["speaker_slot"] = json!(slot),
+            Portrait::Enemy(index) => view["speaker_enemy_id"] = json!(index),
+            Portrait::Companion(id) => view["speaker_companion_id"] = json!(id),
+        }
+        Ok(Some(Outcome::Message(
+            replies.into_iter().map(|(choice, _)| choice).collect(),
+            view,
+        )))
+    }
+
+    fn rated_speaker(&self, initial: i32, weights: &[(String, i32)]) -> Result<Option<u8>, String> {
+        let mut best = 0;
+        let mut candidates = Vec::new();
+        for (slot, member) in (0..self.party_size).zip(&self.status) {
+            if !member.matches_life_status(LifeStatus::Active)
+                || member.condition_turns(TimedCondition::Silence) > 0
+            {
+                continue;
+            }
+            let mut score = if weights.is_empty() {
+                1
+            } else {
+                i64::from(initial)
+            };
+            for (coupon, weight) in weights {
+                if self.has_coupon(slot, coupon)? {
+                    score += i64::from(*weight);
+                }
+            }
+            if score > best {
+                candidates.clear();
+                best = score;
+            }
+            if score == best && score > 0 {
+                candidates.push(slot);
+            }
+        }
+        Ok(random_slot(&candidates))
+    }
+
+    fn dialogue_text<'a>(
+        &self,
+        lines: &'a [DialogueLine],
+        slot: u8,
+    ) -> Result<Option<&'a str>, String> {
+        'line: for line in lines {
+            for coupon in &line.coupons {
+                if !self.has_coupon(slot, coupon)? {
+                    continue 'line;
+                }
+            }
+            return Ok(Some(&line.text));
+        }
+        Ok(None)
+    }
+}

@@ -1,0 +1,746 @@
+//! NEXT session entry points, scene transitions, and state commits.
+
+use super::*;
+
+pub fn open_next(
+    summary: &Path,
+    scenario: &crate::scenario::Summary,
+    party_size: Option<u8>,
+    member_coupons: Option<&[Vec<String>]>,
+    member_names: Option<Vec<String>>,
+    member_levels: Option<Vec<u8>>,
+    (inn, mut inn_state): (Option<Inn>, InnState),
+    visual_playback: bool,
+) -> Result<(Session, Value), String> {
+    let party = &mut inn_state.party;
+    let saved_size = party.members.as_ref().map(|members| members.len() as u8);
+    let party_size = party_size
+        .or(saved_size)
+        .ok_or("NEXTでは --party-size または --members で1～6人を指定してください")?;
+    if !(1..=6).contains(&party_size) {
+        return Err("NEXT requires a party size from 1 to 6".into());
+    }
+    if saved_size.is_some_and(|size| size != party_size) {
+        return Err("NEXT party size must match the saved inn party".into());
+    }
+    if member_coupons.is_some_and(|members| members.len() != usize::from(party_size)) {
+        return Err("NEXT member_coupons must have one list per party member".into());
+    }
+    if member_coupons.is_some_and(|members| members.iter().flatten().any(String::is_empty)) {
+        return Err("NEXT member_coupons must not contain empty names".into());
+    }
+    if member_names.as_ref().is_some_and(|names| {
+        names.len() != usize::from(party_size) || names.iter().any(|name| name.trim().is_empty())
+    }) {
+        return Err("NEXT member_names must have one nonempty name per party member".into());
+    }
+    if let Some(levels) = &member_levels {
+        if levels.len() != usize::from(party_size) || levels.contains(&0) {
+            return Err("NEXT member_levels must have one positive level per party member".into());
+        }
+        if party.members.as_ref().is_some_and(|members| {
+            members
+                .iter()
+                .map(|member| member.level)
+                .ne(levels.iter().copied())
+        }) {
+            return Err("NEXT member levels must match the saved inn party".into());
+        }
+    }
+    if party.members.is_none() && (member_coupons.is_some() || member_levels.is_some()) {
+        party.members = Some(
+            (0..usize::from(party_size))
+                .map(|slot| Member {
+                    classic_slot_coupons: Default::default(),
+                    classic_attachments: Vec::new(),
+                    wsn_attachments: Vec::new(),
+                    next_attachments: Vec::new(),
+                    name: member_names.as_ref().map(|names| names[slot].clone()),
+                    coupons: member_coupons
+                        .map(|coupons| {
+                            coupons[slot]
+                                .iter()
+                                .cloned()
+                                .map(|name| (name, 0))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    level: member_levels
+                        .as_ref()
+                        .map_or_else(default_member_level, |levels| levels[slot]),
+                    registration: None,
+                    aptitudes: None,
+                    skills: Vec::new(),
+                    items: Vec::new(),
+                })
+                .collect(),
+        );
+    }
+    let directory = summary
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let id = u32::try_from(scenario.start_area).map_err(|_| "invalid NEXT area ID")?;
+    let (area, nodes) = Area::load(directory, id)?;
+    let status = match &mut party.members {
+        Some(members) => members
+            .iter_mut()
+            .map(MemberStatus::for_member)
+            .collect::<Result<_, _>>()?,
+        None => vec![MemberStatus::new(default_member_level()); usize::from(party_size)],
+    };
+    let party_beasts = load_party_beasts(&inn_state.party)?;
+    let mut state = EventState::next_area(
+        summary,
+        &scenario.title,
+        &area,
+        inn_state,
+        status,
+        member_names,
+    );
+    state.party_beasts = party_beasts;
+    state.visual_playback = visual_playback.then(Vec::new);
+    let mut session = Session {
+        state,
+        area,
+        pending: None,
+        inn,
+        finished: false,
+        camp_open: false,
+    };
+    let view = session.advance(session.state.clone(), vec![Frame::entry(nodes)])?;
+    Ok((session, view))
+}
+
+impl Session {
+    pub(crate) fn summary_path(&self) -> &Path {
+        &self.state.summary
+    }
+
+    pub(crate) fn camp_inventory_party(&self) -> Result<&Party, String> {
+        if !self.camp_open || self.pending.is_some() || self.finished || self.state.battle.is_some()
+        {
+            return Err("camp is not open".into());
+        }
+        if self.state.restrictions.backpack() {
+            return Err("the scenario has disabled backpack access".into());
+        }
+        Ok(&self.state.inn_state.party)
+    }
+
+    pub(crate) fn set_camp(&mut self, open: bool) -> Result<Value, String> {
+        if self.pending.is_some() || self.finished || self.state.battle.is_some() {
+            return Err("not in area".into());
+        }
+        if open && self.state.restrictions.camp() {
+            return Err("the scenario has disabled camp access".into());
+        }
+        let mut view = self.advance(self.state.clone(), Vec::new())?;
+        self.camp_open = open;
+        view["camp_open"] = json!(open);
+        Ok(view)
+    }
+
+    pub fn inn_name(&self) -> Option<&str> {
+        self.state.inn_state.name.as_deref()
+    }
+
+    pub(crate) fn selected_card_name(&self) -> Option<&str> {
+        self.state
+            .wsn_selected_card
+            .as_ref()
+            .map(|card| card.name.as_str())
+    }
+
+    pub fn selected_name(&self) -> Option<&str> {
+        match self.state.selected? {
+            Selected::Party(slot) => self.member_name(usize::from(slot)),
+            Selected::Enemy(index) => self.enemy_name(index),
+            Selected::Companion(id) => self.companion_name(id),
+        }
+    }
+
+    pub fn companion_name(&self, id: u32) -> Option<&str> {
+        self.state
+            .classic_companions
+            .get(id)
+            .map(|cast| cast.name.as_str())
+    }
+
+    pub fn member_name(&self, slot: usize) -> Option<&str> {
+        if let Some(members) = &self.state.inn_state.party.members {
+            members.get(slot)?.name.as_deref()
+        } else {
+            self.state
+                .member_names
+                .as_ref()?
+                .get(slot)
+                .map(String::as_str)
+        }
+    }
+
+    pub fn enemy_name(&self, index: usize) -> Option<&str> {
+        Some(&self.state.battle.as_ref()?.enemies.get(index)?.name)
+    }
+
+    pub fn click(&mut self, id: usize) -> Result<Value, String> {
+        if self.camp_open {
+            return Err("close camp before selecting an area card".into());
+        }
+        if self.pending.is_some() || self.finished || self.state.battle.is_some() {
+            return Err("not in area".into());
+        }
+        let card = self.area.cards()?.get(id).ok_or("unknown or hidden card")?;
+        let mut state = self.state.clone();
+        if !state
+            .card_visible(card)
+            .map_err(|error| at(&self.area.path, error))?
+        {
+            return Err("unknown or hidden card".into());
+        }
+        state.selected = None;
+        self.advance(state, vec![Frame::entry(card.click.clone())])
+    }
+
+    pub fn choose(&mut self, id: usize) -> Result<Value, String> {
+        let pending = self.pending.as_ref().ok_or("no pending choice")?;
+        let mut state = self.state.clone();
+        let mut frames = pending.frames.clone();
+        match &pending.input {
+            PendingInput::Message(choices) => {
+                let choice = choices
+                    .iter()
+                    .find(|choice| choice.id == id)
+                    .ok_or("unknown choice")?;
+                frames.last_mut().unwrap().next = choice.next.clone().map(Continuation::Node);
+            }
+            PendingInput::SkillLearning(learning) => {
+                state.teach_skill(
+                    u8::try_from(id).map_err(|_| "unknown party member")?,
+                    &learning.card,
+                    learning.level,
+                    1,
+                )?;
+                if learning.remaining > 1 {
+                    let frame = frames
+                        .last_mut()
+                        .expect("skill learning has an event frame");
+                    let Some(Continuation::Children(node)) = &frame.next else {
+                        unreachable!("skill learning resumes at the grant's children");
+                    };
+                    frame.next = Some(Continuation::Node(Rc::new(Node {
+                        name: node.name.clone(),
+                        children: node.children.clone(),
+                        action: Action::GiveSkill {
+                            id: learning.card.id,
+                            quantity: learning.remaining - 1,
+                            scope: if state.classic { 3 } else { 6 },
+                        },
+                    })));
+                }
+            }
+            PendingInput::MemberSelection(candidates, node) => {
+                let confirmed = id != usize::from(state.party_size);
+                if confirmed {
+                    let slot = u8::try_from(id).map_err(|_| "unknown party member")?;
+                    if !candidates.contains(&slot) {
+                        return Err("unknown party member".into());
+                    }
+                    state.selected = Some(Selected::Party(slot));
+                }
+                frames.last_mut().unwrap().next = state.boolean_branch(node, confirmed)?;
+            }
+        }
+        self.advance(state, frames)
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        mut state: EventState,
+        mut frames: Vec<Frame>,
+    ) -> Result<Value, String> {
+        let mut area = self.area.clone();
+        let mut scene_changes = 0;
+        let (pending, mut view, finished) = loop {
+            match state.walk(&mut frames, &area).map_err(|error| {
+                let path = frames
+                    .last()
+                    .and_then(|frame| frame.package_path.as_deref())
+                    .unwrap_or_else(|| {
+                        state
+                            .battle
+                            .as_ref()
+                            .map_or(&area.path, |battle| &battle.path)
+                    });
+                at(path, error)
+            })? {
+                Outcome::AreaChange(id) => {
+                    state.leave_card_event(true)?;
+                    let (destination, entry) =
+                        Area::load(&state.directory, id).map_err(|error| at(&area.path, error))?;
+                    area = destination;
+                    state.leave_battle();
+                    state.battle_round.ending_defeat = false;
+                    state.battle_round.result_battle_id = None;
+                    state.backgrounds = area.backgrounds.clone();
+                    state.moved_menu_cards.clear();
+                    state.selected = None;
+                    // Area entry replaces the current event, including its callers.
+                    frames = vec![Frame::entry(entry)];
+                }
+                Outcome::ClassicAreaChange(id) => {
+                    state.leave_card_event(true)?;
+                    state.leave_battle();
+                    break (
+                        None,
+                        json!({
+                            "phase": "area",
+                            "finished": false,
+                            "classic_area_change": id,
+                            "bgm": state.bgm,
+                            "sounds": state.sounds,
+                        }),
+                        false,
+                    );
+                }
+                Outcome::BattleStart(id) => {
+                    state.leave_card_event(true)?;
+                    let (battle, opening) = Battle::load(&state.directory, id)?;
+                    let previous_music = state.battle_round.previous_music.take();
+                    state.leave_battle();
+                    state.begin_battle_music(&battle, previous_music);
+                    state.initialize_death_events(&battle);
+                    state.battle = Some(battle);
+                    state.battle_decks = vec![BattleDeck::default(); state.status.len()];
+                    state.battle_round.ending_defeat = false;
+                    state.battle_round.result_battle_id = None;
+                    frames = vec![Frame::entry(opening)];
+                }
+                Outcome::Message(choices, view) => {
+                    let input = PendingInput::Message(choices);
+                    break (Some(Pending { input, frames }), view, false);
+                }
+                Outcome::MemberSelection(candidates, node) => {
+                    let mut choices = Vec::new();
+                    for &slot in &candidates {
+                        let label = self
+                            .member_name(usize::from(slot))
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("冒険者 {}", slot + 1));
+                        choices.push(json!({"id": slot, "label": label}));
+                    }
+                    choices.push(json!({"id": state.party_size, "label": "キャンセル"}));
+                    let view = json!({
+                        "phase": "member_selection",
+                        "finished": false,
+                        "message": "冒険者を選んでください。",
+                        "choices": choices,
+                        "bgm": state.bgm,
+                        "sounds": state.sounds,
+                    });
+                    let input = PendingInput::MemberSelection(candidates, node);
+                    break (Some(Pending { input, frames }), view, false);
+                }
+                Outcome::SkillLearning(learning) => {
+                    let mut view = learning.view(&state.status, |slot| self.member_name(slot));
+                    view["bgm"] = json!(state.bgm);
+                    view["sounds"] = json!(state.sounds);
+                    let input = PendingInput::SkillLearning(learning);
+                    break (Some(Pending { input, frames }), view, false);
+                }
+                outcome @ (Outcome::Complete | Outcome::Defeat) => {
+                    let forced_defeat = matches!(outcome, Outcome::Defeat);
+                    if state.classic {
+                        state.party_visible = true;
+                    }
+                    if forced_defeat {
+                        state.leave_card_event(false)?;
+                    } else {
+                        if let Some(roots) = state.resume_card(&area)? {
+                            frames = vec![Frame::entry(roots)];
+                            continue;
+                        }
+                        if let Some(roots) = state.enemy_death_event(false)? {
+                            frames = vec![Frame::entry(roots)];
+                            continue;
+                        }
+                    }
+                    if state.battle.is_none()
+                        && !state.battle_round.ending_defeat
+                        && state.status.iter().any(|status| status.vanished)
+                        && state.party_defeated()
+                    {
+                        state.leave_card_event(false)?;
+                        break (None, game_over_view(&state), true);
+                    }
+                    if state.classic {
+                        commit_pending_vanish(&mut state.inn_state.party, &mut state.status)?;
+                    }
+                    if let Some(battle) = state.battle.clone() {
+                        if !forced_defeat {
+                            if let Some(roots) = state.resume_after_escape_event(&battle) {
+                                frames = vec![Frame::entry(roots)];
+                                continue;
+                            }
+                        }
+                        let opening = state.battle_round.number == 0;
+                        let vanished_at_opening = opening
+                            && state.wsn_path.is_some()
+                            && state.status.iter().all(|status| status.vanished);
+                        if forced_defeat || vanished_at_opening || state.battle_round.resolving {
+                            let (result, event) = if forced_defeat || vanished_at_opening {
+                                (Some(false), None)
+                            } else {
+                                state.resolve_battle_round(&battle)?
+                            };
+                            if let Some(roots) = event {
+                                frames = vec![Frame::entry(roots)];
+                                continue;
+                            }
+                            if let Some(won) = result {
+                                let event = if state.wsn_path.is_some() && !won && opening {
+                                    None
+                                } else {
+                                    battle.result_event(won)
+                                };
+                                state.leave_battle();
+                                if won && !state.classic {
+                                    state.elapse_party_time();
+                                }
+                                state.selected = None;
+                                state.battle_round.result = Some(won);
+                                state.battle_round.ending_defeat = !won;
+                                if let Some(roots) = event {
+                                    state.battle_round.result_battle_id = Some(battle.id);
+                                    frames = vec![Frame::entry(roots)];
+                                    continue;
+                                }
+                            }
+                        }
+                        if state.battle.is_some() {
+                            if state.battle_round.number == 0 || state.battle_round.resolving {
+                                state.ready_battle_round(&battle)?;
+                            }
+                            break (None, state.round_view(), false);
+                        }
+                    }
+                    if forced_defeat || (state.battle_round.ending_defeat && state.party_defeated())
+                    {
+                        break (
+                            None,
+                            json!({
+                                "phase": "battle_defeat", "finished": true,
+                                "message": "パーティーは敗北しました。",
+                                "bgm": state.bgm, "sounds": state.sounds,
+                            }),
+                            true,
+                        );
+                    }
+                    state.battle_round.ending_defeat = false;
+                    state.battle_round.result_battle_id = None;
+                    let view = state
+                        .area_view(&area)
+                        .map_err(|error| at(&area.path, error))?;
+                    break (None, view, false);
+                }
+                Outcome::GameOver => {
+                    state.leave_card_event(false)?;
+                    break (None, game_over_view(&state), true);
+                }
+                Outcome::ScenarioEnd { complete } => {
+                    state.leave_card_event(false)?;
+                    if state.classic {
+                        for status in &mut state.status {
+                            status.cancel_pending_vanish();
+                        }
+                    }
+                    if !state.status.is_empty() && state.status.iter().all(|status| status.vanished)
+                    {
+                        break (None, game_over_view(&state), true);
+                    }
+                    if let (Some(path), Some(identity)) = (&state.wsn_path, &state.wsn_identity) {
+                        crate::wsn_variables::save_scenario(
+                            path,
+                            identity,
+                            complete,
+                            &state.variables.as_ref().unwrap().flags,
+                            state.classic_steps.as_ref().map_err(Clone::clone)?,
+                            &state.wsn_variables,
+                            &mut state.inn_state,
+                        )?;
+                    }
+                    break (
+                        None,
+                        json!({
+                            "finished": true, "bgm": state.bgm, "sounds": state.sounds,
+                        }),
+                        true,
+                    );
+                }
+            }
+            scene_changes += 1;
+            if scene_changes > 64 {
+                return Err(at(&area.path, "NEXT scene changes exceed supported depth"));
+            }
+        };
+        state.battle_round.write_updates(&mut view);
+        if !state.audio.is_empty() {
+            view["audio"] = json!(std::mem::take(&mut state.audio));
+        }
+        let camp_open = self.camp_open
+            && view["phase"] == "area"
+            && Rc::ptr_eq(&self.area, &area)
+            && !state.restrictions.camp();
+        if camp_open {
+            view["camp_open"] = json!(true);
+        }
+        if !finished {
+            view["restrictions"] = state.restrictions.view();
+            if !state.classic && view["phase"] == "area" && self.inn.is_some() {
+                view["can_save"] = json!(!state.restrictions.save());
+            }
+        }
+        view["party_visible"] = json!(state.party_visible);
+        state.write_background_view(&mut view);
+        if let Some(battle) = state.battle.clone().filter(|_| !finished) {
+            view["battle"] = state
+                .battle_view(&battle)
+                .map_err(|error| at(&battle.path, error))?;
+        }
+        if !state.waits_ms.is_empty() {
+            view["waits_ms"] = json!(std::mem::take(&mut state.waits_ms));
+        }
+        if !state.movements.is_empty() {
+            view["movements"] = Value::Array(std::mem::take(&mut state.movements));
+        }
+        if let Some(playback) = &mut state.visual_playback {
+            view["visual_events"] = Value::Array(std::mem::take(playback));
+            if !finished && state.battle.is_none() && view.get("cards").is_none() {
+                view["scene_cards"] = json!(state.area_cards_view(&area)?);
+            }
+        }
+        if !state.embedded_sounds.is_empty() {
+            view["embedded_sounds"] = Value::Array(std::mem::take(&mut state.embedded_sounds));
+        }
+        if let Some((key, report)) = state.field_card_report.take() {
+            view[key] = report;
+        }
+        let has_backpack_skill = state
+            .inn_state
+            .party
+            .backpack
+            .iter()
+            .any(|card| matches!(card, BackpackCard::NextSkill(_)));
+        if finished {
+            if self.inn.is_some() && has_backpack_skill {
+                state.register_members();
+            }
+            state.inn_state.party.remove_timed_coupons();
+            if !state.classic
+                && !matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over"))
+            {
+                save_party_beasts(&mut state.inn_state.party, &state.party_beasts);
+                crate::wsn_variables::reset_party_cards(&mut state.inn_state.party)?;
+                state.inn_state.party.remove_vanished_members(&state.status);
+            }
+        }
+        let show_inventory = [&self.state, &state].into_iter().any(|state| {
+            let party = &state.inn_state.party;
+            !party.backpack.is_empty()
+                || party
+                    .members
+                    .iter()
+                    .flatten()
+                    .any(|member| !member.items.is_empty())
+        });
+        if self.inn.is_some() || state.wsn_path.is_some() || show_inventory {
+            if state.classic {
+                let mut party = state.inn_state.party.clone();
+                if finished {
+                    party.remove_vanished_members(&state.status);
+                    party.write_view(&mut view);
+                } else {
+                    party.write_classic_view(&mut view, &state.status);
+                }
+            } else {
+                state.inn_state.party.write_view(&mut view);
+            }
+        }
+        if !finished
+            && (state.classic || !state.info_cards.is_empty() || !self.state.info_cards.is_empty())
+        {
+            view["info_cards"] = json!(state.info_cards.iter().rev().collect::<Vec<_>>());
+        }
+        if !finished
+            && (state.classic
+                || !state.classic_companions.0.is_empty()
+                || !self.state.classic_companions.0.is_empty())
+        {
+            view["companions"] = json!(state.classic_companions);
+        }
+        if !finished && pending.is_none() {
+            view["skill_members"] = Value::Array(
+                state
+                    .status
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, status)| {
+                        let member = state
+                            .inn_state
+                            .party
+                            .members
+                            .as_ref()
+                            .map(|members| &members[slot]);
+                        let mut view = skill_status_view(
+                            status,
+                            member,
+                            state
+                                .member_names
+                                .as_ref()
+                                .map(|names| names[slot].as_str()),
+                        );
+                        if state.fighter_reversed(Selected::Party(slot as u8)) {
+                            view["reversed"] = json!(true);
+                            view["active"] = json!(false);
+                        }
+                        write_summons(&mut view, &state.party_beasts, slot as u8);
+                        view
+                    })
+                    .collect(),
+            );
+        }
+        if let (true, Some(inn)) = (
+            finished && !matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over")),
+            &self.inn,
+        ) {
+            inn.save(&state.inn_state)?;
+            view["inn_saved"] = json!(true);
+        }
+        // A failed action leaves the previous interaction available for retry.
+        // Audio effects in the response have already been delivered to the client.
+        state.bgm.clear();
+        state.sounds.clear();
+        self.state = state;
+        self.area = area;
+        self.pending = pending;
+        self.finished = finished;
+        self.camp_open = camp_open;
+        Ok(view)
+    }
+}
+
+impl Restrictions {
+    pub(super) fn backpack(self) -> bool {
+        self.0 & 1 != 0
+    }
+
+    fn camp(self) -> bool {
+        self.0 & 4 != 0
+    }
+
+    pub(super) fn save(self) -> bool {
+        self.0 & 2 != 0
+    }
+
+    pub(super) fn check_pocket_action(self, action: PocketAction) -> Result<(), String> {
+        if self.backpack() && action != PocketAction::Use {
+            return Err("the scenario has disabled backpack access".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn view(self) -> Value {
+        json!({
+            "backpack": self.backpack(),
+            "save": self.save(),
+            "camp": self.camp(),
+        })
+    }
+}
+
+fn game_over_view(state: &EventState) -> Value {
+    json!({
+        "phase": "game_over", "finished": true,
+        "message": "パーティーは全滅しました。",
+        "bgm": state.bgm, "sounds": state.sounds,
+    })
+}
+
+impl EventState {
+    pub(super) fn next_area(
+        summary: &Path,
+        title: &str,
+        area: &Area,
+        inn_state: InnState,
+        status: Vec<MemberStatus>,
+        member_names: Option<Vec<String>>,
+    ) -> Self {
+        Self {
+            wsn_path: None,
+            wsn_identity: None,
+            party_environment: Default::default(),
+            scenario_ignition: false,
+            wsn_variables: HashMap::new(),
+            summary: summary.to_owned(),
+            title: title.to_owned(),
+            directory: summary
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .to_owned(),
+            party_size: status.len() as u8,
+            member_names,
+            selected: None,
+            battle: None,
+            enemy_states: HashMap::new(),
+            battle_decks: Vec::new(),
+            battle_round: BattleRound::default(),
+            card_activation: None,
+            wsn_selected_card: None,
+            effect_targets: None,
+            party_beasts: PartyBeasts::new(),
+            field_card_report: None,
+            music: String::new(),
+            wsn_music: Default::default(),
+            audio: Vec::new(),
+            variables: None,
+            classic: false,
+            classic_steps: Ok(HashMap::new()),
+            classic_compatibility: event::ClassicCompatibility::default(),
+            classic_companions: Companions::default(),
+            bgm: Vec::new(),
+            sounds: Vec::new(),
+            embedded_sounds: Vec::new(),
+            movements: Vec::new(),
+            visual_playback: None,
+            waits_ms: Vec::new(),
+            backgrounds: area.backgrounds.clone(),
+            moved_menu_cards: HashMap::new(),
+            restrictions: Restrictions::default(),
+            party_visible: true,
+            info_cards: Vec::new(),
+            inn_state,
+            status,
+        }
+    }
+
+    pub(super) fn register_members(&mut self) -> &mut [Member] {
+        self.inn_state.party.members.get_or_insert_with(|| {
+            (0..usize::from(self.party_size))
+                .map(|slot| Member {
+                    classic_slot_coupons: Default::default(),
+                    classic_attachments: Vec::new(),
+                    wsn_attachments: Vec::new(),
+                    next_attachments: Vec::new(),
+                    name: self.member_names.as_ref().map(|names| names[slot].clone()),
+                    coupons: Default::default(),
+                    level: self.status[slot].level,
+                    registration: None,
+                    aptitudes: None,
+                    skills: Vec::new(),
+                    items: Vec::new(),
+                })
+                .collect()
+        })
+    }
+}

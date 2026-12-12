@@ -531,3 +531,121 @@ pub(crate) fn load_party_beasts(party: &Party) -> Result<PartyBeasts, String> {
     }
     Ok(beasts)
 }
+
+pub(super) fn store_shared_card(
+    party: &mut Party,
+    incoming: NextCardStack,
+    header: Header,
+) -> Result<(), String> {
+    for card in &mut party.backpack {
+        let stack = match (header, card) {
+            (Header::Item, BackpackCard::NextItem(stack))
+            | (Header::Beast, BackpackCard::NextBeast(stack)) => stack,
+            _ => continue,
+        };
+        if stack.id == incoming.id
+            && stack.origin == incoming.origin
+            && stack.next_wid == incoming.next_wid
+            && stack.remaining_uses == incoming.remaining_uses
+        {
+            stack.quantity = stack
+                .quantity
+                .checked_add(incoming.quantity)
+                .ok_or_else(|| format!("{} quantity overflow", header.label()))?;
+            return Ok(());
+        }
+    }
+    party.backpack.push(match header {
+        Header::Item => BackpackCard::NextItem(incoming),
+        Header::Beast => BackpackCard::NextBeast(incoming),
+        _ => unreachable!("only NEXT item and beast stacks are granted"),
+    });
+    Ok(())
+}
+
+pub(crate) fn commit_pending_vanish(
+    party: &mut Party,
+    status: &mut [MemberStatus],
+) -> Result<(), String> {
+    for (slot, status) in status.iter_mut().enumerate() {
+        if std::mem::take(&mut status.vanish_pending) {
+            recover_vanished_items(party, slot)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn recover_vanished_items(party: &mut Party, slot: usize) -> Result<(), String> {
+    let Some(member) = party
+        .members
+        .as_mut()
+        .and_then(|members| members.get_mut(slot))
+    else {
+        return Ok(());
+    };
+    for item in std::mem::take(&mut member.items) {
+        if !ItemUse::for_equipped(&item).is_ok_and(|definition| definition.premium) {
+            continue;
+        }
+        match item {
+            EquippedItem::Classic(card) => party.store_classic_item(card)?,
+            EquippedItem::Next(card) => store_shared_card(party, card, Header::Item)?,
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_item_uses(item: &NextCardStack) -> Result<(), String> {
+    if let Some(remaining) = item.remaining_uses {
+        let definition = ItemUse::read(&item.next_wid)?;
+        if !definition
+            .initial_uses
+            .is_some_and(|initial| remaining < initial)
+            || (remaining == 0 && !definition.recycle)
+        {
+            return Err("inn has invalid NEXT item uses".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_classic_item_uses(item: &BackpackItem) -> Result<(), String> {
+    if let Some(remaining) = item.remaining_uses {
+        let definition = ItemUse::read_stored(item)?;
+        if !definition
+            .initial_uses
+            .is_some_and(|initial| remaining < initial)
+            || (remaining == 0 && !definition.recycle)
+        {
+            return Err("inn has invalid classic item uses".into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn item_view(item: &NextCardStack) -> Value {
+    let mut view = json!({"kind": "item", "id": item.id, "name": item.name});
+    if let Ok(definition) = ItemUse::read(&item.next_wid) {
+        write_item_use_view(&mut view, definition, item.remaining_uses);
+    }
+    view
+}
+
+pub(super) fn teach_skill(
+    member: &mut Member,
+    owner_level: u8,
+    card: &BackpackSkill,
+    level: i32,
+    quantity: u32,
+) -> Result<(), String> {
+    let mut card = card.clone();
+    card.remaining_uses = Some(skill_use_limit(owner_level, level));
+    member
+        .skills
+        .try_reserve(quantity as usize)
+        .map_err(|error| error.to_string())?;
+    member
+        .skills
+        .extend(std::iter::repeat_n(card, quantity as usize));
+    Ok(())
+}

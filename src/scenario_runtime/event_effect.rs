@@ -767,3 +767,540 @@ impl EventState {
         Ok(())
     }
 }
+
+#[derive(Clone)]
+pub(super) enum EffectSound {
+    Path(String),
+    Embedded(Rc<[u8]>),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum EffectTarget {
+    Selected,
+    Random,
+    Party,
+    CardTarget,
+}
+
+#[derive(Default)]
+pub(super) struct AppliedEffect {
+    pub(super) changed: bool,
+    pub(super) absorbed: u32,
+    pub(super) passed: bool,
+}
+
+impl EffectTarget {
+    pub(super) const ALL: [Self; 4] = [Self::Selected, Self::Random, Self::Party, Self::CardTarget];
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum EffectAttribute {
+    Physical,
+    Magic,
+    MagicalPhysical,
+    PhysicalMagic,
+    None,
+}
+
+impl EffectAttribute {
+    pub(super) const ALL: [Self; 5] = [
+        Self::Physical,
+        Self::Magic,
+        Self::MagicalPhysical,
+        Self::PhysicalMagic,
+        Self::None,
+    ];
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum MotionElement {
+    All,
+    Health,
+    Mind,
+    Miracle,
+    Arcane,
+    Fire,
+    Ice,
+}
+
+impl MotionElement {
+    pub(super) const ALL: [Self; 7] = [
+        Self::All,
+        Self::Health,
+        Self::Mind,
+        Self::Miracle,
+        Self::Arcane,
+        Self::Fire,
+        Self::Ice,
+    ];
+}
+
+#[derive(Clone)]
+pub(super) struct AttributedMotion {
+    pub(super) element: MotionElement,
+    pub(super) motion: CharacterMotion,
+}
+
+impl AttributedMotion {
+    fn against(
+        &self,
+        profile: BattleProfile,
+        resisted: bool,
+        level: i32,
+        aptitude: i32,
+    ) -> Option<CharacterMotion> {
+        use CharacterMotion::{Absorb, Damage, Enhance, FullDamage, Heal, LevelRatio, Status};
+
+        if let CharacterMotion::WsnLifeRoll {
+            action,
+            amount,
+            scale_by_level,
+        } = self.motion
+        {
+            if profile.blocks_element(self.element) || (resisted && action == 0) {
+                return None;
+            }
+            let scale = i64::from((level.max(1) + (aptitude + 1).div_euclid(2)).max(0));
+            let amount = if scale_by_level {
+                (i64::from(amount) * scale + 1) / 2
+            } else {
+                i64::from(amount)
+            };
+            let amount = (amount + if profile.weak_to(self.element) { 10 } else { 0 })
+                .clamp(0, 1_000_000) as u32;
+            let dice = (0..amount / 5).map(|_| random_below(10) + 1).sum::<u32>();
+            let sides = amount % 5 * 2;
+            let remainder = if sides == 0 {
+                0
+            } else {
+                random_below(sides) + 1
+            };
+            return Some(life_motion(action, (dice + remainder).max(1)));
+        }
+        let motion = match self.motion.clone() {
+            LevelRatio { action, amount } => {
+                let scale = i64::from((level.max(1) + (aptitude + 1).div_euclid(2)).max(0));
+                let amount =
+                    ((i64::from(amount) * scale + 1) / 2).clamp(1, i64::from(u32::MAX)) as u32;
+                life_motion(action, amount)
+            }
+            CharacterMotion::LevelRatioCondition { action, amount } => {
+                scaled_condition_motion(action, level.max(1) + (aptitude + 1).div_euclid(2), amount)
+            }
+            motion => motion,
+        };
+        if profile.blocks_element(self.element)
+            || (resisted && !matches!(motion, Damage(_) | Absorb(_) | FullDamage { .. }))
+        {
+            return None;
+        }
+        let weak = profile.weak_to(self.element);
+        let duration_rank = match aptitude {
+            _ if level == 0 => 2,
+            ..=2 => 0,
+            3..=8 => 1,
+            9..=14 => 2,
+            15..=20 => 3,
+            _ => 4,
+        };
+        let duration_scale = [50, 80, 100, 120, 150][(duration_rank + usize::from(weak)).min(4)];
+        let longer =
+            |turns: u32| (turns.min(999) * duration_scale / 100).clamp(u32::from(turns > 0), 999);
+        let stronger = |amount: u32| {
+            if weak && amount > 0 {
+                amount.saturating_add(10)
+            } else {
+                amount
+            }
+        };
+        let stronger_delta =
+            |delta: i32| delta.signum() * stronger(delta.unsigned_abs()).min(40) as i32;
+        Some(match motion {
+            Heal(amount) => Heal(stronger(amount)),
+            Damage(amount) => Damage(stronger(amount)),
+            Absorb(amount) => Absorb(stronger(amount)),
+            Enhance(kind, value, turns) => Enhance(kind, value, longer(turns)),
+            Status(StatusMotion::Poison(delta)) => {
+                Status(StatusMotion::Poison(stronger_delta(delta)))
+            }
+            Status(StatusMotion::Paralysis(delta)) => {
+                Status(StatusMotion::Paralysis(stronger_delta(delta)))
+            }
+            Status(StatusMotion::Mentality(kind, turns)) => Status(StatusMotion::Mentality(
+                kind,
+                longer(u32::from(turns)) as u16,
+            )),
+            Status(StatusMotion::Timed(kind, turns)) => {
+                Status(StatusMotion::Timed(kind, longer(u32::from(turns)) as u16))
+            }
+            CharacterMotion::Summon(cards) if duration_scale != 100 => CharacterMotion::Summon(
+                cards
+                    .iter()
+                    .cloned()
+                    .map(|mut card| {
+                        card.uses = card.uses.map(longer);
+                        card
+                    })
+                    .collect(),
+            ),
+            motion => motion,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum CharacterMotion {
+    Heal(u32),
+    FullHeal,
+    Damage(u32),
+    Absorb(u32),
+    FullDamage {
+        absorb: bool,
+    },
+    LevelRatio {
+        action: u8,
+        amount: u32,
+    },
+    WsnLifeRoll {
+        action: u8,
+        amount: u32,
+        scale_by_level: bool,
+    },
+    LevelRatioCondition {
+        action: u8,
+        amount: i32,
+    },
+    Enhance(Enhancement, i32, u32),
+    Status(StatusMotion),
+    DealCard(NextDraw),
+    DiscardHand,
+    RestoreSkills,
+    LoseSkills,
+    Summon(Rc<[CombatCard]>),
+    DismissSummons,
+    VanishTarget,
+    CancelAction,
+}
+
+impl CharacterMotion {
+    fn apply_status(self, status: &mut MemberStatus, defense: f64, resisted: bool) -> (bool, u32) {
+        let changed = match self {
+            Self::Heal(amount) => status.heal(amount) > 0,
+            Self::FullHeal => {
+                let changed = status.hp() < status.max_hp();
+                status.full_heal();
+                changed
+            }
+            Self::Damage(amount) => status.damage_with_defense(amount, defense, resisted) > 0,
+            Self::Absorb(amount) => {
+                let damage = status.damage_with_defense(amount, defense, resisted);
+                return (damage > 0, damage);
+            }
+            Self::FullDamage { absorb } => {
+                let damage = status.damage_fixed_with_defense(status.max_hp(), defense, resisted);
+                return (damage > 0, if absorb { damage } else { 0 });
+            }
+            Self::Enhance(kind, value, turns) => {
+                status.set_enhancement(kind, value, turns);
+                true
+            }
+            Self::Status(motion) => {
+                motion.apply(status);
+                true
+            }
+            _ => unreachable!("expected a status motion"),
+        };
+        (changed, 0)
+    }
+}
+
+fn update_skill_uses(
+    status: &MemberStatus,
+    member: &mut Member,
+    restore: bool,
+) -> Result<(), String> {
+    if restore {
+        status.restore_skill_uses(member)?;
+    } else {
+        for card in &mut member.skills {
+            card.remaining_uses = Some(0);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum StatusMotion {
+    Poison(i32),
+    Paralysis(i32),
+    Mentality(Option<Mentality>, u16),
+    Timed(TimedCondition, u16),
+}
+
+impl StatusMotion {
+    pub(super) fn apply(self, status: &mut MemberStatus) {
+        match self {
+            Self::Poison(delta) => status.change_poison(delta),
+            Self::Paralysis(delta) => status.change_paralysis(delta),
+            Self::Mentality(mentality, turns) => status.set_mentality(mentality, turns),
+            Self::Timed(condition, turns) => status.set_condition(condition, turns),
+        }
+    }
+}
+
+pub(super) fn read_mentality(kind: u8) -> Option<Mentality> {
+    Some(match kind {
+        0 => Mentality::Sleep,
+        1 => Mentality::Confuse,
+        2 => Mentality::Overheat,
+        3 => Mentality::Brave,
+        4 => Mentality::Panic,
+        _ => return None,
+    })
+}
+
+pub(super) fn life_motion(action: u8, amount: u32) -> CharacterMotion {
+    match action {
+        0 => CharacterMotion::Heal(amount),
+        1 => CharacterMotion::Damage(amount),
+        2 => CharacterMotion::Absorb(amount),
+        _ => unreachable!("only life motions can be scaled"),
+    }
+}
+
+fn scaled_condition_motion(action: u8, scale: i32, amount: i32) -> CharacterMotion {
+    let scaled = i64::from(amount.max(0)) * i64::from(scale.max(0));
+    condition_motion(action, ((scaled + 1) / 2).min(40) as i32)
+}
+
+pub(super) fn condition_motion(action: u8, amount: i32) -> CharacterMotion {
+    let delta = if action % 2 == 0 { amount } else { -amount };
+    CharacterMotion::Status(if action < 2 {
+        StatusMotion::Paralysis(delta)
+    } else {
+        StatusMotion::Poison(delta)
+    })
+}
+
+impl EventState {
+    pub(super) fn apply_character_effect(
+        &mut self,
+        target: EffectTarget,
+        motions: &[AttributedMotion],
+        check: Option<EffectCheck>,
+        attribute: EffectAttribute,
+    ) -> Result<bool, String> {
+        let selected_enemy = if let Some(Selected::Enemy(index)) = self.selected {
+            let battle = self.battle.clone().ok_or("no NEXT battle")?;
+            let visible = self.enemy_visible(index, &battle.enemies[index])?;
+            if !visible {
+                self.selected = None;
+            }
+            Some(visible.then_some(Selected::Enemy(index)))
+        } else {
+            None
+        };
+        let targets: Vec<_> = match target {
+            EffectTarget::Selected => {
+                if let Some(enemy) = selected_enemy {
+                    enemy.into_iter().collect()
+                } else if let Some(companion @ Selected::Companion(_)) = self.selected {
+                    vec![companion]
+                } else {
+                    self.selected_or_random()?
+                        .map(Selected::Party)
+                        .into_iter()
+                        .collect()
+                }
+            }
+            EffectTarget::Random => self.random_party_member(None).into_iter().collect(),
+            EffectTarget::Party => (0..self.party_size).map(Selected::Party).collect(),
+            EffectTarget::CardTarget => self
+                .card_activation
+                .as_ref()
+                .into_iter()
+                .flat_map(CardActivation::targets)
+                .collect(),
+        };
+        let mut play_sound = !matches!(target, EffectTarget::CardTarget);
+        for fighter in targets {
+            if self.fighter_vanished(fighter) || self.fighter_reversed(fighter) {
+                continue;
+            }
+            if matches!(target, EffectTarget::CardTarget) {
+                if let Selected::Enemy(index) = fighter {
+                    let Some(battle) = self.battle.clone() else {
+                        continue;
+                    };
+                    if !self.enemy_visible(index, &battle.enemies[index])? {
+                        continue;
+                    }
+                }
+                play_sound = true;
+            }
+            self.apply_target_effect(fighter, motions, check, attribute, 0, 6)?;
+            if let Selected::Party(slot) = fighter {
+                if self.status[usize::from(slot)].vanished {
+                    self.recover_vanished_card_owner(slot, false)?;
+                }
+            }
+        }
+        Ok(play_sound)
+    }
+
+    pub(super) fn play_effect_sound(&mut self, sound: &EffectSound) {
+        match sound {
+            EffectSound::Path(path) => self.play_sound(path),
+            EffectSound::Embedded(data) => self.embedded_sounds.push(json!({
+                "before_sound_index": self.sounds.len(), "sound_bytes": data,
+            })),
+        }
+    }
+
+    pub(super) fn apply_target_effect(
+        &mut self,
+        target: Selected,
+        motions: &[AttributedMotion],
+        check: Option<EffectCheck>,
+        attribute: EffectAttribute,
+        caster_level: i32,
+        aptitude: i32,
+    ) -> Result<Option<AppliedEffect>, String> {
+        let bonuses = self.defense_cards(target)?;
+        let classic = self.classic;
+        let compatibility = self.classic_compatibility;
+        let reversed = self.fighter_reversed(target);
+        let profile = self.fighter_profile(target);
+        let (status, deck, party_member, enemy_skills, beasts) = match target {
+            Selected::Party(slot) => {
+                let member = self
+                    .inn_state
+                    .party
+                    .members
+                    .as_mut()
+                    .and_then(|members| members.get_mut(usize::from(slot)));
+                (
+                    &mut self.status[usize::from(slot)],
+                    self.battle_decks.get_mut(usize::from(slot)),
+                    member,
+                    None,
+                    self.party_beasts.entry(slot).or_default(),
+                )
+            }
+            Selected::Enemy(_) | Selected::Companion(_) => {
+                let cast = self.cast_state(target)?;
+                (
+                    &mut cast.status,
+                    Some(&mut cast.deck),
+                    None,
+                    Some(&mut cast.skill_cards),
+                    &mut cast.beasts,
+                )
+            }
+        };
+        if profile.blocks_effect(attribute, status) {
+            return Ok((!check.is_some_and(|check| !check.resistance)).then(AppliedEffect::default));
+        }
+        let resisted = match checked_effect(check, profile, status, &bonuses) {
+            EffectOutcome::Avoided => return Ok(None),
+            EffectOutcome::Resisted => true,
+            EffectOutcome::Applied => false,
+        };
+        let mut party_member = party_member;
+        let mut enemy_skills = enemy_skills;
+        let mut deck = deck;
+        let mut changed = false;
+        let mut absorbed: u32 = 0;
+        let mut cancelled = false;
+        let mut vanished = false;
+        for motion in motions {
+            if classic && !event_effect::can_apply_motion(&motion.motion, status) {
+                continue;
+            }
+            let Some(motion) = motion.against(profile, resisted, caster_level, aptitude) else {
+                continue;
+            };
+            let defense = profile.defense(status, &bonuses);
+            match motion {
+                CharacterMotion::DealCard(_) | CharacterMotion::DiscardHand => {
+                    if let Some(deck) = &mut deck {
+                        if !reversed && status.matches_life_status(LifeStatus::Active) {
+                            deck.apply(motion);
+                            changed = true;
+                        }
+                    }
+                }
+                CharacterMotion::CancelAction => {
+                    if deck.is_some() && !reversed && status.matches_life_status(LifeStatus::Active)
+                    {
+                        cancelled = true;
+                        changed = true;
+                    }
+                }
+                CharacterMotion::Summon(cards) => {
+                    let previous = beasts.len();
+                    add_summons(beasts, cards, status, classic);
+                    changed |= previous != beasts.len();
+                }
+                CharacterMotion::DismissSummons => {
+                    changed |= dismiss_summons(beasts);
+                }
+                CharacterMotion::VanishTarget => {
+                    vanished = true;
+                    changed = true;
+                    if matches!(target, Selected::Companion(_)) && compatibility.keep_companions {
+                        continue;
+                    }
+                    let pending = matches!(target, Selected::Party(_))
+                        && compatibility.cancel_before_redisposition;
+                    status.vanish(pending);
+                    break;
+                }
+                CharacterMotion::RestoreSkills | CharacterMotion::LoseSkills => {
+                    let restore = matches!(motion, CharacterMotion::RestoreSkills);
+                    if let Some(member) = &mut party_member {
+                        update_skill_uses(status, member, restore)?;
+                        changed = true;
+                    }
+                    if let Some(cards) = &mut enemy_skills {
+                        for card in cards.iter_mut() {
+                            let uses = if restore { card.limit } else { Some(0) };
+                            changed |= card.uses != uses;
+                            card.uses = uses;
+                        }
+                    }
+                }
+                motion => {
+                    let (applied, drain) = motion.apply_status(status, defense, resisted);
+                    changed |= applied;
+                    absorbed = absorbed.saturating_add(drain);
+                    if classic {
+                        changed |= dismiss_unconscious_summons(beasts, status);
+                    }
+                }
+            }
+        }
+        if cancelled {
+            self.battle_round.cancel_action(target);
+        }
+        if vanished {
+            self.vanish_fighter(target)?;
+        }
+        let passed = !resisted
+            || motions.iter().any(|motion| {
+                matches!(
+                    motion.motion,
+                    CharacterMotion::Damage(_)
+                        | CharacterMotion::Absorb(_)
+                        | CharacterMotion::FullDamage { .. }
+                        | CharacterMotion::WsnLifeRoll { action: 1 | 2, .. }
+                        | CharacterMotion::LevelRatio { action: 1 | 2, .. }
+                )
+            });
+        Ok(Some(AppliedEffect {
+            changed,
+            absorbed,
+            passed,
+        }))
+    }
+}

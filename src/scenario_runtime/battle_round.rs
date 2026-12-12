@@ -1773,9 +1773,335 @@ fn wins_check(defender: i32, attacker: i32) -> bool {
     roll == 12 || (roll != 2 && defender + roll >= attacker + roll_2d6())
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum BattleCard {
+    Action(i8),
+    Item { slot: u32, name: Rc<str> },
+    Skill { slot: u32, name: Rc<str> },
+    Beast { slot: u32, name: Rc<str> },
+}
+
+impl BattleCard {
+    fn keep_after_pocket_removal(&mut self, index: usize, item: bool) -> bool {
+        let slot = match self {
+            Self::Item { slot, .. } if item => slot,
+            Self::Skill { slot, .. } if !item => slot,
+            _ => return true,
+        };
+        match (*slot as usize).cmp(&index) {
+            std::cmp::Ordering::Equal => false,
+            std::cmp::Ordering::Greater => {
+                *slot -= 1;
+                true
+            }
+            std::cmp::Ordering::Less => true,
+        }
+    }
+
+    pub(super) fn action_name(id: i8) -> &'static str {
+        [
+            "混乱",
+            "カード交換",
+            "攻撃",
+            "渾身の一撃",
+            "会心の一撃",
+            "フェイント",
+            "防御",
+            "見切り",
+            "逃走",
+        ][(id + 1) as usize]
+    }
+
+    fn view(&self) -> Value {
+        match self {
+            Self::Action(id) => json!({"kind": "action", "id": id, "name": Self::action_name(*id)}),
+            Self::Item { slot, name } => {
+                json!({"kind": "item", "slot": slot, "name": name.as_ref()})
+            }
+            Self::Skill { slot, name } => {
+                json!({"kind": "skill", "slot": slot, "name": name.as_ref()})
+            }
+            Self::Beast { slot, name } => {
+                json!({"kind": "beast", "slot": slot, "name": name.as_ref()})
+            }
+        }
+    }
+}
+
+fn equipped_battle_items(member: Option<&Member>) -> Vec<BattleCard> {
+    member
+        .into_iter()
+        .flat_map(|member| &member.items)
+        .enumerate()
+        .map(|(slot, item)| BattleCard::Item {
+            slot: slot as u32,
+            name: item.name().into(),
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum NextDraw {
+    Action(i8),
+    Skill,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct BattleDeck {
+    next_cards: std::collections::VecDeque<NextDraw>,
+    pub(super) discard_hand: bool,
+    pub(super) used: Option<WsnSelectedCard>,
+    pub(super) hand: Vec<BattleCard>,
+    talon: Vec<BattleCard>,
+}
+
+impl BattleDeck {
+    fn remove_pocket_card(&mut self, index: usize, item: bool) -> Vec<usize> {
+        let mut removed = Vec::new();
+        let mut hand_index = 0;
+        self.hand.retain_mut(|card| {
+            let keep = card.keep_after_pocket_removal(index, item);
+            if !keep {
+                removed.push(hand_index);
+            }
+            hand_index += 1;
+            keep
+        });
+        self.talon
+            .retain_mut(|card| card.keep_after_pocket_removal(index, item));
+        removed
+    }
+
+    fn sync_skills<'a>(&mut self, skills: impl Iterator<Item = (usize, &'a str, u32)>) {
+        let mut remaining: Vec<_> = skills
+            .map(|(slot, name, uses)| (slot, name, uses))
+            .collect();
+        let mut keep = |card: &BattleCard| {
+            let BattleCard::Skill { slot, .. } = card else {
+                return true;
+            };
+            let Some((_, _, uses)) = remaining.get_mut(*slot as usize) else {
+                return false;
+            };
+            if *uses == 0 {
+                return false;
+            }
+            *uses -= 1;
+            true
+        };
+        self.hand.retain(&mut keep);
+        self.talon.retain(&mut keep);
+        for (slot, name, uses) in remaining {
+            let card = BattleCard::Skill {
+                slot: slot as u32,
+                name: name.into(),
+            };
+            self.talon.extend(std::iter::repeat_n(card, uses as usize));
+        }
+    }
+
+    pub(super) fn apply(&mut self, motion: CharacterMotion) {
+        match motion {
+            CharacterMotion::DealCard(card) => self.next_cards.push_back(card),
+            CharacterMotion::DiscardHand => self.discard_hand = true,
+            _ => unreachable!("not a battle deck effect"),
+        }
+    }
+
+    fn prepare(&mut self, level: u8, items: &[BattleCard], skills: Vec<BattleCard>) {
+        // SkinBase action-card distribution. Exchange is always available in the hand.
+        self.talon = skills;
+        for (index, count) in [40, 15, 5, 10, 15, 15, 5].into_iter().enumerate() {
+            self.talon.extend(std::iter::repeat_n(
+                BattleCard::Action((index + 1) as i8),
+                count,
+            ));
+        }
+        self.draw(level, items);
+    }
+
+    fn shuffle(&mut self) {
+        for index in (1..self.talon.len()).rev() {
+            let other = random_below(index as u32 + 1) as usize;
+            self.talon.swap(index, other);
+        }
+    }
+
+    fn draw(&mut self, level: u8, items: &[BattleCard]) {
+        if self.discard_hand || self.hand.is_empty() {
+            self.talon.extend(
+                self.hand.drain(..).filter(|card| {
+                    matches!(card, BattleCard::Action(1..) | BattleCard::Skill { .. })
+                }),
+            );
+            self.shuffle();
+            self.hand.push(BattleCard::Action(0));
+            self.hand.extend_from_slice(items);
+            self.discard_hand = false;
+        }
+        let max = (usize::from(level).div_ceil(2) + 4).clamp(5, 12);
+        self.hand.truncate(max);
+        while self.hand.len() < max && !self.talon.is_empty() {
+            let next = match self.next_cards.pop_front() {
+                Some(NextDraw::Action(id)) => {
+                    let card = BattleCard::Action(id);
+                    if let Some(index) = self.talon.iter().position(|entry| *entry == card) {
+                        self.talon.remove(index);
+                    }
+                    card
+                }
+                Some(NextDraw::Skill) => {
+                    match self
+                        .talon
+                        .iter()
+                        .position(|card| matches!(card, BattleCard::Skill { .. }))
+                    {
+                        Some(index) => self.talon.remove(index),
+                        None => self.talon.pop().unwrap(),
+                    }
+                }
+                None => self.talon.pop().unwrap(),
+            };
+            self.hand.push(next);
+        }
+    }
+}
+
+impl EventState {
+    fn prepare_battle_hands(&mut self) -> Result<(), String> {
+        let battle = self.battle.clone().ok_or("no NEXT battle")?;
+        for (slot, (deck, status)) in self.battle_decks.iter_mut().zip(&self.status).enumerate() {
+            let mut skills = Vec::new();
+            let member = self
+                .inn_state
+                .party
+                .members
+                .as_ref()
+                .map(|members| &members[slot]);
+            if let Some(member) = member {
+                for (index, skill) in member.skills.iter().enumerate() {
+                    let card = BattleCard::Skill {
+                        slot: index as u32,
+                        name: skill.name.as_str().into(),
+                    };
+                    skills.extend(std::iter::repeat_n(
+                        card,
+                        usize::from(skill.remaining_uses.unwrap_or(0)),
+                    ));
+                }
+            }
+            deck.prepare(status.level, &equipped_battle_items(member), skills);
+            if !status.matches_life_status(LifeStatus::Active) {
+                deck.discard_hand = true;
+            }
+        }
+        for (index, enemy) in battle.enemies.iter().enumerate() {
+            if self.enemy_visible(index, enemy)? {
+                // Other enemies are loaded when their first round starts.
+                if let Some(state) = self.enemy_states.get_mut(&index) {
+                    if state.status.matches_life_status(LifeStatus::Active) {
+                        state
+                            .deck
+                            .prepare(state.status.level, &state.items, state.deck_skills());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn battle_view(&mut self, battle: &Battle) -> Result<Value, String> {
+        let mut enemies = Vec::new();
+        for (id, enemy) in battle.enemies.iter().enumerate() {
+            if !self.enemy_visible(id, enemy)? {
+                continue;
+            }
+            let name = if enemy.name.contains(['%', '$']) {
+                self.variables()?.expand_text(&enemy.name, true)
+            } else {
+                enemy.name.clone()
+            };
+            let mut view = json!({
+                "id": id, "cast_id": enemy.cast_id, "name": name,
+                "x": enemy.x, "y": enemy.y, "scale": enemy.scale,
+                "portrait_slot": enemy.portrait_slot,
+            });
+            if !enemy.image.is_empty() {
+                view["image"] = json!(enemy.image);
+            }
+            let status = self
+                .enemy_states
+                .get(&id)
+                .map_or(&enemy.initial_status, |state| &state.status);
+            let turns = status.condition_turns(TimedCondition::FaceUp);
+            let reversed = self.fighter_reversed(Selected::Enemy(id));
+            if reversed {
+                view["reversed"] = json!(true);
+            }
+            if self.battle_round.number > 0 {
+                view["active"] = json!(!reversed && status.matches_life_status(LifeStatus::Active));
+                view["targetable"] =
+                    json!(!reversed && status.matches_life_status(LifeStatus::Alive));
+            }
+            if turns > 0 {
+                status.write_life_view(&mut view);
+            }
+            enemies.push(view);
+        }
+        Ok(json!({
+            "id": battle.id, "name": battle.name, "auto_arrange": battle.auto_arrange,
+            "enemies": enemies,
+        }))
+    }
+
+    pub(super) fn enemy_visible(&mut self, index: usize, enemy: &Enemy) -> Result<bool, String> {
+        Ok(!self.fighter_vanished(Selected::Enemy(index))
+            && (enemy.flag.is_empty()
+                || self
+                    .variables()?
+                    .flags
+                    .get(&enemy.flag)
+                    .is_some_and(|flag| flag.value)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::next_binary::read_card_effect;
     use super::*;
+
+    #[test]
+    fn discarding_a_hand_preserves_items_and_pending_draws() {
+        let item = BattleCard::Item {
+            slot: 0,
+            name: "試験用".into(),
+        };
+        let mut deck = BattleDeck {
+            hand: vec![
+                BattleCard::Action(0),
+                item.clone(),
+                BattleCard::Action(-1),
+                BattleCard::Action(1),
+                BattleCard::Action(3),
+            ],
+            ..BattleDeck::default()
+        };
+        deck.apply(CharacterMotion::DealCard(NextDraw::Action(2)));
+        deck.apply(CharacterMotion::DiscardHand);
+        deck.apply(CharacterMotion::DealCard(NextDraw::Action(4)));
+        deck.draw(1, &[item.clone()]);
+        assert!(
+            deck.hand[..4]
+                == [
+                    BattleCard::Action(0),
+                    item,
+                    BattleCard::Action(2),
+                    BattleCard::Action(4)
+                ]
+        );
+        assert!(!deck.hand.contains(&BattleCard::Action(-1)));
+        assert!(!deck.discard_hand && deck.next_cards.is_empty());
+    }
 
     #[test]
     fn wsn_keycode_search_sees_hand_then_used_then_planned_action() {
