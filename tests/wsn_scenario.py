@@ -1265,8 +1265,8 @@ def check_audio(root):
 
 
 def check_effect_ignition(root):
-    def message(text):
-        return f'<Talk type="Message"><Text>{text}</Text></Talk>'
+    def message(text, name=""):
+        return f'<Talk type="Message" name="{name}"><Text>{text}</Text></Talk>'
 
     def trigger(contents, *, key="", number=""):
         return f"""<Event><Ignitions><Number>{number}</Number><KeyCodes>{key}</KeyCodes>
@@ -1279,15 +1279,53 @@ def check_effect_ignition(root):
         return f"""<Effect targetm="{scope}" effecttype="None" resisttype="{resist}"
 successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCodes></Effect>"""
 
-    for mode in ("removed", "retargeted", "failure", "success", "death"):
+    def check_coupon(coupon, scope, present, label, rest=""):
+        def branch(name, found):
+            if found != present:
+                return message("称号の状態が不正", name)
+            if not rest:
+                return message(label, name)
+            return f'<ContentsLine>{message(label, name)}{rest}</ContentsLine>'
+
+        yes, no = branch("○", True), branch("×", False)
+        return f'<Branch type="Coupon" targets="{scope}" coupon="{coupon}"><Contents>{yes}{no}</Contents></Branch>'
+
+    shared_modes = ("removed", "failure", "success", "death", "paralyzed", "escape",
+                    "no-death-event", "multi-retarget", "multi-break", "multi-victory")
+    cases = [(mode, True) for mode in (*shared_modes, "retargeted", "nested")]
+    cases += [(mode, False) for mode in shared_modes]
+    for mode, ignite in cases:
+        multi = mode.startswith("multi-")
+        key = "逃走" if mode == "escape" else "打撃"
         remove = """
 <Lose type="Coupon" targets="Enemy" coupon="＠効果対象"/>
 <Get type="Coupon" targets="Enemy" coupon="＠効果対象"/>
 """ if mode == "removed" else ""
+        if mode == "multi-break":
+            remove = '<Effect type="Break"/>'
+        nested = ""
+        if mode == "nested":
+            nested = (
+                '<Get type="Coupon" targets="Party" coupon="＠効果対象"/>'
+                + '<Lose type="Coupon" targets="Party" coupon="＠効果対象"/>'
+                + effect("Party", "内側", motion='<Motion type="Bind" duration="3"/>')
+                + check_coupon("＠効果対象", "Enemy", True, "外側の対象を復元",
+                    check_coupon("＠効果対象外", "Party", True, "外側の対象外を復元",
+                        check_coupon("＠イベント対象", "Enemy", True, "外側のイベント対象を復元",
+                            '<Get type="Coupon" targets="Party" coupon="＠効果対象"/>')))
+            )
         redirect = """
 <Lose type="Coupon" targets="Enemy" coupon="＠効果対象"/>
 <Get type="Coupon" targets="Party" coupon="＠効果対象"/>
 """ if mode == "retargeted" else ""
+        if mode == "multi-victory":
+            redirect = """
+<Lose type="Coupon" targets="Enemy" coupon="＠効果対象"/>
+<Get type="Coupon" targets="Enemy" coupon="＠効果対象"/>
+"""
+        if mode == "paralyzed":
+            redirect = """<Effect targetm="CardTarget" effecttype="None" resisttype="Unfail">
+<Motions><Motion type="Paralyze" damagetype="Fixed" value="1"/></Motions></Effect>"""
         area = f"""<Area><Property><Id>7</Id><Name>発火試験</Name></Property>
 <Events>{trigger(
     effect("CardTarget", "空振り", lethal=True) + effect("Selected", "弱い罠")
@@ -1300,29 +1338,60 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
 {trigger(message("罠の成功イベント"), key="弱い罠○")}
 {trigger(message("対象なしでは発火しない"), key="空振り")}
 </Events></PlayerCardEvents></Area>"""
+        on_death = message("対象の死亡イベント")
+        if mode == "multi-retarget":
+            on_death += '<Lose type="Coupon" targets="Enemy" coupon="＠効果対象"/>'
+        death_event = "" if mode == "no-death-event" else trigger(on_death, number="1")
+        second_enemy = f"""<EnemyCard><Property><Id>1</Id></Property><Events>
+{trigger(message("後続対象の事前イベント"), key=key)}
+{trigger(message("後続対象の死亡イベント"), number="1")}
+</Events></EnemyCard>""" if multi else ""
+        if mode == "multi-victory":
+            second_enemy += f"""<EnemyCard><Property><Id>1</Id><Flag>開門</Flag></Property>
+<Events>{trigger(message("非表示の敵が発火"), key=key)}</Events></EnemyCard>"""
+        inner_area_event = trigger(
+            check_coupon("＠効果対象", "Enemy", False, "内側では敵が対象外"),
+            key="内側",
+        )
+        inner_player_event = trigger(
+            check_coupon("＠効果対象外", "Party", False, "内側では除外称号なし",
+                check_coupon("＠イベント対象", "Party", True, "内側のイベント対象")),
+            key="内側",
+        )
         battle = f"""<Battle><Property><Id>1</Id><Name>発火戦</Name></Property>
 <EnemyCards><EnemyCard><Property><Id>1</Id></Property><Events>
-{trigger(message("対象の事前イベント") + remove, key="打撃")}
-{trigger(message("対象の成功イベント"), key="打撃○")}
-{trigger(message("対象の失敗イベント"), key="打撃×")}
-{trigger(message("対象の死亡イベント"), number="1")}
-</Events></EnemyCard></EnemyCards>
-<Events>{trigger(message("戦闘の事前イベント") + redirect, key="打撃")}</Events>
+{trigger(message("対象の事前イベント") + remove + nested, key=key)}
+{trigger(message("対象の成功イベント"), key=key + "○")}
+{trigger(message("対象の失敗イベント"), key=key + "×")}
+{death_event}
+</Events></EnemyCard>{second_enemy}</EnemyCards>
+<Events>{trigger(message("戦闘の事前イベント") + redirect, key=key)}{inner_area_event}</Events>
 <PlayerCardEvents><Events>
-{trigger(message("変更先の事前イベント"), key="打撃")}
-{trigger(message("変更先の成功イベント"), key="打撃○")}
+{trigger(message("変更先の事前イベント"), key=key)}
+{trigger(message("変更先の成功イベント"), key=key + "○")}
+{inner_player_event}
 </Events></PlayerCardEvents></Battle>"""
         bind = '<Bind duration="10"/>' if mode == "retargeted" else ""
         cast = f"""<CastCard><Property><Id>1</Id><Name>標的</Name><Level>1</Level>
 <Life max="12">12</Life><Status><FaceUp duration="10"/>{bind}</Status></Property></CastCard>"""
-        strike = effect("CardTarget", "打撃", lethal=mode in ("removed", "death"),
+        lethal = multi or mode in ("removed", "death", "paralyzed", "escape", "no-death-event")
+        strike = effect("CardTarget", key, lethal=lethal,
                         resist="Avoid" if mode == "failure" else "Unfail",
                         motion='<Motion type="Bind" duration="3"/>' if mode == "retargeted" else None)
-        item = f"""<ItemCard><Property><Id>1</Id><Name>発火試験札</Name><Target>Enemy</Target>
-<EffectType>None</EffectType><ResistType>Unfail</ResistType><UseLimit max="1">1</UseLimit>
-</Property><Motions><Motion type="NoEffect"/></Motions>
-<Events>{trigger(strike + message("札のイベントを再開"))}</Events></ItemCard>"""
-        path = root / f"effect-ignition-{mode}.wsn"
+        contents = message("札のイベントを開始")
+        if ignite:
+            contents += strike + message("札のイベントを再開")
+        motion = '<Motion type="NoEffect"/>' if ignite else (
+            f'<Motion type="Damage" damagetype="{"Max" if lethal else "Normal"}" value="0"/>'
+        )
+        card_keys = "" if ignite else f"<KeyCodes>{key}</KeyCodes>"
+        resist = "Avoid" if not ignite and mode == "failure" else "Unfail"
+        item = f"""<ItemCard><Property><Id>1</Id><Name>発火試験札</Name>
+<Target allrange="{'True' if multi else 'False'}">Enemy</Target>
+<EffectType>None</EffectType><ResistType>{resist}</ResistType><SuccessRate>-5</SuccessRate>
+<UseLimit max="1">1</UseLimit>{card_keys}</Property><Motions>{motion}</Motions>
+<Events>{trigger(contents)}</Events></ItemCard>"""
+        path = root / f"effect-ignition-{mode}-{ignite}.wsn"
         with ZipFile(path, "w") as archive:
             for name, xml in {
                 "Summary.xml": SUMMARY, "Area/01.xml": area, "Battle/01.xml": battle,
@@ -1335,34 +1404,60 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
             "failure": ["対象の失敗イベント"],
             "success": ["対象の成功イベント"],
             "death": ["対象の死亡イベント"],
+            "paralyzed": ["対象の成功イベント"],
+            "escape": ["対象の成功イベント"],
+            "no-death-event": ["対象の成功イベント"],
+            "multi-retarget": ["対象の死亡イベント"],
+            "multi-break": [],
+            "multi-victory": ["対象の死亡イベント", "後続対象の事前イベント", "後続対象の死亡イベント"],
+            "nested": [
+                "内側では敵が対象外", "内側では除外称号なし", "内側のイベント対象",
+                "外側の対象を復元", "外側の対象外を復元", "外側のイベント対象を復元",
+                "対象の成功イベント",
+            ],
             "removed": [],
             "retargeted": ["変更先の成功イベント"],
         }[mode]
+        continuation = ["札のイベントを再開"] if ignite and mode != "multi-break" else []
+        expected = [
+            "札のイベントを開始", "戦闘の事前イベント",
+            "変更先の事前イベント" if mode == "retargeted" else "対象の事前イベント",
+            *expected_outcome, *continuation,
+        ]
+        target = {} if multi else {"enemy_id": 0}
         replies = engine_requests(
-            dict(command="start", path=str(path), member_levels=[3]),
+            dict(command="start", path=str(path), member_levels=[10]),
             choose, choose, choose, choose,
-            dict(command="set_battle_action", member_slot=0, hand_index=1, enemy_id=0),
+            dict(command="set_battle_action", member_slot=0, hand_index=1, **target),
             dict(command="start_battle_round"),
-            *([choose] * (3 + len(expected_outcome))),
+            *([choose] * len(expected)),
         )
-        assert all("result" in reply for reply in replies), (mode, replies)
+        errors = [reply["error"] for reply in replies if "error" in reply]
+        assert not errors, (mode, ignite, errors)
         messages = [reply["result"]["message"] for reply in replies if reply["result"]["phase"] == "message"]
-        target_pre = "変更先の事前イベント" if mode == "retargeted" else "対象の事前イベント"
         assert messages == [
             "対象なしでもエリア着火", "罠の事前イベント", "罠の成功イベント", "探索を再開",
-            "戦闘の事前イベント", target_pre, *expected_outcome, "札のイベントを再開",
-        ], (mode, messages)
-        observed = replies[-2]["result"] if expected_outcome else replies[-1]["result"]
+            *expected,
+        ], (mode, ignite, messages)
+        final = replies[-1]["result"]
+        if mode == "multi-victory":
+            assert final["battle_result"] == "victory", final
+        elif multi:
+            assert final["phase"] == "battle", final
+            first, second = final["battle"]["enemies"]
+            assert first["targetable"] == (mode == "multi-break"), (mode, ignite, first)
+            assert second["targetable"] and second["hp"] == 12, (mode, ignite, second)
+        observed = replies[-2]["result"]
         enemy = observed["battle"]["enemies"][0]
-        if mode == "death":
+        if lethal and mode not in ("removed", "multi-break"):
             assert not enemy["targetable"], enemy
-        elif mode == "success":
+        elif mode in ("success", "nested"):
             assert 0 < enemy["hp"] < 12, enemy
         else:
             assert enemy["hp"] == 12, (mode, enemy)
         if mode == "retargeted":
             assert "bind_turns" not in replies[4]["result"]["skill_members"][0]
-            assert replies[-1]["result"]["skill_members"][0]["bind_turns"] > 0
+            assert final["skill_members"][0]["bind_turns"] > 0
 
 
 def check_cast_grant(root):

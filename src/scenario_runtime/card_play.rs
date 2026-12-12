@@ -615,18 +615,26 @@ impl EventState {
                 card.outcomes.push(json!({"target": battle_round::fighter_view(target), "hp_recovered": target_healed, "damage": target_damage}));
                 card.finish_target(target);
                 let suppress_death = card.effect.keycodes.iter().any(|code| code == "逃走");
-                let vanished_event = if vanished && was_alive && !suppress_death {
+                let wsn = self.wsn_files.is_some();
+                let died = if wsn {
+                    self.update_effect_death(target, was_alive)?
+                } else {
+                    vanished && was_alive
+                };
+                let death_event = if died && !suppress_death {
                     enemy_events.and_then(|events| numeric_event(events, 1))
                 } else {
                     None
                 };
-                if let Some(roots) = vanished_event {
+                if let Some(roots) = death_event {
                     self.card_activation = Some(card);
                     return Ok(Some(roots));
                 }
-                if let Some(roots) = self.enemy_death_event(suppress_death)? {
-                    self.card_activation = Some(card);
-                    return Ok(Some(roots));
+                if !wsn {
+                    if let Some(roots) = self.enemy_death_event(suppress_death)? {
+                        self.card_activation = Some(card);
+                        return Ok(Some(roots));
+                    }
                 }
                 if let Some(events) = enemy_events {
                     let suffix = if success { '○' } else { '×' };

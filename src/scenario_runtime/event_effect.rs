@@ -1,5 +1,6 @@
 //! Effect events used by Classic and WSN scenarios.
 
+use super::companions::Companion;
 use super::*;
 use std::collections::{HashSet, VecDeque};
 
@@ -50,25 +51,75 @@ pub(super) struct EffectTargets {
 }
 
 impl EffectTargets {
-    pub(super) fn change(&mut self, target: Selected, add: bool) {
+    fn change(&mut self, target: Selected, add: bool) -> bool {
         if add {
-            if !self.excluded.contains(&target) && !self.pending.contains(&target) {
-                let order = |fighter| match fighter {
-                    Selected::Party(slot) => (0, usize::from(slot)),
-                    Selected::Enemy(index) => (1, index),
-                    Selected::Companion(id) => (2, id as usize),
-                };
-                let index = self
-                    .pending
-                    .partition_point(|&old| order(old) < order(target));
-                self.pending.insert(index, target);
+            if self.excluded.contains(&target) || self.pending.contains(&target) {
+                return false;
             }
+            self.pending.push_back(target);
+            true
         } else {
+            let before = self.pending.len();
             self.pending.retain(|&old| old != target);
             if self.applying {
                 self.excluded.insert(target);
             }
+            self.pending.len() != before
         }
+    }
+
+    fn sort_in_field_order(&mut self, companions: &[Companion]) {
+        self.pending
+            .make_contiguous()
+            .sort_by_key(|fighter| match *fighter {
+                Selected::Party(slot) => (0, usize::from(slot)),
+                Selected::Enemy(index) => (1, index),
+                Selected::Companion(id) => (
+                    2,
+                    companions
+                        .iter()
+                        .position(|companion| companion.id == id)
+                        .unwrap_or(usize::MAX),
+                ),
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retargeted_effects_follow_party_field_and_companion_join_order() {
+        let companions = [9, 2].map(|id| Companion {
+            id,
+            name: id.to_string(),
+            profile: BattleProfile::for_member(None),
+            state: CastState {
+                coupons: BTreeMap::new(),
+                status: MemberStatus::for_cast(1, 10, 10, 0),
+                withdrawn: false,
+                deck: BattleDeck::default(),
+                items: Vec::new(),
+                item_cards: Vec::new(),
+                skill_cards: Vec::new(),
+                beasts: Vec::new(),
+            },
+        });
+        let ordered = [
+            Selected::Party(0),
+            Selected::Party(1),
+            Selected::Enemy(0),
+            Selected::Enemy(2),
+            Selected::Companion(9),
+            Selected::Companion(2),
+        ];
+        let mut targets = EffectTargets::default();
+        for target in ordered.into_iter().rev() {
+            assert!(targets.change(target, true));
+        }
+        targets.sort_in_field_order(&companions);
+        assert_eq!(targets.pending, VecDeque::from(ordered));
     }
 }
 
@@ -485,6 +536,7 @@ impl EventState {
                     .map(|cast| super::Selected::Companion(cast.id)),
             );
         }
+        let mut changed = false;
         for target in candidates {
             if matches!(scope, CouponHolder)
                 && (holding.is_empty()
@@ -498,7 +550,14 @@ impl EventState {
                 .as_mut()
                 .or_else(|| self.card_activation.as_mut().map(|card| &mut card.targets))
                 .expect("effect targets");
-            targets.change(target, add);
+            changed |= targets.change(target, add);
+        }
+        if changed {
+            self.effect_targets
+                .as_mut()
+                .or_else(|| self.card_activation.as_mut().map(|card| &mut card.targets))
+                .expect("effect targets")
+                .sort_in_field_order(&self.classic_companions.0);
         }
         Ok(())
     }
@@ -694,18 +753,8 @@ impl EventState {
             targets.pending.retain(|&pending| pending != target);
             ignition.phase = IgnitionPhase::NextTarget;
 
-            let vanished = self.fighter_vanished(target);
-            let dead = self
-                .card_status(target)?
-                .matches_life_status(LifeStatus::Dead);
-            if let Selected::Enemy(index) = target {
-                if dead {
-                    self.battle_round.dead_enemies.insert(index);
-                } else {
-                    self.battle_round.dead_enemies.remove(&index);
-                }
-            }
-            if was_alive && (vanished || dead) && !keys.iter().any(|key| key == "逃走") {
+            if self.update_effect_death(target, was_alive)? && !keys.iter().any(|key| key == "逃走")
+            {
                 if let Some(roots) = numeric_event(events, 1) {
                     return Ok(Some(roots));
                 }
@@ -716,6 +765,24 @@ impl EventState {
                 return Ok(Some(roots));
             }
         }
+    }
+
+    pub(super) fn update_effect_death(
+        &mut self,
+        target: Selected,
+        was_alive: bool,
+    ) -> Result<bool, String> {
+        let dead = self
+            .card_status(target)?
+            .matches_life_status(LifeStatus::Dead);
+        if let Selected::Enemy(index) = target {
+            if dead {
+                self.battle_round.dead_enemies.insert(index);
+            } else {
+                self.battle_round.dead_enemies.remove(&index);
+            }
+        }
+        Ok(was_alive && (dead || self.fighter_vanished(target)))
     }
 
     fn apply_event_effect_to(
