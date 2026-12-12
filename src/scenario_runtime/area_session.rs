@@ -29,7 +29,7 @@ impl Session {
         selected: Option<Selected>,
     ) -> Result<(Self, Value), String> {
         let directory = area_path.parent().unwrap_or_else(|| Path::new("."));
-        let battle = Rc::new(if let Some(path) = &scene.wsn_path {
+        let battle = Rc::new(if let Some(path) = &scene.wsn_files {
             super::wsn_content::read_battle(path, id)?
         } else {
             classic_binary::read_battle(directory, id)?
@@ -73,7 +73,7 @@ impl Session {
             inn_state,
             status,
         );
-        let events = if let Some(path) = &scene.wsn_path {
+        let events = if let Some(path) = &scene.wsn_files {
             super::wsn_content::read_area_events(path, scene.area_id)?
         } else {
             classic_binary::read_area_events(path)?
@@ -113,7 +113,7 @@ impl Session {
         let flags = self.state.variables.as_ref().unwrap().flags.clone();
         event::Scene {
             area_id: self.area.id as i32,
-            wsn_path: self.state.wsn_path.clone(),
+            wsn_files: self.state.wsn_files.clone(),
             wsn_identity: self.state.wsn_identity.clone(),
             party_environment: self.state.party_environment,
             wsn_music: self.state.wsn_music.clone(),
@@ -374,7 +374,7 @@ fn with_area_cards<T>(
     temporary_inn.party = party;
     let temporary_scene = event::Scene {
         area_id: scene.area_id,
-        wsn_path: scene.wsn_path.clone(),
+        wsn_files: scene.wsn_files.clone(),
         wsn_identity: scene.wsn_identity.clone(),
         party_environment: scene.party_environment,
         wsn_music: Default::default(),
@@ -467,7 +467,7 @@ impl EventState {
         status: Vec<MemberStatus>,
     ) -> Self {
         Self {
-            wsn_path: scene.wsn_path,
+            wsn_files: scene.wsn_files,
             wsn_identity: scene.wsn_identity,
             party_environment: scene.party_environment,
             scenario_ignition: false,
@@ -555,8 +555,7 @@ impl EventState {
                 let level = state.status.level;
                 let count = (quantity as usize)
                     .min(event::item_pocket_capacity(level).saturating_sub(state.item_cards.len()));
-                let mut item =
-                    BackpackItem::load(self.wsn_path.as_deref().unwrap_or(&self.directory), id)?;
+                let mut item = BackpackItem::load(&self.directory, self.wsn_files.as_deref(), id)?;
                 let card = if count > 0 {
                     Some(super::read_stored_item(&item)?)
                 } else {
@@ -587,7 +586,8 @@ impl EventState {
             _ => None,
         };
         self.inn_state.party.grant_classic_item(
-            self.wsn_path.as_deref().unwrap_or(&self.directory),
+            &self.directory,
+            self.wsn_files.as_deref(),
             id,
             quantity,
             scope,

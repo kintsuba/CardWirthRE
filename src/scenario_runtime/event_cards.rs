@@ -697,7 +697,7 @@ impl EventState {
     }
 
     pub(super) fn give_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
-        if let Some(path) = &self.wsn_path {
+        if let Some(path) = &self.wsn_files {
             if quantity != 0 {
                 if let Some(card) = wsn_content::load_granted_beast(path, id)? {
                     if let Some(target) = self.card_search_selection() {
@@ -878,7 +878,7 @@ impl EventState {
         card: &CombatCard,
         quantity: u32,
     ) -> Result<u32, String> {
-        let use_classic_capacity = self.classic || self.wsn_path.is_some();
+        let use_classic_capacity = self.classic || self.wsn_files.is_some();
         let (beasts, status) = match target {
             Selected::Party(slot) => (
                 self.party_beasts.entry(slot).or_default(),
@@ -1077,7 +1077,7 @@ impl EventState {
     }
 
     fn beast_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
-        if let Some(path) = &self.wsn_path {
+        if let Some(path) = &self.wsn_files {
             return wsn_content::card_identity(path, "BeastCard", id);
         }
         if !self.classic {
@@ -1101,7 +1101,7 @@ impl EventState {
     }
 
     fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
-        if let Some(path) = &self.wsn_path {
+        if let Some(path) = &self.wsn_files {
             wsn_content::card_identity(path, "ItemCard", id)
         } else if self.classic {
             crate::cards::find_item_optional(&self.directory, id as i32)?
@@ -1440,7 +1440,7 @@ impl EventState {
         quantity: u32,
         scope: u8,
     ) -> Result<Option<SkillLearning>, String> {
-        if self.wsn_path.is_some() {
+        if self.wsn_files.is_some() {
             self.give_wsn_skill(id, quantity)?;
             return Ok(None);
         }
@@ -1539,7 +1539,7 @@ impl EventState {
         else {
             return Ok(());
         };
-        let path = self.wsn_path.clone().ok_or("no WSN scenario path")?;
+        let path = self.wsn_files.clone().ok_or("no WSN scenario path")?;
         let Selected::Party(slot) = target else {
             let level = self.cast_state(target)?.status.level;
             if let Some(card) = wsn_content::load_combat_card(&path, "SkillCard", id, level)? {
@@ -1743,7 +1743,7 @@ impl EventState {
         if scope > if self.classic { 5 } else { 7 } {
             return Err(format!("unsupported skill removal scope {scope}"));
         }
-        let identity = match &self.wsn_path {
+        let identity = match &self.wsn_files {
             Some(path) => wsn_content::card_identity(path, "SkillCard", id)?,
             None => self
                 .scenario_skill(id)?

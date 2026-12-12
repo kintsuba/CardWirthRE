@@ -1765,6 +1765,33 @@ def check_local_beasts(root):
         assert [card["remaining_uses"] for card in cards] == [3 - run, 3 - run]
 
 
+def check_resource_index_switch(root):
+    area = """<Area><Property><Id>7</Id></Property><Events>
+<Event><Ignitions><Number>1</Number></Ignitions><Contents>
+<Call type="Package" call="3"/>
+</Contents></Event></Events></Area>"""
+    package = """<Package><Property><Id>3</Id></Property><Events><Event><Contents>
+<Talk type="Message"><Text>{message}</Text></Talk>
+</Contents></Event></Events></Package>"""
+    unpacked = root / "index-switch"
+    files = {"Summary.xml": SUMMARY, "Area/A.xml": area}
+    for name, xml in (*files.items(), ("Package/A.xml", package.format(message="展開版"))):
+        target = unpacked / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(xml, encoding="utf-8")
+    packed = root / "index-switch.wsn"
+    with ZipFile(packed, "w") as archive:
+        for name, xml in files.items():
+            archive.writestr(name, xml)
+        archive.writestr("Package/B.xml", package.format(message="圧縮版"))
+
+    replies = engine_requests(*(
+        dict(command="start", path=str(path))
+        for path in (unpacked / "Summary.xml", packed, unpacked / "Summary.xml")
+    ))
+    assert [reply["result"]["message"] for reply in replies] == ["展開版", "圧縮版", "展開版"]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
@@ -1779,6 +1806,7 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory() as directory:
             check(Path(directory))
+            check_resource_index_switch(Path(directory))
             check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
             check_coupon_branches(Path(directory))

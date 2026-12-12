@@ -420,7 +420,7 @@ impl EventState {
         target: Selected,
         name: &str,
     ) -> Result<bool, String> {
-        if self.wsn_path.is_some() {
+        if self.wsn_files.is_some() {
             if let Some(found) = self.has_effect_coupon(target, name) {
                 return Ok(found);
             }
@@ -604,7 +604,7 @@ impl EventState {
         area: &Area,
     ) -> Result<EffectIgnition, String> {
         let pending = self.event_effect_targets(effect)?.into();
-        let path = self.wsn_path.as_deref().ok_or("no WSN scenario path")?;
+        let path = self.wsn_files.as_deref().ok_or("no WSN scenario path")?;
         let player_events = match &self.battle {
             Some(battle) => wsn_content::read_player_events(path, "Battle", battle.id as i32)?,
             None => wsn_content::read_player_events(path, "Area", area.id as i32)?,

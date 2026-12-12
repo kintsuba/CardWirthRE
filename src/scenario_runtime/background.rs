@@ -272,7 +272,7 @@ pub(crate) fn is_effect_booster_path(path: &str) -> bool {
 
 pub(crate) fn replace_wsn_background(
     backgrounds: &mut Vec<Rc<BackgroundCell>>,
-    path: &Path,
+    files: &crate::wsn::Files,
     name: &str,
     cells: &[crate::wsn::Background],
     ignore_effect_booster: bool,
@@ -289,7 +289,7 @@ pub(crate) fn replace_wsn_background(
     let replacements = if cells.is_empty() {
         Vec::new()
     } else {
-        crate::wsn::read_backgrounds(path, cells, ignore_effect_booster)?
+        crate::wsn::read_backgrounds(files, cells, ignore_effect_booster)?
     };
     backgrounds.retain(|cell| !matches(cell));
     backgrounds.splice(index..index, replacements);
@@ -805,7 +805,7 @@ impl EventState {
         let variables = BackgroundVariables {
             flags: self.variables.as_ref().map(|variables| &variables.flags),
             steps: self.classic_steps.as_ref().ok(),
-            common: self.wsn_path.as_ref().map(|_| &self.wsn_variables),
+            common: self.wsn_files.as_ref().map(|_| &self.wsn_variables),
         };
         write_background_view(
             view,
@@ -848,7 +848,7 @@ impl EventState {
             &BackgroundVariables {
                 flags: Some(flags),
                 steps: self.classic_steps.as_ref().ok(),
-                common: self.wsn_path.as_ref().map(|_| &self.wsn_variables),
+                common: self.wsn_files.as_ref().map(|_| &self.wsn_variables),
             },
             |text| classic_background_names(text, inn, status, slot, selected, card),
         );

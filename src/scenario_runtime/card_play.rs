@@ -457,10 +457,10 @@ impl EventState {
         let foreign_wsn = card.wsn.as_ref().is_some_and(|scope| {
             scope.scenario.as_ref().map_or_else(
                 || {
-                    scope
-                        .origin
-                        .as_ref()
-                        .is_some_and(|path| self.wsn_path.as_ref() != Some(path))
+                    scope.origin.as_ref().is_some_and(|path| {
+                        self.wsn_files.as_deref().map(crate::wsn::Files::path)
+                            != Some(path.as_path())
+                    })
                 },
                 |identity| self.wsn_identity.as_ref() != Some(identity),
             )

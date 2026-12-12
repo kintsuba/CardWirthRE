@@ -288,7 +288,7 @@ pub(crate) fn restore_scenario(
 }
 
 pub(crate) fn save_scenario(
-    path: &std::path::Path,
+    files: &wsn::Files,
     identity: &[String; 2],
     complete: bool,
     flags: &HashMap<String, Flag>,
@@ -296,7 +296,7 @@ pub(crate) fn save_scenario(
     variants: &Variables,
     inn: &mut crate::inn::InnState,
 ) -> Result<(), String> {
-    let xml = wsn::Files::open(path)?.summary()?;
+    let xml = files.summary()?;
     let definitions = Definitions::read(wsn::parse(&xml, "Summary.xml")?.root_element());
     let saved = definitions.scenario_values(complete, flags, steps, variants);
     let [title, author] = identity;

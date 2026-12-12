@@ -840,7 +840,7 @@ impl EventState {
     }
 
     pub(super) fn play_sound(&mut self, path: &str) {
-        if self.wsn_path.is_some() {
+        if self.wsn_files.is_some() {
             self.emit_wsn_audio(&crate::wsn_audio::Audio::sound(path));
         } else {
             self.sounds.push(path.to_owned());
@@ -1276,7 +1276,7 @@ impl EventState {
                 actions.push((initiative, action));
             }
         }
-        if self.wsn_path.is_some() {
+        if self.wsn_files.is_some() {
             // Reboot lets visible fighters use beasts even when they cannot act.
             let actors = (0..self.party_size)
                 .map(Selected::Party)
@@ -1346,7 +1346,7 @@ impl EventState {
         &mut self,
         battle: &Battle,
     ) -> Result<(Option<bool>, Option<Roots>), String> {
-        let wsn = self.wsn_path.is_some();
+        let wsn = self.wsn_files.is_some();
         if !wsn || self.battle_round.queue.is_none() || self.battle_round.end_event_started {
             if let Some(won) = self.battle_result(battle)? {
                 return Ok((Some(won), None));

@@ -79,6 +79,7 @@ struct AreaSession {
 fn open_event(
     summary_path: &Path,
     summary: scenario::Summary,
+    wsn_files: Option<wsn::Files>,
     mut inn_state: inn::InnState,
     inn: Option<inn::Inn>,
 ) -> Result<AreaSession, String> {
@@ -89,27 +90,20 @@ fn open_event(
     let directory = directory
         .canonicalize()
         .map_err(|error| format!("{}: {error}", directory.display()))?;
-    let wsn_path = (summary.format == Format::Wsn)
-        .then(|| summary_path.canonicalize())
-        .transpose()
-        .map_err(|error| format!("{}: {error}", summary_path.display()))?;
     let mut scene = event::Scene::new(summary.flags);
-    if let Some(path) = &wsn_path {
-        scene.wsn_variables = wsn::read_variables(path)?;
-        scene.party_environment = wsn::PartyEnvironment::read(path)?;
+    if let Some(mut files) = wsn_files {
+        files.canonicalize_path()?;
+        scene.wsn_variables = wsn::read_variables(&files)?;
+        scene.party_environment = wsn::PartyEnvironment::read(&files)?;
+        scene.wsn_files = Some(std::rc::Rc::new(files));
         scene.wsn_identity = Some([summary.title.clone(), summary.author]);
     }
     scene.steps = summary.steps;
     wsn_variables::restore_scenario(&mut scene, &inn_state)?;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     scene.party_beasts = scenario_runtime::load_party_beasts(&inn_state.party)?;
-    let (path, (mut conversation, cards)) = open_area(
-        &directory,
-        wsn_path.as_deref(),
-        summary.start_area,
-        &mut scene,
-    )?
-    .ok_or_else(|| format!("no readable area with ID {}", summary.start_area))?;
+    let (path, (mut conversation, cards)) = open_area(&directory, summary.start_area, &mut scene)?
+        .ok_or_else(|| format!("no readable area with ID {}", summary.start_area))?;
     let mut status = inn_state
         .party
         .members
@@ -139,12 +133,11 @@ type AreaContent = (event::Conversation, Result<Vec<cards::Card>, String>);
 
 fn open_area(
     directory: &Path,
-    wsn_path: Option<&Path>,
     id: i32,
     scene: &mut event::Scene,
 ) -> Result<Option<(PathBuf, AreaContent)>, String> {
-    if let Some(path) = wsn_path {
-        return Ok(wsn::open_area(path, id, scene)?.map(|area| (path.to_owned(), area)));
+    if let Some(files) = scene.wsn_files.clone() {
+        return Ok(wsn::open_area(&files, id, scene)?.map(|area| (files.path().to_owned(), area)));
     }
     find_classic_area(directory, id)?
         .map(|path| {
@@ -215,7 +208,7 @@ fn view(session: &AreaSession) -> Result<Value, String> {
             steps: session.scene.steps.as_ref().ok(),
             common: session
                 .scene
-                .wsn_path
+                .wsn_files
                 .as_ref()
                 .map(|_| &session.scene.wsn_variables),
         },
@@ -232,7 +225,7 @@ fn view(session: &AreaSession) -> Result<Value, String> {
     if !session.conversation.audio.is_empty() {
         result["audio"] = json!(session.conversation.audio);
     }
-    if session.scene.wsn_path.is_some()
+    if session.scene.wsn_files.is_some()
         && result["phase"] == "area"
         && result["finished"] != true
         && session.inn.is_some()
@@ -281,15 +274,10 @@ fn advance_area_with_budget(
         *area_budget = area_budget
             .checked_sub(1)
             .ok_or("too many consecutive classic area changes")?;
-        let wsn_path = session.scene.wsn_path.clone();
-        let Some((path, (mut conversation, cards))) = open_area(
-            &session.directory,
-            wsn_path.as_deref(),
-            id,
-            &mut session.scene,
-        )?
+        let Some((path, (mut conversation, cards))) =
+            open_area(&session.directory, id, &mut session.scene)?
         else {
-            if wsn_path.is_some() {
+            if session.scene.wsn_files.is_some() {
                 return Err(format!("no WSN area with ID {id}"));
             }
             session.conversation.end_without_completion();
@@ -450,7 +438,8 @@ fn advance_area_with_budget(
             .remove_vanished_members(&session.status);
         session.inn_state.party.remove_timed_coupons();
         wsn_variables::reset_party_cards(&mut session.inn_state.party)?;
-        if let (Some(path), Some(identity)) = (&session.scene.wsn_path, &session.scene.wsn_identity)
+        if let (Some(path), Some(identity)) =
+            (&session.scene.wsn_files, &session.scene.wsn_identity)
         {
             wsn_variables::save_scenario(
                 path,
@@ -583,7 +572,7 @@ fn finish_area_action_with_budget(
             next[key] = value.clone();
         }
     }
-    if resume || area_change.is_some() || session.scene.wsn_path.is_some() {
+    if resume || area_change.is_some() || session.scene.wsn_files.is_some() {
         for key in ["bgm", "sounds", "audio"] {
             prepend_classic_signals(&mut next, key, &result[key]);
         }
@@ -768,7 +757,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     let speaker = conversation.speaker_slot();
     let selected_name = conversation.selected_slot().and_then(member_name);
     let speaker_name = speaker.and_then(member_name);
-    let wsn_path = session.scene.wsn_path.as_deref();
+    let wsn_path = session.scene.wsn_files.as_deref();
     let format = if wsn_path.is_some() {
         Format::Wsn
     } else {
@@ -953,7 +942,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
         Some(command @ ("save_adventure" | "suspend")) => {
             match session.as_mut() {
                 Some(Session::Next { session, .. }) => session.save_adventure()?,
-                Some(Session::Area(session)) if session.scene.wsn_path.is_some() => {
+                Some(Session::Area(session)) if session.scene.wsn_files.is_some() => {
                     wsn_checkpoint::save(session)?;
                 }
                 _ => return Err("no active NEXT session".into()),
@@ -967,7 +956,13 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
         }
         Some(command @ ("start" | "preview")) => {
             let path = Path::new(req["path"].as_str().ok_or("missing summary path")?);
-            let summary = scenario::inspect(path)?;
+            let wsn_files = wsn::is_path(path)
+                .then(|| wsn::Files::open(path))
+                .transpose()?;
+            let summary = match &wsn_files {
+                Some(files) => wsn::inspect_files(files)?,
+                None => scenario::inspect(path)?,
+            };
             let inn_path = req
                 .get("inn_path")
                 .map(|value| {
@@ -1111,7 +1106,7 @@ fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
                     );
                 }
             }
-            let mut opened = open_event(path, summary, inn_state, inn)?;
+            let mut opened = open_event(path, summary, wsn_files, inn_state, inn)?;
             let result = advance_area(&mut opened)?;
             if command == "preview"
                 && !matches!(

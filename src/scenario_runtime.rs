@@ -484,7 +484,7 @@ struct TriggeredEvent {
 
 #[derive(Clone)]
 struct EventState {
-    wsn_path: Option<PathBuf>,
+    wsn_files: Option<Rc<crate::wsn::Files>>,
     wsn_identity: Option<[String; 2]>,
     party_environment: crate::wsn::PartyEnvironment,
     scenario_ignition: bool,
@@ -543,10 +543,10 @@ impl InfoCard {
         directory: &Path,
         id: u32,
         classic: bool,
-        wsn_path: Option<&Path>,
+        wsn_files: Option<&crate::wsn::Files>,
     ) -> Result<(), String> {
-        if let Some(path) = wsn_path {
-            if let Some((name, description)) = crate::wsn::read_info_card(path, id)? {
+        if let Some(files) = wsn_files {
+            if let Some((name, description)) = crate::wsn::read_info_card(files, id)? {
                 cards.retain(|card| card.id != id);
                 cards.push(Self {
                     id,
@@ -698,7 +698,7 @@ mod tests {
         ]);
         let mut session = Session {
             state: EventState {
-                wsn_path: None,
+                wsn_files: None,
                 wsn_identity: None,
                 party_environment: Default::default(),
                 scenario_ignition: false,
@@ -785,7 +785,7 @@ mod tests {
     #[test]
     fn selected_coupon_branch_uses_the_slot_selected_by_the_party_branch() {
         let mut preview = EventState {
-            wsn_path: None,
+            wsn_files: None,
             wsn_identity: None,
             party_environment: Default::default(),
             scenario_ignition: false,

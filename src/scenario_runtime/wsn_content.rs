@@ -12,14 +12,14 @@ fn integer(value: Option<&str>, default: i32, label: &str) -> Result<i32, String
     }
 }
 
-fn load(files: &mut Files, kind: &str, id: i32) -> Result<(String, String), String> {
+fn load(files: &Files, kind: &str, id: i32) -> Result<(String, String), String> {
     files
         .resource(kind, id)?
         .ok_or_else(|| format!("no WSN {kind} with ID {id}"))
 }
 
-pub(super) fn read_area_events(path: &Path, id: i32) -> Result<Vec<TriggeredEvent>, String> {
-    let (name, xml) = load(&mut Files::open(path)?, "Area", id)?;
+pub(super) fn read_area_events(files: &Files, id: i32) -> Result<Vec<TriggeredEvent>, String> {
+    let (name, xml) = load(files, "Area", id)?;
     events(wsn::parse(&xml, &name)?.root_element())
 }
 
@@ -28,11 +28,11 @@ fn events(root: Xml<'_, '_>) -> Result<Vec<TriggeredEvent>, String> {
 }
 
 pub(super) fn read_player_events(
-    path: &Path,
+    files: &Files,
     kind: &str,
     id: i32,
 ) -> Result<Vec<TriggeredEvent>, String> {
-    let (name, xml) = load(&mut Files::open(path)?, kind, id)?;
+    let (name, xml) = load(files, kind, id)?;
     let doc = wsn::parse(&xml, &name)?;
     event_list(child(doc.root_element(), "PlayerCardEvents").and_then(|node| child(node, "Events")))
 }
@@ -65,9 +65,8 @@ fn event_list(events: Option<Xml<'_, '_>>) -> Result<Vec<TriggeredEvent>, String
         .collect()
 }
 
-pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
-    let mut files = Files::open(path)?;
-    let (file, xml) = load(&mut files, "Battle", id as i32)?;
+pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
+    let (file, xml) = load(files, "Battle", id as i32)?;
     let doc = wsn::parse(&xml, &file)?;
     let root = doc.root_element();
     let props = property(root, "Battle")?;
@@ -80,7 +79,7 @@ pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
         let (name, profile, state, image) = match casts.entry(cast_id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(read_cast(&mut files, cast_id)?)
+                entry.insert(read_cast(files, cast_id)?)
             }
         };
         let location = child(props, "Location");
@@ -121,7 +120,7 @@ pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
     Ok(Battle {
         id,
         name: text(props, "Name").to_owned(),
-        path: path.to_owned(),
+        path: files.path().to_owned(),
         music: BattleMusic::Wsn {
             playback: crate::wsn_audio::Playback::read(
                 music,
@@ -143,14 +142,13 @@ pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
 type Cast = (String, BattleProfile, CastState, Rc<[u8]>);
 
 pub(super) fn load_companion(
-    path: &Path,
+    files: &Files,
     id: u32,
 ) -> Result<Option<companions::Companion>, String> {
-    let mut files = Files::open(path)?;
     let Some((file, xml)) = files.resource("CastCard", id as i32)? else {
         return Ok(None);
     };
-    let (name, profile, state, _) = parse_cast(&mut files, &file, &xml)?;
+    let (name, profile, state, _) = parse_cast(files, &file, &xml)?;
     Ok(Some(companions::Companion {
         id,
         name,
@@ -159,12 +157,12 @@ pub(super) fn load_companion(
     }))
 }
 
-fn read_cast(files: &mut Files, id: i32) -> Result<Cast, String> {
+fn read_cast(files: &Files, id: i32) -> Result<Cast, String> {
     let (file, xml) = load(files, "CastCard", id)?;
     parse_cast(files, &file, &xml)
 }
 
-fn parse_cast(files: &mut Files, file: &str, xml: &str) -> Result<Cast, String> {
+fn parse_cast(files: &Files, file: &str, xml: &str) -> Result<Cast, String> {
     let doc = wsn::parse(xml, file)?;
     let root = doc.root_element();
     let props = property(root, "CastCard")?;
@@ -215,7 +213,7 @@ fn parse_cast(files: &mut Files, file: &str, xml: &str) -> Result<Cast, String> 
             u32::from(duration(entry)?),
         );
     }
-    let mut read_cards = |tag| {
+    let read_cards = |tag| {
         elements(child(root, tag))
             .map(|node| resolve_card(files, node, level, 0))
             .collect::<Result<Vec<_>, _>>()
@@ -257,7 +255,7 @@ fn parse_cast(files: &mut Files, file: &str, xml: &str) -> Result<Cast, String> 
 }
 
 fn resolve_card(
-    files: &mut Files,
+    files: &Files,
     node: Xml<'_, '_>,
     level: u8,
     depth: u8,
@@ -278,7 +276,7 @@ fn resolve_card(
 
 pub(super) fn read_card(
     root: Xml<'_, '_>,
-    files: Option<&mut Files>,
+    files: Option<&Files>,
     owner_level: u8,
     depth: u8,
 ) -> Result<CombatCard, String> {
@@ -503,7 +501,7 @@ fn mentality(value: &str) -> Option<Mentality> {
 
 pub(super) fn motions(
     root: Xml<'_, '_>,
-    mut files: Option<&mut Files>,
+    files: Option<&Files>,
     depth: u8,
 ) -> Result<Option<Vec<AttributedMotion>>, String> {
     let mut motions = Vec::new();
@@ -609,7 +607,7 @@ pub(super) fn motions(
                 }
                 let beasts = elements(list)
                     .map(|beast| {
-                        if let Some(files) = files.as_deref_mut() {
+                        if let Some(files) = files {
                             resolve_card(files, beast, 1, depth + 1)
                         } else {
                             read_card(beast, None, 1, depth + 1)
@@ -640,16 +638,15 @@ pub(super) fn motions(
     Ok(Some(motions))
 }
 
-pub(crate) fn load_wsn_item(path: &Path, id: i32) -> Result<BackpackItem, String> {
-    load_owned_card(path, "ItemCard", id)?.ok_or_else(|| format!("no WSN ItemCard with ID {id}"))
+pub(crate) fn load_wsn_item(files: &Files, id: i32) -> Result<BackpackItem, String> {
+    load_owned_card(files, "ItemCard", id)?.ok_or_else(|| format!("no WSN ItemCard with ID {id}"))
 }
 
 pub(super) fn load_owned_card(
-    path: &Path,
+    files: &Files,
     kind: &str,
     id: i32,
 ) -> Result<Option<BackpackItem>, String> {
-    let mut files = Files::open(path)?;
     let Some((file, xml)) = files.resource(kind, id)? else {
         return Ok(None);
     };
@@ -658,15 +655,15 @@ pub(super) fn load_owned_card(
     let props = property(root, kind)?;
     let scenario = match card_scenario(props) {
         Some(identity) => identity,
-        None => wsn::scenario_identity(&mut files)?,
+        None => wsn::scenario_identity(files)?,
     };
-    let image = wsn::image(&mut files, &wsn::image_path(props))?;
+    let image = wsn::image(files, &wsn::image_path(props))?;
     let name = text(props, "Name").to_owned();
     Ok(Some(BackpackItem {
         id,
         name,
         quantity: 1,
-        origin: fs::canonicalize(path).map_err(|error| at(path, error))?,
+        origin: fs::canonicalize(files.path()).map_err(|error| at(files.path(), error))?,
         classic_wid: Default::default(),
         wsn: Some(event::WsnItem {
             xml: xml.into(),
@@ -696,10 +693,10 @@ pub(super) fn read_owned_card(
     let needs_linked_cards = root.descendants().any(|node| {
         node.has_tag_name("LinkId") && !matches!(node.text().unwrap_or_default(), "" | "0")
     });
-    let mut files = needs_linked_cards
+    let files = needs_linked_cards
         .then(|| Files::open(origin).ok())
         .flatten();
-    let mut card = read_card(root, files.as_mut(), level, 0)?;
+    let mut card = read_card(root, files.as_ref(), level, 0)?;
     let scope = card.selection.wsn.as_mut().unwrap();
     if data.scenario.is_some() {
         scope.scenario.clone_from(&data.scenario);
@@ -707,7 +704,7 @@ pub(super) fn read_owned_card(
     if scope.scenario.is_none() {
         scope.scenario = Files::open(origin)
             .ok()
-            .and_then(|mut files| wsn::scenario_identity(&mut files).ok());
+            .and_then(|files| wsn::scenario_identity(&files).ok());
     }
     if scope.scenario.is_none() {
         scope.origin = Some(origin.canonicalize().unwrap_or_else(|_| origin.to_owned()));
@@ -762,31 +759,29 @@ pub(super) fn stored_card_identity(xml: &str, kind: &str) -> Result<(i32, String
 }
 
 pub(super) fn load_combat_card(
-    path: &Path,
+    files: &Files,
     kind: &str,
     id: u32,
     owner_level: u8,
 ) -> Result<Option<CombatCard>, String> {
-    let mut files = Files::open(path)?;
     let Some((file, xml)) = files.resource(kind, id as i32)? else {
         return Ok(None);
     };
     let doc = wsn::parse(&xml, &file)?;
-    read_card(doc.root_element(), Some(&mut files), owner_level, 0).map(Some)
+    read_card(doc.root_element(), Some(files), owner_level, 0).map(Some)
 }
 
-pub(super) fn load_granted_beast(path: &Path, id: u32) -> Result<Option<CombatCard>, String> {
-    load_owned_card(path, "BeastCard", id as i32)?
+pub(super) fn load_granted_beast(files: &Files, id: u32) -> Result<Option<CombatCard>, String> {
+    load_owned_card(files, "BeastCard", id as i32)?
         .map(|item| read_owned_beast(&item, 1))
         .transpose()
 }
 
 pub(super) fn card_identity(
-    path: &Path,
+    files: &Files,
     kind: &str,
     id: u32,
 ) -> Result<Option<(String, String)>, String> {
-    let mut files = Files::open(path)?;
     let Some((file, xml)) = files.resource(kind, id as i32)? else {
         return Ok(None);
     };

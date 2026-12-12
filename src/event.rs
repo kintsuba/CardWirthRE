@@ -48,7 +48,7 @@ struct EventTree {
 #[derive(Clone)]
 pub(crate) struct Scene {
     pub(crate) area_id: i32,
-    pub(crate) wsn_path: Option<PathBuf>,
+    pub(crate) wsn_files: Option<Rc<crate::wsn::Files>>,
     pub(crate) wsn_identity: Option<[String; 2]>,
     pub(crate) party_environment: crate::wsn::PartyEnvironment,
     pub(crate) wsn_music: crate::wsn_audio::Music,
@@ -128,7 +128,7 @@ impl Scene {
     pub(crate) fn new(flags: Result<HashMap<String, Flag>, String>) -> Self {
         Self {
             area_id: 0,
-            wsn_path: None,
+            wsn_files: None,
             wsn_identity: None,
             party_environment: Default::default(),
             wsn_music: Default::default(),
@@ -156,7 +156,7 @@ impl Scene {
             &scenario_runtime::BackgroundVariables {
                 flags: self.flags.as_ref().ok(),
                 steps: self.steps.as_ref().ok(),
-                common: self.wsn_path.as_ref().map(|_| &self.wsn_variables),
+                common: self.wsn_files.as_ref().map(|_| &self.wsn_variables),
             },
             |text| {
                 scenario_runtime::classic_background_names(
@@ -1044,7 +1044,7 @@ impl Conversation {
         self.message_speaker = None;
         self.member_selection = None;
         self.skill_learning = None;
-        let wsn = scene.wsn_path.is_some();
+        let wsn = scene.wsn_files.is_some();
         let mut visited = 0;
         loop {
             let Some(id) = next else {
@@ -1304,7 +1304,7 @@ impl Conversation {
                 }
                 Kind::ChangeCast { id, join } => scene.companions.change(directory, *id, *join)?,
                 Kind::WsnJoinCast(id, _) => {
-                    let path = scene.wsn_path.as_deref().ok_or("no WSN scenario path")?;
+                    let path = scene.wsn_files.as_deref().ok_or("no WSN scenario path")?;
                     scene.companions.join_wsn(path, *id)?;
                 }
                 Kind::BranchInfo(id) => {
@@ -1317,7 +1317,7 @@ impl Conversation {
                         directory,
                         *id,
                         true,
-                        scene.wsn_path.as_deref(),
+                        scene.wsn_files.as_deref(),
                     )?;
                 }
                 Kind::RemoveInfo(id) => scene.info_cards.retain(|card| card.id != *id),
@@ -1403,7 +1403,7 @@ impl Conversation {
                     }
                 }
                 Kind::Package { id, call } => {
-                    let package = match &scene.wsn_path {
+                    let package = match &scene.wsn_files {
                         Some(path) => crate::wsn::read_package(path, *id)?,
                         None => read_classic_package(directory, *id)?,
                     };
@@ -1421,7 +1421,7 @@ impl Conversation {
                 }
                 Kind::WsnBackground(cells) => {
                     let path = scene
-                        .wsn_path
+                        .wsn_files
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
@@ -1434,7 +1434,7 @@ impl Conversation {
                     ignore_effect_booster,
                 } => {
                     let path = scene
-                        .wsn_path
+                        .wsn_files
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     if scenario_runtime::replace_wsn_background(
@@ -1580,7 +1580,7 @@ impl Conversation {
                         &mut self.sounds,
                         scene.compatibility.cancel_before_redisposition,
                     )?;
-                    if scene.wsn_path.is_some() {
+                    if scene.wsn_files.is_some() {
                         self.audio.extend(
                             self.sounds[sound_start..]
                                 .iter()
@@ -1621,7 +1621,8 @@ impl Conversation {
                             .map(scenario_runtime::Selected::Party);
                     }
                     inn_state.party.grant_classic_item(
-                        scene.wsn_path.as_deref().unwrap_or(directory),
+                        directory,
+                        scene.wsn_files.as_deref(),
                         *id,
                         *quantity,
                         *scope,
@@ -2252,6 +2253,7 @@ impl Party {
     pub(crate) fn grant_classic_item(
         &mut self,
         directory: &Path,
+        wsn_files: Option<&crate::wsn::Files>,
         id: i32,
         quantity: i32,
         scope: u8,
@@ -2327,7 +2329,7 @@ impl Party {
                 }
             }
         }
-        let mut item = BackpackItem::load(directory, id)?;
+        let mut item = BackpackItem::load(directory, wsn_files, id)?;
         if overflow > 0 {
             item.quantity = overflow;
             self.store_classic_item(item.clone())?;
@@ -2369,9 +2371,13 @@ impl Party {
 }
 
 impl BackpackItem {
-    pub(crate) fn load(directory: &Path, id: i32) -> Result<Self, String> {
-        if crate::wsn::is_path(directory) {
-            return crate::scenario_runtime::load_wsn_item(directory, id);
+    pub(crate) fn load(
+        directory: &Path,
+        wsn_files: Option<&crate::wsn::Files>,
+        id: i32,
+    ) -> Result<Self, String> {
+        if let Some(files) = wsn_files {
+            return crate::scenario_runtime::load_wsn_item(files, id);
         }
         let (name, bytes) = crate::cards::find_item(directory, id)?;
         Ok(Self {

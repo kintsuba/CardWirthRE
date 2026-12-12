@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::event::{self, BackpackCard, BackpackSkill, Scene};
 use crate::inn::{Inn, InnState};
-use crate::scenario::{self, ClassicStep, Flag, Format};
+use crate::scenario::{ClassicStep, Flag};
 use crate::scenario_runtime::{BackgroundCell, InfoCard, Selected, WsnFighters};
 use crate::skill::MemberStatus;
 use crate::{wsn, AreaSession};
@@ -83,7 +83,12 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
     let checkpoint = Checkpoint {
         format: "wsn".into(),
         version: VERSION,
-        path: scene.wsn_path.clone().ok_or("missing WSN scenario path")?,
+        path: scene
+            .wsn_files
+            .as_deref()
+            .ok_or("missing WSN scenario path")?
+            .path()
+            .to_owned(),
         area: scene.area_id,
         inn_state: session.inn_state.clone(),
         status: session.status.clone(),
@@ -134,10 +139,11 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the WSN checkpoint".into());
     }
-    let summary = scenario::inspect(&saved.path)?;
-    if summary.format != Format::Wsn {
+    if !wsn::is_path(&saved.path) {
         return Err("the saved scenario is not in WSN format".into());
     }
+    let files = Rc::new(wsn::Files::open(&saved.path)?);
+    let summary = wsn::inspect_files(&files)?;
     crate::inn::validate_party(&saved.inn_state.party)?;
     saved.inn_state.validate_adventurers()?;
     let members = saved
@@ -182,11 +188,12 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         .ok_or("missing WSN scenario directory")?
         .to_owned();
     let mut scene = Scene::new(Ok(saved.flags));
-    let (_, cards) = wsn::open_area(&saved.path, saved.area, &mut scene)?
-        .ok_or("missing area in WSN checkpoint")?;
+    let (_, cards) =
+        wsn::open_area(&files, saved.area, &mut scene)?.ok_or("missing area in WSN checkpoint")?;
     scene.wsn_identity = Some([summary.title.clone(), summary.author]);
     scene.steps = Ok(saved.steps);
-    scene.party_environment = wsn::PartyEnvironment::read(&saved.path)?;
+    scene.party_environment = wsn::PartyEnvironment::read(&files)?;
+    scene.wsn_files = Some(files);
     scene.wsn_variables = saved.variants;
     scene.backgrounds = saved.background;
     scene.party_visible = saved.party_visible;

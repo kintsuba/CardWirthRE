@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
@@ -26,13 +27,21 @@ pub(crate) fn is_path(path: &Path) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case("Summary.xml"))
 }
 
-pub(crate) enum Files {
+pub(crate) struct Files {
+    path: PathBuf,
+    source: Source,
+    indexes: RefCell<HashMap<String, HashMap<i32, String>>>,
+    #[cfg(test)]
+    resource_header_parses: std::cell::Cell<usize>,
+}
+
+enum Source {
     Directory {
         root: PathBuf,
         summary: String,
     },
     Archive {
-        zip: ZipArchive<File>,
+        zip: RefCell<ZipArchive<File>>,
         entries: HashMap<String, usize>,
         prefix: String,
         summary: String,
@@ -41,7 +50,7 @@ pub(crate) enum Files {
 
 impl Files {
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
-        if path
+        let source = if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("wsn"))
         {
@@ -71,12 +80,12 @@ impl Files {
                 .rsplit_once('/')
                 .map_or(String::new(), |(dir, _)| format!("{dir}/"));
             let summary = summary[prefix.len()..].to_owned();
-            Ok(Self::Archive {
-                zip,
+            Source::Archive {
+                zip: RefCell::new(zip),
                 entries,
                 prefix,
                 summary,
-            })
+            }
         } else {
             let dir = path
                 .parent()
@@ -90,30 +99,50 @@ impl Files {
                 .ok_or("missing WSN summary filename")?
                 .to_string_lossy()
                 .into_owned();
-            Ok(Self::Directory { root, summary })
-        }
+            Source::Directory { root, summary }
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            source,
+            indexes: RefCell::new(HashMap::new()),
+            #[cfg(test)]
+            resource_header_parses: std::cell::Cell::new(0),
+        })
     }
 
-    pub(crate) fn summary(&mut self) -> Result<String, String> {
-        let name = match self {
-            Self::Directory { summary, .. } | Self::Archive { summary, .. } => summary.clone(),
+    pub(crate) fn canonicalize_path(&mut self) -> Result<(), String> {
+        self.path = self
+            .path
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        Ok(())
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn summary(&self) -> Result<String, String> {
+        let name = match &self.source {
+            Source::Directory { summary, .. } | Source::Archive { summary, .. } => summary.clone(),
         };
         self.xml(&name)
     }
 
-    fn xml(&mut self, name: &str) -> Result<String, String> {
+    fn xml(&self, name: &str) -> Result<String, String> {
         let bytes = self
             .read(name, MAX_XML_BYTES)?
             .ok_or_else(|| format!("missing WSN resource {name}"))?;
         String::from_utf8(bytes).map_err(|err| format!("{name}: {err}"))
     }
 
-    fn read(&mut self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
         if !safe_path(name) {
             return Err(format!("invalid WSN resource path: {name}"));
         }
-        let mut reader: Box<dyn Read + '_> = match self {
-            Self::Directory { root, .. } => {
+        let mut archive;
+        let mut reader: Box<dyn Read + '_> = match &self.source {
+            Source::Directory { root, .. } => {
                 let path = match root.join(name).canonicalize() {
                     Ok(path) => path,
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -124,7 +153,7 @@ impl Files {
                 }
                 Box::new(File::open(path).map_err(|err| format!("{name}: {err}"))?)
             }
-            Self::Archive {
+            Source::Archive {
                 zip,
                 entries,
                 prefix,
@@ -133,7 +162,8 @@ impl Files {
                 let Some(&index) = entries.get(&format!("{prefix}{name}")) else {
                     return Ok(None);
                 };
-                let file = zip
+                archive = zip.borrow_mut();
+                let file = archive
                     .by_index(index)
                     .map_err(|err| format!("{name}: {err}"))?;
                 if !file.is_file() || file.is_symlink() {
@@ -156,8 +186,8 @@ impl Files {
 
     fn resources(&self, kind: &str) -> Result<Vec<String>, String> {
         let folder = format!("{kind}/");
-        let mut names: Vec<_> = match self {
-            Self::Directory { root, .. } => {
+        let mut names: Vec<_> = match &self.source {
+            Source::Directory { root, .. } => {
                 let directory = root.join(kind);
                 let directory = match directory.canonicalize() {
                     Ok(directory) if directory.starts_with(root) => directory,
@@ -175,7 +205,7 @@ impl Files {
                     })
                     .collect::<Result<_, _>>()?
             }
-            Self::Archive {
+            Source::Archive {
                 entries, prefix, ..
             } => entries
                 .keys()
@@ -197,23 +227,34 @@ impl Files {
         Ok(names)
     }
 
-    pub(crate) fn resource(
-        &mut self,
-        kind: &str,
-        id: i32,
-    ) -> Result<Option<(String, String)>, String> {
-        let mut found = None;
+    pub(crate) fn resource(&self, kind: &str, id: i32) -> Result<Option<(String, String)>, String> {
+        if !self.indexes.borrow().contains_key(kind) {
+            // Publish only after every header has been validated. A failed
+            // lookup can be retried without using a partial index.
+            let index = self.index_resources(kind)?;
+            self.indexes.borrow_mut().insert(kind.to_owned(), index);
+        }
+        let indexes = self.indexes.borrow();
+        indexes[kind]
+            .get(&id)
+            .map(|file| Ok((file.clone(), self.xml(file)?)))
+            .transpose()
+    }
+
+    fn index_resources(&self, kind: &str) -> Result<HashMap<i32, String>, String> {
+        let mut index = HashMap::new();
         for file in self.resources(kind)? {
             let xml = self.xml(&file)?;
+            #[cfg(test)]
+            self.resource_header_parses.update(|count| count + 1);
             let doc = parse(&xml, &file)?;
             let header = property(doc.root_element(), kind)?;
-            if number(text(header, "Id"), "resource ID")? == id {
-                // Py Reboot overwrites the entry as it scans the resource directory.
-                // Use the same sorted order for archives and unpacked scenarios.
-                found = Some((file, xml));
-            }
+            let id = number(text(header, "Id"), "resource ID")?;
+            // Py Reboot overwrites duplicate IDs in scan order. Both source
+            // formats use the same sorted order.
+            index.insert(id, file);
         }
-        Ok(found)
+        Ok(index)
     }
 }
 
@@ -334,7 +375,7 @@ pub(crate) fn image_path(property: Xml<'_, '_>) -> String {
         .replace('\\', "/")
 }
 
-pub(crate) fn image(files: &mut Files, path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn image(files: &Files, path: &str) -> Result<Vec<u8>, String> {
     if path.is_empty() {
         return Ok(Vec::new());
     }
@@ -342,7 +383,10 @@ pub(crate) fn image(files: &mut Files, path: &str) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
-    let mut files = Files::open(path)?;
+    inspect_files(&Files::open(path)?)
+}
+
+pub(crate) fn inspect_files(files: &Files) -> Result<Summary, String> {
     let xml = files.summary()?;
     let doc = parse(&xml, "Summary.xml")?;
     let root = doc.root_element();
@@ -357,7 +401,7 @@ pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
         description: display_text(text(property, "Description")),
         author: text(property, "Author").to_owned(),
         level_range,
-        has_image: image(&mut files, &image_path(property)).is_ok_and(|image| !image.is_empty()),
+        has_image: image(files, &image_path(property)).is_ok_and(|image| !image.is_empty()),
         start_area: number(text(property, "StartAreaId"), "start area")?,
         format: Format::Wsn,
         next_variables: Ok(NextVariables::default()),
@@ -366,11 +410,11 @@ pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
     })
 }
 
-pub(crate) fn read_portrait(path: &Path, name: &str) -> Result<Vec<u8>, String> {
-    image(&mut Files::open(path)?, name)
+pub(crate) fn read_portrait(files: &Files, name: &str) -> Result<Vec<u8>, String> {
+    image(files, name)
 }
 
-pub(crate) fn scenario_identity(files: &mut Files) -> Result<[String; 2], String> {
+pub(crate) fn scenario_identity(files: &Files) -> Result<[String; 2], String> {
     let xml = files.summary()?;
     let doc = parse(&xml, "Summary.xml")?;
     let props = property(doc.root_element(), "Summary")?;
@@ -387,8 +431,8 @@ pub(crate) struct PartyEnvironment {
 }
 
 impl PartyEnvironment {
-    pub(crate) fn read(path: &Path) -> Result<Self, String> {
-        let xml = Files::open(path)?.summary()?;
+    pub(crate) fn read(files: &Files) -> Result<Self, String> {
+        let xml = files.summary()?;
         let doc = parse(&xml, "Summary.xml")?;
         let props = property(doc.root_element(), "Summary")?;
         let Some(environment) = child(props, "PartyEnvironment") else {
@@ -405,23 +449,23 @@ impl PartyEnvironment {
     }
 }
 
-pub(crate) fn read_variables(path: &Path) -> Result<crate::wsn_expression::Variables, String> {
-    let xml = Files::open(path)?.summary()?;
+pub(crate) fn read_variables(files: &Files) -> Result<crate::wsn_expression::Variables, String> {
+    let xml = files.summary()?;
     let doc = parse(&xml, "Summary.xml")?;
     Ok(crate::wsn_variables::variants(doc.root_element(), false))
 }
 
 pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>, String> {
-    let mut files = Files::open(path)?;
+    let files = Files::open(path)?;
     let xml = files.summary()?;
     let doc = parse(&xml, "Summary.xml")?;
     let property = property(doc.root_element(), "Summary")?;
-    image(&mut files, &image_path(property))
+    image(&files, &image_path(property))
 }
 
-pub(crate) fn read_info_card(path: &Path, id: u32) -> Result<Option<(String, String)>, String> {
+pub(crate) fn read_info_card(files: &Files, id: u32) -> Result<Option<(String, String)>, String> {
     let id = i32::try_from(id).map_err(|_| "invalid WSN info card ID")?;
-    let Some((file, xml)) = Files::open(path)?.resource("InfoCard", id)? else {
+    let Some((file, xml)) = files.resource("InfoCard", id)? else {
         return Ok(None);
     };
     let doc = parse(&xml, &file)?;
@@ -467,11 +511,10 @@ pub(crate) fn steps(root: Xml<'_, '_>) -> Result<HashMap<String, ClassicStep>, S
 }
 
 pub(crate) fn open_area(
-    path: &Path,
+    files: &Files,
     id: i32,
     scene: &mut Scene,
 ) -> Result<Option<crate::AreaContent>, String> {
-    let mut files = Files::open(path)?;
     let Some((file, xml)) = files.resource("Area", id)? else {
         return Ok(None);
     };
@@ -492,17 +535,16 @@ pub(crate) fn open_area(
                 )?,
                 description: display_text(text(property, "Description")),
                 flag: text(property, "Flag").to_owned(),
-                image: image(&mut files, &image_path)?,
+                image: image(files, &image_path)?,
                 image_path,
                 click: triggered(card)?,
             })
         })
         .collect();
     scene.area_id = id;
-    scene.wsn_path = Some(path.to_owned());
     scene.backgrounds = elements(child(root, "BgImages"))
         .filter(|cell| Background::supports(*cell))
-        .map(|cell| Background::parse(cell)?.load(&mut files))
+        .map(|cell| Background::parse(cell)?.load(files))
         .collect::<Result<_, _>>()?;
     Ok(Some((entry, cards)))
 }
@@ -570,7 +612,7 @@ impl Background {
         })
     }
 
-    fn load(&self, files: &mut Files) -> Result<std::rc::Rc<BackgroundCell>, String> {
+    fn load(&self, files: &Files) -> Result<std::rc::Rc<BackgroundCell>, String> {
         let content = match &self.content {
             CellContent::Image(path) => {
                 let data = image(files, path)?;
@@ -703,11 +745,10 @@ fn color_channels(element: Option<Xml<'_, '_>>, defaults: [u8; 4]) -> Result<[u8
 }
 
 pub(crate) fn read_backgrounds(
-    path: &Path,
+    files: &Files,
     cells: &[Background],
     ignore_effect_booster: bool,
 ) -> Result<Vec<std::rc::Rc<BackgroundCell>>, String> {
-    let mut files = Files::open(path)?;
     cells
         .iter()
         .filter(|cell| {
@@ -715,12 +756,11 @@ pub(crate) fn read_backgrounds(
                 || !matches!(&cell.content, CellContent::Image(path)
             if crate::scenario_runtime::is_effect_booster_path(path))
         })
-        .map(|cell| cell.load(&mut files))
+        .map(|cell| cell.load(files))
         .collect()
 }
 
-pub(crate) fn read_package(path: &Path, id: i32) -> Result<Option<Conversation>, String> {
-    let mut files = Files::open(path)?;
+pub(crate) fn read_package(files: &Files, id: i32) -> Result<Option<Conversation>, String> {
     let (file, xml) = files
         .resource("Package", id)?
         .ok_or_else(|| format!("no WSN package with ID {id}"))?;
@@ -1374,4 +1414,143 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Show", "Party") => Kind::PartyVisibility(true),
         _ => unsupported(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use zip::{write::SimpleFileOptions, ZipWriter};
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "cardwirth-wsn-index-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn write(&self, archive: bool, entries: &[(&str, &str)]) -> PathBuf {
+            if archive {
+                let path = self.0.join("fixture.wsn");
+                let mut zip = ZipWriter::new(File::create(&path).unwrap());
+                for (name, xml) in entries {
+                    zip.start_file(format!("scenario/{name}"), SimpleFileOptions::default())
+                        .unwrap();
+                    zip.write_all(xml.as_bytes()).unwrap();
+                }
+                zip.finish().unwrap();
+                path
+            } else {
+                for (name, xml) in entries {
+                    let path = self.0.join(name);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, xml).unwrap();
+                }
+                self.0.join("Summary.xml")
+            }
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn indexes_each_resource_kind_once_per_source() {
+        let old = "<ItemCard><Property><Id>7</Id><Name>old</Name></Property></ItemCard>";
+        let new = "<ItemCard><Property><Id>7</Id><Name>new</Name></Property></ItemCard>";
+        let other = "<ItemCard><Property><Id>20</Id></Property></ItemCard>";
+        for archive in [false, true] {
+            let fixture = Fixture::new();
+            let path = fixture.write(
+                archive,
+                &[
+                    ("Summary.xml", "<Summary/>"),
+                    ("ItemCard/Z.XML", new),
+                    ("ItemCard/M.xml", other),
+                    ("ItemCard/A.xml", old),
+                    (
+                        "SkillCard/A.xml",
+                        "<SkillCard><Property><Id>7</Id></Property></SkillCard>",
+                    ),
+                    (
+                        "Battle/A.xml",
+                        "<Battle><Property><Id>7</Id></Property></Battle>",
+                    ),
+                    ("Battle/Z.xml", "<broken"),
+                ],
+            );
+            let files = Files::open(&path).unwrap();
+            assert_eq!(files.summary().unwrap(), "<Summary/>");
+            assert_eq!(files.resource_header_parses.get(), 0);
+            for id in [7, 20, 99, 7] {
+                let found = files.resource("ItemCard", id).unwrap();
+                match id {
+                    7 => assert_eq!(found.unwrap(), ("ItemCard/Z.XML".into(), new.into())),
+                    20 => assert_eq!(found.unwrap().1, other),
+                    _ => assert!(found.is_none()),
+                }
+            }
+            // Four scans of three headers previously meant 12 header parses.
+            assert_eq!(files.resource_header_parses.get(), 3);
+            assert_eq!(
+                files.resource("SkillCard", 7).unwrap().unwrap().0,
+                "SkillCard/A.xml"
+            );
+            assert_eq!(files.resource_header_parses.get(), 4);
+
+            // A valid match before a malformed file still fails on the first
+            // lookup of that kind, even if a different ID was requested.
+            for id in [7, 99] {
+                let error = files.resource("Battle", id).unwrap_err();
+                assert!(error.starts_with("Battle/Z.xml:"), "{error}");
+            }
+            assert!(!files.indexes.borrow().contains_key("Battle"));
+
+            let next_fixture = Fixture::new();
+            let next_path = next_fixture.write(
+                archive,
+                &[("Summary.xml", "<Summary/>"), ("ItemCard/A.xml", old)],
+            );
+            let next = Files::open(&next_path).unwrap();
+            assert_eq!(next.resource("ItemCard", 7).unwrap().unwrap().1, old);
+            assert_eq!(next.resource_header_parses.get(), 1);
+        }
+    }
+
+    #[test]
+    fn resource_indexes_preserve_path_and_size_checks() {
+        for archive in [false, true] {
+            let fixture = Fixture::new();
+            let oversized = " ".repeat(MAX_XML_BYTES + 1);
+            let mut entries = vec![
+                ("Summary.xml", "<Summary/>"),
+                ("ItemCard/A.xml", oversized.as_str()),
+            ];
+            if archive {
+                entries.push(("SkillCard/../A.xml", "<broken"));
+            }
+            let path = fixture.write(archive, &entries);
+            let files = Files::open(&path).unwrap();
+            assert!(files.resource("SkillCard", 7).unwrap().is_none());
+            assert_eq!(
+                files.resource("ItemCard", 7).unwrap_err(),
+                format!("WSN resource ItemCard/A.xml exceeds {MAX_XML_BYTES} bytes"),
+            );
+            assert_eq!(
+                files.read("SkillCard/../A.xml", MAX_XML_BYTES).unwrap_err(),
+                "invalid WSN resource path: SkillCard/../A.xml",
+            );
+        }
+    }
 }

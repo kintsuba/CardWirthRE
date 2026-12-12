@@ -71,7 +71,7 @@ pub(super) enum Outcome {
 
 impl EventState {
     pub(super) fn walk(&mut self, frames: &mut Vec<Frame>, area: &Area) -> Result<Outcome, String> {
-        let wsn = self.wsn_path.is_some()
+        let wsn = self.wsn_files.is_some()
             || self
                 .card_activation
                 .as_ref()
@@ -266,7 +266,7 @@ impl EventState {
                 Action::ChangeBackground(cells) => self.change_background(cells),
                 Action::ChangeWsnBackground(cells) => {
                     let path = self
-                        .wsn_path
+                        .wsn_files
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     self.backgrounds = crate::wsn::read_backgrounds(path, cells, false)?;
@@ -278,7 +278,7 @@ impl EventState {
                     ignore_effect_booster,
                 } => {
                     let path = self
-                        .wsn_path
+                        .wsn_files
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     if replace_wsn_background(
@@ -458,7 +458,7 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, present)?;
                 }
                 Action::WsnJoinCast(id, timing) => {
-                    let path = self.wsn_path.as_deref().ok_or("no WSN scenario path")?;
+                    let path = self.wsn_files.as_deref().ok_or("no WSN scenario path")?;
                     if self.classic_companions.join_wsn(path, *id)? {
                         if let Some(battle) = self.battle.clone() {
                             self.activate_wsn_companion(&battle, *id, *timing)?;
@@ -529,7 +529,7 @@ impl EventState {
                         &self.directory,
                         *id,
                         self.classic,
-                        self.wsn_path.as_deref(),
+                        self.wsn_files.as_deref(),
                     )?;
                 }
                 Action::BranchInfo(id) => {
@@ -722,7 +722,7 @@ impl EventState {
                         Some(Selected::Party(slot)) => Some(slot),
                         _ => None,
                     };
-                    if self.wsn_path.is_some() {
+                    if self.wsn_files.is_some() {
                         let value = self.event_step(source)?.map(|step| step.value);
                         if let Some(steps) = self.event_steps_mut(destination)? {
                             if let Some(value) = value {
@@ -857,14 +857,14 @@ impl EventState {
                 Action::SetFlag(name, value) => {
                     if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = *value;
-                    } else if self.wsn_path.is_none() {
+                    } else if self.wsn_files.is_none() {
                         return Err(format!("undefined NEXT flag {name:?}"));
                     }
                 }
                 Action::ToggleFlag(name) => {
                     if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = !flag.value;
-                    } else if self.wsn_path.is_none() {
+                    } else if self.wsn_files.is_none() {
                         return Err(format!("undefined NEXT flag {name:?}"));
                     }
                 }
@@ -898,7 +898,7 @@ impl EventState {
                     }
                 }
                 Action::ClassicPackage { id, call } => {
-                    let package = match &self.wsn_path {
+                    let package = match &self.wsn_files {
                         Some(_) if self.foreign_card() => None,
                         Some(path) => crate::wsn::read_package(path, *id)?,
                         None => event::read_classic_package(&self.directory, *id)?,
@@ -1037,7 +1037,7 @@ impl EventState {
                 }
                 self.selected
             }
-            "??Random" if self.wsn_path.is_some() => {
+            "??Random" if self.wsn_files.is_some() => {
                 event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
                     .map(Selected::Party)
             }
@@ -1060,7 +1060,7 @@ impl EventState {
         portrait: Portrait<'_>,
         columns: u32,
     ) -> Result<Option<Outcome>, String> {
-        let wsn = self.wsn_path.is_some() || self.foreign_card();
+        let wsn = self.wsn_files.is_some() || self.foreign_card();
         let text = if wsn {
             self.expand_event_wsn_text(text)
         } else if text.contains(['%', '$']) {
@@ -1113,7 +1113,7 @@ impl EventState {
         match portrait {
             Portrait::Image(path) => {
                 view["portrait"] = json!(path);
-                if let Some(scenario) = self.wsn_path.as_deref().filter(|_| !path.is_empty()) {
+                if let Some(scenario) = self.wsn_files.as_deref().filter(|_| !path.is_empty()) {
                     let image = crate::wsn::read_portrait(scenario, path)?;
                     if !image.is_empty() {
                         view["portrait_image"] = json!(image);

@@ -1541,7 +1541,7 @@ mod tests {
         bytes.extend([0, 4, b'a', b'\r', b'\n', b'b', 1, 1, 0, 0]);
         let (nodes, _) = entry(&bytes).unwrap();
         let mut preview = EventState {
-            wsn_path: None,
+            wsn_files: None,
             wsn_identity: None,
             party_environment: Default::default(),
             scenario_ignition: false,

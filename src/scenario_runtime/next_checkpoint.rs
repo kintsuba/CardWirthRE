@@ -56,7 +56,11 @@ impl SavedCard {
         })
     }
 
-    fn restore(self, level: u8, wsn_path: Option<&Path>) -> Result<CombatCard, String> {
+    fn restore(
+        self,
+        level: u8,
+        wsn_files: Option<&crate::wsn::Files>,
+    ) -> Result<CombatCard, String> {
         let mut card = match &self.source {
             CardSource::Cast { kind, data } => {
                 let mut input = data.as_ref();
@@ -84,8 +88,7 @@ impl SavedCard {
             }
             CardSource::Wsn { xml, depth } => {
                 let doc = crate::wsn::parse(xml, "checkpoint WSN card")?;
-                let mut files = wsn_path.map(crate::wsn::Files::open).transpose()?;
-                wsn_content::read_card(doc.root_element(), files.as_mut(), level, *depth)?
+                wsn_content::read_card(doc.root_element(), wsn_files, level, *depth)?
             }
         };
         if let Some(attachment) = self.wsn_attachment {
@@ -113,11 +116,11 @@ fn capture_cards(cards: &[CombatCard]) -> Result<Vec<SavedCard>, String> {
 fn restore_cards(
     cards: Vec<SavedCard>,
     level: u8,
-    wsn_path: Option<&Path>,
+    wsn_files: Option<&crate::wsn::Files>,
 ) -> Result<Vec<CombatCard>, String> {
     cards
         .into_iter()
-        .map(|card| card.restore(level, wsn_path))
+        .map(|card| card.restore(level, wsn_files))
         .collect()
 }
 
@@ -149,9 +152,9 @@ impl SavedCompanion {
     fn restore(
         self,
         directory: &Path,
-        wsn_path: Option<&Path>,
+        wsn_files: Option<&crate::wsn::Files>,
     ) -> Result<companions::Companion, String> {
-        let (name, profile) = if let Some(path) = wsn_path {
+        let (name, profile) = if let Some(path) = wsn_files {
             let companion = wsn_content::load_companion(path, self.id)?
                 .ok_or("missing WSN companion in checkpoint")?;
             (companion.name, companion.profile)
@@ -161,7 +164,7 @@ impl SavedCompanion {
             (wid.name, profile)
         };
         let level = self.status.level;
-        let item_cards = restore_cards(self.items, level, wsn_path)?;
+        let item_cards = restore_cards(self.items, level, wsn_files)?;
         let items = item_cards
             .iter()
             .enumerate()
@@ -181,8 +184,8 @@ impl SavedCompanion {
                 deck: BattleDeck::default(),
                 items,
                 item_cards,
-                skill_cards: restore_cards(self.skills, level, wsn_path)?,
-                beasts: restore_cards(self.beasts, level, wsn_path)?,
+                skill_cards: restore_cards(self.skills, level, wsn_files)?,
+                beasts: restore_cards(self.beasts, level, wsn_files)?,
             },
         })
     }
@@ -448,7 +451,7 @@ impl WsnFighters {
         status: &[MemberStatus],
     ) -> Result<(), String> {
         let path = scene
-            .wsn_path
+            .wsn_files
             .as_deref()
             .ok_or("missing WSN checkpoint path")?;
         scene.party_beasts = self

@@ -82,11 +82,11 @@ impl Companions {
         self.change_in_format(directory, cast_id, join, true)
     }
 
-    pub(crate) fn join_wsn(&mut self, path: &Path, id: u32) -> Result<bool, String> {
+    pub(crate) fn join_wsn(&mut self, files: &crate::wsn::Files, id: u32) -> Result<bool, String> {
         if !self.can_join(id) {
             return Ok(false);
         }
-        let Some(companion) = wsn_content::load_companion(path, id)? else {
+        let Some(companion) = wsn_content::load_companion(files, id)? else {
             return Ok(false);
         };
         self.0.retain(|cast| cast.id != id);

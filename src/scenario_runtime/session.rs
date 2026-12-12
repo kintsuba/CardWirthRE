@@ -385,7 +385,7 @@ impl Session {
                         }
                         let opening = state.battle_round.number == 0;
                         let vanished_at_opening = opening
-                            && state.wsn_path.is_some()
+                            && state.wsn_files.is_some()
                             && state.status.iter().all(|status| status.vanished);
                         if forced_defeat || vanished_at_opening || state.battle_round.resolving {
                             let (result, event) = if forced_defeat || vanished_at_opening {
@@ -398,7 +398,7 @@ impl Session {
                                 continue;
                             }
                             if let Some(won) = result {
-                                let event = if state.wsn_path.is_some() && !won && opening {
+                                let event = if state.wsn_files.is_some() && !won && opening {
                                     None
                                 } else {
                                     battle.result_event(won)
@@ -458,7 +458,7 @@ impl Session {
                     {
                         break (None, game_over_view(&state), true);
                     }
-                    if let (Some(path), Some(identity)) = (&state.wsn_path, &state.wsn_identity) {
+                    if let (Some(path), Some(identity)) = (&state.wsn_files, &state.wsn_identity) {
                         crate::wsn_variables::save_scenario(
                             path,
                             identity,
@@ -553,7 +553,7 @@ impl Session {
                     .flatten()
                     .any(|member| !member.items.is_empty())
         });
-        if self.inn.is_some() || state.wsn_path.is_some() || show_inventory {
+        if self.inn.is_some() || state.wsn_files.is_some() || show_inventory {
             if state.classic {
                 let mut party = state.inn_state.party.clone();
                 if finished {
@@ -676,7 +676,7 @@ impl EventState {
         member_names: Option<Vec<String>>,
     ) -> Self {
         Self {
-            wsn_path: None,
+            wsn_files: None,
             wsn_identity: None,
             party_environment: Default::default(),
             scenario_ignition: false,
