@@ -37,7 +37,7 @@ mod wsn_content;
 
 pub(crate) use area_session::{
     area_beasts, area_has_keycode, area_items, area_skills, area_wsn_coupon_branch,
-    area_wsn_item_branch, select_area_cast, AreaSkillResult,
+    area_wsn_item_branch, area_wsn_keycode_branch, select_area_cast, AreaSkillResult,
 };
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
@@ -61,7 +61,9 @@ struct Node {
 type Roots = Rc<[Rc<Node>]>;
 
 mod wsn_coupon;
+mod wsn_keycode;
 pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponScope};
+pub(crate) use wsn_keycode::{WsnKeycodeBranch, WsnKeycodeScope, WsnSelectedCard};
 
 #[derive(Clone, Copy)]
 pub(crate) struct WsnItemBranch {
@@ -213,6 +215,7 @@ enum Action {
         scope: u8,
     },
     WsnCouponBranch(WsnCouponBranch),
+    WsnKeycodeBranch(WsnKeycodeBranch),
     WsnItemBranch(WsnItemBranch),
     BranchItem {
         id: u32,
@@ -1044,22 +1047,23 @@ impl BattleCard {
         }
     }
 
+    fn action_name(id: i8) -> &'static str {
+        [
+            "混乱",
+            "カード交換",
+            "攻撃",
+            "渾身の一撃",
+            "会心の一撃",
+            "フェイント",
+            "防御",
+            "見切り",
+            "逃走",
+        ][(id + 1) as usize]
+    }
+
     fn view(&self) -> Value {
         match self {
-            Self::Action(id) => {
-                let names = [
-                    "混乱",
-                    "カード交換",
-                    "攻撃",
-                    "渾身の一撃",
-                    "会心の一撃",
-                    "フェイント",
-                    "防御",
-                    "見切り",
-                    "逃走",
-                ];
-                json!({"kind": "action", "id": id, "name": names[(id + 1) as usize]})
-            }
+            Self::Action(id) => json!({"kind": "action", "id": id, "name": Self::action_name(*id)}),
             Self::Item { slot, name } => {
                 json!({"kind": "item", "slot": slot, "name": name.as_ref()})
             }
@@ -1095,6 +1099,7 @@ enum NextDraw {
 struct BattleDeck {
     next_cards: std::collections::VecDeque<NextDraw>,
     discard_hand: bool,
+    used: Option<WsnSelectedCard>,
     hand: Vec<BattleCard>,
     talon: Vec<BattleCard>,
 }
@@ -1620,6 +1625,13 @@ impl Session {
 
     pub fn inn_name(&self) -> Option<&str> {
         self.state.inn_state.name.as_deref()
+    }
+
+    pub(crate) fn selected_card_name(&self) -> Option<&str> {
+        self.state
+            .wsn_selected_card
+            .as_ref()
+            .map(|card| card.name.as_str())
     }
 
     pub fn selected_name(&self) -> Option<&str> {
@@ -3587,6 +3599,7 @@ struct EventState {
     inn_state: InnState,
     status: Vec<MemberStatus>,
     card_activation: Option<CardActivation>,
+    wsn_selected_card: Option<WsnSelectedCard>,
     effect_targets: Option<event_effect::EffectTargets>,
     party_beasts: PartyBeasts,
     field_card_report: Option<(&'static str, Value)>,
@@ -3732,6 +3745,7 @@ impl EventState {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
+            wsn_selected_card: None,
             effect_targets: None,
             party_beasts: PartyBeasts::new(),
             field_card_report: None,
@@ -4357,6 +4371,10 @@ impl EventState {
                     quantity,
                     scope,
                 } => self.remove_skill(*id, *quantity, *scope)?,
+                Action::WsnKeycodeBranch(branch) => {
+                    let found = self.wsn_keycode_branch(branch)?;
+                    frame.next = self.boolean_branch(&node, found)?;
+                }
                 Action::BranchKeycode {
                     keycode,
                     scope,
@@ -8826,6 +8844,7 @@ mod tests {
                 battle_decks: Vec::new(),
                 battle_round: BattleRound::default(),
                 card_activation: None,
+                wsn_selected_card: None,
                 effect_targets: None,
                 party_beasts: HashMap::new(),
                 field_card_report: None,
@@ -8913,6 +8932,7 @@ mod tests {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
+            wsn_selected_card: None,
             effect_targets: None,
             party_beasts: HashMap::new(),
             field_card_report: None,
@@ -8984,6 +9004,7 @@ mod tests {
             battle_decks: Vec::new(),
             battle_round: BattleRound::default(),
             card_activation: None,
+            wsn_selected_card: None,
             effect_targets: None,
             party_beasts: HashMap::new(),
             field_card_report: None,

@@ -209,8 +209,14 @@ impl Session {
         };
         let targets = state.card_targets(actor, &card.effect, target)?;
         let field = if item { "item_used" } else { "skill_used" };
-        let roots =
-            state.begin_card(actor, card, targets, json!({}), Some((field, slot, index)))?;
+        let roots = state.begin_card(
+            actor,
+            card,
+            targets,
+            json!({}),
+            Some((field, slot, index)),
+            None,
+        )?;
         state
             .card_activation
             .as_mut()
@@ -401,6 +407,7 @@ impl EventState {
         targets: Vec<Selected>,
         log: Value,
         field: Option<(&'static str, usize, usize)>,
+        battle_card: Option<&BattleCard>,
     ) -> Result<Roots, String> {
         let status = self.card_status(actor)?;
         let dice = 2 + random_below(6) + random_below(6);
@@ -415,6 +422,20 @@ impl EventState {
         if let Some(sound) = &card.effect.sound {
             self.play_effect_sound(sound);
         }
+        use wsn_keycode::Kind;
+
+        let kind = if matches!(battle_card, Some(BattleCard::Beast { .. })) {
+            Kind::Beast
+        } else if card.skill {
+            Kind::Skill
+        } else {
+            Kind::Item
+        };
+        let selected_card = WsnSelectedCard::from_selection(&card, kind).held(actor, battle_card);
+        if battle_card.is_some() && kind != Kind::Beast {
+            self.fighter_mut(actor)?.1.used = Some(selected_card.clone());
+        }
+        self.wsn_selected_card = Some(selected_card);
         let roots = if misfire {
             None
         } else {
@@ -638,6 +659,7 @@ impl EventState {
 
     pub(super) fn leave_card_event(&mut self, spend_skill: bool) -> Result<(), String> {
         if let Some(mut card) = self.card_activation.take() {
+            self.wsn_selected_card = None;
             self.finish_card_variables(&mut card);
             self.charge_card(&card, spend_skill)?;
         }
@@ -697,6 +719,7 @@ impl EventState {
     }
 
     fn report_card(&mut self, mut card: CardActivation) {
+        self.wsn_selected_card = None;
         self.selected = card.prior_selection;
         card.log["hp_recovered"] = json!(card.healed);
         if card.damage > 0 {

@@ -746,6 +746,7 @@ impl EventState {
         if self.battle.take().is_none() {
             return;
         }
+        self.wsn_selected_card = None;
         if let Some(track) = self.battle_round.previous_music.take() {
             self.play_music(&track);
         }
@@ -866,9 +867,39 @@ impl EventState {
         Ok(self.living_enemies(battle)?.is_empty().then_some(true))
     }
 
+    pub(super) fn planned_keycode_card(&self, owner: Selected) -> Option<BattleCard> {
+        if self.battle_round.cancelled.contains(&owner) {
+            return None;
+        }
+        if let Selected::Party(slot) = owner {
+            let slot = usize::from(slot);
+            let order = self.battle_round.orders.get(slot)?.as_ref()?;
+            return self
+                .battle_decks
+                .get(slot)?
+                .hand
+                .get(order.hand_index)
+                .cloned();
+        }
+        self.battle_round
+            .queue
+            .as_ref()?
+            .iter()
+            .find(|action| {
+                action.actor == owner && !matches!(action.card, BattleCard::Beast { .. })
+            })
+            .map(|action| action.card.clone())
+    }
+
     pub(super) fn ready_battle_round(&mut self, battle: &Battle) -> Result<(), String> {
         self.battle_round.enhancements.clear();
         self.battle_round.cancelled.clear();
+        for deck in &mut self.battle_decks {
+            deck.used = None;
+        }
+        for enemy in self.enemy_states.values_mut() {
+            enemy.deck.used = None;
+        }
         for beasts in self.party_beasts.values_mut() {
             beasts.retain(|card| !card.exhausted_beast());
         }
@@ -881,6 +912,7 @@ impl EventState {
         self.battle_round.recruited_this_round.clear();
         for companion in &mut self.classic_companions.0 {
             let state = &mut companion.state;
+            state.deck.used = None;
             state.beasts.retain(|card| !card.exhausted_beast());
             let reversed = state.coupons.contains_key("：Ｒ");
             if !state.withdrawn
@@ -1328,7 +1360,7 @@ impl EventState {
         })
     }
 
-    fn fighter_mut(
+    pub(super) fn fighter_mut(
         &mut self,
         fighter: Selected,
     ) -> Result<(&mut MemberStatus, &mut BattleDeck), String> {
@@ -1373,7 +1405,7 @@ impl EventState {
             };
             self.beasts_mut(action.actor)?[index].spend();
             return self
-                .begin_card(action.actor, selection, targets, log, None)
+                .begin_card(action.actor, selection, targets, log, None, Some(card))
                 .map(Some);
         }
         if let Selected::Party(slot) = action.actor {
@@ -1393,7 +1425,8 @@ impl EventState {
                 if !item {
                     self.battle_decks[slot].hand.remove(action.index);
                 }
-                let roots = self.begin_card(action.actor, selection, targets, log, None)?;
+                let roots =
+                    self.begin_card(action.actor, selection, targets, log, None, Some(card))?;
                 self.card_activation
                     .as_mut()
                     .unwrap()
@@ -1425,13 +1458,20 @@ impl EventState {
                 if matches!(card, BattleCard::Skill { .. }) || stored.uses == Some(0) {
                     cast.deck.hand.remove(action.index);
                 }
-                let roots = self.begin_card(action.actor, selection, targets, log, None)?;
+                let roots =
+                    self.begin_card(action.actor, selection, targets, log, None, Some(card))?;
                 return Ok(Some(roots));
             }
         } else if let Selected::Party(slot) = action.actor {
             self.battle_round.orders[usize::from(slot)] = None;
         }
+        let used = if let BattleCard::Action(id) = card {
+            Some(WsnSelectedCard::action(*id).held(action.actor, Some(card)))
+        } else {
+            None
+        };
         let (actor_status, deck) = self.fighter_mut(action.actor)?;
+        deck.used = used;
         let actor_level = i32::from(actor_status.level);
         let action_bonus = actor_status.enhancement(Enhancement::Action);
         if !matches!(card, BattleCard::Action(0) | BattleCard::Item { .. }) {
@@ -1541,7 +1581,7 @@ impl CastState {
         }
     }
 
-    fn card(&self, card: &BattleCard) -> Option<&CombatCard> {
+    pub(super) fn card(&self, card: &BattleCard) -> Option<&CombatCard> {
         match card {
             BattleCard::Item { slot, .. } => self.item_cards.get(*slot as usize),
             BattleCard::Skill { slot, .. } => self.skill_cards.get(*slot as usize),
@@ -1637,6 +1677,67 @@ fn wins_check(defender: i32, attacker: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wsn_keycode_search_sees_hand_then_used_then_planned_action() {
+        let area = Area {
+            id: 1,
+            path: PathBuf::new(),
+            cards: Ok(Vec::new()),
+            auto_arrange: true,
+            backgrounds: Vec::new(),
+            events: Vec::new(),
+        };
+        let mut state = EventState::next_area(
+            Path::new(""),
+            "",
+            &area,
+            InnState::new(0),
+            vec![MemberStatus::new(1)],
+            None,
+        );
+        state.battle = Some(Rc::new(Battle {
+            id: 1,
+            name: String::new(),
+            path: PathBuf::new(),
+            music: String::new(),
+            auto_arrange: true,
+            enemies: Vec::new(),
+            events: Vec::new(),
+        }));
+        let owner = Selected::Party(0);
+        state.selected = Some(owner);
+        state.battle_decks = vec![BattleDeck {
+            hand: vec![BattleCard::Action(0), BattleCard::Action(5)],
+            used: Some(WsnSelectedCard::action(6).held(owner, Some(&BattleCard::Action(6)))),
+            ..BattleDeck::default()
+        }];
+        state.battle_round.orders = vec![Some(Order {
+            hand_index: 1,
+            target: None,
+        })];
+        let branch = WsnKeycodeBranch {
+            scope: WsnKeycodeScope::Selected,
+            keycode: "該当なし".into(),
+            skill: false,
+            item: false,
+            beast: false,
+            hand: true,
+            select_card: true,
+            invert: false,
+            has_not: true,
+        };
+
+        for expected in ["カード交換", "見切り", "防御"] {
+            assert!(state.wsn_keycode_branch(&branch).unwrap());
+            assert_eq!(state.wsn_selected_card.as_ref().unwrap().name, expected);
+            if expected == "カード交換" {
+                state.battle_decks[0].discard_hand = true;
+            } else {
+                state.battle_decks[0].used = None;
+            }
+        }
+    }
 
     #[test]
     fn classic_member_profile_uses_saved_combat_aptitudes() {

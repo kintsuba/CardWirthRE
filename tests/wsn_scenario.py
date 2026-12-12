@@ -382,6 +382,120 @@ def check_coupon_branches(root):
             assert result["speaker_slot"] == speaker, reply
 
 
+def check_keycode_branches(root):
+    def talk(label, name=""):
+        return f'<Talk type="Message" name="{name}"><Text>{label}</Text></Talk>'
+
+    def branch(attrs, yes=None, no=None, *, name=""):
+        return (f'<Branch type="KeyCode" name="{name}" {attrs}><Contents>'
+                f'{yes or talk("○", "○")}{no or talk("×", "×")}</Contents></Branch>')
+
+    def grant(kind, card, target="Selected"):
+        return f'<Get type="{kind}" id="{card}" targets="{target}"/>'
+
+    def select(slot, contents):
+        return (f'<Branch type="Select" method="Valued"><Coupons><Coupon value="1">＿{slot}</Coupon>'
+                f'</Coupons><Contents><ContentsLine><Start name="○"/>{contents}</ContentsLine>'
+                '</Contents></Branch>')
+
+    def event(contents, number="", key=""):
+        return (f'<Event><Ignitions><Number>{number}</Number><KeyCodes>{key}</KeyCodes></Ignitions>'
+                f'<Contents><ContentsLine>{contents}</ContentsLine></Contents></Event>')
+
+    def card(kind, number, label, codes="", extras="", uses=10):
+        return (f'<{kind}Card dataVersion="0"><Property><Id>{number}</Id><Name>{label}</Name>'
+                f'<Target>None</Target><Level>1</Level><UseLimit max="{uses}">{uses}</UseLimit>'
+                f'<KeyCodes>{codes}</KeyCodes>{extras}</Property><Motions><Motion type="NoEffect"/>'
+                f'</Motions></{kind}Card>')
+
+    def run(content, requests=(), *, legacy=False, extra_events="", battle=None):
+        path = root / "keycode.wsn"
+        save = root / "keycode-inn.json"
+        members = [dict(name="甲子", level=8, coupons={}), dict(name="乙子", level=8, coupons={})]
+        save.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7,
+                                       party=dict(money=0, members=members, backpack=[]))), encoding="utf-8")
+        area = (f'<Area><Property><Id>7</Id><Name>キーコード</Name></Property>'
+                f'<Events>{event(content, number="1")}{extra_events}</Events></Area>')
+        with ZipFile(path, "w") as archive:
+            archive.writestr("Summary.xml", SUMMARY.replace('dataVersion="2"', f'dataVersion="{0 if legacy else 5}"'))
+            archive.writestr("Area/01.xml", area)
+            archive.writestr("ItemCard/01.xml", card("Item", 1, "付札", r"壱\n弐\n参\n肆\n伍\nX", uses=1))
+            archive.writestr("ItemCard/02.xml", card("Item", 2, "無札"))
+            archive.writestr("SkillCard/01.xml", card("Skill", 1, "技能", "X"))
+            archive.writestr("BeastCard/01.xml", card("Beast", 1, "召喚獣", "X", "<Attachment>True</Attachment>"))
+            if battle:
+                archive.writestr("Battle/01.xml", battle)
+                archive.writestr("CastCard/01.xml", """<CastCard><Property><Id>1</Id><Name>敵</Name>
+<Life max="100">100</Life><Level>1</Level><Status><Bind duration="10"/></Status></Property></CastCard>""")
+        replies = engine_requests(dict(command="start", path=str(path), inn_path=str(save)), *requests)
+        assert all("result" in reply for reply in replies), (content, replies)
+        return [reply["result"] for reply in replies]
+
+    both = grant("Item", 1) + grant("Item", 2)
+    selected = 'targetkc="Selected" keyCode="X"'
+    picked = 'targetkc="SelectedCard"'
+    selected_name = talk("○ #c", "○")
+    has_not = ' condition="HasNot" selectcard="True"'
+    cases = [
+        (select("１", both + branch(selected + has_not,
+            branch(f'{picked} keyCode="無札" effectCardType="Item"', selected_name, name="○"))), "○ 無札"),
+        (select("１", both + branch(selected + ' invert="True"')), "×"),
+        (select("１", branch(selected + has_not)), "×"),
+        (select("１", branch(selected + ' invert="True"')), "○"),
+        (select("１", grant("Item", 1) + select("２",
+            branch('targetkc="Random" keyCode="X" invert="True"', talk("○ #m", "○")))), "○ 乙子"),
+        (select("１", grant("Item", 1) + grant("Item", 2, "Backpack") + select("２",
+            branch('targetkc="PartyAndBackpack" keyCode="X" selectcard="True"', talk("○ #m #c", "○")))), "○ 甲子 付札"),
+        (select("２", grant("Item", 2, "Backpack") +
+            branch('targetkc="PartyAndBackpack" keyCode="X"' + has_not, talk("○ #m #c", "○"))), "○ 乙子 無札"),
+        (select("１", grant("Beast", 1) + grant("Item", 1) + grant("Skill", 1) +
+            branch(selected + ' selectcard="True"', selected_name)), "○ 技能"),
+        (select("１", grant("Beast", 1) + grant("Item", 1) + grant("Skill", 1) +
+            branch(selected + ' effectCardType="All" skill="False" selectcard="True"', selected_name)), "○ 付札"),
+        (select("１", grant("Beast", 1) + grant("Item", 1) + grant("Skill", 1) +
+            branch(selected + ' effectCardType="Skill" skill="False" beast="True" selectcard="True"', selected_name)), "○ 召喚獣"),
+    ]
+    for content, expected in cases:
+        result, = run(content)
+        assert "".join(span["text"] for span in result["spans"]) == expected, (content, result)
+
+    # Keep the sixth-code search, the automatic card-name keycode, and ignition independent.
+    for key, ignitions in (("X", ["X"]), ("付札", ["付札"]), ("無関係", [])):
+        extra_events = event(talk("発火 " + key), key=key)
+        search = branch(f'targetkc="Selected" keyCode="{key}" effectCardType="Item"')
+        results = run(select("１", grant("Item", 1) + search), (
+            dict(command="choose", id=0),
+            dict(command="use_item", member_slot=0, item_index=0),
+        ), legacy=True, extra_events=extra_events)
+        assert results[0]["message"] == ("○" if ignitions else "×"), results
+        assert [entry["message"].removeprefix("発火 ") for entry in results[1:]
+                if entry["phase"] == "message"] == ignitions, results
+
+    just_hand = 'skill="False" item="False" beast="False" hand="True"'
+    hand = branch(f'targetkc="Selected" keyCode="X" {just_hand}' + has_not,
+        branch(f'{picked} keyCode="手札の交換" {just_hand}', selected_name, name="○"))
+    used = branch(f'targetkc="Selected" keyCode="X" {just_hand} selectcard="True"', selected_name)
+    # Spending the only item removes it from the hand and pocket before the round-end event.
+    battle = f"""<Battle><Property><Id>1</Id><Name>手札</Name></Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+<Events>{event(select("１", used), number="6")}</Events></Battle>"""
+    results = run(select("１", grant("Item", 1) + '<Start type="Battle" id="1"/>'), (
+        dict(command="set_battle_action", member_slot=0, hand_index=1),
+        dict(command="set_battle_action", member_slot=1, hand_index=0),
+        dict(command="start_battle_round"),
+    ), battle=battle)
+    assert results[-1]["message"] == "○ #c", results
+    assert results[-1]["spans"] == [{"text": "○ 付札", "color": "white"}], results
+
+    battle = battle.replace(event(select("１", used), number="6"), event(select("１", hand), number="6"))
+    results = run(select("１", grant("Item", 1) + '<Start type="Battle" id="1"/>'), (
+        dict(command="set_battle_action", member_slot=0, hand_index=0),
+        dict(command="set_battle_action", member_slot=1, hand_index=0),
+        dict(command="start_battle_round"),
+    ), battle=battle)
+    assert results[-1]["spans"] == [{"text": "○ カード交換", "color": "white"}], results
+
+
 def check_background_variables(root):
     modes = ("<UpdateType>Variables</UpdateType>", "", "<UpdateType>Fixed</UpdateType>",
              "<UpdateType>All</UpdateType>")
@@ -1226,6 +1340,7 @@ if __name__ == "__main__":
             check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
             check_coupon_branches(Path(directory))
+            check_keycode_branches(Path(directory))
             check_background_variables(Path(directory))
             check_dialogue_columns()
             check_common_minimum()

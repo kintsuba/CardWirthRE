@@ -753,7 +753,8 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         scenario::expand_classic_steps(message, steps)
     };
     let mut result = json!({"title":title,"phase":"message","finished":false,"message":message,
-        "spans":message_spans(&message, format, selected_name, speaker_name, session.inn_state.name.as_deref()),
+        "spans":message_spans(&message, format, selected_name, speaker_name, session.inn_state.name.as_deref(),
+            session.scene.wsn_selected_card.as_ref().map(|card| card.name.as_str())),
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
     if wsn_path.is_some() {
         result["selection_columns"] = json!(conversation.selection_columns());
@@ -775,6 +776,7 @@ fn message_spans(
     selected_name: Option<&str>,
     speaker_name: Option<&str>,
     inn_name: Option<&str>,
+    card_name: Option<&str>,
 ) -> Vec<Value> {
     let mut chars = text.chars().peekable();
     let mut color = "white";
@@ -807,6 +809,7 @@ fn message_spans(
                 Some('d') if format == Format::Next => Some("♦"),
                 Some('m') => selected_name,
                 Some('i') => speaker_name,
+                Some('c') => card_name,
                 Some('y') => Some(inn_name.unwrap_or("宿")),
                 _ => None,
             };
@@ -848,7 +851,8 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
             Format::Next,
             session.selected_name(),
             speaker_name,
-            session.inn_name()
+            session.inn_name(),
+            session.selected_card_name(),
         ));
     }
     result

@@ -1233,6 +1233,33 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             id: number(attr("call"), "package ID")?,
             call: true,
         },
+        ("Branch", "KeyCode") => {
+            use crate::scenario_runtime::{WsnKeycodeBranch, WsnKeycodeScope};
+            let scope = match xml.attribute("targetkc").unwrap_or("Selected") {
+                "Selected" => WsnKeycodeScope::Selected,
+                "Random" => WsnKeycodeScope::Party,
+                "Backpack" => WsnKeycodeScope::Backpack,
+                "PartyAndBackpack" => WsnKeycodeScope::PartyAndBackpack,
+                "SelectedCard" => WsnKeycodeScope::SelectedCard,
+                _ => return Ok(unsupported()),
+            };
+            let category = xml.attribute("effectCardType").unwrap_or("All");
+            let enabled = |field, default| {
+                xml.attribute(field)
+                    .map_or(Ok(default), |value| bool_value(value, field))
+            };
+            Kind::WsnKeycodeBranch(WsnKeycodeBranch {
+                scope,
+                keycode: attr("keyCode").to_owned(),
+                skill: enabled("skill", matches!(category, "All" | "Skill"))?,
+                item: enabled("item", matches!(category, "All" | "Item"))?,
+                beast: enabled("beast", matches!(category, "All" | "Beast"))?,
+                hand: enabled("hand", false)?,
+                select_card: enabled("selectcard", false)?,
+                invert: enabled("invert", false)?,
+                has_not: attr("condition") == "HasNot",
+            })
+        }
         ("Branch", "Coupon" | "MultiCoupon") => {
             use crate::scenario_runtime::{WsnCouponBranch, WsnCouponScope};
             let scope = match xml.attribute("targets").unwrap_or("Selected") {

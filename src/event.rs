@@ -49,6 +49,7 @@ pub(crate) struct Scene {
     pub(crate) area_id: i32,
     pub(crate) wsn_path: Option<PathBuf>,
     pub(crate) wsn_identity: Option<[String; 2]>,
+    pub(crate) wsn_selected_card: Option<scenario_runtime::WsnSelectedCard>,
     pub(crate) wsn_variables: crate::wsn_expression::Variables,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
@@ -126,6 +127,7 @@ impl Scene {
             area_id: 0,
             wsn_path: None,
             wsn_identity: None,
+            wsn_selected_card: None,
             wsn_variables: HashMap::new(),
             flags,
             steps: Ok(HashMap::new()),
@@ -461,6 +463,7 @@ pub(crate) enum Kind {
         scope: u8,
     },
     WsnCouponBranch(scenario_runtime::WsnCouponBranch),
+    WsnKeycodeBranch(scenario_runtime::WsnKeycodeBranch),
     WsnItemBranch(scenario_runtime::WsnItemBranch),
     SearchItem {
         remove: bool,
@@ -1614,6 +1617,18 @@ impl Conversation {
                         id,
                         branch,
                     )?;
+                }
+                Kind::WsnKeycodeBranch(branch) => {
+                    let (found, selected) = scenario_runtime::area_wsn_keycode_branch(
+                        directory,
+                        scene,
+                        inn_state,
+                        status,
+                        self.selected,
+                        branch,
+                    )?;
+                    self.selected = selected;
+                    next = self.boolean_child(node, found, scene)?;
                 }
                 Kind::WsnItemBranch(branch) => {
                     let (found, selected) = scenario_runtime::area_wsn_item_branch(

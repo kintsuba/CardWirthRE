@@ -129,6 +129,7 @@ pub(super) fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::Redisplay => Action::RedisplayClassic,
         Kind::PartyVisibility(visible) => Action::PartyVisibility(*visible),
         Kind::BranchMoney(amount) => Action::BranchMoney((*amount).max(0) as u32),
+        Kind::WsnKeycodeBranch(branch) => Action::WsnKeycodeBranch(branch.clone()),
         Kind::WsnCouponBranch(branch) => Action::WsnCouponBranch(branch.clone()),
         Kind::BranchCoupon { name, scope } => Action::BranchClassicCoupon {
             name: name.clone(),

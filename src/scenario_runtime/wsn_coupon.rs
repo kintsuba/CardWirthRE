@@ -150,7 +150,10 @@ impl EventState {
                 .map(|cast| cast.name.as_str()),
             None => None,
         };
-        let card = self.card_activation.as_ref().and_then(CardActivation::name);
+        let card = self
+            .wsn_selected_card
+            .as_ref()
+            .map(|card| card.name.as_str());
         let names =
             classic_background_names(name, &self.inn_state, &self.status, slot, selected, card);
         self.expand_wsn_text_with_names(name, Some(&names))

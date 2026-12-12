@@ -116,6 +116,7 @@ impl Session {
             area_id: self.area.id as i32,
             wsn_path: self.state.wsn_path.clone(),
             wsn_identity: self.state.wsn_identity.clone(),
+            wsn_selected_card: self.state.wsn_selected_card.clone(),
             wsn_variables: self.state.wsn_variables.clone(),
             flags: Ok(flags),
             steps: self.state.classic_steps.clone(),
@@ -165,6 +166,7 @@ pub(crate) fn area_wsn_coupon_branch(
     let steps = scene.steps.clone();
     let variants = scene.wsn_variables.clone();
     let inn_name = inn_state.name.clone();
+    let selected_card = scene.wsn_selected_card.clone();
     with_area_cards(
         directory,
         scene,
@@ -180,6 +182,7 @@ pub(crate) fn area_wsn_coupon_branch(
             state.classic_steps = steps;
             state.wsn_variables = variants;
             state.inn_state.name = inn_name;
+            state.wsn_selected_card = selected_card;
             let child = state.wsn_coupon_branch(&node, branch)?;
             Ok(child.and_then(|child| {
                 node.children
@@ -189,6 +192,32 @@ pub(crate) fn area_wsn_coupon_branch(
             }))
         },
     )
+}
+
+pub(crate) fn area_wsn_keycode_branch(
+    directory: &Path,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    branch: &WsnKeycodeBranch,
+) -> Result<(bool, Option<Selected>), String> {
+    let selected_card = scene.wsn_selected_card.clone();
+    let ((found, card), selected) = with_area_cards(
+        directory,
+        scene,
+        inn_state,
+        status,
+        selected,
+        CardOperation::Branch,
+        |state| {
+            state.wsn_selected_card = selected_card;
+            let found = state.wsn_keycode_branch(branch)?;
+            Ok((found, state.wsn_selected_card.take()))
+        },
+    )?;
+    scene.wsn_selected_card = card;
+    Ok((found, selected))
 }
 
 pub(crate) fn area_wsn_item_branch(
@@ -346,6 +375,7 @@ fn with_area_cards<T>(
         area_id: scene.area_id,
         wsn_path: scene.wsn_path.clone(),
         wsn_identity: scene.wsn_identity.clone(),
+        wsn_selected_card: None,
         wsn_variables: HashMap::new(),
         flags: Err(String::new()),
         steps: Err(String::new()),
@@ -437,6 +467,7 @@ impl EventState {
             wsn_path: scene.wsn_path,
             wsn_identity: scene.wsn_identity,
             scenario_ignition: false,
+            wsn_selected_card: scene.wsn_selected_card,
             wsn_variables: scene.wsn_variables,
             summary: path.to_owned(),
             title: title.to_owned(),
