@@ -380,6 +380,31 @@ pub(crate) fn scenario_identity(files: &mut Files) -> Result<[String; 2], String
     ])
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PartyEnvironment {
+    pub(crate) disable_game_over: bool,
+    pub(crate) disable_run_away: bool,
+}
+
+impl PartyEnvironment {
+    pub(crate) fn read(path: &Path) -> Result<Self, String> {
+        let xml = Files::open(path)?.summary()?;
+        let doc = parse(&xml, "Summary.xml")?;
+        let props = property(doc.root_element(), "Summary")?;
+        let Some(environment) = child(props, "PartyEnvironment") else {
+            return Ok(Self::default());
+        };
+        Ok(Self {
+            disable_game_over: text(environment, "GameOver") == "Disable",
+            disable_run_away: text(environment, "RunAway") == "Disable",
+        })
+    }
+
+    pub(crate) fn can_game_over(self, status: &[crate::skill::MemberStatus]) -> bool {
+        !self.disable_game_over || status.iter().all(|member| member.vanished)
+    }
+}
+
 pub(crate) fn read_variables(path: &Path) -> Result<crate::wsn_expression::Variables, String> {
     let xml = Files::open(path)?.summary()?;
     let doc = parse(&xml, "Summary.xml")?;

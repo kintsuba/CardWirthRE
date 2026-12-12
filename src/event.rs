@@ -49,6 +49,7 @@ pub(crate) struct Scene {
     pub(crate) area_id: i32,
     pub(crate) wsn_path: Option<PathBuf>,
     pub(crate) wsn_identity: Option<[String; 2]>,
+    pub(crate) party_environment: crate::wsn::PartyEnvironment,
     pub(crate) wsn_selected_card: Option<scenario_runtime::WsnSelectedCard>,
     pub(crate) wsn_variables: crate::wsn_expression::Variables,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
@@ -127,6 +128,7 @@ impl Scene {
             area_id: 0,
             wsn_path: None,
             wsn_identity: None,
+            party_environment: Default::default(),
             wsn_selected_card: None,
             wsn_variables: HashMap::new(),
             flags,
@@ -1104,7 +1106,9 @@ impl Conversation {
                     inn_state
                         .party
                         .elapse_time(status, Some(&mut scene.party_beasts));
-                    if inn_state.party.classic_game_over(status) {
+                    if scene.party_environment.can_game_over(status)
+                        && inn_state.party.classic_game_over(status)
+                    {
                         self.game_over = true;
                         return Ok(());
                     }
@@ -1523,7 +1527,10 @@ impl Conversation {
                             scenario_runtime::recover_vanished_items(&mut inn_state.party, slot)?;
                         }
                     }
-                    if !vanished.is_empty() && inn_state.party.classic_game_over(status) {
+                    if !vanished.is_empty()
+                        && scene.party_environment.can_game_over(status)
+                        && inn_state.party.classic_game_over(status)
+                    {
                         self.game_over = true;
                         return Ok(());
                     }

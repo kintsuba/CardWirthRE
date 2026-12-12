@@ -584,6 +584,9 @@ impl Session {
     pub(crate) fn escape_battle(&mut self) -> Result<Value, String> {
         let mut state = self.battle_input()?;
         let battle = state.battle.clone().unwrap();
+        if !state.can_escape(&battle) {
+            return Err("battle escape is disabled".into());
+        }
         state.selected = None;
         state.battle_round.orders.fill(None);
         if let Some(roots) = battle.event(2) {
@@ -860,8 +863,16 @@ impl EventState {
         })
     }
 
+    fn can_escape(&self, battle: &Battle) -> bool {
+        battle.can_escape && !self.party_environment.disable_run_away
+    }
+
+    pub(super) fn party_defeated(&self) -> bool {
+        self.party_environment.can_game_over(&self.status) && !self.party_can_fight()
+    }
+
     pub(super) fn battle_result(&mut self, battle: &Battle) -> Result<Option<bool>, String> {
-        if !self.party_can_fight() {
+        if self.party_defeated() {
             return Ok(Some(false));
         }
         Ok(self.living_enemies(battle)?.is_empty().then_some(true))
@@ -1029,7 +1040,7 @@ impl EventState {
             "phase": "battle", "finished": false,
             "bgm": self.bgm, "sounds": self.sounds,
             "battle_hands": hands, "battle_orders": orders, "battle_round": self.battle_round.number,
-            "can_escape": true,
+            "can_escape": self.can_escape(self.battle.as_ref().unwrap()),
         })
     }
 
@@ -1271,8 +1282,14 @@ impl EventState {
         &mut self,
         battle: &Battle,
     ) -> Result<(Option<bool>, Option<Roots>), String> {
-        if let Some(won) = self.battle_result(battle)? {
-            return Ok((Some(won), None));
+        let wsn = self.wsn_path.is_some();
+        if !wsn || self.battle_round.queue.is_none() || self.battle_round.end_event_started {
+            if let Some(won) = self.battle_result(battle)? {
+                return Ok((Some(won), None));
+            }
+        } else if self.living_enemies(battle)?.is_empty() {
+            // A card event can suspend the round before its action finishes.
+            return Ok((Some(true), None));
         }
         if self.battle_round.queue.is_none() {
             self.queue_battle_round(battle)?;
@@ -1304,19 +1321,37 @@ impl EventState {
             if let Some(event) = self.enemy_death_event(false)? {
                 return Ok((None, Some(event)));
             }
-            if let Some(won) = self.battle_result(battle)? {
+            if wsn {
+                if self.living_enemies(battle)?.is_empty() {
+                    return Ok((Some(true), None));
+                }
+            } else if let Some(won) = self.battle_result(battle)? {
                 return Ok((Some(won), None));
             }
         }
-        if self.wsn_path.is_some()
-            && !std::mem::replace(&mut self.battle_round.end_event_started, true)
-        {
+        if wsn && !std::mem::replace(&mut self.battle_round.end_event_started, true) {
             self.selected = None;
             if let Some(event) = battle.event(6) {
                 return Ok((None, Some(event)));
             }
         }
         if !std::mem::replace(&mut self.battle_round.time_elapsed, true) {
+            if wsn {
+                if let Some(won) = self.battle_result(battle)? {
+                    return Ok((Some(won), None));
+                }
+                self.battle_round.orders.fill(None);
+                self.battle_round.enhancements.clear();
+                for deck in &mut self.battle_decks {
+                    deck.used = None;
+                }
+                for cast in self.enemy_states.values_mut() {
+                    cast.deck.used = None;
+                }
+                for companion in &mut self.classic_companions.0 {
+                    companion.state.deck.used = None;
+                }
+            }
             self.elapse_party_time();
             for companion in &mut self.classic_companions.0 {
                 if !companion.state.status.vanished && !companion.state.withdrawn {
@@ -1701,6 +1736,7 @@ mod tests {
             name: String::new(),
             path: PathBuf::new(),
             music: String::new(),
+            can_escape: true,
             auto_arrange: true,
             enemies: Vec::new(),
             events: Vec::new(),

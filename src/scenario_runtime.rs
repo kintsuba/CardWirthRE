@@ -897,6 +897,7 @@ struct Battle {
     name: String,
     path: PathBuf,
     music: String,
+    can_escape: bool,
     auto_arrange: bool,
     enemies: Vec<Enemy>,
     events: Vec<TriggeredEvent>,
@@ -1001,6 +1002,7 @@ impl Battle {
                 name: wid.name.clone(),
                 path: wid.path.clone(),
                 music,
+                can_escape: true,
                 auto_arrange,
                 enemies,
                 events,
@@ -1930,7 +1932,7 @@ impl Session {
                     if state.battle.is_none()
                         && !state.battle_round.ending_defeat
                         && state.status.iter().any(|status| status.vanished)
-                        && !state.party_can_fight()
+                        && state.party_defeated()
                     {
                         state.leave_card_event(false)?;
                         break (None, game_over_view(&state), true);
@@ -1945,8 +1947,12 @@ impl Session {
                                 continue;
                             }
                         }
-                        if forced_defeat || state.battle_round.resolving {
-                            let (result, event) = if forced_defeat {
+                        let opening = state.battle_round.number == 0;
+                        let vanished_at_opening = opening
+                            && state.wsn_path.is_some()
+                            && state.status.iter().all(|status| status.vanished);
+                        if forced_defeat || vanished_at_opening || state.battle_round.resolving {
+                            let (result, event) = if forced_defeat || vanished_at_opening {
                                 (Some(false), None)
                             } else {
                                 state.resolve_battle_round(&battle)?
@@ -1956,7 +1962,11 @@ impl Session {
                                 continue;
                             }
                             if let Some(won) = result {
-                                let event = battle.result_event(won);
+                                let event = if state.wsn_path.is_some() && !won && opening {
+                                    None
+                                } else {
+                                    battle.result_event(won)
+                                };
                                 state.leave_battle();
                                 if won && !state.classic {
                                     state.elapse_party_time();
@@ -1978,8 +1988,7 @@ impl Session {
                             break (None, state.round_view(), false);
                         }
                     }
-                    if forced_defeat
-                        || (state.battle_round.ending_defeat && !state.party_can_fight())
+                    if forced_defeat || (state.battle_round.ending_defeat && state.party_defeated())
                     {
                         break (
                             None,
@@ -3567,6 +3576,7 @@ fn read_action(
 struct EventState {
     wsn_path: Option<PathBuf>,
     wsn_identity: Option<[String; 2]>,
+    party_environment: crate::wsn::PartyEnvironment,
     scenario_ignition: bool,
     wsn_variables: crate::wsn_expression::Variables,
     summary: PathBuf,
@@ -3728,6 +3738,7 @@ impl EventState {
         Self {
             wsn_path: None,
             wsn_identity: None,
+            party_environment: Default::default(),
             scenario_ignition: false,
             wsn_variables: HashMap::new(),
             summary: summary.to_owned(),
@@ -3913,7 +3924,9 @@ impl EventState {
                         });
                     } else {
                         frames.pop();
-                        if self.inn_state.party.classic_game_over(&self.status) {
+                        if self.party_environment.can_game_over(&self.status)
+                            && self.inn_state.party.classic_game_over(&self.status)
+                        {
                             return Ok(if self.battle.is_some() {
                                 Outcome::Complete
                             } else {
@@ -3967,7 +3980,7 @@ impl EventState {
                 Action::ClassicWait(value) => self.waits_ms.push(event::classic_wait_ms(*value)),
                 Action::ElapseTime => {
                     self.elapse_party_time();
-                    if !self.status.is_empty() && !self.party_can_fight() {
+                    if !self.status.is_empty() && self.party_defeated() {
                         if self.battle.is_none() {
                             return Ok(Outcome::GameOver);
                         }
@@ -3983,7 +3996,11 @@ impl EventState {
                 Action::StartBattle(id) => return Ok(Outcome::BattleStart(*id)),
                 Action::BadEnd => {
                     return Ok(if self.classic && self.battle.is_some() {
-                        Outcome::Defeat
+                        if self.party_environment.can_game_over(&self.status) {
+                            Outcome::Defeat
+                        } else {
+                            Outcome::Complete
+                        }
                     } else {
                         Outcome::GameOver
                     });
@@ -4231,7 +4248,7 @@ impl EventState {
                             self.play_effect_sound(sound);
                         }
                     }
-                    if self.status.iter().any(|status| status.vanished) && !self.party_can_fight() {
+                    if self.status.iter().any(|status| status.vanished) && self.party_defeated() {
                         return Ok(if self.battle.is_some() {
                             Outcome::Complete
                         } else {
@@ -4252,6 +4269,7 @@ impl EventState {
                     }
                     self.apply_event_effect(effect)?;
                     if self.status.iter().any(|status| status.vanished)
+                        && self.party_environment.can_game_over(&self.status)
                         && self.inn_state.party.classic_game_over(&self.status)
                     {
                         return Ok(if self.battle.is_some() {
@@ -8831,6 +8849,7 @@ mod tests {
             state: EventState {
                 wsn_path: None,
                 wsn_identity: None,
+                party_environment: Default::default(),
                 scenario_ignition: false,
                 wsn_variables: HashMap::new(),
                 summary: PathBuf::from("Summary.wsm"),
@@ -8919,6 +8938,7 @@ mod tests {
         let mut preview = EventState {
             wsn_path: None,
             wsn_identity: None,
+            party_environment: Default::default(),
             scenario_ignition: false,
             wsn_variables: HashMap::new(),
             summary: PathBuf::from("Summary.wsm"),
@@ -8991,6 +9011,7 @@ mod tests {
         let mut preview = EventState {
             wsn_path: None,
             wsn_identity: None,
+            party_environment: Default::default(),
             scenario_ignition: false,
             wsn_variables: HashMap::new(),
             summary: PathBuf::from("Summary.wsm"),

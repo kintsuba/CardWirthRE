@@ -95,6 +95,7 @@ fn open_event(
     let mut scene = event::Scene::new(summary.flags);
     if let Some(path) = &wsn_path {
         scene.wsn_variables = wsn::read_variables(path)?;
+        scene.party_environment = wsn::PartyEnvironment::read(path)?;
         scene.wsn_identity = Some([summary.title.clone(), summary.author]);
     }
     scene.steps = summary.steps;

@@ -183,6 +183,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         .ok_or("missing area in WSN checkpoint")?;
     scene.wsn_identity = Some([summary.title.clone(), summary.author]);
     scene.steps = Ok(saved.steps);
+    scene.party_environment = wsn::PartyEnvironment::read(&saved.path)?;
     scene.wsn_variables = saved.variants;
     scene.backgrounds = saved.background;
     scene.party_visible = saved.party_visible;

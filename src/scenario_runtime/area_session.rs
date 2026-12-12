@@ -116,6 +116,7 @@ impl Session {
             area_id: self.area.id as i32,
             wsn_path: self.state.wsn_path.clone(),
             wsn_identity: self.state.wsn_identity.clone(),
+            party_environment: self.state.party_environment,
             wsn_selected_card: self.state.wsn_selected_card.clone(),
             wsn_variables: self.state.wsn_variables.clone(),
             flags: Ok(flags),
@@ -375,6 +376,7 @@ fn with_area_cards<T>(
         area_id: scene.area_id,
         wsn_path: scene.wsn_path.clone(),
         wsn_identity: scene.wsn_identity.clone(),
+        party_environment: scene.party_environment,
         wsn_selected_card: None,
         wsn_variables: HashMap::new(),
         flags: Err(String::new()),
@@ -466,6 +468,7 @@ impl EventState {
         Self {
             wsn_path: scene.wsn_path,
             wsn_identity: scene.wsn_identity,
+            party_environment: scene.party_environment,
             scenario_ignition: false,
             wsn_selected_card: scene.wsn_selected_card,
             wsn_variables: scene.wsn_variables,

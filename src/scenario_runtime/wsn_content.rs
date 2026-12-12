@@ -115,6 +115,10 @@ pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
         name: text(props, "Name").to_owned(),
         path: path.to_owned(),
         music: text(props, "MusicPath").replace('\\', "/"),
+        can_escape: child(props, "RunAway")
+            .map(|node| bool_value(node.text().unwrap_or("True"), "battle RunAway"))
+            .transpose()?
+            .unwrap_or(true),
         auto_arrange: cards.and_then(|node| node.attribute("spreadtype")) != Some("Custom"),
         enemies,
         events: events(root)?,

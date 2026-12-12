@@ -62,6 +62,7 @@ fn read_battle_record(directory: &Path, id: u32, wid: &Wid) -> Result<Battle, St
         name: wid.name.clone(),
         path: wid.path.clone(),
         music,
+        can_escape: true,
         auto_arrange,
         enemies,
         events,

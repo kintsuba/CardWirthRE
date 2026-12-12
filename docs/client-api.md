@@ -260,7 +260,7 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 `set_battle_action` は `member_slot` と `hand_index` で選択を更新します。札の `target` が `enemy` なら `enemy_id`、 `ally` なら `target_member_slot`、 `either` ならどちらか一方を渡します。 `none` の場合は対象キーを省略します。 `target` がない札は選択できません。技能・道具の対象には、消滅・反転していない気絶者を指定できます。無効な対象、位置、場面ではエラーを返し、前の入力待ちが維持されます。
 
-`start_battle_round` は現在の選択でラウンドを進めます。次の入力待ちでは `battle_round` と手札・選択を読み直します。 `can_escape: true` なら `escape_battle` を送れます。
+`start_battle_round` は現在の選択でラウンドを進めます。次の入力待ちでは `battle_round` と手札・選択を読み直します。 `can_escape: true` なら `escape_battle` を送れます。WSN では、戦闘の `RunAway`（省略時は `True`）とシナリオの `PartyEnvironment/RunAway` の両方が逃走を許可する場合に `true` になります。禁止中の要求は `battle escape is disabled` を返し、入力待ちを維持します。
 
 ```json
 {"version":1,"command":"set_battle_action","member_slot":0,"hand_index":1,"enemy_id":0}

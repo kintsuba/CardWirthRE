@@ -732,6 +732,106 @@ def check_battle(root):
     assert saved["gossips"] == ["訓練場を制覇"]
 
 
+def check_round_and_defeat_settings(root):
+    def event(number, contents):
+        return f"""<Event><Ignitions><Number>{number}</Number></Ignitions>
+<Contents><ContentsLine>{contents}</ContentsLine></Contents></Event>"""
+
+    def message(text):
+        return f'<Talk type="Message"><Text>{text}</Text></Talk>'
+
+    def effect(target, motion):
+        return f"""<Effect targetm="{target}" effecttype="None" resisttype="Unfail">
+<Motions>{motion}</Motions></Effect>"""
+
+    damage = '<Motion type="Damage" damagetype="Max" value="0"/>'
+    recovery = '<Motion type="Heal" damagetype="Max" value="0"/>'
+    choose = dict(command="choose", id=0)
+    turn = dict(command="start_battle_round")
+    escape = dict(command="escape_battle")
+
+    def scenario(name, props="", summary_props="", events="", bind=20):
+        path = root / f"round-{name}.wsn"
+        area = f"""<Area><Property><Id>7</Id><Name>試験場</Name></Property>
+<Events>{event(1, '<Set type="Flag" flag="開門" value="True"/><Start type="Battle" id="1"/>')}</Events></Area>"""
+        battle = f"""<Battle><Property><Id>1</Id><Name>試験戦</Name>{props}</Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id><Flag>開門</Flag></Property></EnemyCard></EnemyCards>
+<Events>{events}</Events></Battle>"""
+        enemy = f"""<CastCard><Property><Id>1</Id><Name>見張り</Name><Level>1</Level>
+<Life max="50">50</Life><Status><Bind duration="{bind}"/><FaceUp duration="10"/></Status>
+</Property></CastCard>"""
+        with ZipFile(path, "w") as archive:
+            for file, xml in {
+                "Summary.xml": SUMMARY.replace("</Property>", summary_props + "</Property>", 1),
+                "Area/01.xml": area, "Battle/01.xml": battle, "CastCard/01.xml": enemy,
+            }.items():
+                archive.writestr(file, xml)
+        return dict(command="start", path=str(path), member_levels=[3])
+
+    disable_over = "<PartyEnvironment><GameOver>Disable</GameOver></PartyEnvironment>"
+    defeat = event(3, effect("Party", recovery) + message("敗北後の回復"))
+    faint = effect("Party", damage)
+    vanish = effect("Party", '<Motion type="VanishTarget"/>')
+
+    # The round-end event observes the condition before time elapses.
+    end = event(6, message("ラウンド終了"))
+    start = scenario("timing", events=end, bind=1)
+    ready, _, round_end, second = [reply["result"] for reply in engine_requests(
+        start, dict(command="set_battle_action", member_slot=0, hand_index=0), turn, choose
+    )]
+    assert ready["battle"]["enemies"][0]["bind_turns"] == round_end["battle"]["enemies"][0]["bind_turns"] == 1
+    assert round_end["message"] == "ラウンド終了"
+    assert second["battle_round"] == 2 and "bind_turns" not in second["battle"]["enemies"][0]
+
+    # Event 6 can lower the last enemy and the party to zero at once.
+    # Defeat is checked first, before victory or elapsed time.
+    lethal_end = event(6, '<Set type="Flag" flag="開門" value="False"/>' + faint)
+    start = scenario("defeat-first", events=lethal_end + defeat + event(1, message("勝利")))
+    _, lost, area = [reply["result"] for reply in engine_requests(start, turn, choose)]
+    assert lost["message"] == "敗北後の回復" and lost["battle_result"] == "defeat"
+    assert area["phase"] == "area" and area["skill_members"][0]["active"]
+
+    for name, summary_props, contents, result_event, expected in (
+        ("faint-allowed", "", faint, "", "battle_defeat"),
+        ("faint-disabled", disable_over, faint, defeat, "battle"),
+        ("vanish-disabled", disable_over, vanish, "", "battle_defeat"),
+        ("force-allowed", "", '<End type="BadEnd"/>', "", "battle_defeat"),
+        ("force-disabled", disable_over, '<End type="BadEnd"/>', defeat, "battle"),
+    ):
+        start = scenario(name, summary_props=summary_props, events=event(6, contents) + result_event)
+        result = engine_requests(start, turn)[-1]["result"]
+        assert result["phase"] == expected, (name, result)
+        if expected == "battle":
+            assert result["battle_round"] == 2 and "battle_result" not in result
+        else:
+            assert result["finished"] and result["battle_result"] == "defeat"
+
+    start = scenario("force-with-handler", events=event(6, '<End type="BadEnd"/>') + defeat)
+    _, lost, area = [reply["result"] for reply in engine_requests(start, turn, choose)]
+    assert lost["battle_result"] == "defeat" and lost["message"] == "敗北後の回復"
+    assert area["phase"] == "area"
+
+    start = scenario("force-at-opening", events=event(5, '<End type="BadEnd"/>') + defeat)
+    result = engine_requests(start)[0]["result"]
+    assert result["phase"] == "battle_defeat" and result["finished"]
+
+    escape_event = event(2, message("逃走イベント"))
+    for name, props, summary_props, allowed in (
+        ("escape-default", "", "", True),
+        ("escape-battle-disabled", "<RunAway>False</RunAway>", "", False),
+        ("escape-party-disabled", "<RunAway>True</RunAway>",
+         "<PartyEnvironment><RunAway>Disable</RunAway></PartyEnvironment>", False),
+    ):
+        start = scenario(name, props, summary_props, escape_event + end)
+        ready, escaped, followup = engine_requests(start, escape, choose if allowed else turn)
+        assert ready["result"]["can_escape"] is allowed
+        if allowed:
+            assert escaped["result"]["message"] == "逃走イベント"
+        else:
+            assert escaped["error"] == "battle escape is disabled"
+        assert followup["result"]["message"] == "ラウンド終了"
+
+
 def check_effect_ignition(root):
     def message(text):
         return f'<Talk type="Message"><Text>{text}</Text></Talk>'
@@ -1345,6 +1445,7 @@ if __name__ == "__main__":
             check_dialogue_columns()
             check_common_minimum()
             check_battle(Path(directory))
+            check_round_and_defeat_settings(Path(directory))
             check_effect_ignition(Path(directory))
             check_beast_grant(Path(directory))
             check_beast_conditions()
