@@ -973,7 +973,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
         click(7), click(5), click(2), choose, click(5), suspend,
     )
     for route, views, entry, updated, card in (
-        ("area", (area_entry, area_true, area_false), "2 / 最初 / 閉 / #m", "3 / 到着 / 開", "目印"),
+        ("area", (area_entry, area_true, area_false), "2 / 最初 / 閉 / ", "3 / 到着 / 開", "目印"),
         ("battle", (battle_entry, battle_true, battle_false), "3 / 到着 / 開 / 乙子", "4 / 戦闘 / 閉", "目印"),
         ("item", (card_entry, card_true, card_false), "4 / 戦闘 / 閉 / 乙子", "5 / 使用 / 開", "比較札"),
     ):
@@ -981,7 +981,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
         assert actual == [
             f"入口 / {entry} / {card}",
             f"真 / {updated} / 甲子 / 乙子 / {card}",
-            f"偽 / {updated} / #m / {card}",
+            f"偽 / {updated} /  / {card}",
         ], (route, actual)
         assert result(views[0])["choices"] == [{"id": 1, "label": "進む"}], route
         assert result(views[0])["selection_columns"] == 2, route
@@ -990,10 +990,10 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     assert result(area_idle)["phase"] == result(card_done)["phase"] == "area"
     assert result(battle_ready)["phase"] == "battle"
     assert result(victory)["battle_result"] == "victory" and result(victory)["phase"] == "area"
-    assert shown(after_battle) == "帰着 / 4 / 戦闘 / 閉 / #m / #c"
-    assert shown(after_card) == "帰着 / 5 / 使用 / 開 / #m / #c"
+    assert shown(after_battle) == "帰着 / 4 / 戦闘 / 閉 /  / #c"
+    assert shown(after_card) == "帰着 / 5 / 使用 / 開 /  / #c"
     assert shown(after_failed_selection) == shown(after_card)
-    assert shown(marker_report) == "帰着 / 5 / 使用 / 開 / #m / 目印"
+    assert shown(marker_report) == "帰着 / 5 / 使用 / 開 /  / 目印"
 
     for denied in (battle_suspend, card_suspend):
         assert "only be saved in an idle area" in denied["error"], denied
@@ -1021,7 +1021,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     for field in ("selection", "flags", "steps", "variants", "fighters"):
         assert after[field] == before[field], field
     assert result(carried) == result(before_errors)
-    assert shown(report) == "帰着 / 5 / 使用 / 開 / #m / #c"
+    assert shown(report) == "帰着 / 5 / 使用 / 開 /  / #c"
     assert not result(removed).get("companions")
     assert not result(after_remove)["backpack"]
 
@@ -1181,6 +1181,175 @@ def write_defense_fixture(path):
 </Property><Motions/></ItemCard>""")
         archive.writestr("Material/標的.bmp", ART)
     return file
+
+
+MEMBER_BRANCHES = (
+    ("Coupon", "称号"), ("Ability", "能力"), ("Status", "状態"),
+    ("Item", "アイテム"), ("Skill", "技能"), ("Beast", "召喚獣"),
+)
+MEMBER_BRANCH_CASES = (
+    ("Random", (), "誰か一人・全員失敗"),
+    ("Party", (1, 2, 3), "パーティ全員・全員成功"),
+    ("Random", (2, 3), "誰か一人・2人目から成功"),
+    ("Party", (1,), "パーティ全員・2人目から失敗"),
+)
+
+
+def write_member_branch_fixture(path, *, battle=False):
+    path.mkdir(parents=True, exist_ok=True)
+    file = path / "WSN 分岐後の選択メンバ.wsn"
+
+    def event(contents, number=1):
+        return (f'<Event><Ignitions><Number>{number}</Number></Ignitions>'
+                f'<Contents>{contents}</Contents></Event>')
+
+    def line(contents):
+        return f'<ContentsLine>{contents}</ContentsLine>'
+
+    def branch(kind, attrs, yes, no):
+        return f'<Branch type="{kind}" {attrs}><Contents>{yes}{no}</Contents></Branch>'
+
+    def select(slot, contents):
+        success = line('<Start name="○"/>' + contents)
+        return (f'<Branch type="Select" method="Valued"><Coupons><Coupon value="1">＿{"１２３"[slot - 1]}'
+                f'</Coupon></Coupons><Contents>{success}</Contents></Branch>')
+
+    def talk(text, name="", children=""):
+        contents = f"<Contents>{children}</Contents>" if children else ""
+        return f'<Talk type="Message" name="{name}"><Text>{text}</Text>{contents}</Talk>'
+
+    mark = '<Get type="Coupon" coupon="分岐後の印" value="0" targets="Selected"/>'
+    after = branch("Coupon", 'coupon="分岐後の印" targets="Selected"',
+                   talk("選択中を対象に称号付与 [#M]", "○"), talk("称号付与失敗 [#M]", "×"))
+    yes = talk("成功 [#m]", "○", line(mark + after))
+    no = talk("失敗 [#m]", "×", line(mark + after))
+    companion = ('<Get type="Cast" id="2"/>'
+                 '<Branch type="RandomSelect"><CastRanges><CastRange>Npc</CastRange></CastRanges>'
+                 '<Contents>{}</Contents></Branch>')
+    entries = {}
+    menus = []
+    for index, (kind, label) in enumerate(MEMBER_BRANCHES, 1):
+        choices = []
+        for case, (scope, matching, case_label) in enumerate(MEMBER_BRANCH_CASES):
+            if kind == "Ability":
+                # Critical success and failure still apply at extreme levels.
+                level = (30000, -30000, 10, 10)[case]
+                attrs = f'targetm="{scope}" value="{level}" physical="Dex" mental="Brave"'
+                action = ""
+            elif kind == "Status":
+                attrs = f'targetm="{scope}" status="Bind"'
+                action = ('<Effect targetm="Selected" effecttype="None" resisttype="Unfail">'
+                          '<Motions><Motion type="Bind" duration="10"/></Motions></Effect>')
+            else:
+                resource = 'coupon="分岐条件"' if kind == "Coupon" else 'id="1" number="1"'
+                attrs = f'targets="{scope}" {resource}'
+                action = f'<Get type="{kind}" targets="Selected" {resource} value="0"/>'
+
+            def prepare(contents):
+                if action:
+                    for slot in reversed(matching):
+                        contents = select(slot, action + contents)
+                return contents
+
+            probe = branch(kind, attrs, yes, no)
+            reset = branch("Coupon", 'coupon="存在しない称号" targets="Random"',
+                           '<Start name="○"/>', line('<Start name="×"/>' + probe))
+            for prior, setup in (("選択なし", reset), ("先頭を選択", select(1, probe))):
+                choices.append(line(f'<Start name="{case_label}／{prior}"/>' + prepare(setup)))
+            if kind == "Ability" and case == 0:
+                choices.append(line('<Start name="誰か一人／同行者を事前選択"/>'
+                                    + companion.format(line('<Start name="○"/>' + probe))))
+            if kind == "Ability" and case == 1:
+                selected_check = branch(kind, attrs.replace('targetm="Party"', 'targetm="Selected"'), yes, no)
+                choices.append(line('<Start name="選択中／呪縛中の同行者"/>'
+                                    + companion.format(line('<Start name="○"/>' + selected_check))))
+            if kind == "Item" and case == 1:
+                setup = companion.format(line('<Start name="○"/>' + probe))
+                choices.append(line('<Start name="パーティ全員・全員成功／同行者を事前選択"/>' + prepare(setup)))
+        menu = talk("試す条件を選んでください。", children="".join(choices))
+        if battle:
+            entries[f"Battle/{index:02}.xml"] = (
+                f'<Battle><Property><Id>{index}</Id><Name>{label}</Name></Property>'
+                '<EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>'
+                f'<Events>{event(menu, 5)}</Events></Battle>')
+            menu = f'<Start type="Battle" id="{index}"/>'
+        menus.append(f'<MenuCard><Property><Name>{label}</Name><ImagePath>Material/札.bmp</ImagePath>'
+                     f'</Property><Events>{event(menu)}</Events></MenuCard>')
+
+    entries["Summary.xml"] = """<Summary dataVersion="2"><Property><Name>WSN 分岐後の選択メンバ</Name>
+<Author>検証用</Author><Description>冒険者3人で入り、分岐の札と条件を選びます。角括弧内に分岐直後と
+「選択中」への称号付与後の名前が出ます。能力判定では出目により分岐先が変わります。
+条件ごとに開始し直すと、前回の称号、状態、所持カードが判定に影響しません。</Description>
+<Level min="1" max="20"/><StartAreaId>7</StartAreaId></Property></Summary>"""
+    entries["Area/01.xml"] = ('<Area><Property><Id>7</Id><Name>選択メンバの確認</Name></Property>'
+                              f'<MenuCards>{"".join(menus)}</MenuCards></Area>')
+    for cast_id, name in ((1, "番兵"), (2, "案内役")):
+        entries[f"CastCard/{cast_id:02}.xml"] = f"""<CastCard><Property><Id>{cast_id}</Id><Name>{name}</Name>
+<ImagePath>Material/札.bmp</ImagePath><Level>1</Level><Life max="30">30</Life>
+<Status><Bind duration="10"/></Status></Property></CastCard>"""
+    for kind, label in MEMBER_BRANCHES[-3:]:
+        entries[f"{kind}Card/01.xml"] = f"""<{kind}Card><Property><Id>1</Id><Name>確認用{label}</Name>
+<ImagePath>Material/札.bmp</ImagePath><Target>None</Target><Level>1</Level>
+<UseLimit max="10">10</UseLimit><Attachment>True</Attachment>
+</Property><Motions><Motion type="NoEffect"/></Motions></{kind}Card>"""
+    with ZipFile(file, "w", ZIP_DEFLATED) as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+        archive.writestr("Material/札.bmp", ART)
+    return file
+
+
+def check_member_branches(root):
+    members = ("甲", "乙", "丙")
+    inn = root / "member-branch-inn.json"
+    inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7, party=dict(
+        money=0, backpack=[], members=[dict(name=name, level=level, coupons={})
+                                      for name, level in zip(members, (1, 20, 20))],
+    ))), encoding="utf-8")
+    choose = dict(command="choose", id=0)
+
+    def shown(reply):
+        assert "result" in reply, reply
+        result = reply["result"]
+        displayed = "".join(span["text"] for span in result["spans"])
+        assert result["message"] == displayed, reply
+        return displayed
+
+    for battle in (False, True):
+        path = write_member_branch_fixture(root / str(battle), battle=battle)
+        for index, (kind, _) in enumerate(MEMBER_BRANCHES):
+            start = dict(command="start", path=str(path), inn_path=str(inn))
+            click = dict(command="click", id=index)
+            _, menu = engine_requests(start, click)
+            choices = menu["result"]["choices"]
+            assert len(choices) == {"Ability": 10, "Item": 9}.get(kind, 8), menu
+            for choice in choices:
+                _, _, immediate, followup = engine_requests(
+                    start, click, dict(command="choose", id=choice["id"]), choose,
+                )
+                assert "spans" in immediate.get("result", {}), (battle, kind, choice, immediate)
+                result, selected = shown(immediate).removesuffix("]").split(" [")
+                after = shown(followup)
+                assert after.startswith("選択中を対象に称号付与 ["), (kind, choice, after)
+                actual_target = after.removesuffix("]").split(" [")[1]
+                assert actual_target in ((*members, "案内役") if not selected else (selected,)), after
+                name = choice["label"]
+                if name == "選択中／呪縛中の同行者":
+                    assert (result, selected) == ("失敗", "案内役"), (battle, immediate)
+                    continue
+                if kind == "Ability":
+                    decisive = result == ("成功" if name.startswith("誰か一人") else "失敗")
+                    assert (selected in members if decisive else selected == ""), (choice, immediate)
+                    continue
+                case = next(i for i, (_, _, text) in enumerate(MEMBER_BRANCH_CASES)
+                            if name.startswith(text))
+                assert result == ("成功" if case in (1, 2) else "失敗"), (kind, choice, immediate)
+                prior = "甲" if name.endswith("先頭を選択") else ""
+                if kind in ("Item", "Skill", "Beast") and case == 1:
+                    assert selected in members, (kind, choice, immediate)
+                else:
+                    expected = "乙" if case >= 2 else "" if kind == "Coupon" else prior
+                    assert selected == expected, (kind, choice, immediate)
 
 
 def check_defense_stacking(root):
@@ -2064,11 +2233,15 @@ if __name__ == "__main__":
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
     parser.add_argument("--audio-fixture", type=Path, metavar="DIRECTORY", help="write the audio comparison scenario")
     parser.add_argument("--defense-fixture", type=Path, metavar="DIRECTORY", help="write the defense comparison scenario")
+    parser.add_argument("--member-branch-fixture", type=Path, metavar="DIRECTORY",
+                        help="write the selected member branch comparison scenario")
     options = parser.parse_args()
     if options.audio_fixture:
         print(write_audio_fixture(options.audio_fixture).resolve())
     elif options.defense_fixture:
         print(write_defense_fixture(options.defense_fixture).resolve())
+    elif options.member_branch_fixture:
+        print(write_member_branch_fixture(options.member_branch_fixture).resolve())
     elif options.fixtures:
         path = options.fixtures / "風待ちの塔.wsn"
         archive_fixture(path)
@@ -2089,6 +2262,7 @@ if __name__ == "__main__":
             check_event_execution_paths(Path(directory))
             check_round_and_defeat_settings(Path(directory))
             check_defense_stacking(Path(directory))
+            check_member_branches(Path(directory))
             check_audio(Path(directory))
             check_effect_ignition(Path(directory))
             check_beast_grant(Path(directory))

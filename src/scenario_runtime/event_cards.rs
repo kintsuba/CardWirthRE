@@ -1643,32 +1643,41 @@ impl EventState {
         quantity: u32,
         scope: u8,
     ) -> Result<bool, String> {
-        let Some((skill, _)) = self.scenario_skill(id)? else {
+        let Some((name, description)) = self.skill_identity(id)? else {
             return if self.classic {
                 Ok(false)
             } else {
                 Err(format!("no NEXT skill with ID {id}"))
             };
         };
-        self.has_skill(scope, quantity, &skill)
+        self.has_skill(scope, quantity, &name, &description)
+    }
+
+    fn skill_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
+        match &self.wsn_files {
+            Some(path) => wsn_content::card_identity(path, "SkillCard", id),
+            None => Ok(self
+                .scenario_skill(id)?
+                .map(|(skill, _)| (skill.name, skill.description))),
+        }
     }
 
     fn has_skill(
         &mut self,
         scope: u8,
         quantity: u32,
-        target: &SkillDefinition,
+        name: &str,
+        description: &str,
     ) -> Result<bool, String> {
-        let matches = |skill: &SkillDefinition| {
-            skill.name == target.name && skill.description == target.description
-        };
+        let matches =
+            |skill: &SkillDefinition| skill.name == name && skill.description == description;
         let count = |state: &mut Self, holder, limit| match holder {
             Selected::Party(slot) => state.party_skill_count(slot, limit, &matches),
             cast => Ok(state
                 .cast_state(cast)?
                 .skill_cards
                 .iter()
-                .filter(|card| card.matches_identity(&target.name, &target.description))
+                .filter(|card| card.matches_identity(name, description))
                 .take(limit as usize)
                 .count() as u32),
         };
@@ -1709,13 +1718,7 @@ impl EventState {
         if scope > if self.classic { 5 } else { 7 } {
             return Err(format!("unsupported skill removal scope {scope}"));
         }
-        let identity = match &self.wsn_files {
-            Some(path) => wsn_content::card_identity(path, "SkillCard", id)?,
-            None => self
-                .scenario_skill(id)?
-                .map(|(skill, _)| (skill.name, skill.description)),
-        };
-        let Some((name, description)) = identity else {
+        let Some((name, description)) = self.skill_identity(id)? else {
             return Ok(());
         };
         let matches = |card: &BackpackSkill| -> Result<bool, String> {

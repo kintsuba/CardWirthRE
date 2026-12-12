@@ -153,11 +153,19 @@ impl Session {
     }
 
     pub fn selected_name(&self) -> Option<&str> {
-        match self.state.selected? {
+        let selected = self.state.selected?;
+        if self.state.classic && self.state.fighter_vanished(selected) {
+            return None;
+        }
+        match selected {
             Selected::Party(slot) => self.member_name(usize::from(slot)),
             Selected::Enemy(index) => self.enemy_name(index),
             Selected::Companion(id) => self.companion_name(id),
         }
+    }
+
+    pub(crate) fn uses_classic_rules(&self) -> bool {
+        self.state.classic
     }
 
     pub fn companion_name(&self, id: u32) -> Option<&str> {

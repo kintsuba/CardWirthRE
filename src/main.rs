@@ -744,7 +744,21 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         .map(|(id, label, _)| json!({"id":id,"label":label}))
         .collect();
     let speaker = conversation.speaker_slot();
-    let selected_name = conversation.selected_slot().and_then(member_name);
+    let selected_name = conversation
+        .selected_slot()
+        .filter(|&slot| {
+            session
+                .status
+                .get(usize::from(slot))
+                .is_some_and(|member| !member.vanished)
+        })
+        .and_then(member_name)
+        .or_else(|| {
+            session
+                .scene
+                .companions
+                .name(conversation.selected_companion()?)
+        });
     let speaker_name = speaker.and_then(member_name);
     let wsn_path = session.scene.wsn_files.as_deref();
     let format = if wsn_path.is_some() {
@@ -758,8 +772,10 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     } else {
         scenario::expand_classic_steps(message, steps)
     };
-    let mut result = json!({"title":title,"phase":"message","finished":false,"message":message,
-        "spans":message_spans(&message, format, selected_name, speaker_name, session.inn_state.name.as_deref(),
+    let selected_name = selected_name.unwrap_or_default();
+    let mut result = json!({"title":title,"phase":"message","finished":false,
+        "message":expand_selected_member(&message, selected_name),
+        "spans":message_spans(&message, format, Some(selected_name), speaker_name, session.inn_state.name.as_deref(),
             session.scene.wsn_selected_card.as_ref().map(|card| card.name.as_str())),
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
     if wsn_path.is_some() {
@@ -775,6 +791,23 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         result["speaker_slot"] = json!(speaker);
     }
     Ok(result)
+}
+
+fn expand_selected_member<'a>(text: &'a str, name: &str) -> std::borrow::Cow<'a, str> {
+    let mut expanded = String::new();
+    let mut start = 0;
+    for (index, _) in text.match_indices('#') {
+        if matches!(text.as_bytes().get(index + 1), Some(b'm' | b'M')) {
+            expanded.push_str(&text[start..index]);
+            expanded.push_str(name);
+            start = index + 2;
+        }
+    }
+    if start == 0 {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    expanded.push_str(&text[start..]);
+    std::borrow::Cow::Owned(expanded)
 }
 fn message_spans(
     text: &str,
@@ -852,14 +885,21 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
                     .as_u64()
                     .and_then(|id| session.companion_name(id as u32))
             });
-        result["spans"] = json!(message_spans(
+        let selected = session
+            .selected_name()
+            .or_else(|| session.uses_classic_rules().then_some(""));
+        let spans = message_spans(
             text,
             Format::Next,
-            session.selected_name(),
+            selected,
             speaker_name,
             session.inn_name(),
             session.selected_card_name(),
-        ));
+        );
+        if session.uses_classic_rules() {
+            result["message"] = json!(expand_selected_member(text, selected.unwrap_or_default()));
+        }
+        result["spans"] = json!(spans);
     }
     result
 }

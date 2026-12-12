@@ -900,7 +900,7 @@ impl Conversation {
         self.selected = selected;
     }
 
-    fn selected_companion(&self) -> Option<u32> {
+    pub(crate) fn selected_companion(&self) -> Option<u32> {
         match self.selected {
             Some(scenario_runtime::Selected::Companion(id)) => Some(id),
             _ => None,
@@ -1238,9 +1238,19 @@ impl Conversation {
                     next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::BranchAbility(check) => {
-                    let result = self.update_party_selection(|selection| {
-                        check.party(status, inn_state.party.members.as_deref(), selection)
-                    });
+                    let result = if let Some(result) = self
+                        .selected_companion()
+                        .filter(|_| check.uses_selected())
+                        .and_then(|id| scene.companions.check_ability(id, *check))
+                    {
+                        result
+                    } else {
+                        let mut selected = self.selected_slot();
+                        let result =
+                            check.party(status, inn_state.party.members.as_deref(), &mut selected);
+                        self.selected = selected.map(scenario_runtime::Selected::Party);
+                        result
+                    };
                     next = self.boolean_child(node, result, scene, (inn_state, status))?;
                 }
                 Kind::ChangeFlag(name, value) => {

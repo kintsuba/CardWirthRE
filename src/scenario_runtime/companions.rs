@@ -57,6 +57,19 @@ impl Companions {
         Some((&state.status, state.coupons.contains_key("：Ｒ")))
     }
 
+    pub(crate) fn name(&self, id: u32) -> Option<&str> {
+        self.get(id).map(|cast| cast.name.as_str())
+    }
+
+    pub(crate) fn check_ability(&self, id: u32, check: event::AbilityCheck) -> Option<bool> {
+        let cast = self.get(id)?;
+        let aptitude = cast.profile.aptitude(check.physical, check.mental);
+        Some(
+            !cast.state.coupons.contains_key("：Ｒ")
+                && check.roll(&cast.state.status, aptitude).unwrap_or(false),
+        )
+    }
+
     pub(crate) fn has_coupon(&self, id: u32, name: &str) -> Option<bool> {
         Some(self.get(id)?.state.coupons.contains_key(name))
     }

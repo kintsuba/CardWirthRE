@@ -1202,6 +1202,29 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                     .collect::<Result<_, String>>()?,
             })
         }
+        ("Branch", "Skill") => {
+            let Some(scope @ 0..=2) = card_scope() else {
+                return Ok(unsupported());
+            };
+            if bool_value(
+                xml.attribute("invert").unwrap_or("False"),
+                "invert skill branch",
+            )? || bool_value(
+                xml.attribute("selectcard").unwrap_or("False"),
+                "select skill",
+            )? {
+                return Ok(unsupported());
+            }
+            Kind::SkillCard {
+                operation: crate::scenario_runtime::CardOperation::Branch,
+                id: number(attr("id"), "skill ID")?
+                    .try_into()
+                    .map_err(|_| "negative skill ID")?,
+                quantity: number(xml.attribute("number").unwrap_or("0"), "skill quantity")?.max(0)
+                    as u32,
+                scope,
+            }
+        }
         ("Lose", "Skill") | ("Get", "Skill") if tag == "Lose" || attr("targets") == "Selected" => {
             Kind::SkillCard {
                 operation: if tag == "Get" {
