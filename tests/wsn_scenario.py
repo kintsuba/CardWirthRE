@@ -800,6 +800,163 @@ def check_battle(root):
     assert saved["gossips"] == ["訓練場を制覇"]
 
 
+def check_event_execution_paths(root):
+    def event(contents, number=1):
+        return (f'<Event><Ignitions><Number>{number}</Number></Ignitions>'
+                f'<Contents><ContentsLine>{contents}</ContentsLine></Contents></Event>')
+
+    def menu(name, contents):
+        return f'<MenuCard><Property><Name>{name}</Name></Property><Events>{event(contents)}</Events></MenuCard>'
+
+    def message(label, name="", then=""):
+        continuation = f"<Contents>{then}</Contents>" if then else ""
+        return (f'<Talk type="Message" name="{name}"><Text>{label} / @進度@ / $段階$ / %開門% / #m / #c</Text>'
+                f'{continuation}</Talk>')
+
+    def select(member, contents):
+        return (f'<Branch type="Select" method="Valued"><Coupons><Coupon value="1">＿{member}</Coupon>'
+                f'</Coupons><Contents><ContentsLine><Start name="○"/>{contents}</ContentsLine>'
+                '</Contents></Branch>')
+
+    def item(id, name, contents=""):
+        return f"""<ItemCard><Property><Id>{id}</Id><Name>{name}</Name><Target>None</Target>
+<UseLimit max="5">5</UseLimit></Property><Events>{event(contents) if contents else ""}</Events></ItemCard>"""
+
+    def cast(id, name):
+        return f"""<CastCard><Property><Id>{id}</Id><Name>{name}</Name><Level>1</Level>
+<Life max="10">10</Life><Status><Bind duration="20"/></Status></Property></CastCard>"""
+
+    marker = """<Branch type="KeyCode" targetkc="Backpack" keyCode="目印" selectcard="True">
+<Contents><Start name="○"/><Start name="×"/></Contents></Branch>"""
+    clear_member = f"""<Branch type="Coupon" targets="Random" coupon="存在しない称号"><Contents>
+{message("予期しない称号分岐", "○")}{message("偽", "×")}</Contents></Branch>"""
+    probe = message("入口") + select("１", f"""
+<Set type="Variant" variant="進度"><Expression>VAR("進度") + 1</Expression></Set>
+<Reverse type="Flag" flag="開門"/>
+<Set type="StepUp" step="段階"/>
+<Branch type="Variant"><Expression>VAR("進度") &gt; 2</Expression><Contents>
+{message("真", "○", clear_member)}{message("予期しない変数分岐", "×")}</Contents></Branch>""")
+    remove = '<Lose type="Item" id="1" number="1" targets="Backpack"/><Lose type="Cast" id="2"/>'
+    # Change both collections before attempting to load the malformed cast.
+    fail = remove + '<Get type="Cast" id="99"/>'
+    setup = ('<Get type="Item" id="1" targets="Backpack"/><Get type="Cast" id="2"/>'
+             + select("２", '<Get type="Item" id="2" targets="Selected"/>'
+                    '<Get type="Item" id="3" targets="Selected"/>' + marker))
+    finish = """<Branch type="RandomSelect"><CastRanges><CastRange>Enemy</CastRange></CastRanges>
+<Contents><Effect name="○" targetm="Selected" effecttype="None" resisttype="Unfail">
+<Motions><Motion type="Damage" damagetype="Max" value="0"/></Motions></Effect></Contents></Branch>"""
+
+    def battle(id, contents, round_end=""):
+        return f"""<Battle><Property><Id>{id}</Id><Name>比較戦</Name></Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+<Events>{event(contents, 5)}{event(round_end, 6) if round_end else ""}</Events></Battle>"""
+
+    path = root / "event-paths.wsn"
+    inn = root / "event-paths-inn.json"
+    area = f"""<Area><Property><Id>7</Id><Name>実行経路の比較</Name></Property>
+<Events>{event(setup)}</Events><MenuCards>
+{menu("比較", probe)}
+{menu("戦闘", select("２", '<Start type="Battle" id="1"/>'))}
+{menu("確認", message("帰着"))}
+{menu("失敗", fail)}
+{menu("失敗する戦闘", '<Start type="Battle" id="2"/>')}
+{menu("中断の準備", select("１", marker))}
+{menu("札と同行者を外す", remove)}
+</MenuCards></Area>"""
+    with ZipFile(path, "w") as archive:
+        for file, xml in {
+            "Summary.xml": SUMMARY.replace("<Value>到着</Value>", "<Value>到着</Value><Value>戦闘</Value><Value>使用</Value>"),
+            "Area/01.xml": area,
+            "Battle/01.xml": battle(1, probe, finish),
+            "Battle/02.xml": battle(2, fail),
+            "CastCard/01.xml": cast(1, "番兵"), "CastCard/02.xml": cast(2, "案内役"),
+            "CastCard/99.xml": cast(99, "不正な同行者").replace("<Level>1", "<Level>invalid"),
+            "ItemCard/01.xml": item(1, "目印"), "ItemCard/02.xml": item(2, "比較札", probe),
+            "ItemCard/03.xml": item(3, "失敗札", fail),
+        }.items():
+            archive.writestr(file, xml)
+    inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7, party=dict(
+        money=0, backpack=[], members=[dict(name=name, level=3, coupons={}) for name in ("甲子", "乙子")],
+    ))), encoding="utf-8")
+
+    start = dict(command="start", path=str(path), inn_path=str(inn))
+    choose = dict(command="choose", id=0)
+    inventory = dict(command="adventure_inventory")
+    suspend = dict(command="suspend")
+
+    def click(index):
+        return dict(command="click", id=index)
+
+    def use(index):
+        return dict(command="use_item", member_slot=1, item_index=index)
+
+    def result(reply):
+        assert "result" in reply, reply
+        return reply["result"]
+
+    def shown(reply):
+        return "".join(span["text"] for span in result(reply)["spans"])
+
+    (opened, area_entry, area_true, area_false, area_idle,
+     battle_entry, battle_suspend, battle_true, battle_false, battle_ready, _, _, victory,
+     after_battle, _, _, card_entry, card_suspend, card_true, card_false, card_done,
+     after_card, _, before_errors, failed_click, after_click, failed_card, after_use,
+     failed_battle, after_start, before_suspend, marker_report, _, prepared, suspended) = engine_requests(
+        start, click(0), choose, choose, choose,
+        click(1), suspend, choose, choose, choose,
+        dict(command="set_battle_action", member_slot=0, hand_index=0),
+        dict(command="set_battle_action", member_slot=1, hand_index=0),
+        dict(command="start_battle_round"),
+        click(2), choose, click(5), use(0), suspend, choose, choose, choose,
+        click(2), choose, inventory,
+        click(3), inventory, use(1), inventory, click(4), inventory,
+        click(5), click(2), choose, click(5), suspend,
+    )
+    for route, views, entry, updated, card in (
+        ("area", (area_entry, area_true, area_false), "2 / 最初 / 閉 / #m", "3 / 到着 / 開", "目印"),
+        ("battle", (battle_entry, battle_true, battle_false), "3 / 到着 / 開 / 乙子", "4 / 戦闘 / 閉", "目印"),
+        ("item", (card_entry, card_true, card_false), "4 / 戦闘 / 閉 / 乙子", "5 / 使用 / 開", "比較札"),
+    ):
+        assert [shown(view) for view in views] == [
+            f"入口 / {entry} / {card}",
+            f"真 / {updated} / 甲子 / {card}",
+            f"偽 / {updated} / #m / {card}",
+        ], route
+    assert result(area_idle)["phase"] == result(card_done)["phase"] == "area"
+    assert result(battle_ready)["phase"] == "battle"
+    assert result(victory)["battle_result"] == "victory" and result(victory)["phase"] == "area"
+    assert shown(after_battle) == "帰着 / 4 / 戦闘 / 閉 / #m / #c"
+    assert shown(after_card) == "帰着 / 5 / 使用 / 開 / #m / #c"
+    assert shown(marker_report) == "帰着 / 5 / 使用 / 開 / #m / 目印"
+
+    for denied in (battle_suspend, card_suspend):
+        assert "only be saved in an idle area" in denied["error"], denied
+    for failed, after in ((failed_click, after_click), (failed_card, after_use), (failed_battle, after_start)):
+        assert failed["error"].endswith("invalid WSN cast level: invalid"), failed
+        assert result(after) == result(before_errors)
+    companions = [{"id": 2, "name": "案内役"}]
+    for view in (opened, area_idle, battle_ready, victory, card_done, before_suspend, prepared):
+        assert result(view)["companions"] == companions, view
+    assert result(suspended)["phase"] == "suspended"
+    before = json.loads(inn.read_text(encoding="utf-8"))["next_checkpoint"]
+    assert before["selection"] == {"Party": 0}
+
+    # Start a new engine and save immediately to observe the restored member selection.
+    resumed, saved, carried, report, _, removed, after_remove = engine_requests(
+        dict(command="resume", inn_path=str(inn)), dict(command="save_adventure"),
+        inventory, click(2), choose, click(6), inventory,
+    )
+    assert result(resumed)["phase"] == "area" and result(resumed)["companions"] == companions
+    assert result(saved)["adventure_saved"]
+    after = json.loads(inn.read_text(encoding="utf-8"))["next_checkpoint"]
+    for field in ("selection", "flags", "steps", "variants", "fighters"):
+        assert after[field] == before[field], field
+    assert result(carried) == result(before_errors)
+    assert shown(report) == "帰着 / 5 / 使用 / 開 / #m / #c"
+    assert not result(removed).get("companions")
+    assert not result(after_remove)["backpack"]
+
+
 def check_round_and_defeat_settings(root):
     def event(number, contents):
         return f"""<Event><Ignitions><Number>{number}</Number></Ignitions>
@@ -1631,6 +1788,7 @@ if __name__ == "__main__":
             check_common_minimum()
             check_expression_compatibility(Path(directory))
             check_battle(Path(directory))
+            check_event_execution_paths(Path(directory))
             check_round_and_defeat_settings(Path(directory))
             check_audio(Path(directory))
             check_effect_ignition(Path(directory))
