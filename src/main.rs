@@ -1,5 +1,6 @@
 mod cards;
 mod event;
+mod event_commands;
 mod inn;
 mod scenario;
 mod scenario_runtime;
@@ -714,13 +715,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
             .into_iter()
             .map(|(id, card)| {
                 let label = if card.expand_variables {
-                    scenario::expand_wsn_variables(
-                        &card.name,
-                        session.scene.flags.as_ref().ok(),
-                        session.scene.steps.as_ref().ok(),
-                        Some(&session.scene.wsn_variables),
-                    )
-                    .into()
+                    session.scene.expand_wsn_text(&card.name).into()
                 } else {
                     std::borrow::Cow::Borrowed(card.name.as_str())
                 };
@@ -765,12 +760,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     };
     let steps = session.scene.steps.as_ref().ok();
     let message = if wsn_path.is_some() && message.contains(['%', '$', '@']) {
-        std::borrow::Cow::Owned(scenario::expand_wsn_variables(
-            message,
-            session.scene.flags.as_ref().ok(),
-            steps,
-            Some(&session.scene.wsn_variables),
-        ))
+        std::borrow::Cow::Owned(session.scene.expand_wsn_text(message))
     } else {
         scenario::expand_classic_steps(message, steps)
     };

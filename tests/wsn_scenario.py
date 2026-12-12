@@ -851,7 +851,20 @@ def check_event_execution_paths(root):
 <Contents><Start name="○"/><Start name="×"/></Contents></Branch>"""
     clear_member = f"""<Branch type="Coupon" targets="Random" coupon="存在しない称号"><Contents>
 {message("予期しない称号分岐", "○")}{message("偽", "×")}</Contents></Branch>"""
-    probe = message("入口") + select("１", f"""
+    entry = """<Talk type="Message" columns="2">
+<Text>&amp;R入口&amp;W / @進度@ / $段階$ / %開門% / #m / #c</Text>
+<Contents><Check type="Variant" name="非表示"><Expression>FALSE</Expression></Check>
+<Start name="進む"><Contents>"""
+    step_branch = f"""<Branch type="MultiStep" step="段階"><Contents>
+{message("予期しないステップ分岐", "9")}
+<Start name="Default"><Contents>{clear_member}</Contents></Start>
+</Contents></Branch>"""
+    dialogue = """<Talk type="Dialog" name="○" targetm="Valued">
+<Coupons><Coupon value="1">＿２</Coupon></Coupons><Dialogs>
+<Dialog><RequiredCoupons>存在しない称号</RequiredCoupons><Text>予期しない台詞</Text></Dialog>
+<Dialog><RequiredCoupons>＿２</RequiredCoupons><Text>真 / @進度@ / $段階$ / %開門% / #m / #i / #c</Text></Dialog>
+</Dialogs><Contents>""" + step_branch + "</Contents></Talk>"
+    probe = entry + select("１", f"""
 <Set type="Variant" variant="開始段階"><Expression>STEPVALUE("段階")</Expression></Set>
 <Set type="Variant" variant="進度" step="段階" flag="開門"><Expression>
 IF(STEPVALUE("段階") = VAR("開始段階"),
@@ -860,7 +873,8 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
 </Expression></Set>
 <Set type="Variant" variant="進度" step="段階" flag="開門"><Expression>1 / 0</Expression></Set>
 <Branch type="Variant"><Expression>VAR("進度") &gt; 2</Expression><Contents>
-{message("真", "○", clear_member)}{message("予期しない変数分岐", "×")}</Contents></Branch>""")
+<Check type="Variant" name="○"><Expression>FALSE</Expression></Check>
+{dialogue}{message("予期しない変数分岐", "×")}</Contents></Branch>""") + "</Contents></Start></Contents></Talk>"
     remove = '<Lose type="Item" id="1" number="1" targets="Backpack"/><Lose type="Cast" id="2"/>'
     # Change both collections before attempting to load the malformed cast.
     fail = remove + '<Get type="Cast" id="99"/>'
@@ -912,6 +926,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
 
     start = dict(command="start", path=str(path), inn_path=str(inn))
     choose = dict(command="choose", id=0)
+    proceed = dict(command="choose", id=1)
     inventory = dict(command="adventure_inventory")
     suspend = dict(command="suspend")
 
@@ -933,12 +948,12 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
      after_battle, _, _, card_entry, card_suspend, card_true, card_false, card_done,
      after_card, _, before_errors, failed_click, after_click, after_failed_selection, _, failed_card, after_use,
      failed_battle, after_start, before_suspend, marker_report, _, prepared, suspended) = engine_requests(
-        start, click(0), choose, choose, choose,
-        click(1), suspend, choose, choose, choose,
+        start, click(0), proceed, choose, choose,
+        click(1), suspend, proceed, choose, choose,
         dict(command="set_battle_action", member_slot=0, hand_index=0),
         dict(command="set_battle_action", member_slot=1, hand_index=0),
         dict(command="start_battle_round"),
-        click(2), choose, click(5), use(0), suspend, choose, choose, choose,
+        click(2), choose, click(5), use(0), suspend, proceed, choose, choose,
         click(2), choose, inventory,
         click(3), inventory, click(2), choose, use(1), inventory, click(4), inventory,
         click(5), click(2), choose, click(5), suspend,
@@ -951,9 +966,13 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
         actual = [shown(view) for view in views]
         assert actual == [
             f"入口 / {entry} / {card}",
-            f"真 / {updated} / 甲子 / {card}",
+            f"真 / {updated} / 甲子 / 乙子 / {card}",
             f"偽 / {updated} / #m / {card}",
         ], (route, actual)
+        assert result(views[0])["choices"] == [{"id": 1, "label": "進む"}], route
+        assert result(views[0])["selection_columns"] == 2, route
+        assert result(views[0])["spans"][0] == {"color": "red", "text": "入口"}, route
+        assert result(views[1])["speaker_slot"] == 1, route
     assert result(area_idle)["phase"] == result(card_done)["phase"] == "area"
     assert result(battle_ready)["phase"] == "battle"
     assert result(victory)["battle_result"] == "victory" and result(victory)["phase"] == "area"

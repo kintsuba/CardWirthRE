@@ -1,0 +1,121 @@
+//! Command rules shared by the area and combat event runners.
+
+use crate::event::DialogueLine;
+use crate::scenario_runtime::random_slot;
+use crate::skill::{LifeStatus, MemberStatus, TimedCondition};
+
+pub(crate) fn first_child<'a, T: Copy>(
+    children: impl IntoIterator<Item = (T, &'a str)>,
+    matches: impl Fn(&str) -> bool,
+    mut check: impl FnMut(T) -> Result<bool, String>,
+) -> Result<Option<T>, String> {
+    for (child, label) in children {
+        if matches(label) && check(child)? {
+            return Ok(Some(child));
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn boolean_label(passes: bool) -> &'static str {
+    if passes {
+        "○"
+    } else {
+        "×"
+    }
+}
+
+pub(crate) fn classic_value_branch<T>(
+    value: i32,
+    mut child: impl FnMut(i32) -> Result<Option<T>, String>,
+) -> Result<Option<T>, String> {
+    match child(value)? {
+        Some(child) => Ok(Some(child)),
+        None => child(-1),
+    }
+}
+
+pub(crate) fn comparison_label<T: Ord>(
+    first: Option<T>,
+    second: Option<T>,
+) -> Option<&'static str> {
+    use std::cmp::Ordering;
+
+    Some(match first?.cmp(&second?) {
+        Ordering::Less => "<",
+        Ordering::Equal => "=",
+        Ordering::Greater => ">",
+    })
+}
+
+pub(crate) type MessageChoice<'a, T> = (usize, &'a str, Option<T>);
+
+pub(crate) fn message_choices<'a, T: Copy>(
+    children: impl IntoIterator<Item = (T, &'a str)>,
+    mut check: impl FnMut(T) -> Result<bool, String>,
+) -> Result<Vec<MessageChoice<'a, T>>, String> {
+    let mut choices = Vec::new();
+    let mut first = None;
+    for (index, (child, label)) in children.into_iter().enumerate() {
+        if check(child)? {
+            first.get_or_insert(child);
+            if !label.is_empty() {
+                choices.push((index, label, Some(child)));
+            }
+        }
+    }
+    if choices.is_empty() {
+        choices.push((0, "OK", first));
+    }
+    Ok(choices)
+}
+
+pub(crate) fn rated_speaker<'a>(
+    members: impl IntoIterator<Item = (u8, &'a MemberStatus)>,
+    initial: i32,
+    weights: &[(String, i32)],
+    mut has_coupon: impl FnMut(u8, &str) -> Result<bool, String>,
+) -> Result<Option<u8>, String> {
+    let mut best = 0;
+    let mut candidates = Vec::new();
+    for (slot, member) in members {
+        if !member.matches_life_status(LifeStatus::Active)
+            || member.condition_turns(TimedCondition::Silence) > 0
+        {
+            continue;
+        }
+        let mut score = if weights.is_empty() {
+            1
+        } else {
+            i64::from(initial)
+        };
+        for (coupon, weight) in weights {
+            if has_coupon(slot, coupon)? {
+                score += i64::from(*weight);
+            }
+        }
+        if score > best {
+            best = score;
+            candidates.clear();
+        }
+        if score == best && score > 0 {
+            candidates.push(slot);
+        }
+    }
+    Ok(random_slot(&candidates))
+}
+
+pub(crate) fn dialogue_line(
+    lines: &[DialogueLine],
+    mut has_coupon: impl FnMut(&str) -> Result<bool, String>,
+) -> Result<Option<usize>, String> {
+    'line: for (index, line) in lines.iter().enumerate() {
+        for coupon in &line.coupons {
+            if !has_coupon(coupon)? {
+                continue 'line;
+            }
+        }
+        return Ok(Some(index));
+    }
+    Ok(None)
+}

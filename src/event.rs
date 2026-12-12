@@ -7,6 +7,7 @@ use std::sync::Arc;
 use encoding_rs::SHIFT_JIS;
 use serde::{Deserialize, Serialize};
 
+use crate::event_commands::{self, MessageChoice};
 use crate::inn::InnState;
 use crate::scenario::{ClassicStep, Flag};
 use crate::scenario_runtime::{self, BackgroundCell};
@@ -522,26 +523,25 @@ impl StatusTarget {
         }
     }
 
-    pub(crate) fn party_result(
+    pub(crate) fn party_branch(
         self,
         condition: LifeStatus,
         status: &[MemberStatus],
         members: Option<&[Member]>,
-    ) -> (bool, Option<u8>) {
+        selected: &mut Option<scenario_runtime::Selected>,
+    ) -> bool {
         let candidates = classic_member_candidates(status, members, true);
         let any = matches!(self, Self::AnyPartyMember);
         let decisive = candidates
             .iter()
             .copied()
             .find(|&slot| status[usize::from(slot)].matches_life_status(condition) == any);
-        (
-            if decisive.is_some() {
-                any
-            } else {
-                !any && !candidates.is_empty()
-            },
-            decisive,
-        )
+        if let Some(slot) = decisive {
+            *selected = Some(scenario_runtime::Selected::Party(slot));
+            any
+        } else {
+            !any && !candidates.is_empty()
+        }
     }
 }
 
@@ -733,12 +733,9 @@ pub(crate) fn compare_classic_steps(
     first: &str,
     second: &str,
 ) -> Option<&'static str> {
-    Some(
-        match steps.get(first)?.value.cmp(&steps.get(second)?.value) {
-            std::cmp::Ordering::Less => "<",
-            std::cmp::Ordering::Equal => "=",
-            std::cmp::Ordering::Greater => ">",
-        },
+    crate::event_commands::comparison_label(
+        steps.get(first).map(|step| step.value),
+        steps.get(second).map(|step| step.value),
     )
 }
 
@@ -952,26 +949,17 @@ impl Conversation {
         &self,
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
-    ) -> Result<Vec<(usize, &str, Option<usize>)>, String> {
+    ) -> Result<Vec<MessageChoice<'_, usize>>, String> {
         let Some(id) = self.current else {
             return Ok(Vec::new());
         };
-        let mut choices = Vec::new();
-        let mut first = None;
-        for (index, &child) in self.tree.nodes[id].children.iter().enumerate() {
-            if !self.check(child, scene, party)? {
-                continue;
-            }
-            first.get_or_insert(child);
-            let label = self.tree.nodes[child].name.as_str();
-            if !label.is_empty() {
-                choices.push((index, label, Some(child)));
-            }
-        }
-        if choices.is_empty() {
-            choices.push((0, "OK", first));
-        }
-        Ok(choices)
+        event_commands::message_choices(
+            self.tree.nodes[id]
+                .children
+                .iter()
+                .map(|&child| (child, self.tree.nodes[child].name.as_str())),
+            |child| self.check(child, scene, party),
+        )
     }
 
     pub fn choose(
@@ -1080,15 +1068,13 @@ impl Conversation {
                     };
                     let speaker_slot = self.update_party_selection(|selection| {
                         Self::dialogue_speaker(selection, speaker, members, status)
-                    });
+                    })?;
                     let Some(slot) = speaker_slot else {
                         continue;
                     };
-                    let line = lines.iter().position(|line| {
-                        line.coupons
-                            .iter()
-                            .all(|coupon| has_party_coupon(members, slot, coupon))
-                    });
+                    let line = event_commands::dialogue_line(lines, |coupon| {
+                        Ok(has_party_coupon(members, slot, coupon))
+                    })?;
                     if let Some(line) = line {
                         if self.shows_message(
                             node,
@@ -1152,21 +1138,19 @@ impl Conversation {
                     )?;
                 }
                 Kind::SelectRatedMember(selection) => {
-                    let slot = selection.select(status, inn_state.party.members.as_deref());
-                    if let Some(slot) = slot {
-                        self.selected = Some(scenario_runtime::Selected::Party(slot));
-                    }
-                    next = self.boolean_child(node, slot.is_some(), scene, (inn_state, status))?;
+                    let found = selection.branch(
+                        status,
+                        inn_state.party.members.as_deref(),
+                        &mut self.selected,
+                    );
+                    next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::BranchArea => {
-                    next = self.child(node, scene, (inn_state, status), |name| {
-                        classic_value_label(name) == Some(scene.area_id)
+                    next = crate::event_commands::classic_value_branch(scene.area_id, |value| {
+                        self.child(node, scene, (inn_state, status), |label| {
+                            classic_value_label(label) == Some(value)
+                        })
                     })?;
-                    if next.is_none() {
-                        next = self.child(node, scene, (inn_state, status), |name| {
-                            classic_value_label(name) == Some(-1)
-                        })?;
-                    }
                 }
                 Kind::BranchBattle => {
                     next = self.child(node, scene, (inn_state, status), |name| {
@@ -1197,11 +1181,7 @@ impl Conversation {
                                 member.matches_classic_life_status(condition, reversed)
                             })
                     } else {
-                        let (result, decisive) = target.party_result(condition, status, members);
-                        self.selected = decisive
-                            .map(scenario_runtime::Selected::Party)
-                            .or(self.selected);
-                        result
+                        target.party_branch(condition, status, members, &mut self.selected)
                     };
                     next = self.boolean_child(node, result, scene, (inn_state, status))?;
                 }
@@ -1323,14 +1303,11 @@ impl Conversation {
                 Kind::RemoveInfo(id) => scene.info_cards.retain(|card| card.id != *id),
                 Kind::BranchStep(name) => {
                     if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
-                        next = self.child(node, scene, (inn_state, status), |label| {
-                            classic_value_label(label) == Some(step.value)
+                        next = crate::event_commands::classic_value_branch(step.value, |value| {
+                            self.child(node, scene, (inn_state, status), |label| {
+                                classic_value_label(label) == Some(value)
+                            })
                         })?;
-                        if next.is_none() {
-                            next = self.child(node, scene, (inn_state, status), |label| {
-                                classic_value_label(label) == Some(-1)
-                            })?;
-                        }
                     }
                 }
                 Kind::BranchStepThreshold(name, minimum) => {
@@ -1795,6 +1772,7 @@ impl Conversation {
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
     ) -> Result<bool, String> {
+        // The area runner decides whether to pause before the view expands variables.
         if !text.is_empty() {
             return Ok(true);
         }
@@ -1812,7 +1790,7 @@ impl Conversation {
         speaker: &DialogueSpeaker,
         members: &[Member],
         status: &[MemberStatus],
-    ) -> Option<u8> {
+    ) -> Result<Option<u8>, String> {
         use crate::scenario_runtime::random_slot;
         let random = |except| {
             [false, true].into_iter().find_map(|all| {
@@ -1824,39 +1802,16 @@ impl Conversation {
         match speaker {
             DialogueSpeaker::Selected => {
                 *selected = selected.or_else(|| random(None));
-                *selected
+                Ok(*selected)
             }
-            DialogueSpeaker::Random => random(None),
-            DialogueSpeaker::Unselected => random(*selected),
-            DialogueSpeaker::Rated { initial, weights } => {
-                let candidates = (0..status.len() as u8)
-                    .filter_map(|slot| {
-                        let member = &status[usize::from(slot)];
-                        if !member.matches_life_status(LifeStatus::Active)
-                            || member.condition_turns(TimedCondition::Silence) > 0
-                        {
-                            return None;
-                        }
-                        let score = if weights.is_empty() {
-                            1
-                        } else {
-                            i64::from(*initial)
-                                + weights
-                                    .iter()
-                                    .filter(|(coupon, _)| has_party_coupon(members, slot, coupon))
-                                    .map(|(_, weight)| i64::from(*weight))
-                                    .sum::<i64>()
-                        };
-                        (score > 0).then_some((score, slot))
-                    })
-                    .collect::<Vec<_>>();
-                let best = candidates.iter().map(|&(score, _)| score).max()?;
-                let slots: Vec<_> = candidates
-                    .into_iter()
-                    .filter_map(|(score, slot)| (score == best).then_some(slot))
-                    .collect();
-                random_slot(&slots)
-            }
+            DialogueSpeaker::Random => Ok(random(None)),
+            DialogueSpeaker::Unselected => Ok(random(*selected)),
+            DialogueSpeaker::Rated { initial, weights } => event_commands::rated_speaker(
+                (0..status.len() as u8).zip(status),
+                *initial,
+                weights,
+                |slot, coupon| Ok(has_party_coupon(members, slot, coupon)),
+            ),
         }
     }
 
@@ -1867,7 +1822,7 @@ impl Conversation {
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
     ) -> Result<Option<usize>, String> {
-        let label = if passes { "○" } else { "×" };
+        let label = crate::event_commands::boolean_label(passes);
         self.child(node, scene, party, |name| name == label)
     }
 
@@ -1878,12 +1833,13 @@ impl Conversation {
         party: scenario_runtime::AreaParty<'_>,
         matches: impl Fn(&str) -> bool,
     ) -> Result<Option<usize>, String> {
-        for &id in &node.children {
-            if matches(&self.tree.nodes[id].name) && self.check(id, scene, party)? {
-                return Ok(Some(id));
-            }
-        }
-        Ok(None)
+        crate::event_commands::first_child(
+            node.children
+                .iter()
+                .map(|&id| (id, self.tree.nodes[id].name.as_str())),
+            matches,
+            |id| self.check(id, scene, party),
+        )
     }
 
     fn wsn_condition(
@@ -2001,7 +1957,12 @@ pub(crate) struct RatedMemberSelection {
 }
 
 impl RatedMemberSelection {
-    pub(crate) fn select(&self, status: &[MemberStatus], members: Option<&[Member]>) -> Option<u8> {
+    pub(crate) fn branch(
+        &self,
+        status: &[MemberStatus],
+        members: Option<&[Member]>,
+        selected: &mut Option<scenario_runtime::Selected>,
+    ) -> bool {
         let mut best = 0;
         let mut candidates = Vec::new();
         for slot in classic_member_candidates(status, members, self.all) {
@@ -2020,7 +1981,12 @@ impl RatedMemberSelection {
                 candidates.push(slot);
             }
         }
-        scenario_runtime::random_slot(&candidates)
+        if let Some(slot) = scenario_runtime::random_slot(&candidates) {
+            *selected = Some(scenario_runtime::Selected::Party(slot));
+            true
+        } else {
+            false
+        }
     }
 }
 

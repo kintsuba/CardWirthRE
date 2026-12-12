@@ -302,19 +302,6 @@ pub(crate) fn expand_variables<'a>(
     output
 }
 
-pub(crate) fn expand_wsn_variables(
-    text: &str,
-    flags: Option<&HashMap<String, Flag>>,
-    steps: Option<&HashMap<String, ClassicStep>>,
-    variants: Option<&crate::wsn_expression::Variables>,
-) -> String {
-    expand_variables(text, &['%', '$', '@'], |marker, name| match marker {
-        '%' => Some(Cow::Borrowed(flags?.get(name)?.label())),
-        '$' => Some(Cow::Borrowed(steps?.get(name)?.label())),
-        _ => Some(Cow::Owned(variants?.get(name)?.display())),
-    })
-}
-
 fn read_steps(input: &mut &[u8]) -> Result<HashMap<String, ClassicStep>, String> {
     let mut steps = HashMap::new();
     let count = u32::try_from(read_i32(input, "step count")?).map_err(|_| "negative step count")?;

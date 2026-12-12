@@ -9,6 +9,21 @@ enum AssignmentScope {
     Scenario,
 }
 
+impl event::Scene {
+    pub(crate) fn expand_wsn_text(&self, text: &str) -> String {
+        expand_wsn_text(
+            text,
+            None,
+            Tables::default(),
+            Tables {
+                variants: Some(&self.wsn_variables),
+                flags: self.flags.as_ref().ok(),
+                steps: self.steps.as_ref().ok(),
+            },
+        )
+    }
+}
+
 impl EventState {
     fn local_variables(&self) -> Option<&crate::wsn_variables::Local> {
         if self.scenario_ignition {

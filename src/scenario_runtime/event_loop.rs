@@ -1,6 +1,7 @@
 //! Event frames, command execution, and continuation across choices.
 
 use super::*;
+use crate::event_commands;
 
 enum Portrait<'a> {
     Image(&'a str),
@@ -227,12 +228,12 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, self.selected.is_some())?;
                 }
                 Action::SelectRatedMember(selection) => {
-                    let slot =
-                        selection.select(&self.status, self.inn_state.party.members.as_deref());
-                    if let Some(slot) = slot {
-                        self.selected = Some(Selected::Party(slot));
-                    }
-                    frame.next = self.boolean_branch(&node, slot.is_some())?;
+                    let found = selection.branch(
+                        &self.status,
+                        self.inn_state.party.members.as_deref(),
+                        &mut self.selected,
+                    );
+                    frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::BranchAbility(check) => {
                     let result = match self.selected {
@@ -593,13 +594,12 @@ impl EventState {
                             false
                         }
                     } else {
-                        let (result, decisive) = target.party_result(
+                        target.party_branch(
                             condition,
                             &self.status,
                             self.inn_state.party.members.as_deref(),
-                        );
-                        self.selected = decisive.map(Selected::Party).or(self.selected);
-                        result
+                            &mut self.selected,
+                        )
                     };
                     frame.next = self.boolean_branch(&node, result)?;
                 }
@@ -670,16 +670,12 @@ impl EventState {
                 }
                 Action::BranchClassicStep(name) => {
                     if let Some(step) = self.event_step(name)? {
-                        let value = step.value;
-                        let selected = self.child(&node, |name| {
-                            event::classic_value_label(name) == Some(value)
-                        })?;
-                        frame.next = match selected {
-                            Some(child) => Some(Continuation::Node(child)),
-                            None => self
-                                .child(&node, |name| event::classic_value_label(name) == Some(-1))?
-                                .map(Continuation::Node),
-                        };
+                        frame.next = event_commands::classic_value_branch(step.value, |value| {
+                            self.child(&node, |label| {
+                                event::classic_value_label(label) == Some(value)
+                            })
+                        })?
+                        .map(Continuation::Node);
                     }
                 }
                 Action::ChangeClassicStep(name, change) => {
@@ -749,12 +745,9 @@ impl EventState {
                     }
                 }
                 Action::CompareClassicSteps(first, second) => {
-                    let label = self.event_step(first)?.zip(self.event_step(second)?).map(
-                        |(first, second)| match first.value.cmp(&second.value) {
-                            std::cmp::Ordering::Less => "<",
-                            std::cmp::Ordering::Equal => "=",
-                            std::cmp::Ordering::Greater => ">",
-                        },
+                    let label = event_commands::comparison_label(
+                        self.event_step(first)?.map(|step| step.value),
+                        self.event_step(second)?.map(|step| step.value),
                     );
                     frame.next = self
                         .child(&node, |name| Some(name) == label)?
@@ -960,18 +953,28 @@ impl EventState {
                             }
                         }
                         DialogueSpeaker::Rated { initial, weights } => {
-                            self.rated_speaker(*initial, weights)?
+                            event_commands::rated_speaker(
+                                (0..self.party_size).zip(&self.status),
+                                *initial,
+                                weights,
+                                |slot, coupon| self.has_coupon(slot, coupon),
+                            )?
                         }
                     };
                     if let Some(slot) = slot {
-                        let text = self.dialogue_text(lines, slot)?;
+                        let line = event_commands::dialogue_line(lines, |coupon| {
+                            self.has_coupon(slot, coupon)
+                        })?;
                         if *select_speaker {
                             self.selected = Some(Selected::Party(slot));
                         }
-                        let Some(text) = text else { continue };
-                        if let Some(outcome) =
-                            self.message(&node, text, Portrait::PartyMember(slot), *columns)?
-                        {
+                        let Some(line) = line else { continue };
+                        if let Some(outcome) = self.message(
+                            &node,
+                            &lines[line].text,
+                            Portrait::PartyMember(slot),
+                            *columns,
+                        )? {
                             return Ok(outcome);
                         }
                     }
@@ -1010,12 +1013,14 @@ impl EventState {
         node: &Node,
         matches: impl Fn(&str) -> bool,
     ) -> Result<Option<Rc<Node>>, String> {
-        for child in &node.children {
-            if matches(&child.name) && self.check(&child.action)? {
-                return Ok(Some(child.clone()));
-            }
-        }
-        Ok(None)
+        Ok(event_commands::first_child(
+            node.children
+                .iter()
+                .map(|child| (child, child.name.as_str())),
+            matches,
+            |child| self.check(&child.action),
+        )?
+        .cloned())
     }
 
     pub(super) fn boolean_branch(
@@ -1023,7 +1028,7 @@ impl EventState {
         node: &Node,
         result: bool,
     ) -> Result<Option<Continuation>, String> {
-        let branch = if result { "○" } else { "×" };
+        let branch = event_commands::boolean_label(result);
         Ok(self
             .child(node, |name| name == branch)?
             .map(Continuation::Node))
@@ -1073,32 +1078,18 @@ impl EventState {
         } else {
             scenario::expand_classic_steps(&text, self.classic_steps.as_ref().ok())
         };
-        let mut replies = Vec::new();
-        let mut first = None;
-        for (id, child) in node.children.iter().enumerate() {
-            if !self.check(&child.action)? {
-                continue;
-            }
-            first.get_or_insert_with(|| child.clone());
-            if !child.name.is_empty() {
-                replies.push((
-                    Choice {
-                        id,
-                        next: Some(child.clone()),
-                    },
-                    child.name.as_str(),
-                ));
-            }
-        }
+        let replies = event_commands::message_choices(
+            node.children
+                .iter()
+                .map(|child| (child, child.name.as_str())),
+            |child| self.check(&child.action),
+        )?;
         if text.is_empty() && replies.len() <= 1 {
             return Ok(None);
         }
-        if replies.is_empty() {
-            replies.push((Choice { id: 0, next: first }, "OK"));
-        }
         let choices: Vec<_> = replies
             .iter()
-            .map(|(choice, label)| json!({"id": choice.id, "label": label}))
+            .map(|(id, label, _)| json!({"id": id, "label": label}))
             .collect();
         let mut view = json!({
             "phase": "message",
@@ -1125,54 +1116,14 @@ impl EventState {
             Portrait::Companion(id) => view["speaker_companion_id"] = json!(id),
         }
         Ok(Some(Outcome::Message(
-            replies.into_iter().map(|(choice, _)| choice).collect(),
+            replies
+                .into_iter()
+                .map(|(id, _, next)| Choice {
+                    id,
+                    next: next.cloned(),
+                })
+                .collect(),
             view,
         )))
-    }
-
-    fn rated_speaker(&self, initial: i32, weights: &[(String, i32)]) -> Result<Option<u8>, String> {
-        let mut best = 0;
-        let mut candidates = Vec::new();
-        for (slot, member) in (0..self.party_size).zip(&self.status) {
-            if !member.matches_life_status(LifeStatus::Active)
-                || member.condition_turns(TimedCondition::Silence) > 0
-            {
-                continue;
-            }
-            let mut score = if weights.is_empty() {
-                1
-            } else {
-                i64::from(initial)
-            };
-            for (coupon, weight) in weights {
-                if self.has_coupon(slot, coupon)? {
-                    score += i64::from(*weight);
-                }
-            }
-            if score > best {
-                candidates.clear();
-                best = score;
-            }
-            if score == best && score > 0 {
-                candidates.push(slot);
-            }
-        }
-        Ok(random_slot(&candidates))
-    }
-
-    fn dialogue_text<'a>(
-        &self,
-        lines: &'a [DialogueLine],
-        slot: u8,
-    ) -> Result<Option<&'a str>, String> {
-        'line: for line in lines {
-            for coupon in &line.coupons {
-                if !self.has_coupon(slot, coupon)? {
-                    continue 'line;
-                }
-            }
-            return Ok(Some(&line.text));
-        }
-        Ok(None)
     }
 }
