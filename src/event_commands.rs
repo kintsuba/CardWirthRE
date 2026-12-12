@@ -1,8 +1,37 @@
-//! Command rules shared by the area and combat event runners.
+//! Commands and rules shared by the area and combat event runners.
 
 use crate::event::DialogueLine;
+use crate::inn::InnState;
 use crate::scenario_runtime::random_slot;
 use crate::skill::{LifeStatus, MemberStatus, TimedCondition};
+
+#[derive(Clone)]
+pub(crate) enum InnRecordCommand {
+    Branch(InnRecord),
+    Change { record: InnRecord, add: bool },
+}
+
+#[derive(Clone)]
+pub(crate) enum InnRecord {
+    Gossip(String),
+    CompletionStamp(String),
+}
+
+impl InnRecord {
+    pub(crate) fn is_present(&self, inn: &InnState) -> bool {
+        match self {
+            Self::Gossip(name) => inn.gossips.contains(name),
+            Self::CompletionStamp(title) => inn.completion_stamps.contains(title),
+        }
+    }
+
+    pub(crate) fn change(&self, inn: &mut InnState, add: bool) {
+        match self {
+            Self::Gossip(name) => inn.change_gossip(name, add),
+            Self::CompletionStamp(title) => inn.change_completion_stamp(title, add),
+        }
+    }
+}
 
 pub(crate) fn first_child<'a, T: Copy>(
     children: impl IntoIterator<Item = (T, &'a str)>,

@@ -397,20 +397,15 @@ impl EventState {
                 Action::RemoveCoupon { name, scope } => {
                     self.change_coupon(name, *scope, false, None)?;
                 }
-                Action::BranchGossip(name) => {
-                    frame.next =
-                        self.boolean_branch(&node, self.inn_state.gossips.contains(name))?;
-                }
-                Action::BranchCompletionStamp(title) => {
-                    frame.next = self
-                        .boolean_branch(&node, self.inn_state.completion_stamps.contains(title))?;
-                }
-                Action::ChangeCompletionStamp { title, add } => {
-                    self.inn_state.change_completion_stamp(title, *add);
-                }
-                Action::ChangeGossip { name, add } => {
-                    self.inn_state.change_gossip(name, *add);
-                }
+                Action::InnRecord(command) => match command {
+                    InnRecordCommand::Branch(record) => {
+                        frame.next =
+                            self.boolean_branch(&node, record.is_present(&self.inn_state))?;
+                    }
+                    InnRecordCommand::Change { record, add } => {
+                        record.change(&mut self.inn_state, *add);
+                    }
+                },
                 Action::CharacterEffect {
                     target,
                     motions,

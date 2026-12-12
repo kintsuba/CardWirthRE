@@ -7,7 +7,7 @@ use std::sync::Arc;
 use encoding_rs::SHIFT_JIS;
 use serde::{Deserialize, Serialize};
 
-use crate::event_commands::{self, MessageChoice};
+use crate::event_commands::{self, InnRecord, InnRecordCommand, MessageChoice};
 use crate::inn::InnState;
 use crate::scenario::{ClassicStep, Flag};
 use crate::scenario_runtime::{self, BackgroundCell};
@@ -440,16 +440,7 @@ pub(crate) enum Kind {
         name: String,
         value: Option<i32>,
     },
-    BranchGossip(String),
-    ChangeGossip {
-        name: String,
-        add: bool,
-    },
-    BranchCompletionStamp(String),
-    ChangeCompletionStamp {
-        title: String,
-        add: bool,
-    },
+    InnRecord(InnRecordCommand),
     ChangeMoney(i64),
     Effect(scenario_runtime::EventEffect),
     GetItem {
@@ -1511,14 +1502,6 @@ impl Conversation {
                         }
                     }
                 }
-                Kind::BranchGossip(name) => {
-                    next = self.boolean_child(
-                        node,
-                        inn_state.gossips.contains(name),
-                        scene,
-                        (inn_state, status),
-                    )?;
-                }
                 Kind::ChangeWsnCouponHolders {
                     holding,
                     name,
@@ -1527,20 +1510,17 @@ impl Conversation {
                     change_wsn_party_coupons(&mut inn_state.party, status, holding, name, *value);
                 }
                 Kind::ChangeEffectTargets { .. } => {}
-                Kind::ChangeGossip { name, add } => {
-                    inn_state.change_gossip(name, *add);
-                }
-                Kind::BranchCompletionStamp(title) => {
-                    next = self.boolean_child(
-                        node,
-                        inn_state.completion_stamps.contains(title),
-                        scene,
-                        (inn_state, status),
-                    )?;
-                }
-                Kind::ChangeCompletionStamp { title, add } => {
-                    inn_state.change_completion_stamp(title, *add);
-                }
+                Kind::InnRecord(command) => match command {
+                    InnRecordCommand::Branch(record) => {
+                        next = self.boolean_child(
+                            node,
+                            record.is_present(inn_state),
+                            scene,
+                            (inn_state, status),
+                        )?;
+                    }
+                    InnRecordCommand::Change { record, add } => record.change(inn_state, *add),
+                },
                 Kind::Effect(effect) => {
                     if effect.ignites() {
                         self.pending_effect = Some((effect.clone(), next));
@@ -2773,16 +2753,20 @@ fn read_node(
         },
         55 => Kind::BranchArea,
         56 => Kind::BranchBattle,
-        57 => Kind::BranchCompletionStamp(decode(read_field(input, "completion stamp")?)?),
-        58 | 59 => Kind::ChangeCompletionStamp {
-            title: decode(read_field(input, "completion stamp")?)?,
+        57 => Kind::InnRecord(InnRecordCommand::Branch(InnRecord::CompletionStamp(
+            decode(read_field(input, "completion stamp")?)?,
+        ))),
+        58 | 59 => Kind::InnRecord(InnRecordCommand::Change {
+            record: InnRecord::CompletionStamp(decode(read_field(input, "completion stamp")?)?),
             add: opcode == 58,
-        },
-        60 => Kind::BranchGossip(decode(read_field(input, "gossip name")?)?),
-        61 | 62 => Kind::ChangeGossip {
-            name: decode(read_field(input, "gossip name")?)?,
+        }),
+        60 => Kind::InnRecord(InnRecordCommand::Branch(InnRecord::Gossip(decode(
+            read_field(input, "gossip name")?,
+        )?))),
+        61 | 62 => Kind::InnRecord(InnRecordCommand::Change {
+            record: InnRecord::Gossip(decode(read_field(input, "gossip name")?)?),
             add: opcode == 61,
-        },
+        }),
         63 => Kind::BranchIsBattle,
         64 => Kind::Redisplay,
         65 => Kind::CheckFlag(decode(read_field(input, "check flag name")?)?),

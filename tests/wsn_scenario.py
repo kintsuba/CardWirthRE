@@ -733,7 +733,12 @@ def check_battle(root):
 </ContentsLine></Contents></Event>
 <Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
 <Start/><Get type="Money" value="120"/><Get type="Item" id="2" targets="Backpack" number="2"/>
-<Get type="Gossip" gossip="訓練場を制覇"/><Talk type="Message"><Text>勝利報酬を受け取った。</Text></Talk><End complete="True"/>
+<Branch type="Gossip" gossip="訓練の噂"><Contents>
+<ContentsLine><Start name="○"/>
+<Lose type="Gossip" gossip="訓練の噂"/><Get type="Gossip" gossip="訓練場を制覇"/>
+<Talk type="Message"><Text>勝利報酬を受け取った。</Text></Talk><End complete="True"/>
+</ContentsLine><Talk type="Message" name="×"><Text>訓練の噂が引き継がれていない。</Text></Talk>
+</Contents></Branch>
 </ContentsLine></Contents></Event>
 </Events></Battle>"""
     cast = """<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level>
@@ -763,8 +768,12 @@ def check_battle(root):
 <BgImage cellname="探索用"><ImagePath>Material/奥.bmp</ImagePath>
 <Location left="40" top="0"/><Size width="64" height="64"/></BgImage>
 </BgImages></Change><Lose type="BgImage" cellname="探索用"/><Lose type="BgImage"/>
-<Talk type="Message"><Text>訓練の準備。</Text></Talk>
-<Start type="Battle" id="1"/>
+<Get type="Gossip" gossip="訓練の噂"/>
+<Branch type="Gossip" gossip="訓練の噂"><Contents>
+<Talk type="Message" name="○"><Text>訓練の準備。</Text><Contents>
+<Start type="Battle" id="1"/></Contents></Talk>
+<Talk type="Message" name="×"><Text>訓練の噂を取得できなかった。</Text></Talk>
+</Contents></Branch>
 </ContentsLine></Contents></Event></Events></Area>"""
     path = root / "combat.wsn"
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
@@ -785,6 +794,7 @@ def check_battle(root):
         dict(command="set_battle_action", member_slot=0, hand_index=0), turn, choose,
         order | dict(enemy_id=7), order, turn, choose, choose,
     )
+    assert preparation["result"]["message"] == "訓練の準備。"
     assert [cell["x"] for cell in preparation["result"]["background_layers"]] == [0, 10, 20, 30, 50, 60, 65, 70]
     assert opening["result"]["message"] == "戦闘開始。"
     assert opening["result"]["speaker_slot"] == 0
@@ -906,6 +916,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
 {menu("失敗する戦闘", '<Start type="Battle" id="2"/>')}
 {menu("中断の準備", select("１", marker))}
 {menu("札と同行者を外す", remove)}
+{menu("未対応命令の戦闘", '<Start type="Battle" id="3"/>')}
 </MenuCards></Area>"""
     with ZipFile(path, "w") as archive:
         for file, xml in {
@@ -914,6 +925,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
             "Area/01.xml": area,
             "Battle/01.xml": battle(1, probe, finish),
             "Battle/02.xml": battle(2, fail),
+            "Battle/03.xml": battle(3, '<Start type="Unimplemented"/>'),
             "CastCard/01.xml": cast(1, "番兵"), "CastCard/02.xml": cast(2, "案内役"),
             "CastCard/99.xml": cast(99, "不正な同行者").replace("<Level>1", "<Level>invalid"),
             "ItemCard/01.xml": item(1, "目印"), "ItemCard/02.xml": item(2, "比較札", probe),
@@ -947,7 +959,8 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
      battle_entry, battle_suspend, battle_true, battle_false, battle_ready, _, _, victory,
      after_battle, _, _, card_entry, card_suspend, card_true, card_false, card_done,
      after_card, _, before_errors, failed_click, after_click, after_failed_selection, _, failed_card, after_use,
-     failed_battle, after_start, before_suspend, marker_report, _, prepared, suspended) = engine_requests(
+     failed_battle, after_start, unsupported_battle,
+     before_suspend, marker_report, _, prepared, suspended) = engine_requests(
         start, click(0), proceed, choose, choose,
         click(1), suspend, proceed, choose, choose,
         dict(command="set_battle_action", member_slot=0, hand_index=0),
@@ -956,7 +969,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
         click(2), choose, click(5), use(0), suspend, proceed, choose, choose,
         click(2), choose, inventory,
         click(3), inventory, click(2), choose, use(1), inventory, click(4), inventory,
-        click(5), click(2), choose, click(5), suspend,
+        click(7), click(5), click(2), choose, click(5), suspend,
     )
     for route, views, entry, updated, card in (
         ("area", (area_entry, area_true, area_false), "2 / 最初 / 閉 / #m", "3 / 到着 / 開", "目印"),
@@ -986,6 +999,9 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     for failed, after in ((failed_click, after_click), (failed_card, after_use), (failed_battle, after_start)):
         assert failed["error"].endswith("invalid WSN cast level: invalid"), failed
         assert result(after) == result(before_errors)
+    assert unsupported_battle["error"].endswith(
+        "unsupported WSN event content: Start/Unimplemented"
+    ), unsupported_battle
     companions = [{"id": 2, "name": "案内役"}]
     for view in (opened, area_idle, battle_ready, victory, card_done, before_suspend, prepared):
         assert result(view)["companions"] == companions, view

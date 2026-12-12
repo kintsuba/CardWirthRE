@@ -141,7 +141,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             value: *value,
             scope: *scope,
         },
-        Kind::BranchGossip(name) => Action::BranchGossip(name.clone()),
+        Kind::InnRecord(command) => Action::InnRecord(command.clone()),
         Kind::ChangeWsnCouponHolders {
             holding,
             name,
@@ -150,15 +150,6 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             holding: holding.clone(),
             name: name.clone(),
             value: *value,
-        },
-        Kind::ChangeGossip { name, add } => Action::ChangeGossip {
-            name: name.clone(),
-            add: *add,
-        },
-        Kind::BranchCompletionStamp(title) => Action::BranchCompletionStamp(title.clone()),
-        Kind::ChangeCompletionStamp { title, add } => Action::ChangeCompletionStamp {
-            title: title.clone(),
-            add: *add,
         },
         Kind::Effect(effect) => Action::EventEffect(effect.clone()),
         Kind::ChangeEffectTargets {

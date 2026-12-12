@@ -1,6 +1,7 @@
 //! NEXT binary resources, event trees, and card records.
 
 use super::*;
+use crate::event_commands::InnRecord;
 use flate2::{Decompress, FlushDecompress, Status};
 
 pub(super) fn read_cast_image(mut input: &[u8]) -> Result<Rc<[u8]>, String> {
@@ -900,16 +901,22 @@ fn read_action(
         },
         55 => Action::BranchArea,
         56 => Action::BranchBattle,
-        57 => Action::BranchCompletionStamp(text(input, "completion stamp title")?),
-        58 | 59 => Action::ChangeCompletionStamp {
-            title: text(input, "completion stamp title")?,
+        57 => Action::InnRecord(InnRecordCommand::Branch(InnRecord::CompletionStamp(text(
+            input,
+            "completion stamp title",
+        )?))),
+        58 | 59 => Action::InnRecord(InnRecordCommand::Change {
+            record: InnRecord::CompletionStamp(text(input, "completion stamp title")?),
             add: opcode == 58,
-        },
-        60 => Action::BranchGossip(text(input, "gossip name")?),
-        61 | 62 => Action::ChangeGossip {
-            name: text(input, "gossip name")?,
+        }),
+        60 => Action::InnRecord(InnRecordCommand::Branch(InnRecord::Gossip(text(
+            input,
+            "gossip name",
+        )?))),
+        61 | 62 => Action::InnRecord(InnRecordCommand::Change {
+            record: InnRecord::Gossip(text(input, "gossip name")?),
             add: opcode == 61,
-        },
+        }),
         63 => Action::BranchIsBattle,
         64 => Action::Redisplay,
         65 => Action::CheckFlag(text(input, "flag name")?),

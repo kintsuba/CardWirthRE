@@ -15,6 +15,7 @@ use crate::event::{
     default_member_level, BackpackCard, BackpackItem, BackpackSkill, DialogueLine, DialogueSpeaker,
     EquippedItem, Member, NextCardStack, Party, SLOT_COUPONS,
 };
+use crate::event_commands::InnRecordCommand;
 use crate::inn::{Inn, InnState};
 use crate::scenario::{self, ClassicStep, Flag, NextVariables};
 use crate::skill::{
@@ -361,22 +362,13 @@ enum Action {
     SubstituteClassicStep(String, String),
     CompareClassicSteps(String, String),
     CheckClassicStep(String, i32, event::StepComparison),
-    BranchGossip(String),
-    ChangeGossip {
-        name: String,
-        add: bool,
-    },
+    InnRecord(InnRecordCommand),
     BranchStatus {
         status: u8,
         scope: u8,
     },
     BranchClassicStatus(LifeStatus, event::StatusTarget),
     SetStep(String, i32),
-    BranchCompletionStamp(String),
-    ChangeCompletionStamp {
-        title: String,
-        add: bool,
-    },
     StepUp(String),
     StepDown(String),
     SubstituteStep {

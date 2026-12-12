@@ -12,6 +12,7 @@ use crate::event::{
     self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
     StepComparison,
 };
+use crate::event_commands::{InnRecord, InnRecordCommand};
 use crate::scenario::{ClassicStep, Flag, Format, NextVariables, Summary, MAX_IMAGE_BYTES};
 use crate::scenario_runtime::{BackgroundCell, BackgroundContent, WsnText};
 
@@ -1272,11 +1273,14 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 None => return Ok(unsupported()),
             },
         },
-        ("Branch", "Gossip") => Kind::BranchGossip(attr("gossip").to_owned()),
-        ("Get" | "Lose", "Gossip") => Kind::ChangeGossip {
-            name: attr("gossip").to_owned(),
+        // WSN gossip uses the XML attribute default of an empty name.
+        ("Branch", "Gossip") => Kind::InnRecord(InnRecordCommand::Branch(InnRecord::Gossip(
+            attr("gossip").to_owned(),
+        ))),
+        ("Get" | "Lose", "Gossip") => Kind::InnRecord(InnRecordCommand::Change {
+            record: InnRecord::Gossip(attr("gossip").to_owned()),
             add: tag == "Get",
-        },
+        }),
         ("Branch", "Money") => Kind::BranchMoney(number(
             xml.attribute("value").unwrap_or("0"),
             "money threshold",
