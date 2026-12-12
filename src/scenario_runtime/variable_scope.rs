@@ -149,9 +149,23 @@ impl EventState {
     }
 
     pub(super) fn expand_event_wsn_text(&self, text: &str) -> String {
+        self.expand_wsn_text_with_names(text, None)
+    }
+
+    pub(super) fn expand_wsn_text_with_names(
+        &self,
+        text: &str,
+        names: Option<&ClassicBackgroundNames<'_>>,
+    ) -> String {
         let local = self.local_variables();
         let scenario = !self.foreign_card();
-        scenario::expand_variables(text, &['%', '$', '@'], |marker, name| match marker {
+        let markers: &[_] = if names.is_some() {
+            &['%', '$', '@', '#']
+        } else {
+            &['%', '$', '@']
+        };
+        scenario::expand_variables(text, markers, |marker, name| match marker {
+            '#' => names?.lookup(name).map(Cow::Borrowed),
             '%' => local
                 .and_then(|local| local.flags.get(name))
                 .or_else(|| {

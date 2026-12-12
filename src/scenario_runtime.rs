@@ -36,8 +36,8 @@ mod variable_scope;
 mod wsn_content;
 
 pub(crate) use area_session::{
-    area_beasts, area_has_keycode, area_items, area_skills, area_wsn_item_branch, select_area_cast,
-    AreaSkillResult,
+    area_beasts, area_has_keycode, area_items, area_skills, area_wsn_coupon_branch,
+    area_wsn_item_branch, select_area_cast, AreaSkillResult,
 };
 use battle_round::{checked_effect, BattleProfile, BattleRound, EffectCheck, EffectOutcome};
 use card_play::{CardActivation, CardSelection, CombatCard, SavedAttachment};
@@ -59,6 +59,9 @@ struct Node {
 }
 
 type Roots = Rc<[Rc<Node>]>;
+
+mod wsn_coupon;
+pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponScope};
 
 #[derive(Clone, Copy)]
 pub(crate) struct WsnItemBranch {
@@ -209,6 +212,7 @@ enum Action {
         quantity: i32,
         scope: u8,
     },
+    WsnCouponBranch(WsnCouponBranch),
     WsnItemBranch(WsnItemBranch),
     BranchItem {
         id: u32,
@@ -4137,6 +4141,11 @@ impl EventState {
                     invert,
                 } => {
                     self.change_coupon(name, *scope, *invert, Some(*value))?;
+                }
+                Action::WsnCouponBranch(branch) => {
+                    frame.next = self
+                        .wsn_coupon_branch(&node, branch)?
+                        .map(Continuation::Node);
                 }
                 Action::BranchClassicCoupon { name, scope } => {
                     let found = self.branch_coupon_in_format(name, *scope, false, true)?;

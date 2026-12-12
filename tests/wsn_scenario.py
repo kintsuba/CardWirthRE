@@ -312,6 +312,76 @@ def check_rated_selection(root):
         assert reply["result"]["message"] == "前の選択を引き継いだ。"
 
 
+def check_coupon_branches(root):
+    def talk(label, name="", speaker=False):
+        if speaker:
+            return (f'<Talk type="Dialog" targetm="Selected" name="{name}"><Dialogs>'
+                    f'<Dialog><Text>{label}</Text></Dialog></Dialogs></Talk>')
+        return f'<Talk type="Message" name="{name}"><Text>{label}</Text></Talk>'
+
+    def branch(attrs, success=None, failure=None, coupons=""):
+        return (f'<Branch type="Coupon" {attrs}>{coupons}<Contents>'
+                f'{success or talk("○", "○")}{failure or talk("×", "×")}</Contents></Branch>')
+
+    def select(content):
+        return ('<Branch type="Select" method="Valued"><Coupons><Coupon value="1">＿２</Coupon>'
+                f'</Coupons><Contents><Start name="○"><Contents>{content}</Contents></Start>'
+                '</Contents></Branch>')
+
+    def then(setup, content):
+        return f'<ContentsLine>{setup}{content}</ContentsLine>'
+
+    join = '<Get type="Cast" id="1"/>'
+    reverse = '<Get type="Coupon" targets="Party" coupon="：Ｒ" value="0"/>'
+    cases = [
+        (branch('targets="Random" coupon="甲" matchingtype="And"',
+                coupons="<Coupons><Coupon>乙</Coupon></Coupons>"), "×", None),
+        (branch('targets="Random" coupon="甲" matchingtype="And" invert="True"',
+                talk("○", "○", True), coupons="<Coupons><Coupon>乙</Coupon></Coupons>"), "○", 0),
+        (branch('targets="Random" coupon="甲" matchingtype="And" spchars="True"',
+                talk("○", "○", True), coupons="<Coupons><Coupon>%開門%</Coupon></Coupons>"), "○", 0),
+        (branch('targets="Party" coupon="甲"', failure=talk("×", "×", True)), "×", 1),
+        (select(branch('targets="Party" coupon="共通"',
+                       branch('name="○" targets="Random" coupon="印#m" spchars="True"'))), "×", None),
+        (select('<Branch type="MultiCoupon" targets="Party"><Contents>'
+                f'{talk("甲", "甲")}{talk("既定", speaker=True)}</Contents></Branch>'), "既定", 1),
+        (select(branch('targets="Random" coupon="＠ＭＰ３"', talk("○", "○", True))), "○", 1),
+        (then(join, branch('targets="Field" coupon="同行者の印"')), "×", None),
+        (then(join, branch('targets="Npc" coupon="同行者の印"',
+                           branch('name="○" targets="Selected" coupon="#mの印" spchars="True"'))),
+         "○", None),
+        (branch('targets="Npc" coupon="甲" invert="True"'), "×", None),
+        (then(reverse, branch('targets="Party" coupon="甲"')), "○", None),
+        (select('<Get type="Coupon" targets="Selected" coupon="：Ｒ" value="0"><Contents>'
+                + branch('targets="Party" coupon="甲"') + '</Contents></Get>'), "○", None),
+    ]
+    members = [
+        dict(name="甲子", coupons={"甲": 0, "共通": 0, "閉": 0, "印甲子": 0}),
+        dict(name="乙子", coupons={"乙": 0, "共通": 0, "印乙子": 0}),
+    ]
+    path = root / "coupons.wsn"
+    save = root / "coupon-inn.json"
+    save.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7,
+                                   party=dict(money=0, members=members, backpack=[]))), encoding="utf-8")
+    for content, expected, speaker in cases:
+        area = f"""<Area><Property><Id>7</Id><Name>称号</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+{content}</Contents></Event></Events></Area>"""
+        cast = """<CastCard><Property><Id>1</Id><Name>同行者</Name><Level>1</Level>
+<Life max="10">10</Life><Coupons><Coupon value="0">同行者の印</Coupon></Coupons>
+</Property></CastCard>"""
+        with ZipFile(path, "w") as archive:
+            archive.writestr("Summary.xml", SUMMARY)
+            archive.writestr("Area/01.xml", area)
+            archive.writestr("CastCard/01.xml", cast)
+        reply, = engine_requests(dict(command="start", path=str(path), inn_path=str(save)))
+        assert "result" in reply, (content, reply)
+        result = reply["result"]
+        assert result["message"] == expected, (content, reply)
+        if speaker is not None:
+            assert result["speaker_slot"] == speaker, reply
+
+
 def check_background_variables(root):
     modes = ("<UpdateType>Variables</UpdateType>", "", "<UpdateType>Fixed</UpdateType>",
              "<UpdateType>All</UpdateType>")
@@ -1155,6 +1225,7 @@ if __name__ == "__main__":
             check(Path(directory))
             check_cp932_archive(Path(directory))
             check_rated_selection(Path(directory))
+            check_coupon_branches(Path(directory))
             check_background_variables(Path(directory))
             check_dialogue_columns()
             check_common_minimum()

@@ -1233,24 +1233,37 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             id: number(attr("call"), "package ID")?,
             call: true,
         },
-        ("Branch", "Coupon")
-            if matches!(attr("targets"), "Selected" | "Random" | "Party" | "Field")
-                && child(xml, "Coupons").is_none()
-                && !bool_value(xml.attribute("invert").unwrap_or("False"), "coupon invert")?
-                && !bool_value(
+        ("Branch", "Coupon" | "MultiCoupon") => {
+            use crate::scenario_runtime::{WsnCouponBranch, WsnCouponScope};
+            let scope = match xml.attribute("targets").unwrap_or("Selected") {
+                "Selected" => WsnCouponScope::Selected,
+                "Random" => WsnCouponScope::Random,
+                "Party" => WsnCouponScope::Party,
+                "Field" | "FieldCasts" => WsnCouponScope::Field,
+                "Enemy" => WsnCouponScope::Enemy,
+                "Npc" => WsnCouponScope::Companions,
+                _ => return Ok(unsupported()),
+            };
+            let names = std::iter::once(attr("coupon"))
+                .chain(child(xml, "Coupons").into_iter().flat_map(|node| {
+                    node.children()
+                        .filter(Xml::is_element)
+                        .filter_map(|node| node.text())
+                }))
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect();
+            Kind::WsnCouponBranch(WsnCouponBranch {
+                scope,
+                names,
+                all: attr("matchingtype") == "And",
+                invert: bool_value(xml.attribute("invert").unwrap_or("False"), "coupon invert")?,
+                spchars: bool_value(
                     xml.attribute("spchars").unwrap_or("False"),
                     "coupon spchars",
-                )? =>
-        {
-            Kind::BranchCoupon {
-                name: attr("coupon").to_owned(),
-                scope: match attr("targets") {
-                    "Selected" => 0,
-                    "Random" => 1,
-                    "Field" => 3,
-                    _ => 2,
-                },
-            }
+                )?,
+                multi: ty == "MultiCoupon",
+            })
         }
         ("Get" | "Lose", "Coupon")
             if !bool_value(

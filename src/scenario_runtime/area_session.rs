@@ -150,6 +150,47 @@ pub(crate) fn area_has_keycode(
     )
 }
 
+pub(crate) fn area_wsn_coupon_branch(
+    directory: &Path,
+    scene: &mut event::Scene,
+    inn_state: &mut InnState,
+    status: &[MemberStatus],
+    selected: Option<Selected>,
+    nodes: &[event::Node],
+    id: usize,
+    branch: &WsnCouponBranch,
+) -> Result<(Option<usize>, Option<Selected>), String> {
+    let node = event_actions::convert_node(nodes, id);
+    let flags = scene.flags.as_ref().ok().cloned();
+    let steps = scene.steps.clone();
+    let variants = scene.wsn_variables.clone();
+    let inn_name = inn_state.name.clone();
+    with_area_cards(
+        directory,
+        scene,
+        inn_state,
+        status,
+        selected,
+        CardOperation::Branch,
+        |state| {
+            state.variables = flags.map(|flags| NextVariables {
+                flags,
+                ..NextVariables::default()
+            });
+            state.classic_steps = steps;
+            state.wsn_variables = variants;
+            state.inn_state.name = inn_name;
+            let child = state.wsn_coupon_branch(&node, branch)?;
+            Ok(child.and_then(|child| {
+                node.children
+                    .iter()
+                    .position(|candidate| Rc::ptr_eq(candidate, &child))
+                    .map(|index| nodes[id].children[index])
+            }))
+        },
+    )
+}
+
 pub(crate) fn area_wsn_item_branch(
     directory: &Path,
     scene: &mut event::Scene,
