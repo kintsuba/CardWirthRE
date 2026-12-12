@@ -126,6 +126,22 @@ impl ClassicCompatibility {
 }
 
 impl Scene {
+    pub(crate) fn valid_selection(
+        &self,
+        selected: Option<scenario_runtime::Selected>,
+        status: &[MemberStatus],
+    ) -> Option<scenario_runtime::Selected> {
+        selected.filter(|&cast| match cast {
+            scenario_runtime::Selected::Party(slot) => status
+                .get(usize::from(slot))
+                .is_some_and(|status| !status.vanished),
+            scenario_runtime::Selected::Companion(id) => {
+                self.companions.selected_status(id).is_some()
+            }
+            scenario_runtime::Selected::Enemy(_) => false,
+        })
+    }
+
     pub(crate) fn new(flags: Result<HashMap<String, Flag>, String>) -> Self {
         Self {
             area_id: 0,

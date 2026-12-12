@@ -202,15 +202,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
     saved.fighters.restore(&mut scene, &saved.status)?;
 
     let mut conversation = event::conversation(Vec::new(), Vec::new());
-    let selected = saved.selection.filter(|selected| match *selected {
-        Selected::Party(slot) => saved
-            .status
-            .get(usize::from(slot))
-            .is_some_and(|member| !member.vanished),
-        Selected::Companion(id) => scene.companions.selected_status(id).is_some(),
-        Selected::Enemy(_) => false,
-    });
-    conversation.set_selection(selected);
+    conversation.set_selection(scene.valid_selection(saved.selection, &saved.status));
     let playback: Vec<_> = if let Some(music) = saved.wsn_music {
         music.tracks().cloned().collect()
     } else if !saved.music.is_empty() {

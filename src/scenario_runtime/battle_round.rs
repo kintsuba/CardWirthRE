@@ -397,6 +397,11 @@ pub(super) enum PreviousMusic {
 }
 
 impl BattleRound {
+    pub(super) fn clear_result_context(&mut self) {
+        self.ending_defeat = false;
+        self.result_battle_id = None;
+    }
+
     pub(super) fn remove_companion(&mut self, id: u32) {
         self.companions.retain(|&member| member != id);
         self.recruited_this_round.retain(|&member| member != id);
@@ -700,7 +705,13 @@ impl EventState {
         Ok(bonuses)
     }
 
-    pub(super) fn initialize_death_events(&mut self, battle: &Battle) {
+    pub(super) fn enter_battle(&mut self, battle: Rc<Battle>) {
+        // Chained battles still restore the area track when the last battle ends.
+        let previous_music = self.battle_round.previous_music.take();
+        self.leave_battle();
+        self.begin_battle_music(&battle, previous_music);
+        self.battle_decks = vec![BattleDeck::default(); self.status.len()];
+        self.battle_round.clear_result_context();
         self.battle_round.dead_enemies = battle
             .enemies
             .iter()
@@ -712,6 +723,18 @@ impl EventState {
                     .then_some(index)
             })
             .collect();
+        self.battle = Some(battle);
+    }
+
+    pub(super) fn finish_battle(&mut self, won: bool, result_event_battle_id: Option<u32>) {
+        self.leave_battle();
+        if won && !self.classic {
+            self.elapse_party_time();
+        }
+        self.selected = None;
+        self.battle_round.result = Some(won);
+        self.battle_round.ending_defeat = !won;
+        self.battle_round.result_battle_id = result_event_battle_id;
     }
 
     pub(super) fn enemy_death_event(&mut self, suppress: bool) -> Result<Option<Roots>, String> {
@@ -789,7 +812,7 @@ impl EventState {
         }
     }
 
-    pub(super) fn begin_battle_music(&mut self, battle: &Battle, previous: Option<PreviousMusic>) {
+    fn begin_battle_music(&mut self, battle: &Battle, previous: Option<PreviousMusic>) {
         self.battle_round.previous_music = match &battle.music {
             BattleMusic::Legacy(track) => {
                 let previous =

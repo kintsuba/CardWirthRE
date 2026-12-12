@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// State returned to the Classic/WSN area runner once the runtime has no pending input.
+pub(crate) struct AreaState {
+    pub(crate) scene: event::Scene,
+    pub(crate) inn_state: InnState,
+    pub(crate) status: Vec<MemberStatus>,
+    pub(crate) selected: Option<Selected>,
+}
+
 impl Session {
     pub(crate) fn area_event_effect(
         &mut self,
@@ -43,13 +51,10 @@ impl Session {
             state.status.push(MemberStatus::new(default_member_level()));
             state.party_size = 1;
         }
-        state.battle_decks = vec![BattleDeck::default(); state.status.len()];
         for companion in &mut state.classic_companions.0 {
             companion.state.deck = BattleDeck::default();
         }
-        state.begin_battle_music(&battle, None);
-        state.battle = Some(battle.clone());
-        state.initialize_death_events(&battle);
+        state.enter_battle(battle);
         let view = session.advance(state, vec![Frame::entry(opening)])?;
         Ok((session, view))
     }
@@ -96,37 +101,40 @@ impl Session {
         })
     }
 
-    pub(crate) fn battle_party(&self) -> (InnState, Vec<MemberStatus>) {
-        let mut inn_state = self.state.inn_state.clone();
-        if self.finished {
-            save_party_beasts(&mut inn_state.party, &self.state.party_beasts);
-            inn_state.party.remove_vanished_members(&self.state.status);
-        }
-        (inn_state, self.state.status.clone())
+    pub(crate) fn into_finished_area_party(mut self) -> (InnState, Vec<MemberStatus>) {
+        debug_assert!(self.finished);
+        let party = &mut self.state.inn_state.party;
+        save_party_beasts(party, &self.state.party_beasts);
+        party.remove_vanished_members(&self.state.status);
+        (self.state.inn_state, self.state.status)
     }
 
-    pub(crate) fn area_selection(&self) -> Option<Selected> {
-        self.state.selected
-    }
-
-    pub(crate) fn area_scene(&self) -> event::Scene {
-        let flags = self.state.variables.as_ref().unwrap().flags.clone();
-        event::Scene {
-            area_id: self.area.id as i32,
-            wsn_files: self.state.wsn_files.clone(),
-            wsn_identity: self.state.wsn_identity.clone(),
-            party_environment: self.state.party_environment,
-            wsn_music: self.state.wsn_music.clone(),
-            wsn_selected_card: self.state.wsn_selected_card.clone(),
-            wsn_variables: self.state.wsn_variables.clone(),
-            flags: Ok(flags),
-            steps: self.state.classic_steps.clone(),
-            backgrounds: self.state.backgrounds.clone(),
-            party_visible: self.state.party_visible,
-            companions: self.state.classic_companions.clone(),
-            party_beasts: self.state.party_beasts.clone(),
-            info_cards: self.state.info_cards.clone(),
-            compatibility: self.state.classic_compatibility,
+    pub(crate) fn into_area_state(self) -> AreaState {
+        debug_assert!(self.state.classic && !self.finished && self.pending.is_none());
+        // The scene carries scenario variables, fighters, backgrounds and WSN
+        // audio channels. Legacy BGM is delivered via the transition response.
+        let state = self.state;
+        AreaState {
+            scene: event::Scene {
+                area_id: self.area.id as i32,
+                wsn_files: state.wsn_files,
+                wsn_identity: state.wsn_identity,
+                party_environment: state.party_environment,
+                wsn_music: state.wsn_music,
+                wsn_selected_card: state.wsn_selected_card,
+                wsn_variables: state.wsn_variables,
+                flags: Ok(state.variables.expect("area runtime has flags").flags),
+                steps: state.classic_steps,
+                backgrounds: state.backgrounds,
+                party_visible: state.party_visible,
+                companions: state.classic_companions,
+                party_beasts: state.party_beasts,
+                info_cards: state.info_cards,
+                compatibility: state.classic_compatibility,
+            },
+            inn_state: state.inn_state,
+            status: state.status,
+            selected: state.selected,
         }
     }
 }
@@ -378,13 +386,30 @@ impl EventState {
         inn_state: InnState,
         status: Vec<MemberStatus>,
     ) -> Self {
+        let event::Scene {
+            area_id: _,
+            wsn_files,
+            wsn_identity,
+            party_environment,
+            wsn_music,
+            wsn_selected_card,
+            wsn_variables,
+            flags,
+            steps: classic_steps,
+            backgrounds,
+            party_visible,
+            companions: classic_companions,
+            party_beasts,
+            info_cards,
+            compatibility: classic_compatibility,
+        } = scene;
         Self {
-            wsn_files: scene.wsn_files,
-            wsn_identity: scene.wsn_identity,
-            party_environment: scene.party_environment,
+            wsn_files,
+            wsn_identity,
+            party_environment,
             scenario_ignition: false,
-            wsn_selected_card: scene.wsn_selected_card,
-            wsn_variables: scene.wsn_variables,
+            wsn_selected_card,
+            wsn_variables,
             summary: path.to_owned(),
             title: title.to_owned(),
             directory: directory.to_owned(),
@@ -397,30 +422,30 @@ impl EventState {
             battle_round: BattleRound::default(),
             card_activation: None,
             effect_targets: None,
-            party_beasts: scene.party_beasts,
+            party_beasts,
             field_card_report: None,
             music: previous_music.to_owned(),
-            wsn_music: scene.wsn_music,
+            wsn_music,
             audio: Vec::new(),
-            variables: scene.flags.ok().map(|flags| NextVariables {
+            variables: flags.ok().map(|flags| NextVariables {
                 flags,
                 ..NextVariables::default()
             }),
             classic: true,
-            classic_steps: scene.steps,
-            classic_compatibility: scene.compatibility,
-            classic_companions: scene.companions,
+            classic_steps,
+            classic_compatibility,
+            classic_companions,
             bgm: Vec::new(),
             sounds: Vec::new(),
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
             visual_playback: None,
             waits_ms: Vec::new(),
-            backgrounds: scene.backgrounds,
+            backgrounds,
             moved_menu_cards: HashMap::new(),
             restrictions: Restrictions::default(),
-            party_visible: scene.party_visible,
-            info_cards: scene.info_cards,
+            party_visible,
+            info_cards,
             inn_state,
             status,
         }

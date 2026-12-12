@@ -280,8 +280,7 @@ impl Session {
                         Area::load(&state.directory, id).map_err(|error| at(&area.path, error))?;
                     area = destination;
                     state.leave_battle();
-                    state.battle_round.ending_defeat = false;
-                    state.battle_round.result_battle_id = None;
+                    state.battle_round.clear_result_context();
                     state.backgrounds = area.backgrounds.clone();
                     state.moved_menu_cards.clear();
                     state.selected = None;
@@ -306,14 +305,7 @@ impl Session {
                 Outcome::BattleStart(id) => {
                     state.leave_card_event(true)?;
                     let (battle, opening) = Battle::load(&state.directory, id)?;
-                    let previous_music = state.battle_round.previous_music.take();
-                    state.leave_battle();
-                    state.begin_battle_music(&battle, previous_music);
-                    state.initialize_death_events(&battle);
-                    state.battle = Some(battle);
-                    state.battle_decks = vec![BattleDeck::default(); state.status.len()];
-                    state.battle_round.ending_defeat = false;
-                    state.battle_round.result_battle_id = None;
+                    state.enter_battle(battle);
                     frames = vec![Frame::entry(opening)];
                 }
                 Outcome::Message(choices, view) => {
@@ -403,15 +395,8 @@ impl Session {
                                 } else {
                                     battle.result_event(won)
                                 };
-                                state.leave_battle();
-                                if won && !state.classic {
-                                    state.elapse_party_time();
-                                }
-                                state.selected = None;
-                                state.battle_round.result = Some(won);
-                                state.battle_round.ending_defeat = !won;
+                                state.finish_battle(won, event.as_ref().map(|_| battle.id));
                                 if let Some(roots) = event {
-                                    state.battle_round.result_battle_id = Some(battle.id);
                                     frames = vec![Frame::entry(roots)];
                                     continue;
                                 }
@@ -436,8 +421,7 @@ impl Session {
                             true,
                         );
                     }
-                    state.battle_round.ending_defeat = false;
-                    state.battle_round.result_battle_id = None;
+                    state.battle_round.clear_result_context();
                     let view = state
                         .area_view(&area)
                         .map_err(|error| at(&area.path, error))?;

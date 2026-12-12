@@ -51,6 +51,7 @@ pub(crate) use area_queries::{
 };
 pub(crate) use area_session::{
     area_beasts, area_has_keycode, area_items, area_skills, select_area_cast, AreaSkillResult,
+    AreaState,
 };
 pub(crate) use background::{
     change_classic_background, classic_background_names, is_effect_booster_path,

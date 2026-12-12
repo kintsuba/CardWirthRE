@@ -816,6 +816,7 @@ def check_battle(root):
     assert defeated["result"]["message"] == "敵を倒した。"
     assert won["result"]["battle_result"] == "victory"
     assert won["result"]["message"] == "勝利報酬を受け取った。"
+    assert won["result"]["background_layers"] == layers
     assert returned["result"]["inn_saved"]
     assert returned["result"]["money"] == 4125
     status, inventory = engine_requests(
@@ -1150,7 +1151,8 @@ def write_audio_fixture(path):
 <Events>{event(1, opening)}</Events></Area>"""
     destination = f"""<Area><Property><Id>8</Id><Name>音声の確認</Name></Property>
 <Events>{event(1, '<Play type="Sound" path="Material/effect.wav"/>')}</Events>
-<MenuCards>{menu(1, "BGMを継続する戦闘")}{menu(2, "副音声を変更する戦闘")}</MenuCards></Area>"""
+<MenuCards>{menu(1, "BGMを継続する戦闘")}{menu(2, "副音声を変更する戦闘")}
+{menu(3, "逃走イベントから戻る戦闘")}</MenuCards></Area>"""
     enemy = """<CastCard><Property><Id>1</Id><Name>試験相手</Name><Level>1</Level>
 <Life max="20">20</Life><Status><Bind duration="10"/></Status></Property></CastCard>"""
     def battle(id, music, round_contents):
@@ -1165,12 +1167,23 @@ def write_audio_fixture(path):
                         '<Play type="Bgm" channel="1" fadein="150"/>'
                         '<Talk type="Message"><Text>副音声だけを停止しました。</Text></Talk>')
     replacing = battle(2, '<MusicPath channel="1" volume="55" loopcount="2" fadein="300">Material/battle.wav</MusicPath>', "")
+    escaping = replacing.replace("<Id>2</Id>", "<Id>3</Id>", 1).replace(
+        "</Events>", event(2, '<Call type="Package" call="1"/>'
+                           '<Talk type="Message"><Text>呼び出し元に戻りました。</Text></Talk>') + "</Events>"
+    )
+    escape_package = """<Package><Property><Id>1</Id><Name>逃走先の選択</Name></Property>
+<Events><Event><Contents><Talk type="Message"><Text>逃走先を選んでください。</Text><Contents>
+<ContentsLine><Start name="行き止まり"/><Set type="Flag" flag="開門" value="False"/>
+<Change type="Area" id="99"/></ContentsLine>
+<Change type="Area" name="帰還" id="8"/>
+</Contents></Talk></Contents></Event></Events></Package>"""
     summary = SUMMARY.replace("風待ちの塔", "WSN 主音声と副音声", 1).replace(
         "依頼です。\n来たれ冒険者。", "主音声と副音声の再生・停止と戦闘前の音声への復帰を確かめます。", 1
     )
     files = {
         "Summary.xml": summary, "Area/07.xml": area, "Area/08.xml": destination,
         "Battle/01.xml": continuing, "Battle/02.xml": replacing, "CastCard/01.xml": enemy,
+        "Battle/03.xml": escaping, "Package/01.xml": escape_package,
         "Material/塔.bmp": ART,
     }
     for file, data in files.items():
@@ -1233,6 +1246,22 @@ def check_audio(root):
     )]
     assert resumed["audio"] == [main, restored] and resumed["bgm"] == [main["path"]]
     assert "audio" not in continued
+
+    escape_inn = root / "escape-inn.json"
+    _, ready, pending, denied, broken, retried, returned, saved = engine_requests(
+        start | dict(inn_path=str(escape_inn)), dict(command="click", id=2),
+        dict(command="escape_battle"), dict(command="suspend"), choose, choose,
+        dict(command="choose", id=1), dict(command="save_adventure"),
+    )
+    assert ready["result"]["audio"] == [battle_music]
+    assert pending["result"]["message"] == "逃走先を選んでください。"
+    assert "only be saved in an idle area" in denied["error"]
+    assert broken["error"] == retried["error"] == "no WSN area with ID 99"
+    assert returned["result"]["phase"] == "area" and returned["result"]["audio"] == [restored, effect]
+    assert "battle" not in returned["result"]
+    assert saved["result"]["adventure_saved"]
+    checkpoint = json.loads(escape_inn.read_bytes())["next_checkpoint"]
+    assert checkpoint["flags"]["開門"]["value"] is True
 
 
 def check_effect_ignition(root):

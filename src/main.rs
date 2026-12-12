@@ -77,6 +77,25 @@ struct AreaSession {
     music: String,
 }
 
+impl AreaSession {
+    fn apply_runtime_state(&mut self, state: scenario_runtime::AreaState) {
+        self.scene = state.scene;
+        self.inn_state = state.inn_state;
+        self.status = state.status;
+        self.conversation.set_selection(state.selected);
+        self.battle = None;
+    }
+
+    fn resume_effect(&mut self) -> Result<(), String> {
+        self.conversation.resume_effect(
+            &mut self.inn_state,
+            &mut self.status,
+            &self.directory,
+            &mut self.scene,
+        )
+    }
+}
+
 fn open_event(
     summary_path: &Path,
     summary: scenario::Summary,
@@ -356,15 +375,8 @@ fn advance_area_with_budget(
                     .flatten()
                     .filter_map(Value::as_u64),
             );
-            (session.inn_state, session.status) = runtime.battle_party();
-            session.scene = runtime.area_scene();
-            session.conversation.set_selection(runtime.area_selection());
-            session.conversation.resume_effect(
-                &mut session.inn_state,
-                &mut session.status,
-                &session.directory,
-                &mut session.scene,
-            )?;
+            session.apply_runtime_state(runtime.into_area_state());
+            session.resume_effect()?;
             if session.conversation.area_change.is_some() {
                 let mut result = advance_area_with_budget(session, area_budget)?;
                 prepend_classic_signals(&mut result, "bgm", &json!(bgm));
@@ -499,7 +511,7 @@ fn finish_area_action_with_budget(
 ) -> Result<Value, String> {
     let mut result = next_view(&session.title, result, &battle);
     if result["finished"] == true {
-        let (mut inn_state, status) = battle.battle_party();
+        let (mut inn_state, status) = battle.into_finished_area_party();
         if !matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
@@ -520,9 +532,9 @@ fn finish_area_action_with_budget(
         session.battle = Some(battle);
         return Ok(result);
     }
-    let (inn_state, mut status) = battle.battle_party();
-    if inn_state.party.members.is_none() {
-        status.clear();
+    let mut state = battle.into_area_state();
+    if state.inn_state.party.members.is_none() {
+        state.status.clear();
     }
     let area_change = result["classic_area_change"].as_i64().map(|id| id as i32);
     let mut updated = session.clone();
@@ -530,36 +542,18 @@ fn finish_area_action_with_budget(
     if !effect_pending || area_change.is_some() {
         updated.conversation.finish_battle();
     }
-    let selected = if area_change.is_some() || effect_pending {
-        battle.area_selection()
-    } else {
-        updated.conversation.selection()
-    };
-    let scene = battle.area_scene();
-    updated.conversation.set_selection(selected.filter(|&cast| {
-        match cast {
-            scenario_runtime::Selected::Party(slot) => status
-                .get(usize::from(slot))
-                .is_some_and(|status| !status.vanished),
-            scenario_runtime::Selected::Companion(id) => {
-                scene.companions.selected_status(id).is_some()
-            }
-            scenario_runtime::Selected::Enemy(_) => false,
-        }
-    }));
-    updated.conversation.area_change = area_change;
-    updated.inn_state = inn_state;
-    updated.status = status;
-    updated.scene = scene;
-    updated.battle = None;
-    if effect_pending && area_change.is_none() {
-        updated.conversation.resume_effect(
-            &mut updated.inn_state,
-            &mut updated.status,
-            &updated.directory,
-            &mut updated.scene,
-        )?;
+    // Ordinary battle return keeps the area's selection. A destination or a
+    // suspended effect receives the runtime selection instead.
+    if area_change.is_none() && !effect_pending {
+        state.selected = updated.conversation.selection();
     }
+    state.selected = state.scene.valid_selection(state.selected, &state.status);
+    updated.apply_runtime_state(state);
+    updated.conversation.area_change = area_change;
+    if effect_pending && area_change.is_none() {
+        updated.resume_effect()?;
+    }
+    // Keep the previous session and its pending input until area entry succeeds.
     let mut next = advance_area_with_budget(&mut updated, area_budget)?;
     *session = updated;
     for key in [
