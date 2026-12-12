@@ -310,6 +310,7 @@ impl Parser<'_> {
         match word.as_str() {
             "true" => return Some(Value::Boolean(true)),
             "false" => return Some(Value::Boolean(false)),
+            "newline" => return Some(Value::Text("\n".into())),
             "not" => match self.expression(2, depth)? {
                 Value::Boolean(value) => return Some(Value::Boolean(!value)),
                 _ => return None,
@@ -404,6 +405,16 @@ fn binary(operator: &str, left: Value, right: Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::{evaluate, Value, Variables};
+
+    #[test]
+    fn newline_is_a_case_insensitive_string_constant() {
+        let variables = Variables::new();
+        assert_eq!(
+            evaluate(r#""A" ~ NeWlInE ~ "B""#, &variables, 0),
+            Some(Value::Text("A\nB".into()))
+        );
+        assert_eq!(evaluate("NEWLINE()", &variables, 0), None);
+    }
 
     #[test]
     fn min_requires_one_or_more_numeric_arguments() {
