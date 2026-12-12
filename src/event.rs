@@ -26,6 +26,7 @@ pub struct Conversation {
     pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>)>,
     pub bgm: Vec<String>,
     pub sounds: Vec<String>,
+    pub(crate) audio: Vec<crate::wsn_audio::Audio>,
     pub(crate) waits_ms: Vec<u64>,
     completion: Option<bool>,
     pub(crate) game_over: bool,
@@ -50,6 +51,7 @@ pub(crate) struct Scene {
     pub(crate) wsn_path: Option<PathBuf>,
     pub(crate) wsn_identity: Option<[String; 2]>,
     pub(crate) party_environment: crate::wsn::PartyEnvironment,
+    pub(crate) wsn_music: crate::wsn_audio::Music,
     pub(crate) wsn_selected_card: Option<scenario_runtime::WsnSelectedCard>,
     pub(crate) wsn_variables: crate::wsn_expression::Variables,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
@@ -129,6 +131,7 @@ impl Scene {
             wsn_path: None,
             wsn_identity: None,
             party_environment: Default::default(),
+            wsn_music: Default::default(),
             wsn_selected_card: None,
             wsn_variables: HashMap::new(),
             flags,
@@ -367,6 +370,7 @@ pub(crate) enum Kind {
     BreakEffect,
     Music(String),
     Sound(String),
+    WsnAudio(crate::wsn_audio::Audio),
     Wait(i32),
     ElapseTime,
     SelectMember {
@@ -821,6 +825,7 @@ impl Conversation {
         self.jump_depth = 0;
         self.bgm.clear();
         self.sounds.clear();
+        self.audio.clear();
     }
 
     pub(crate) fn roots(&self) -> impl Iterator<Item = (&[Node], usize)> {
@@ -987,6 +992,7 @@ impl Conversation {
             if learning.remaining > 0 {
                 self.bgm.clear();
                 self.sounds.clear();
+                self.audio.clear();
                 self.waits_ms.clear();
                 return Ok(());
             }
@@ -1030,6 +1036,7 @@ impl Conversation {
     ) -> Result<(), String> {
         self.bgm.clear();
         self.sounds.clear();
+        self.audio.clear();
         self.waits_ms.clear();
         self.current = None;
         self.dialogue_line = None;
@@ -1101,6 +1108,12 @@ impl Conversation {
                 Kind::BranchIsBattle => next = self.boolean_child(node, false, scene)?,
                 Kind::BreakEffect => break,
                 Kind::Sound(path) => self.sounds.push(path.clone()),
+                Kind::WsnAudio(audio) => audio.emit(
+                    &mut scene.wsn_music,
+                    &mut self.bgm,
+                    &mut self.sounds,
+                    &mut self.audio,
+                ),
                 Kind::Wait(tenths) => self.waits_ms.push(classic_wait_ms(*tenths)),
                 Kind::ElapseTime => {
                     inn_state
@@ -1510,6 +1523,7 @@ impl Conversation {
                     }
                     let previous = self.selected_slot();
                     let mut selected = previous;
+                    let sound_start = self.sounds.len();
                     let vanished = effect.apply_in_area(
                         &mut selected,
                         status,
@@ -1518,6 +1532,13 @@ impl Conversation {
                         &mut self.sounds,
                         scene.compatibility.cancel_before_redisposition,
                     )?;
+                    if scene.wsn_path.is_some() {
+                        self.audio.extend(
+                            self.sounds[sound_start..]
+                                .iter()
+                                .map(|path| crate::wsn_audio::Audio::sound(path)),
+                        );
+                    }
                     if selected != previous {
                         self.selected = selected.map(scenario_runtime::Selected::Party);
                     }
@@ -2364,6 +2385,7 @@ pub(crate) fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation 
         pending_effect: None,
         bgm: Vec::new(),
         sounds: Vec::new(),
+        audio: Vec::new(),
         waits_ms: Vec::new(),
         completion: None,
         game_over: false,

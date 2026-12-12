@@ -47,10 +47,9 @@ impl Session {
         for companion in &mut state.classic_companions.0 {
             companion.state.deck = BattleDeck::default();
         }
+        state.begin_battle_music(&battle, None);
         state.battle = Some(battle.clone());
-        state.battle_round.previous_music = Some(previous_music.to_owned());
         state.initialize_death_events(&battle);
-        state.play_music(&battle.music);
         let view = session.advance(state, vec![Frame::entry(opening)])?;
         Ok((session, view))
     }
@@ -117,6 +116,7 @@ impl Session {
             wsn_path: self.state.wsn_path.clone(),
             wsn_identity: self.state.wsn_identity.clone(),
             party_environment: self.state.party_environment,
+            wsn_music: self.state.wsn_music.clone(),
             wsn_selected_card: self.state.wsn_selected_card.clone(),
             wsn_variables: self.state.wsn_variables.clone(),
             flags: Ok(flags),
@@ -377,6 +377,7 @@ fn with_area_cards<T>(
         wsn_path: scene.wsn_path.clone(),
         wsn_identity: scene.wsn_identity.clone(),
         party_environment: scene.party_environment,
+        wsn_music: Default::default(),
         wsn_selected_card: None,
         wsn_variables: HashMap::new(),
         flags: Err(String::new()),
@@ -487,6 +488,8 @@ impl EventState {
             party_beasts: scene.party_beasts,
             field_card_report: None,
             music: previous_music.to_owned(),
+            wsn_music: scene.wsn_music,
+            audio: Vec::new(),
             variables: scene.flags.ok().map(|flags| NextVariables {
                 flags,
                 ..NextVariables::default()

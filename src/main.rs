@@ -5,6 +5,7 @@ mod scenario;
 mod scenario_runtime;
 mod skill;
 mod wsn;
+mod wsn_audio;
 mod wsn_checkpoint;
 mod wsn_expression;
 mod wsn_variables;
@@ -228,6 +229,9 @@ fn view(session: &AreaSession) -> Result<Value, String> {
             .write_classic_view(&mut result, &session.status);
     }
     result["sounds"] = json!(session.conversation.sounds);
+    if !session.conversation.audio.is_empty() {
+        result["audio"] = json!(session.conversation.audio);
+    }
     if session.scene.wsn_path.is_some()
         && result["phase"] == "area"
         && result["finished"] != true
@@ -271,6 +275,7 @@ fn advance_area_with_budget(
 ) -> Result<Value, String> {
     let mut bgm = Vec::new();
     let mut sounds = Vec::new();
+    let mut audio = Vec::new();
     let mut waits = Vec::new();
     while let Some(id) = session.conversation.area_change.take() {
         *area_budget = area_budget
@@ -292,6 +297,13 @@ fn advance_area_with_budget(
         };
         bgm.append(&mut session.conversation.bgm);
         sounds.append(&mut session.conversation.sounds);
+        audio.extend(
+            session
+                .conversation
+                .audio
+                .drain(..)
+                .map(|signal| json!(signal)),
+        );
         waits.append(&mut session.conversation.waits_ms);
         conversation.set_selection(session.conversation.selection());
         session.scene.party_visible = true;
@@ -328,8 +340,16 @@ fn advance_area_with_budget(
         let result = runtime.area_event_effect(effect, session.conversation.selection())?;
         bgm.append(&mut session.conversation.bgm);
         sounds.append(&mut session.conversation.sounds);
+        audio.extend(
+            session
+                .conversation
+                .audio
+                .drain(..)
+                .map(|signal| json!(signal)),
+        );
         waits.append(&mut session.conversation.waits_ms);
         if result["phase"] == "area" && result["classic_area_change"].is_null() {
+            audio.extend(result["audio"].as_array().into_iter().flatten().cloned());
             for (key, signals) in [("bgm", &mut bgm), ("sounds", &mut sounds)] {
                 signals.extend(
                     result[key]
@@ -360,6 +380,7 @@ fn advance_area_with_budget(
                 let mut result = advance_area_with_budget(session, area_budget)?;
                 prepend_classic_signals(&mut result, "bgm", &json!(bgm));
                 prepend_classic_signals(&mut result, "sounds", &json!(sounds));
+                prepend_classic_signals(&mut result, "audio", &Value::Array(audio));
                 prepend_classic_signals(&mut result, "waits_ms", &json!(waits));
                 return Ok(result);
             }
@@ -369,6 +390,7 @@ fn advance_area_with_budget(
             finish_area_action_with_budget(session, runtime, result, true, area_budget)?;
         prepend_classic_signals(&mut result, "bgm", &json!(bgm));
         prepend_classic_signals(&mut result, "sounds", &json!(sounds));
+        prepend_classic_signals(&mut result, "audio", &Value::Array(audio));
         prepend_classic_signals(&mut result, "waits_ms", &json!(waits));
         return Ok(result);
     }
@@ -395,11 +417,19 @@ fn advance_area_with_budget(
         )?;
         let bgm = std::mem::take(&mut session.conversation.bgm);
         let sounds = std::mem::take(&mut session.conversation.sounds);
+        audio.extend(
+            session
+                .conversation
+                .audio
+                .drain(..)
+                .map(|signal| json!(signal)),
+        );
         let mut result =
             finish_area_action_with_budget(session, battle, result, false, area_budget)?;
         for (key, signals) in [
             ("bgm", json!(bgm)),
             ("sounds", json!(sounds)),
+            ("audio", Value::Array(audio)),
             ("waits_ms", json!(waits)),
         ] {
             prepend_classic_signals(&mut result, key, &signals);
@@ -436,6 +466,8 @@ fn advance_area_with_budget(
         scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
     let mut result = view(session)?;
+    session.conversation.audio.clear();
+    prepend_classic_signals(&mut result, "audio", &Value::Array(audio));
     if !waits.is_empty() {
         result["waits_ms"] = json!(waits);
     }
@@ -551,8 +583,8 @@ fn finish_area_action_with_budget(
             next[key] = value.clone();
         }
     }
-    if resume || area_change.is_some() {
-        for key in ["bgm", "sounds"] {
+    if resume || area_change.is_some() || session.scene.wsn_path.is_some() {
+        for key in ["bgm", "sounds", "audio"] {
             prepend_classic_signals(&mut next, key, &result[key]);
         }
     }

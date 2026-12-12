@@ -58,6 +58,8 @@ struct Checkpoint {
     steps: HashMap<String, ClassicStep>,
     variants: crate::wsn_expression::Variables,
     music: String,
+    #[serde(default)]
+    wsn_music: Option<crate::wsn_audio::Music>,
 }
 
 pub(crate) fn is_wsn(value: &Value) -> bool {
@@ -115,6 +117,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         steps: scene.steps.clone()?,
         variants: scene.wsn_variables.clone(),
         music: session.music.clone(),
+        wsn_music: Some(scene.wsn_music.clone()),
     };
     inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
 }
@@ -201,10 +204,22 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         Selected::Enemy(_) => false,
     });
     conversation.set_selection(selected);
-    if !saved.music.is_empty() {
-        conversation.bgm.push(saved.music.clone());
+    let playback: Vec<_> = if let Some(music) = saved.wsn_music {
+        music.tracks().cloned().collect()
+    } else if !saved.music.is_empty() {
+        vec![crate::wsn_audio::Playback::bgm(&saved.music, 0)]
+    } else {
+        Vec::new()
+    };
+    for track in playback {
+        crate::wsn_audio::Audio::bgm(track).emit(
+            &mut scene.wsn_music,
+            &mut conversation.bgm,
+            &mut conversation.sounds,
+            &mut conversation.audio,
+        );
     }
-    let session = AreaSession {
+    let mut session = AreaSession {
         title: summary.title,
         conversation,
         cards,
@@ -219,6 +234,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         music: saved.music,
     };
     let mut result = crate::view(&session)?;
+    session.conversation.audio.clear();
     result["scenario_path"] = json!(session.area_path);
     Ok((session, result))
 }

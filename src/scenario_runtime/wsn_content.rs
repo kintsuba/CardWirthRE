@@ -110,11 +110,26 @@ pub(super) fn read_battle(path: &Path, id: u32) -> Result<Battle, String> {
             classic_state: Some(state.clone()),
         });
     }
+    let music = child(props, "MusicPath");
+    let continues = bool_value(
+        music
+            .and_then(|node| node.attribute("continue"))
+            .filter(|value| !value.is_empty())
+            .unwrap_or("False"),
+        "battle MusicPath continue",
+    )?;
     Ok(Battle {
         id,
         name: text(props, "Name").to_owned(),
         path: path.to_owned(),
-        music: text(props, "MusicPath").replace('\\', "/"),
+        music: BattleMusic::Wsn {
+            playback: crate::wsn_audio::Playback::read(
+                music,
+                text(props, "MusicPath"),
+                crate::wsn_audio::Kind::Bgm,
+            )?,
+            continues,
+        },
         can_escape: child(props, "RunAway")
             .map(|node| bool_value(node.text().unwrap_or("True"), "battle RunAway"))
             .transpose()?

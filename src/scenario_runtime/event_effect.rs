@@ -724,8 +724,8 @@ impl EventState {
             0,
             6,
         )?;
-        if result.is_some() {
-            self.sounds.extend(effect.sound.iter().cloned());
+        if let (Some(_), Some(sound)) = (&result, &effect.sound) {
+            self.play_sound(sound);
         }
         if let Selected::Party(slot) = target {
             let status = &self.status[usize::from(slot)];

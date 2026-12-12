@@ -209,6 +209,24 @@ WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `
 
 `background_layers` は描画順のレイヤー、`party_visible` は冒険者カードの表示状態です。`bgm` と `sounds` はその入力に対して発生した音声指定です。ひとつの応答で受け取った音声指定は一度再生し、画面の再描画時は再生済みの指定を使い回さないようにします。
 
+WSN では、パスで指定された音声操作を発生順に `audio` に入れます。操作がない応答では省略します。各項目は `kind`（`bgm` または `sound`）、`path`、`volume`（音量の百分率）、`loopcount`（再生回数。0 は無限）、`channel`（0 は主音声、1 は副音声）、`fadein`（ミリ秒）を持ちます。省略時の `volume / loopcount / channel / fadein` は BGM が `100 / 0 / 0 / 0`、効果音が `100 / 1 / 0 / 0` です。
+
+```json
+{
+  "audio": [
+    {"kind":"bgm","path":"Material/main.wav","volume":100,"loopcount":0,"channel":0,"fadein":0},
+    {"kind":"bgm","path":"Material/sub.wav","volume":65,"loopcount":3,"channel":1,"fadein":240},
+    {"kind":"sound","path":"Material/sub-effect.wav","volume":35,"loopcount":2,"channel":1,"fadein":80}
+  ],
+  "bgm": ["Material/main.wav"],
+  "sounds": []
+}
+```
+
+範囲外のチャンネル指定は無視します。BGM の `path` が空なら指定チャンネルを停止し、`fadein` を停止時のフェード時間として使います。空パスの効果音は省略します。戦闘の `MusicPath continue="True"` は開始時の BGM を発行しません。戦闘終了時に、戦闘前に選んでいたチャンネルの BGM に変更があれば、元のパス・音量・再生回数で復帰を指示します。
+
+パス指定の再生には、`audio` がある応答では `audio`、従来の応答では `bgm` と `sounds` を使えます。WSN の `bgm` と `sounds` には、互換用にチャンネル0のパスだけが入ります。埋め込みの効果音は従来どおり `embedded_sounds` から取得します。
+
 色セルは `kind: "color"` のレイヤーです。位置・寸法に加え、`rgba`（RGBA 各成分は 0〜255）、`blend`（0 通常、2 加算、3 減算、4 乗算）、`gradient`（0 なし、1 左から右、2 上から下）を返します。グラデーションがある場合は `end_rgba` に終点の色を返します。
 
 文字セルは `kind: "text"` のレイヤーです。位置・寸法に加え、本文の `text`、書体名の `font`、大きさの `font_size`、文字色の `rgba`、書式の `style` を返します。`style` は太字 1、斜体 2、下線 4、取り消し線 8、縁取り 16、縦書き 32 のビットの組み合わせです。縁取りがあれば `border` に `kind`（0 外側、1 内側）、`rgba`、`width` が入ります。WSN でアンチエイリアスの指定が有効なら `antialias: true` が入ります。

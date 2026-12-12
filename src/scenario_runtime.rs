@@ -106,6 +106,7 @@ enum Action {
     },
     Music(String),
     Sound(String),
+    WsnAudio(crate::wsn_audio::Audio),
     Wait(i32),
     ClassicWait(i32),
     ElapseTime,
@@ -896,11 +897,19 @@ struct Battle {
     id: u32,
     name: String,
     path: PathBuf,
-    music: String,
+    music: BattleMusic,
     can_escape: bool,
     auto_arrange: bool,
     enemies: Vec<Enemy>,
     events: Vec<TriggeredEvent>,
+}
+
+enum BattleMusic {
+    Legacy(String),
+    Wsn {
+        playback: crate::wsn_audio::Playback,
+        continues: bool,
+    },
 }
 
 struct Enemy {
@@ -1001,7 +1010,7 @@ impl Battle {
                 id,
                 name: wid.name.clone(),
                 path: wid.path.clone(),
-                music,
+                music: BattleMusic::Legacy(music),
                 can_escape: true,
                 auto_arrange,
                 enemies,
@@ -1865,17 +1874,12 @@ impl Session {
                 Outcome::BattleStart(id) => {
                     state.leave_card_event(true)?;
                     let (battle, opening) = Battle::load(&state.directory, id)?;
-                    let previous_music = state
-                        .battle_round
-                        .previous_music
-                        .take()
-                        .unwrap_or_else(|| state.music.clone());
+                    let previous_music = state.battle_round.previous_music.take();
                     state.leave_battle();
-                    state.play_music(&battle.music);
+                    state.begin_battle_music(&battle, previous_music);
                     state.initialize_death_events(&battle);
                     state.battle = Some(battle);
                     state.battle_decks = vec![BattleDeck::default(); state.status.len()];
-                    state.battle_round.previous_music = Some(previous_music);
                     state.battle_round.ending_defeat = false;
                     state.battle_round.result_battle_id = None;
                     frames = vec![Frame::entry(opening)];
@@ -2048,6 +2052,9 @@ impl Session {
             }
         };
         state.battle_round.write_updates(&mut view);
+        if !state.audio.is_empty() {
+            view["audio"] = json!(std::mem::take(&mut state.audio));
+        }
         let camp_open = self.camp_open
             && view["phase"] == "area"
             && Rc::ptr_eq(&self.area, &area)
@@ -3595,6 +3602,8 @@ struct EventState {
     classic_compatibility: event::ClassicCompatibility,
     classic_companions: Companions,
     music: String,
+    wsn_music: crate::wsn_audio::Music,
+    audio: Vec<crate::wsn_audio::Audio>,
     bgm: Vec<String>,
     sounds: Vec<String>,
     embedded_sounds: Vec<Value>,
@@ -3761,6 +3770,8 @@ impl EventState {
             party_beasts: PartyBeasts::new(),
             field_card_report: None,
             music: String::new(),
+            wsn_music: Default::default(),
+            audio: Vec::new(),
             variables: None,
             classic: false,
             classic_steps: Ok(HashMap::new()),
@@ -3965,7 +3976,8 @@ impl EventState {
                     return Ok(Outcome::Complete);
                 }
                 Action::Music(track) => self.play_music(track),
-                Action::Sound(sound) => self.sounds.push(sound.clone()),
+                Action::Sound(sound) => self.play_sound(sound),
+                Action::WsnAudio(audio) => self.emit_wsn_audio(audio),
                 Action::Wait(value) => {
                     // NEXT v7 uses tenths of a second or negative milliseconds.
                     let millis = u64::from(value.unsigned_abs()) * if *value < 0 { 1 } else { 100 };
@@ -7224,7 +7236,7 @@ impl EventState {
 
     fn play_effect_sound(&mut self, sound: &EffectSound) {
         match sound {
-            EffectSound::Path(path) => self.sounds.push(path.clone()),
+            EffectSound::Path(path) => self.play_sound(path),
             EffectSound::Embedded(data) => self.embedded_sounds.push(json!({
                 "before_sound_index": self.sounds.len(), "sound_bytes": data,
             })),
@@ -8868,6 +8880,8 @@ mod tests {
                 party_beasts: HashMap::new(),
                 field_card_report: None,
                 music: String::new(),
+                wsn_music: Default::default(),
+                audio: Vec::new(),
                 classic: false,
                 classic_steps: Ok(HashMap::new()),
                 classic_compatibility: event::ClassicCompatibility::default(),
@@ -8957,6 +8971,8 @@ mod tests {
             party_beasts: HashMap::new(),
             field_card_report: None,
             music: String::new(),
+            wsn_music: Default::default(),
+            audio: Vec::new(),
             variables: None,
             classic: false,
             classic_steps: Ok(HashMap::new()),
@@ -9030,6 +9046,8 @@ mod tests {
             party_beasts: HashMap::new(),
             field_card_report: None,
             music: String::new(),
+            wsn_music: Default::default(),
+            audio: Vec::new(),
             variables: None,
             classic: false,
             classic_steps: Ok(HashMap::new()),

@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import struct
 import tempfile
+import wave
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from engine_test_client import engine_requests
@@ -832,6 +834,116 @@ def check_round_and_defeat_settings(root):
         assert followup["result"]["message"] == "ラウンド終了"
 
 
+def write_audio_fixture(path):
+    def event(number, contents):
+        return f"""<Event><Ignitions><Number>{number}</Number></Ignitions>
+<Contents><ContentsLine>{contents}</ContentsLine></Contents></Event>"""
+
+    def menu(id, name):
+        return f"""<MenuCard><Property><Name>{name}</Name></Property>
+<Events>{event(1, f'<Start type="Battle" id="{id}"/>')}</Events></MenuCard>"""
+
+    opening = r"""
+<Set type="Flag" flag="開門" value="True"/>
+<Play type="Bgm" path="Material\main.wav"/>
+<Play type="Bgm" path="Material/sub.wav" channel="1" volume="65" loopcount="3" fadein="240"/>
+<Play type="Bgm" path="Material/invalid.wav" channel="-1"/>
+<Play type="Bgm" path="Material/invalid.wav" channel="2"/>
+<Play type="Sound" path="Material/effect.wav" channel="0" volume="100" loopcount="1" fadein="0"/>
+<Play type="Sound" path="Material/sub-effect.wav" channel="1" volume="35" loopcount="2" fadein="80"/>
+<Play type="Sound" path="Material/invalid.wav" channel="2"/>
+<Play type="Sound" path="" channel="1"/>
+<Change type="Area" id="8"/>
+"""
+    area = f"""<Area><Property><Id>7</Id><Name>音声の開始</Name></Property>
+<Events>{event(1, opening)}</Events></Area>"""
+    destination = f"""<Area><Property><Id>8</Id><Name>音声の確認</Name></Property>
+<Events>{event(1, '<Play type="Sound" path="Material/effect.wav"/>')}</Events>
+<MenuCards>{menu(1, "BGMを継続する戦闘")}{menu(2, "副音声を変更する戦闘")}</MenuCards></Area>"""
+    enemy = """<CastCard><Property><Id>1</Id><Name>試験相手</Name><Level>1</Level>
+<Life max="20">20</Life><Status><Bind duration="10"/></Status></Property></CastCard>"""
+    def battle(id, music, round_contents):
+        return f"""<Battle><Property><Id>{id}</Id><Name>音声の試験</Name>{music}</Property>
+<EnemyCards><EnemyCard><Property><Id>1</Id><Flag>開門</Flag></Property></EnemyCard></EnemyCards>
+<Events>
+{event(5, '<Set type="Flag" flag="開門" value="True"/>')}
+{event(-1, round_contents + '<Set type="Flag" flag="開門" value="False"/>')}
+</Events></Battle>"""
+
+    continuing = battle(1, '<MusicPath continue="True" channel="1">Material/battle.wav</MusicPath>',
+                        '<Play type="Bgm" channel="1" fadein="150"/>'
+                        '<Talk type="Message"><Text>副音声だけを停止しました。</Text></Talk>')
+    replacing = battle(2, '<MusicPath channel="1" volume="55" loopcount="2" fadein="300">Material/battle.wav</MusicPath>', "")
+    summary = SUMMARY.replace("風待ちの塔", "WSN 主音声と副音声", 1).replace(
+        "依頼です。\n来たれ冒険者。", "主音声と副音声の再生・停止と戦闘前の音声への復帰を確かめます。", 1
+    )
+    files = {
+        "Summary.xml": summary, "Area/07.xml": area, "Area/08.xml": destination,
+        "Battle/01.xml": continuing, "Battle/02.xml": replacing, "CastCard/01.xml": enemy,
+        "Material/塔.bmp": ART,
+    }
+    for file, data in files.items():
+        target = path / file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    rate = 8000
+    for name, frequency, seconds in (
+        ("main", 261.63, 1), ("sub", 392, 4), ("battle", 523.25, 2),
+        ("effect", 659.25, 0.18), ("sub-effect", 880, 0.22),
+    ):
+        with wave.open(str(path / "Material" / f"{name}.wav"), "wb") as sound:
+            sound.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+            sound.writeframes(b"".join(
+                struct.pack("<h", round(2100 * math.sin(math.tau * frequency * sample / rate)))
+                for sample in range(round(rate * seconds))
+            ))
+    return path / "Summary.xml"
+
+
+def check_audio(root):
+    path = write_audio_fixture(root / "audio")
+    inn = root / "audio-inn.json"
+    start = dict(command="start", path=str(path), inn_path=str(inn), member_levels=[3])
+    continue_bgm = dict(command="click", id=0)
+    replace_bgm = dict(command="click", id=1)
+    turn = dict(command="start_battle_round")
+    choose = dict(command="choose", id=0)
+
+    def audio(kind, path, channel=0, volume=100, loopcount=None, fadein=0):
+        return dict(kind=kind, path=f"Material/{path}.wav" if path else "",
+                    channel=channel, volume=volume, fadein=fadein,
+                    loopcount=(0 if kind == "bgm" else 1) if loopcount is None else loopcount)
+
+    main = audio("bgm", "main")
+    sub = audio("bgm", "sub", channel=1, volume=65, loopcount=3, fadein=240)
+    effect = audio("sound", "effect")
+    secondary_effect = audio("sound", "sub-effect", channel=1, volume=35, loopcount=2, fadein=80)
+    restored = sub | dict(fadein=0)
+    battle_music = audio("bgm", "battle", channel=1, volume=55, loopcount=2, fadein=300)
+    replies = engine_requests(start, continue_bgm, turn, choose, replace_bgm, turn, dict(command="suspend"))
+    assert all("result" in reply for reply in replies), replies
+    opening, continuing, stopped, returned, replacing, restored_area, suspended = [
+        reply["result"] for reply in replies
+    ]
+    assert opening["audio"] == [main, sub, effect, secondary_effect, effect]
+    assert opening["bgm"] == [main["path"]]
+    assert opening["sounds"] == [effect["path"], effect["path"]]
+    assert continuing["phase"] == "battle" and "audio" not in continuing and not continuing["bgm"]
+    assert stopped["phase"] == "message"
+    assert stopped["audio"] == [audio("bgm", "", channel=1, fadein=150)] and not stopped["bgm"]
+    assert returned["battle_result"] == "victory" and returned["audio"] == [restored]
+    assert replacing["audio"] == [battle_music] and not replacing["bgm"]
+    assert restored_area["battle_result"] == "victory" and restored_area["audio"] == [restored]
+    assert suspended["phase"] == "suspended"
+
+    resumed, continued = [reply["result"] for reply in engine_requests(
+        dict(command="resume", inn_path=str(inn)), continue_bgm
+    )]
+    assert resumed["audio"] == [main, restored] and resumed["bgm"] == [main["path"]]
+    assert "audio" not in continued
+
+
 def check_effect_ignition(root):
     def message(text):
         return f'<Talk type="Message"><Text>{text}</Text></Talk>'
@@ -1429,8 +1541,11 @@ def check_local_beasts(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
+    parser.add_argument("--audio-fixture", type=Path, metavar="DIRECTORY", help="write the audio comparison scenario")
     options = parser.parse_args()
-    if options.fixtures:
+    if options.audio_fixture:
+        print(write_audio_fixture(options.audio_fixture).resolve())
+    elif options.fixtures:
         path = options.fixtures / "風待ちの塔.wsn"
         archive_fixture(path)
         print(path.resolve())
@@ -1446,6 +1561,7 @@ if __name__ == "__main__":
             check_common_minimum()
             check_battle(Path(directory))
             check_round_and_defeat_settings(Path(directory))
+            check_audio(Path(directory))
             check_effect_ignition(Path(directory))
             check_beast_grant(Path(directory))
             check_beast_conditions()

@@ -39,6 +39,7 @@ pub(super) fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         },
         Kind::Music(track) => Action::Music(track.clone()),
         Kind::Sound(sound) => Action::Sound(sound.clone()),
+        Kind::WsnAudio(audio) => Action::WsnAudio(audio.clone()),
         Kind::Wait(value) => Action::ClassicWait(*value),
         Kind::ElapseTime => Action::ElapseTime,
         Kind::SelectMember { all, random } => Action::SelectMember {

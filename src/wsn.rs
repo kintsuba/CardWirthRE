@@ -1039,8 +1039,14 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         }
         ("Change", "Area") => Kind::ChangeArea(number(attr("id"), "area ID")?),
         ("Redisplay", "") => Kind::Redisplay,
-        ("Play", "Bgm") => Kind::Music(attr("path").replace('\\', "/")),
-        ("Play", "Sound") => Kind::Sound(attr("path").replace('\\', "/")),
+        ("Play", "Bgm") => Kind::WsnAudio(crate::wsn_audio::Audio::read(
+            xml,
+            crate::wsn_audio::Kind::Bgm,
+        )?),
+        ("Play", "Sound") => Kind::WsnAudio(crate::wsn_audio::Audio::read(
+            xml,
+            crate::wsn_audio::Kind::Sound,
+        )?),
         ("Effect", "") => {
             crate::scenario_runtime::read_wsn_effect(xml)?.map_or_else(unsupported, Kind::Effect)
         }

@@ -375,7 +375,7 @@ pub(super) struct BattleRound {
     pub(super) result: Option<bool>,
     pub(super) result_battle_id: Option<u32>,
     pub(super) ending_defeat: bool,
-    pub(super) previous_music: Option<String>,
+    pub(super) previous_music: Option<PreviousMusic>,
     orders: Vec<Option<Order>>,
     companions: Vec<u32>,
     recruited_this_round: Vec<u32>,
@@ -388,6 +388,12 @@ pub(super) struct BattleRound {
     enhancements: HashMap<Selected, [i32; 3]>,
     pub(super) dead_enemies: std::collections::HashSet<usize>,
     cancelled: std::collections::HashSet<Selected>,
+}
+
+#[derive(Clone)]
+pub(super) enum PreviousMusic {
+    Legacy(String),
+    Wsn(crate::wsn_audio::Playback),
 }
 
 impl BattleRound {
@@ -751,7 +757,7 @@ impl EventState {
         }
         self.wsn_selected_card = None;
         if let Some(track) = self.battle_round.previous_music.take() {
-            self.play_music(&track);
+            self.restore_battle_music(&track);
         }
         if let Some(members) = &mut self.inn_state.party.members {
             for member in members {
@@ -780,6 +786,64 @@ impl EventState {
             Some(Selected::Enemy(_) | Selected::Companion(_))
         ) {
             self.selected = None;
+        }
+    }
+
+    pub(super) fn begin_battle_music(&mut self, battle: &Battle, previous: Option<PreviousMusic>) {
+        self.battle_round.previous_music = match &battle.music {
+            BattleMusic::Legacy(track) => {
+                let previous =
+                    previous.unwrap_or_else(|| PreviousMusic::Legacy(self.music.clone()));
+                self.play_music(track);
+                Some(previous)
+            }
+            BattleMusic::Wsn {
+                playback,
+                continues,
+            } => {
+                if let Some(previous) = &previous {
+                    self.restore_battle_music(previous);
+                }
+                let Some(channel) = playback.index() else {
+                    self.battle_round.previous_music = previous;
+                    return;
+                };
+                let previous = previous
+                    .unwrap_or_else(|| PreviousMusic::Wsn(self.wsn_music.on_channel(channel)));
+                if !continues {
+                    self.emit_wsn_audio(&crate::wsn_audio::Audio::bgm(playback.clone()));
+                }
+                Some(previous)
+            }
+        };
+    }
+
+    fn restore_battle_music(&mut self, previous: &PreviousMusic) {
+        match previous {
+            PreviousMusic::Legacy(track) => self.play_music(track),
+            PreviousMusic::Wsn(playback) => {
+                let channel = playback.index().unwrap();
+                if self.wsn_music.on_channel(channel) != *playback {
+                    self.emit_wsn_audio(&crate::wsn_audio::Audio::bgm(playback.clone()));
+                }
+            }
+        }
+    }
+
+    pub(super) fn emit_wsn_audio(&mut self, audio: &crate::wsn_audio::Audio) {
+        audio.emit(
+            &mut self.wsn_music,
+            &mut self.bgm,
+            &mut self.sounds,
+            &mut self.audio,
+        );
+    }
+
+    pub(super) fn play_sound(&mut self, path: &str) {
+        if self.wsn_path.is_some() {
+            self.emit_wsn_audio(&crate::wsn_audio::Audio::sound(path));
+        } else {
+            self.sounds.push(path.to_owned());
         }
     }
 
@@ -1735,7 +1799,7 @@ mod tests {
             id: 1,
             name: String::new(),
             path: PathBuf::new(),
-            music: String::new(),
+            music: BattleMusic::Legacy(String::new()),
             can_escape: true,
             auto_arrange: true,
             enemies: Vec::new(),
