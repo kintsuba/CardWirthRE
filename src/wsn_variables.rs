@@ -136,13 +136,48 @@ pub(crate) fn variants(root: Node<'_, '_>, current: bool) -> Variables {
             };
             Some((
                 text(variable, "Name").to_owned(),
-                Value::from_default(
-                    variable.attribute(kind).unwrap_or("String"),
-                    variable.attribute(value).unwrap_or_default(),
-                )?,
+                variant_value(variable, kind, value, 64)?,
             ))
         })
         .collect()
+}
+
+fn variant_value(node: Node<'_, '_>, kind: &str, value: &str, depth: u8) -> Option<Value> {
+    let kind = node.attribute(kind).unwrap_or("String");
+    match kind {
+        "List" => {
+            let depth = depth.checked_sub(1)?;
+            let values = node
+                .children()
+                .filter(|element| element.has_tag_name("Value"))
+                .map(|element| variant_value(element, "type", "value", depth))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Value::List(Rc::new(values)))
+        }
+        "Structure" if text(node, "StructureName").eq_ignore_ascii_case("cardinfo") => {
+            let members = node
+                .children()
+                .filter(|element| element.has_tag_name("Member"))
+                .collect::<Vec<_>>();
+            let read = |member: Node<'_, '_>, name: &str| {
+                if !member.attribute("name")?.eq_ignore_ascii_case(name)
+                    || member.attribute("type")? != "Number"
+                {
+                    return None;
+                }
+                member.attribute("value")?.parse::<i64>().ok()
+            };
+            let (cast, card, action) = match members.as_slice() {
+                [cast, card] => (*cast, *card, -2),
+                [cast, card, action] => (*cast, *card, read(*action, "ACTIONCARDID")?),
+                _ => return None,
+            };
+            let cast = read(cast, "CASTINDEX")?;
+            let card = read(card, "CARDINDEX")?;
+            (cast >= -2 && card >= 0).then_some(Value::CardInfo([cast, card, action]))
+        }
+        _ => Value::from_default(kind, node.attribute(value).unwrap_or_default()),
+    }
 }
 
 #[derive(Clone)]

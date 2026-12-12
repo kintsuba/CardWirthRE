@@ -1,0 +1,89 @@
+<Area dataVersion="5">
+  <Property><Id>1</Id><Name>検証室</Name></Property>
+  <MenuCards>
+    <MenuCard>
+      <Property><Name>計算とリスト</Name></Property>
+      <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+        <Set type="Variant" variant="十進値"><Expression>0.1 + 0.2</Expression></Set>
+        <Set type="Variant" variant="三分の一"><Expression>1 / 3</Expression></Set>
+        <Set type="Variant" variant="一覧"><Expression>LIST(@"十進値", LIST("A""B", TRUE), INT(-4.9))</Expression></Set>
+        <Set type="Variant" variant="境界"><Expression>STR(1.234567895) ~ " / " ~ STR(1.230000000) ~ " / " ~ STR(-0.000000001)</Expression></Set>
+        <Set type="Variant" variant="失敗"><Expression>AT(VAR("一覧"), 4)</Expression></Set>
+        <Set type="Variant" variant="失敗"><Expression>STR(VAR("一覧"))</Expression></Set>
+        <Set type="Variant" variant="結果">
+          <Expression>STR(AT(LIST(99, 1 / 0), 1.9)) ~ " / " ~ LLEN(LIST(1 / 0)) ~ " / " ~ LFIND("-4", VAR("一覧"))</Expression>
+        </Set>
+        <Branch type="Variant">
+          <Expression>VAR("十進値") = 0.3 and VAR("三分の一") = 0.3333333333333333333333333333 and 1.000000001 &lt;&gt; 1.000000002</Expression>
+          <Contents>
+            <Talk name="○" type="Message"><Text>十進分岐は真。@境界@ / @結果@ / @失敗@</Text></Talk>
+            <Talk name="×" type="Message"><Text>十進分岐は偽。</Text></Talk>
+          </Contents>
+        </Branch>
+      </ContentsLine></Contents></Event></Events>
+    </MenuCard>
+    <MenuCard>
+      <Property><Name>保存値を表示</Name></Property>
+      <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+        <Set type="Variant" variant="結果">
+          <Expression>IF(VAR("三分の一") = 0.3333333333333333333333333333, "28桁", "未計算") ~ NEWLINE ~ AT(LMID(LLEFT(VAR("一覧"), 2), 2), 1) ~ LRIGHT(VAR("一覧"), 1)</Expression>
+        </Set>
+        <Talk type="Message"><Text>@旧値@ / @十進値@ / @一覧@ / @結果@ / @札情報@</Text></Talk>
+      </ContentsLine></Contents></Event></Events>
+    </MenuCard>
+    <MenuCard>
+      <Property><Name>宿と人物を参照</Name></Property>
+      <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+        <Set type="Variant" variant="参照結果">
+          <Expression>YADONAME() ~ " / " ~ PARTYNAME() ~ " / " ~ PARTYMONEY() ~ " / " ~ PARTYNUMBER() ~ " / " ~ CASTNAME(1) ~ " / " ~ CASTTYPE(1) ~ " / " ~ CASTLEVEL(1) ~ " / " ~ COUPONVALUE(1, "検証") ~ " / " ~ LIFERATIO(1) ~ " / " ~ CASTNAME(99) ~ " / " ~ CASTLEVEL(99) ~ " / " ~ LIFERATIO(99) ~ " / " ~ BATTLEROUND()</Expression>
+        </Set>
+        <Talk type="Message"><Text>@参照結果@</Text><Contents>
+          <Check type="Variant" name="所持金を確認"><Expression>PARTYMONEY() = 50</Expression></Check>
+          <Check type="Variant" name="所持金なし"><Expression>PARTYMONEY() = 0</Expression></Check>
+        </Contents></Talk>
+      </ContentsLine></Contents></Event></Events>
+    </MenuCard>
+    <MenuCard>
+      <Property><Name>参照札を受け取る</Name></Property>
+      <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+        <Get type="Item" id="1" number="2" targets="Backpack"/>
+      </Contents></Event></Events>
+    </MenuCard>
+    <MenuCard>
+      <Property><Name>荷物袋の札を参照</Name></Property>
+      <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+        <Branch type="KeyCode" keyCode="観測" targetkc="Backpack" effectCardType="Item" selectcard="True">
+          <Contents>
+            <ContentsLine>
+              <Start name="○"/>
+              <Set type="Variant" variant="札情報"><Expression>SELECTEDCARD()</Expression></Set>
+              <Set type="Variant" variant="参照結果">
+                <Expression>CARDNAME(VAR("札情報")) ~ " / " ~ CARDTYPE(VAR("札情報")) ~ " / " ~ CARDRARITY(VAR("札情報")) ~ " / " ~ CARDPRICE(VAR("札情報")) ~ " / " ~ CARDLEVEL(VAR("札情報")) ~ " / " ~ CARDCOUNT(VAR("札情報")) ~ " / " ~ KEYCODETEXT(VAR("札情報"), 1) ~ " / " ~ KEYCODETEXT(VAR("札情報"), 99) ~ " / " ~ FINDKEYCODE(VAR("札情報"), "観**[測]") ~ " / " ~ FINDKEYCODE(VAR("札情報"), "観測*", 2) ~ " / " ~ FINDKEYCODE(VAR("札情報"), "観*", 9)</Expression>
+              </Set>
+              <Talk type="Message"><Text>@参照結果@</Text></Talk>
+            </ContentsLine>
+            <ContentsLine>
+              <Start name="×"/>
+              <Set type="Variant" variant="参照結果">
+                <Expression>CARDNAME(SELECTEDCARD()) ~ " / " ~ CARDTYPE(SELECTEDCARD()) ~ " / " ~ CARDCOUNT(SELECTEDCARD())</Expression>
+              </Set>
+              <Talk type="Message"><Text>札なし @参照結果@</Text></Talk>
+            </ContentsLine>
+          </Contents>
+        </Branch>
+      </Contents></Event></Events>
+    </MenuCard>
+    <MenuCard>
+      <Property><Name>戦闘中の状態を参照</Name></Property>
+      <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+        <Start type="Battle" id="1"/>
+      </Contents></Event></Events>
+    </MenuCard>
+    <MenuCard>
+      <Property><Name>帰宿</Name></Property>
+      <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+        <End complete="False"/>
+      </Contents></Event></Events>
+    </MenuCard>
+  </MenuCards>
+</Area>

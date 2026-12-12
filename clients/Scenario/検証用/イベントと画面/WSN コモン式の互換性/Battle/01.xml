@@ -1,0 +1,10 @@
+<Battle dataVersion="5">
+  <Property><Id>1</Id><Name>状態の観測</Name></Property>
+  <EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+  <Events><Event><Ignitions><Number>-1</Number></Ignitions><Contents><ContentsLine>
+    <Set type="Variant" variant="参照結果">
+      <Expression>BATTLEROUND() ~ " / " ~ CASTTYPE(2) ~ " / " ~ CASTNAME(2) ~ " / " ~ STATUSVALUE(2, BIND) ~ " / " ~ STATUSROUND(2, BIND) ~ " / " ~ STATUSVALUE(2, 10.1) ~ " / " ~ STATUSVALUE(99, BIND)</Expression>
+    </Set>
+    <Talk type="Message"><Text>@参照結果@</Text></Talk>
+  </ContentsLine></Contents></Event></Events>
+</Battle>

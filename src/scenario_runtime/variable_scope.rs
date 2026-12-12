@@ -102,18 +102,21 @@ impl EventState {
             flags: self.variables.as_ref().map(|variables| &variables.flags),
             steps: self.classic_steps.as_ref().ok(),
         };
-        crate::wsn_expression::evaluate_scoped(expression, self.wsn_round(), &|kind, name| {
-            if let Some(value) = local.get(kind, name) {
-                return Ok(value);
-            }
-            let value = scenario
-                .get(kind, name)
-                .ok_or(EvaluationError::InvalidExpression)?;
-            if self.foreign_card() {
-                return Err(EvaluationError::DifferentScenario);
-            }
-            Ok(value)
-        })
+        crate::wsn_expression::evaluate_with_references(
+            expression,
+            self.wsn_round(),
+            &|kind, name| {
+                if let Some(value) = local.get(kind, name) {
+                    return Ok(value);
+                }
+                let value = scenario.get(kind, name).ok_or_else(|| kind.missing())?;
+                if self.foreign_card() {
+                    return Err(EvaluationError::DifferentScenario);
+                }
+                Ok(value)
+            },
+            &|name, arguments| WsnReferences::for_event(self).get(name, arguments),
+        )
     }
 
     pub(super) fn assign_wsn(&mut self, assignment: &Assignment) -> Result<(), String> {
@@ -134,7 +137,7 @@ impl EventState {
         if self.event_step(&assignment.step)?.is_some() {
             if let Ok(VariableValue::Number(value)) = self.evaluate_wsn(&assignment.expression) {
                 if let Some(steps) = self.event_steps_mut(&assignment.step)? {
-                    event::StepChange::Set(value as i32).apply(steps, &assignment.step);
+                    event::StepChange::Set(value.to_step()).apply(steps, &assignment.step);
                 }
             }
         }

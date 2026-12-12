@@ -1,0 +1,29 @@
+<Summary dataVersion="5">
+  <Property>
+    <Name>WSN コモン式の互換性</Name>
+    <Author>検証係</Author>
+    <Description>計算とリストの札で結果を表示します。参照札を使うか荷物袋を検索すると、札の情報が表示されます。</Description>
+    <StartAreaId>1</StartAreaId>
+  </Property>
+  <Variants>
+    <Variant defaulttype="Number" defaultvalue="0.125" initialize="None"><Name>旧値</Name></Variant>
+    <Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>十進値</Name></Variant>
+    <Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>三分の一</Name></Variant>
+    <Variant defaulttype="List" initialize="None">
+      <Name>一覧</Name>
+      <Value type="String" value="初期値"/>
+      <Value type="List">
+        <Value type="Boolean" value="True"/>
+      </Value>
+    </Variant>
+    <Variant defaulttype="String" defaultvalue="未設定"><Name>結果</Name></Variant>
+    <Variant defaulttype="String" defaultvalue="未設定"><Name>境界</Name></Variant>
+    <Variant defaulttype="String" defaultvalue="未設定"><Name>失敗</Name></Variant>
+    <Variant defaulttype="String" defaultvalue=""><Name>参照結果</Name></Variant>
+    <Variant defaulttype="Structure" initialize="None">
+      <Name>札情報</Name><StructureName>CARDINFO</StructureName>
+      <Member name="CASTINDEX" type="Number" value="0"/>
+      <Member name="CARDINDEX" type="Number" value="0"/>
+    </Variant>
+  </Variants>
+</Summary>

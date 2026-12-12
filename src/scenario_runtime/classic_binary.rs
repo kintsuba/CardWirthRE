@@ -456,11 +456,12 @@ pub(super) fn read_card(
     let mut level = 0;
     let mut owner_enhancements = [0; 3];
     let mut attached = false;
+    let mut price = 0;
     let (uses, limit) = match kind {
         3 => {
             let uses = unsigned(input, "classic item uses")?;
             let max_uses = unsigned(input, "classic item maximum uses")?;
-            unsigned(input, "classic item price")?;
+            price = i64::from(unsigned(input, "classic item price")?);
             for bonus in &mut owner_enhancements {
                 *bonus = read_i32(input, "classic item owner enhancement")?.clamp(-10, 10);
             }
@@ -518,6 +519,7 @@ pub(super) fn read_card(
         },
         uses,
         limit,
+        price,
         attached,
         saved_attachment: None,
         checkpoint_source: None,

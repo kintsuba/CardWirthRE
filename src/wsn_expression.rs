@@ -1,19 +1,122 @@
 use std::collections::HashMap;
+use std::rc::Rc;
+
+use dec::{Context, Decimal, Rounding};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::event::StepChange;
 use crate::scenario::{ClassicStep, Flag};
 
+// Allow more digits in literals and saved values than in arithmetic results.
+type DecimalValue = Decimal<32>;
+
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(crate) struct Number(DecimalValue);
+
+impl Number {
+    fn parse(value: &str) -> Option<Self> {
+        let mut context = Context::<DecimalValue>::default();
+        let number = context.parse(value).ok()?;
+        (number.is_finite() && !context.status().inexact()).then_some(Self(number))
+    }
+
+    fn context() -> Context<DecimalValue> {
+        let mut context = Context::default();
+        // Python's default Decimal arithmetic context.
+        context.set_precision(28).unwrap();
+        context.set_max_exponent(999_999).unwrap();
+        context.set_min_exponent(-999_999).unwrap();
+        context.set_rounding(Rounding::HalfEven);
+        context
+    }
+
+    fn calculate(
+        mut self,
+        operation: impl FnOnce(&mut Context<DecimalValue>, &mut DecimalValue),
+    ) -> Option<Self> {
+        operation(&mut Self::context(), &mut self.0);
+        self.0.is_finite().then_some(self)
+    }
+
+    fn trunc(mut self) -> Self {
+        let mut context = Context::<DecimalValue>::default();
+        context.set_rounding(Rounding::Down);
+        context.round(&mut self.0);
+        self
+    }
+
+    pub(crate) fn to_step(self) -> i32 {
+        let integer = self.trunc().0;
+        i32::try_from(integer).unwrap_or_else(|_| {
+            if integer.is_negative() {
+                i32::MIN
+            } else {
+                i32::MAX
+            }
+        })
+    }
+
+    fn display(self) -> String {
+        // Reboot formats the Decimal through Python's binary-float "%.8f".
+        let value: f64 = self.0.to_string().parse().expect("finite decimal");
+        format!("{value:.8}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    }
+}
+
+impl From<i64> for Number {
+    fn from(value: i64) -> Self {
+        Self(DecimalValue::from(value))
+    }
+}
+
+impl Serialize for Number {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let number: serde_json::Number = self
+            .0
+            .to_string()
+            .parse()
+            .map_err(serde::ser::Error::custom)?;
+        number.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Number {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let number = serde_json::Number::deserialize(deserializer)?;
+        Self::parse(number.as_str()).ok_or_else(|| serde::de::Error::custom("invalid WSN number"))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) enum Value {
-    Number(f64),
+    Number(Number),
     Boolean(bool),
     Text(String),
+    List(Rc<Vec<Value>>),
+    CardInfo([i64; 3]),
 }
 
 impl Value {
+    fn list_size(&self, depth: u8, remaining: usize) -> Option<usize> {
+        let remaining = remaining.checked_sub(1)?;
+        match self {
+            Self::List(values) => {
+                let depth = depth.checked_sub(1)?;
+                values
+                    .iter()
+                    .try_fold(remaining, |left, value| value.list_size(depth, left))
+            }
+            Self::Text(text) => remaining.checked_sub(text.len()),
+            _ => Some(remaining),
+        }
+    }
+
     pub(crate) fn from_default(kind: &str, value: &str) -> Option<Self> {
         match kind {
-            "Number" => Self::number(value.parse().ok()?),
+            "Number" => Number::parse(value.trim()).map(Self::Number),
             "Boolean" if value.eq_ignore_ascii_case("true") => Some(Self::Boolean(true)),
             "Boolean" if value.eq_ignore_ascii_case("false") => Some(Self::Boolean(false)),
             "String" => Some(Self::Text(value.to_owned())),
@@ -23,18 +126,65 @@ impl Value {
 
     pub(crate) fn display(&self) -> String {
         match self {
-            Self::Number(value) => format!("{value:.8}")
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_owned(),
+            Self::Number(value) => value.display(),
             Self::Boolean(true) => "TRUE".into(),
             Self::Boolean(false) => "FALSE".into(),
             Self::Text(value) => value.clone(),
+            Self::List(values) => {
+                let elements = values
+                    .iter()
+                    .map(|value| match value {
+                        Self::Text(text) => format!("\"{}\"", text.replace('"', "\"\"")),
+                        value => value.display(),
+                    })
+                    .collect::<Vec<_>>();
+                format!("LIST({})", elements.join(", "))
+            }
+            Self::CardInfo([cast, card, action]) => {
+                if *action == -2 {
+                    format!("CARDINFO({cast}, {card})")
+                } else {
+                    format!("CARDINFO({cast}, {card}, {action})")
+                }
+            }
         }
     }
+}
 
-    fn number(value: f64) -> Option<Self> {
-        value.is_finite().then_some(Self::Number(value))
+impl Value {
+    pub(crate) fn integer<T: Into<i64>>(value: T) -> Self {
+        Self::Number(value.into().into())
+    }
+
+    pub(crate) fn life_ratio(hp: u32, max_hp: u32) -> Self {
+        if hp == 0 {
+            return Self::integer(0);
+        }
+        // Reboot constructs a Decimal from the binary result of life/maxlife.
+        let bits = (f64::from(hp) / f64::from(max_hp.max(1))).to_bits();
+        let fraction = (bits & ((1 << 52) - 1)) | (1 << 52);
+        let exponent = (bits >> 52) as i32 - 1023 - 52;
+        let mut result = DecimalValue::from(fraction);
+        let divisor = DecimalValue::try_from(1u128 << -exponent).expect("HP ratio fits");
+        Context::<DecimalValue>::default().div(&mut result, &divisor);
+        Self::Number(Number(result))
+    }
+
+    pub(crate) fn truncated_index(&self, minimum: i64) -> Option<i64> {
+        let Self::Number(value) = self else {
+            return None;
+        };
+        if *value < Number::from(minimum) {
+            return None;
+        }
+        Some(i64::try_from(value.trunc().0).unwrap_or(i64::MAX))
+    }
+
+    pub(crate) fn exact_u8(&self) -> Option<u8> {
+        let Self::Number(value) = self else {
+            return None;
+        };
+        u8::try_from(value.0).ok()
     }
 }
 
@@ -54,20 +204,25 @@ impl Assignment {
         variables: &mut Variables,
         mut steps: Option<&mut HashMap<String, ClassicStep>>,
         mut flags: Option<&mut HashMap<String, Flag>>,
-        round: i64,
+        reference: &Reference<'_>,
     ) {
         let evaluate = |variables: &Variables,
                         steps: Option<&HashMap<String, ClassicStep>>,
                         flags: Option<&HashMap<String, Flag>>| {
-            evaluate_scoped(&self.expression, round, &|kind, name| {
-                Tables {
-                    variants: Some(variables),
-                    steps,
-                    flags,
-                }
-                .get(kind, name)
-                .ok_or(EvaluationError::InvalidExpression)
-            })
+            evaluate_with_references(
+                &self.expression,
+                -1,
+                &|kind, name| {
+                    Tables {
+                        variants: Some(variables),
+                        steps,
+                        flags,
+                    }
+                    .get(kind, name)
+                    .ok_or_else(|| kind.missing())
+                },
+                reference,
+            )
         };
         if variables.contains_key(&self.variable) {
             if let Ok(value) = evaluate(variables, steps.as_deref(), flags.as_deref()) {
@@ -81,7 +236,7 @@ impl Assignment {
             if let Ok(Value::Number(value)) =
                 evaluate(variables, steps.as_deref(), flags.as_deref())
             {
-                StepChange::Set(value as i32).apply(steps.as_deref_mut().unwrap(), &self.step);
+                StepChange::Set(value.to_step()).apply(steps.as_deref_mut().unwrap(), &self.step);
             }
         }
         if flags
@@ -121,7 +276,9 @@ impl Tables<'_> {
         match kind {
             VariableKind::Variant => self.variants?.get(name).cloned(),
             VariableKind::Flag => Some(Value::Boolean(self.flags?.get(name)?.value)),
-            VariableKind::Step => Some(Value::Number(f64::from(self.steps?.get(name)?.value))),
+            VariableKind::Step => Some(Value::Number(
+                i64::from(self.steps?.get(name)?.value).into(),
+            )),
         }
     }
 }
@@ -129,7 +286,17 @@ impl Tables<'_> {
 #[derive(Debug, PartialEq)]
 pub(crate) enum EvaluationError {
     InvalidExpression,
+    VariantNotFound,
     DifferentScenario,
+}
+
+impl VariableKind {
+    pub(crate) fn missing(self) -> EvaluationError {
+        match self {
+            Self::Variant => EvaluationError::VariantNotFound,
+            _ => EvaluationError::InvalidExpression,
+        }
+    }
 }
 
 pub(crate) fn condition(
@@ -137,17 +304,22 @@ pub(crate) fn condition(
     variables: &Variables,
     steps: Option<&HashMap<String, ClassicStep>>,
     flags: Option<&HashMap<String, Flag>>,
-    round: i64,
+    reference: &Reference<'_>,
 ) -> bool {
-    evaluate_scoped(expression, round, &|kind, name| {
-        Tables {
-            variants: Some(variables),
-            steps,
-            flags,
-        }
-        .get(kind, name)
-        .ok_or(EvaluationError::InvalidExpression)
-    }) == Ok(Value::Boolean(true))
+    evaluate_with_references(
+        expression,
+        -1,
+        &|kind, name| {
+            Tables {
+                variants: Some(variables),
+                steps,
+                flags,
+            }
+            .get(kind, name)
+            .ok_or_else(|| kind.missing())
+        },
+        reference,
+    ) == Ok(Value::Boolean(true))
 }
 
 #[cfg(test)]
@@ -162,43 +334,56 @@ fn evaluate(expression: &str, variables: &Variables, round: i64) -> Option<Value
 }
 
 type Lookup<'a> = dyn Fn(VariableKind, &str) -> Result<Value, EvaluationError> + 'a;
+type Reference<'a> = dyn Fn(&str, &[Value]) -> Option<Value> + 'a;
 
-pub(crate) fn evaluate_scoped(
+#[cfg(test)]
+fn evaluate_scoped(
     expression: &str,
     round: i64,
     lookup: &Lookup<'_>,
 ) -> Result<Value, EvaluationError> {
-    let mut parser = Parser {
-        rest: expression,
-        lookup,
-        error: EvaluationError::InvalidExpression,
-        round,
-    };
-    let value = parser.expression(0, 0).ok_or(parser.error)?;
+    evaluate_with_references(expression, round, lookup, &|_, _| None)
+}
+
+pub(crate) fn evaluate_with_references(
+    expression: &str,
+    round: i64,
+    lookup: &Lookup<'_>,
+    reference: &Reference<'_>,
+) -> Result<Value, EvaluationError> {
+    let mut parser = Parser { rest: expression };
+    let expression = parser
+        .expression(0, 0)
+        .ok_or(EvaluationError::InvalidExpression)?;
     if !parser.rest.trim().is_empty() {
         return Err(EvaluationError::InvalidExpression);
+    }
+    let evaluator = Evaluator {
+        lookup,
+        reference,
+        round,
+    };
+    let value = evaluator.eval(&expression)?.materialize(&evaluator)?;
+    if let Value::List(_) = &value {
+        value.list_size(64, 1_048_576).ok_or(InvalidExpression)?;
     }
     Ok(value)
 }
 
+enum Expression {
+    Literal(Value),
+    Symbol(String),
+    Variable(String),
+    Unary(&'static str, Box<Self>),
+    Chain(Box<Self>, Vec<(&'static str, Self)>),
+    Call(String, Vec<Self>),
+}
+
 struct Parser<'a> {
     rest: &'a str,
-    lookup: &'a Lookup<'a>,
-    error: EvaluationError,
-    round: i64,
 }
 
 impl Parser<'_> {
-    fn variable(&mut self, kind: VariableKind, name: &str) -> Option<Value> {
-        match (self.lookup)(kind, name) {
-            Ok(value) => Some(value),
-            Err(error) => {
-                self.error = error;
-                None
-            }
-        }
-    }
-
     fn symbol(&mut self, symbol: &str) -> bool {
         let rest = self.rest.trim_start();
         if let Some(tail) = rest.strip_prefix(symbol) {
@@ -234,11 +419,12 @@ impl Parser<'_> {
         }
     }
 
-    fn expression(&mut self, minimum: u8, depth: u8) -> Option<Value> {
+    fn expression(&mut self, minimum: u8, depth: u8) -> Option<Expression> {
         if depth >= 64 {
             return None;
         }
-        let mut left = self.operand(depth + 1)?;
+        let left = self.operand(depth + 1)?;
+        let mut operations = Vec::new();
         const OPERATORS: &[(&str, u8)] = &[
             ("or", 0),
             ("and", 1),
@@ -274,98 +460,418 @@ impl Parser<'_> {
             };
             self.rest = &rest[operator.len()..];
             let right = self.expression(precedence + 1, depth + 1)?;
-            left = binary(operator, left, right)?;
+            operations.push((operator, right));
         }
-        Some(left)
+        if operations.is_empty() {
+            Some(left)
+        } else {
+            Some(Expression::Chain(Box::new(left), operations))
+        }
     }
 
-    fn operand(&mut self, depth: u8) -> Option<Value> {
+    fn operand(&mut self, depth: u8) -> Option<Expression> {
         if self.symbol("(") {
             let value = self.expression(0, depth)?;
             return self.symbol(")").then_some(value);
         }
         if self.symbol("@\"") {
-            let name = self.literal()?;
-            return self.variable(VariableKind::Variant, &name);
+            return self.literal().map(Expression::Variable);
         }
         if self.symbol("\"") {
-            return self.literal().map(Value::Text);
+            return self
+                .literal()
+                .map(|text| Expression::Literal(Value::Text(text)));
         }
-        let negative = self.symbol("-");
-        if negative || self.symbol("+") {
-            let Value::Number(value) = self.expression(6, depth)? else {
-                return None;
-            };
-            return Value::number(if negative { -value } else { value });
+        for operator in ["-", "+"] {
+            if self.symbol(operator) {
+                return Some(Expression::Unary(
+                    operator,
+                    Box::new(self.expression(6, depth)?),
+                ));
+            }
         }
         let rest = self.rest.trim_start();
-        if rest.starts_with(|c: char| c.is_ascii_digit()) {
-            let end = rest
-                .find(|c: char| !c.is_ascii_digit() && c != '.')
-                .unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        if end != 0 {
             self.rest = &rest[end..];
-            return Value::number(rest[..end].parse().ok()?);
+            return Some(Expression::Literal(Value::Number(Number::parse(
+                &rest[..end],
+            )?)));
         }
         let word = self.word().to_ascii_lowercase();
-        match word.as_str() {
-            "true" => return Some(Value::Boolean(true)),
-            "false" => return Some(Value::Boolean(false)),
-            "newline" => return Some(Value::Text("\n".into())),
-            "not" => match self.expression(2, depth)? {
-                Value::Boolean(value) => return Some(Value::Boolean(!value)),
-                _ => return None,
-            },
-            _ => {}
+        if word.is_empty() {
+            return None;
+        }
+        if word == "not" {
+            return Some(Expression::Unary(
+                "not",
+                Box::new(self.expression(2, depth)?),
+            ));
         }
         if !self.symbol("(") {
-            return None;
+            return Some(Expression::Symbol(word));
         }
-        if word == "battleround" {
-            return self.symbol(")").then_some(Value::Number(self.round as f64));
-        }
-        let value = self.expression(0, depth)?;
-        if word == "min" {
-            return self.minimum(value, depth);
-        }
-        if !self.symbol(")") {
-            return None;
-        }
-        match (word.as_str(), value) {
-            ("var", Value::Text(name)) => self.variable(VariableKind::Variant, &name),
-            ("flagvalue", Value::Text(name)) => self.variable(VariableKind::Flag, &name),
-            ("stepvalue", Value::Text(name)) => self.variable(VariableKind::Step, &name),
-            ("str", value) => Some(Value::Text(value.display())),
-            ("int", Value::Number(value)) => Value::number(value.trunc()),
-            ("int", Value::Text(value)) => Value::number(value.trim().parse::<f64>().ok()?.trunc()),
-            _ => None,
-        }
-    }
-
-    fn minimum(&mut self, first: Value, depth: u8) -> Option<Value> {
-        let Value::Number(mut minimum) = first else {
-            return None;
-        };
-        loop {
+        let mut arguments = Vec::new();
+        while !self.symbol(")") {
+            arguments.push(self.expression(0, depth)?);
             if self.symbol(")") {
-                return Some(Value::Number(minimum));
+                break;
             }
             if !self.symbol(",") {
                 return None;
             }
-            // Reboot allows a comma after the last argument.
-            if self.symbol(")") {
-                return Some(Value::Number(minimum));
-            }
-            let Value::Number(value) = self.expression(0, depth)? else {
-                return None;
-            };
-            if value < minimum {
-                minimum = value;
-            }
+        }
+        Some(Expression::Call(word, arguments))
+    }
+}
+
+struct Evaluator<'a> {
+    lookup: &'a Lookup<'a>,
+    reference: &'a Reference<'a>,
+    round: i64,
+}
+
+type EvalResult<T> = Result<T, EvaluationError>;
+use EvaluationError::InvalidExpression;
+
+// Only expression-local list elements need to be deferred. Values crossing an
+// event boundary or written to the save file have already been evaluated.
+#[derive(Clone)]
+enum Element<'a> {
+    Pending(&'a Expression),
+    Stored(Value),
+    Ready(Evaluated<'a>),
+}
+
+#[derive(Clone)]
+enum Evaluated<'a> {
+    Ready(Value),
+    List(Vec<Element<'a>>),
+}
+
+impl<'a> Element<'a> {
+    fn eval(&self, evaluator: &Evaluator<'_>) -> EvalResult<Evaluated<'a>> {
+        match self {
+            Self::Pending(expression) => evaluator.eval(expression),
+            Self::Stored(value) => Ok(Evaluated::from_value(value.clone())),
+            Self::Ready(value) => Ok(value.clone()),
         }
     }
 }
 
+impl<'a> Evaluated<'a> {
+    fn from_value(value: Value) -> Self {
+        match value {
+            Value::List(elements) => {
+                Self::List(elements.iter().cloned().map(Element::Stored).collect())
+            }
+            value => Self::Ready(value),
+        }
+    }
+
+    fn materialize(self, evaluator: &Evaluator<'_>) -> EvalResult<Value> {
+        match self {
+            Self::Ready(value) => Ok(value),
+            Self::List(elements) => {
+                let values = elements
+                    .into_iter()
+                    .map(|element| match element {
+                        Element::Stored(value) => Ok(value),
+                        element => element.eval(evaluator)?.materialize(evaluator),
+                    })
+                    .collect::<EvalResult<Vec<_>>>()?;
+                Ok(Value::List(Rc::new(values)))
+            }
+        }
+    }
+
+    fn number(self) -> EvalResult<Number> {
+        match self {
+            Self::Ready(Value::Number(value)) => Ok(value),
+            _ => Err(InvalidExpression),
+        }
+    }
+
+    fn index(self, minimum: i64) -> EvalResult<usize> {
+        let value = self.number()?;
+        if value < Number::from(minimum) {
+            return Err(InvalidExpression);
+        }
+        Ok(usize::try_from(value.trunc().0).unwrap_or(usize::MAX))
+    }
+
+    fn list(self) -> EvalResult<Vec<Element<'a>>> {
+        match self {
+            Self::List(elements) => Ok(elements),
+            _ => Err(InvalidExpression),
+        }
+    }
+
+    fn into_elements(self) -> Vec<Element<'a>> {
+        match self {
+            Self::List(elements) => elements,
+            value => vec![Element::Ready(value)],
+        }
+    }
+}
+
+impl Evaluator<'_> {
+    fn eval<'a>(&self, expression: &'a Expression) -> EvalResult<Evaluated<'a>> {
+        use Evaluated::Ready;
+        match expression {
+            Expression::Literal(value) => Ok(Ready(value.clone())),
+            Expression::Symbol(word) => symbol_value(word).map(Ready).ok_or(InvalidExpression),
+            Expression::Variable(name) => {
+                (self.lookup)(VariableKind::Variant, name).map(Evaluated::from_value)
+            }
+            Expression::Unary(operator, expression) => {
+                let value = self.eval(expression)?;
+                match (*operator, value) {
+                    ("not", Ready(Value::Boolean(value))) => Ok(Ready(Value::Boolean(!value))),
+                    ("+", Ready(Value::Number(value))) => Ok(Ready(Value::Number(value))),
+                    ("-", Ready(Value::Number(value))) => value
+                        .calculate(|context, number| context.minus(number))
+                        .map(|value| Ready(Value::Number(value)))
+                        .ok_or(InvalidExpression),
+                    _ => Err(InvalidExpression),
+                }
+            }
+            Expression::Chain(first, operations) => {
+                let mut left = self.eval(first)?;
+                for (operator, right) in operations {
+                    left = self.binary(operator, left, self.eval(right)?)?;
+                }
+                Ok(left)
+            }
+            Expression::Call(name, arguments) => self.call(name, arguments),
+        }
+    }
+
+    fn call<'a>(&self, name: &str, arguments: &'a [Expression]) -> EvalResult<Evaluated<'a>> {
+        use Evaluated::{List, Ready};
+        if name == "list" {
+            return Ok(List(arguments.iter().map(Element::Pending).collect()));
+        }
+        if let ("if", [condition, on_true, on_false]) = (name, arguments) {
+            return match self.eval(condition)? {
+                Ready(Value::Boolean(true)) => self.eval(on_true),
+                Ready(Value::Boolean(false)) => self.eval(on_false),
+                _ => Err(InvalidExpression),
+            };
+        }
+        let mut arguments = arguments
+            .iter()
+            .map(|arg| self.eval(arg))
+            .collect::<EvalResult<Vec<_>>>()?;
+        let result = match (name, arguments.as_mut_slice()) {
+            ("battleround", []) => Value::Number(self.round.into()),
+            ("var" | "flagvalue" | "stepvalue", [Ready(Value::Text(name_arg))]) => {
+                let kind = match name {
+                    "var" => VariableKind::Variant,
+                    "flagvalue" => VariableKind::Flag,
+                    _ => VariableKind::Step,
+                };
+                return (self.lookup)(kind, name_arg).map(Evaluated::from_value);
+            }
+            ("str", [Ready(value @ (Value::Number(_) | Value::Boolean(_) | Value::Text(_)))]) => {
+                Value::Text(value.display())
+            }
+            ("int", [Ready(Value::Number(value))]) => Value::Number(value.trunc()),
+            ("int", [Ready(Value::Text(value))]) => Value::Number(
+                Number::parse(value.trim())
+                    .ok_or(InvalidExpression)?
+                    .trunc(),
+            ),
+            ("min" | "max", [_, ..]) => {
+                let mut values = arguments.into_iter().map(Evaluated::number);
+                let mut best = values.next().ok_or(InvalidExpression)??;
+                for value in values {
+                    let value = value?;
+                    if (name == "min" && value < best) || (name == "max" && value > best) {
+                        best = value;
+                    }
+                }
+                Value::Number(best)
+            }
+            ("at" | "llen" | "lfind" | "lleft" | "lright" | "lmid", _) => {
+                return self.list_call(name, arguments);
+            }
+            _ => {
+                let args = arguments
+                    .into_iter()
+                    .map(|arg| arg.materialize(self))
+                    .collect::<EvalResult<Vec<_>>>()?;
+                (self.reference)(name, &args).ok_or(InvalidExpression)?
+            }
+        };
+        Ok(Ready(result))
+    }
+
+    fn list_call<'a>(
+        &self,
+        name: &str,
+        arguments: Vec<Evaluated<'a>>,
+    ) -> EvalResult<Evaluated<'a>> {
+        use Evaluated::{List, Ready};
+        let count = arguments.len();
+        let mut args = arguments.into_iter();
+        let first = args.next().ok_or(InvalidExpression)?;
+        match (name, count) {
+            ("llen", 1) => Ok(Ready(Value::Number((first.list()?.len() as i64).into()))),
+            ("at", 2) => {
+                let list = first.list()?;
+                let index = args.next().ok_or(InvalidExpression)?.index(1)? - 1;
+                list.get(index).ok_or(InvalidExpression)?.eval(self)
+            }
+            ("lfind", 2 | 3) => {
+                let list = args.next().ok_or(InvalidExpression)?.list()?;
+                let start = args
+                    .next()
+                    .map(|index| index.index(0))
+                    .transpose()?
+                    .unwrap_or(1);
+                if start != 0 {
+                    for (i, item) in list.iter().enumerate().skip(start - 1) {
+                        if self.equal(&first, &item.eval(self)?, true)? {
+                            return Ok(Ready(Value::Number(((i + 1) as i64).into())));
+                        }
+                    }
+                }
+                Ok(Ready(Value::Number(0.into())))
+            }
+            ("lleft" | "lright", 2) => {
+                let mut list = first.list()?;
+                let length = args
+                    .next()
+                    .ok_or(InvalidExpression)?
+                    .index(0)?
+                    .min(list.len());
+                if name == "lleft" {
+                    list.truncate(length);
+                } else {
+                    list.drain(..list.len() - length);
+                }
+                Ok(List(list))
+            }
+            ("lmid", 2 | 3) => {
+                let mut list = first.list()?;
+                let start = args.next().ok_or(InvalidExpression)?.index(1)? - 1;
+                if start >= list.len() {
+                    return Ok(List(Vec::new()));
+                }
+                list.drain(..start);
+                if let Some(length) = args.next() {
+                    list.truncate(length.index(0)?);
+                }
+                Ok(List(list))
+            }
+            _ => Err(InvalidExpression),
+        }
+    }
+
+    fn equal(&self, left: &Evaluated<'_>, right: &Evaluated<'_>, nested: bool) -> EvalResult<bool> {
+        use Evaluated::{List, Ready};
+        match (left, right) {
+            (List(left), List(right)) => {
+                for (a, b) in left.iter().zip(right) {
+                    if !self.equal(&a.eval(self)?, &b.eval(self)?, true)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(left.len() == right.len())
+            }
+            (List(_), _) | (_, List(_)) => {
+                if nested {
+                    Ok(false)
+                } else {
+                    Err(InvalidExpression)
+                }
+            }
+            (Ready(left), Ready(right)) => match (left, right) {
+                (Value::Number(_), Value::Number(_))
+                | (Value::Boolean(_), Value::Boolean(_))
+                | (Value::Text(_), Value::Text(_))
+                | (Value::CardInfo(_), Value::CardInfo(_)) => Ok(left == right),
+                _ if nested => Ok(false),
+                (Value::CardInfo(_), _) | (_, Value::CardInfo(_)) => Err(InvalidExpression),
+                (Value::Text(_), _) | (_, Value::Text(_)) => Ok(left.display() == right.display()),
+                _ => Err(InvalidExpression),
+            },
+        }
+    }
+
+    fn binary<'a>(
+        &self,
+        operator: &str,
+        left: Evaluated<'a>,
+        right: Evaluated<'a>,
+    ) -> EvalResult<Evaluated<'a>> {
+        use Evaluated::{List, Ready};
+        match (operator, left, right) {
+            (op @ ("=" | "<>"), left, right) => Ok(Ready(Value::Boolean(
+                self.equal(&left, &right, false)? == (op == "="),
+            ))),
+            ("~", left @ List(_), right) | ("~", left, right @ List(_)) => {
+                let mut elements = left.into_elements();
+                elements.extend(right.into_elements());
+                Ok(List(elements))
+            }
+            (op @ ("<" | "<=" | ">" | ">="), List(left), List(right)) => {
+                // Reboot looks for any pair satisfying the strict operator,
+                // then compares lengths if none of the pairs did.
+                let strict = if op.starts_with('<') { "<" } else { ">" };
+                for (a, b) in left.iter().zip(&right) {
+                    if let Ready(Value::Boolean(true)) =
+                        self.binary(strict, a.eval(self)?, b.eval(self)?)?
+                    {
+                        return Ok(Ready(Value::Boolean(true)));
+                    }
+                }
+                let left = Value::Number((left.len() as i64).into());
+                let right = Value::Number((right.len() as i64).into());
+                binary(op, left, right).map(Ready).ok_or(InvalidExpression)
+            }
+            (op, Ready(left), Ready(right)) => {
+                binary(op, left, right).map(Ready).ok_or(InvalidExpression)
+            }
+            _ => Err(InvalidExpression),
+        }
+    }
+}
+
+fn symbol_value(word: &str) -> Option<Value> {
+    match word {
+        "true" => return Some(Value::Boolean(true)),
+        "false" => return Some(Value::Boolean(false)),
+        "newline" => return Some(Value::Text("\n".into())),
+        _ => {}
+    }
+    let number = match word {
+        "player" | "skill" | "rare" => 1,
+        "enemy" | "item" | "premier" => 2,
+        "friend" | "beast" => 3,
+        "actioncard" => -1,
+        "poison" => 8,
+        "sleep" => 9,
+        "bind" => 10,
+        "paralyze" => 11,
+        "confuse" => 12,
+        "overheat" => 13,
+        "brave" => 14,
+        "panic" => 15,
+        "silence" => 16,
+        "faceup" => 17,
+        "antimagic" => 18,
+        "enhaction" => 19,
+        "enhavoid" => 20,
+        "enhresist" => 21,
+        "enhdefense" => 22,
+        _ => return None,
+    };
+    Some(Value::Number(number.into()))
+}
 fn binary(operator: &str, left: Value, right: Value) -> Option<Value> {
     use Value::{Boolean, Number, Text};
     match (operator, left, right) {
@@ -378,22 +884,17 @@ fn binary(operator: &str, left: Value, right: Value) -> Option<Value> {
             text.push_str(&right);
             Some(Text(text))
         }
-        (op @ ("=" | "<>"), left, right) => {
-            let equal = match (&left, &right) {
-                (Text(_), _) | (_, Text(_)) => left.display() == right.display(),
-                (Number(left), Number(right)) => left == right,
-                (Boolean(left), Boolean(right)) => left == right,
-                _ => return None,
-            };
-            Some(Boolean(equal == (op == "=")))
-        }
         ("or", Boolean(left), Boolean(right)) => Some(Boolean(left || right)),
         ("and", Boolean(left), Boolean(right)) => Some(Boolean(left && right)),
-        ("+", Number(left), Number(right)) => Value::number(left + right),
-        ("-", Number(left), Number(right)) => Value::number(left - right),
-        ("*", Number(left), Number(right)) => Value::number(left * right),
-        ("/", Number(left), Number(right)) => Value::number(left / right),
-        ("%", Number(left), Number(right)) => Value::number(left % right),
+        (op @ ("+" | "-" | "*" | "/" | "%"), Number(left), Number(right)) => left
+            .calculate(|context, value| match op {
+                "+" => context.add(value, &right.0),
+                "-" => context.sub(value, &right.0),
+                "*" => context.mul(value, &right.0),
+                "/" => context.div(value, &right.0),
+                _ => context.rem(value, &right.0),
+            })
+            .map(Number),
         ("<", Number(left), Number(right)) => Some(Boolean(left < right)),
         (">", Number(left), Number(right)) => Some(Boolean(left > right)),
         ("<=", Number(left), Number(right)) => Some(Boolean(left <= right)),
@@ -404,7 +905,26 @@ fn binary(operator: &str, left: Value, right: Value) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{evaluate, Value, Variables};
+    use super::{evaluate, Number, Value, Variables};
+
+    #[test]
+    fn decimal_arithmetic_rounds_to_28_digits_and_keeps_remainder_sign() {
+        let variables = Variables::new();
+        for expression in [
+            "0.1 * 3 = 0.3",
+            "0.3 / 0.1 = 3",
+            "-1.2 % 0.5 = -0.2",
+            "1.0000000000000000000000000005 + 0 = 1",
+            "1.0000000000000000000000000015 + 0 = 1.000000000000000000000000002",
+        ] {
+            assert_eq!(
+                evaluate(expression, &variables, 0),
+                Some(Value::Boolean(true)),
+                "{expression}"
+            );
+        }
+        assert_eq!(evaluate("1 / 0", &variables, 0), None);
+    }
 
     #[test]
     fn newline_is_a_case_insensitive_string_constant() {
@@ -420,13 +940,13 @@ mod tests {
     fn min_requires_one_or_more_numeric_arguments() {
         let variables = Variables::new();
         for (expression, expected) in [
-            ("mIn(3.5)", 3.5),
-            ("MIN(9, -2.5, MIN(4, 1))", -2.5),
-            ("MIN(1,)", 1.0),
+            ("mIn(3.5)", "3.5"),
+            ("MIN(9, -2.5, MIN(4, 1))", "-2.5"),
+            ("MIN(1,)", "1"),
         ] {
             assert_eq!(
                 evaluate(expression, &variables, 0),
-                Some(Value::Number(expected))
+                Some(Value::Number(Number::parse(expected).unwrap()))
             );
         }
         for expression in [

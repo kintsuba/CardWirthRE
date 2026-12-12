@@ -951,6 +951,7 @@ impl Conversation {
     pub(crate) fn choices(
         &self,
         scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
     ) -> Result<Vec<(usize, &str, Option<usize>)>, String> {
         let Some(id) = self.current else {
             return Ok(Vec::new());
@@ -958,7 +959,7 @@ impl Conversation {
         let mut choices = Vec::new();
         let mut first = None;
         for (index, &child) in self.tree.nodes[id].children.iter().enumerate() {
-            if !self.check(child, scene)? {
+            if !self.check(child, scene, party)? {
                 continue;
             }
             first.get_or_insert(child);
@@ -997,7 +998,7 @@ impl Conversation {
                 return Ok(());
             }
             let node = &self.tree.nodes[self.current.ok_or("event finished")?];
-            let next = self.child(node, scene, |_| true)?;
+            let next = self.child(node, scene, (inn_state, status), |_| true)?;
             return self.seek(next, inn_state, status, directory, scene);
         }
         if let Some(candidates) = &self.member_selection {
@@ -1011,7 +1012,7 @@ impl Conversation {
             }
             let node = &self.tree.nodes[self.current.ok_or("event finished")?];
             return self.seek(
-                self.boolean_child(node, confirmed, scene)?,
+                self.boolean_child(node, confirmed, scene, (inn_state, status))?,
                 inn_state,
                 status,
                 directory,
@@ -1019,7 +1020,7 @@ impl Conversation {
             );
         }
         let (_, _, next) = self
-            .choices(scene)?
+            .choices(scene, (inn_state, status))?
             .into_iter()
             .find(|(id, _, _)| *id == choice)
             .ok_or("invalid choice")?;
@@ -1061,10 +1062,10 @@ impl Conversation {
             }
             let tree = Arc::clone(&self.tree);
             let node = &tree.nodes[id];
-            next = self.child(node, scene, |_| true)?;
+            next = self.child(node, scene, (inn_state, status), |_| true)?;
             match &node.kind {
                 Kind::Message(text, _) | Kind::WsnRandomMessage(text)
-                    if self.shows_message(node, text, scene)? =>
+                    if self.shows_message(node, text, scene, (inn_state, status))? =>
                 {
                     if matches!(node.kind, Kind::WsnRandomMessage(_)) {
                         self.message_speaker =
@@ -1089,7 +1090,12 @@ impl Conversation {
                             .all(|coupon| has_party_coupon(members, slot, coupon))
                     });
                     if let Some(line) = line {
-                        if self.shows_message(node, &lines[line].text, scene)? {
+                        if self.shows_message(
+                            node,
+                            &lines[line].text,
+                            scene,
+                            (inn_state, status),
+                        )? {
                             self.current = Some(id);
                             self.dialogue_line = Some((slot, line));
                             return Ok(());
@@ -1105,7 +1111,9 @@ impl Conversation {
                     self.game_over = true;
                     return Ok(());
                 }
-                Kind::BranchIsBattle => next = self.boolean_child(node, false, scene)?,
+                Kind::BranchIsBattle => {
+                    next = self.boolean_child(node, false, scene, (inn_state, status))?
+                }
                 Kind::BreakEffect => break,
                 Kind::Sound(path) => self.sounds.push(path.clone()),
                 Kind::WsnAudio(audio) => audio.emit(
@@ -1136,26 +1144,34 @@ impl Conversation {
                     }
                     self.selected = scenario_runtime::random_slot(&candidates)
                         .map(scenario_runtime::Selected::Party);
-                    next = self.boolean_child(node, self.selected.is_some(), scene)?;
+                    next = self.boolean_child(
+                        node,
+                        self.selected.is_some(),
+                        scene,
+                        (inn_state, status),
+                    )?;
                 }
                 Kind::SelectRatedMember(selection) => {
                     let slot = selection.select(status, inn_state.party.members.as_deref());
                     if let Some(slot) = slot {
                         self.selected = Some(scenario_runtime::Selected::Party(slot));
                     }
-                    next = self.boolean_child(node, slot.is_some(), scene)?;
+                    next = self.boolean_child(node, slot.is_some(), scene, (inn_state, status))?;
                 }
                 Kind::BranchArea => {
-                    next = self.child(node, scene, |name| {
+                    next = self.child(node, scene, (inn_state, status), |name| {
                         classic_value_label(name) == Some(scene.area_id)
                     })?;
                     if next.is_none() {
-                        next =
-                            self.child(node, scene, |name| classic_value_label(name) == Some(-1))?;
+                        next = self.child(node, scene, (inn_state, status), |name| {
+                            classic_value_label(name) == Some(-1)
+                        })?;
                     }
                 }
                 Kind::BranchBattle => {
-                    next = self.child(node, scene, |name| classic_value_label(name) == Some(-1))?;
+                    next = self.child(node, scene, (inn_state, status), |name| {
+                        classic_value_label(name) == Some(-1)
+                    })?;
                 }
                 Kind::BranchLevel { average, minimum } => {
                     let members = inn_state.party.members.as_deref();
@@ -1169,6 +1185,7 @@ impl Conversation {
                         node,
                         level.is_some_and(|level| level >= *minimum),
                         scene,
+                        (inn_state, status),
                     )?;
                 }
                 Kind::BranchStatus(condition, target) => {
@@ -1186,12 +1203,14 @@ impl Conversation {
                             .or(self.selected);
                         result
                     };
-                    next = self.boolean_child(node, result, scene)?;
+                    next = self.boolean_child(node, result, scene, (inn_state, status))?;
                 }
-                Kind::BranchRound(..) => next = self.boolean_child(node, false, scene)?,
+                Kind::BranchRound(..) => {
+                    next = self.boolean_child(node, false, scene, (inn_state, status))?
+                }
                 Kind::BranchFlag(name) => {
                     if let Some(flag) = scene.flags.as_ref().map_err(Clone::clone)?.get(name) {
-                        next = self.boolean_child(node, flag.value, scene)?;
+                        next = self.boolean_child(node, flag.value, scene, (inn_state, status))?;
                     }
                 }
                 Kind::BranchRandom(percent) => {
@@ -1199,6 +1218,7 @@ impl Conversation {
                         node,
                         scenario_runtime::random_below(100) < *percent,
                         scene,
+                        (inn_state, status),
                     )?;
                 }
                 Kind::SelectRandomCast(selection) => {
@@ -1209,7 +1229,8 @@ impl Conversation {
                         *selection,
                     );
                     self.selected = candidate.or(self.selected);
-                    next = self.boolean_child(node, candidate.is_some(), scene)?;
+                    next =
+                        self.boolean_child(node, candidate.is_some(), scene, (inn_state, status))?;
                 }
                 Kind::BranchKeycode {
                     scope,
@@ -1227,13 +1248,13 @@ impl Conversation {
                         keycode,
                     )?;
                     self.selected = selected;
-                    next = self.boolean_child(node, found, scene)?;
+                    next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::BranchAbility(check) => {
                     let result = self.update_party_selection(|selection| {
                         check.party(status, inn_state.party.members.as_deref(), selection)
                     });
-                    next = self.boolean_child(node, result, scene)?;
+                    next = self.boolean_child(node, result, scene, (inn_state, status))?;
                 }
                 Kind::ChangeFlag(name, value) => {
                     if let Some(current) = scene
@@ -1244,7 +1265,7 @@ impl Conversation {
                     {
                         current.value = value.unwrap_or(!current.value);
                     }
-                    next = self.child(node, scene, |_| true)?;
+                    next = self.child(node, scene, (inn_state, status), |_| true)?;
                 }
                 Kind::SubstituteFlag(source, destination) => {
                     substitute_flag(
@@ -1252,25 +1273,34 @@ impl Conversation {
                         source,
                         destination,
                     );
-                    next = self.child(node, scene, |_| true)?;
+                    next = self.child(node, scene, (inn_state, status), |_| true)?;
                 }
                 Kind::CompareFlags(first, second) => {
                     let flags = scene.flags.as_ref().map_err(Clone::clone)?;
                     next = match (flags.get(first), flags.get(second)) {
-                        (Some(first), Some(second)) => {
-                            self.boolean_child(node, first.value == second.value, scene)?
-                        }
+                        (Some(first), Some(second)) => self.boolean_child(
+                            node,
+                            first.value == second.value,
+                            scene,
+                            (inn_state, status),
+                        )?,
                         _ => None,
                     };
                 }
-                Kind::CheckFlag(_) if !self.check(id, scene)? => next = None,
+                Kind::CheckFlag(_) if !self.check(id, scene, (inn_state, status))? => next = None,
                 Kind::CheckFlag(_) => {}
                 Kind::BranchPartyNumber(minimum) => {
                     let count = inn_state.party.members.as_ref().map_or(0, Vec::len) as i32;
-                    next = self.boolean_child(node, count >= *minimum, scene)?;
+                    next =
+                        self.boolean_child(node, count >= *minimum, scene, (inn_state, status))?;
                 }
                 Kind::BranchCast(id) => {
-                    next = self.boolean_child(node, scene.companions.contains(*id), scene)?;
+                    next = self.boolean_child(
+                        node,
+                        scene.companions.contains(*id),
+                        scene,
+                        (inn_state, status),
+                    )?;
                 }
                 Kind::ChangeCast { id, join } => scene.companions.change(directory, *id, *join)?,
                 Kind::WsnJoinCast(id, _) => {
@@ -1279,7 +1309,7 @@ impl Conversation {
                 }
                 Kind::BranchInfo(id) => {
                     let found = scene.info_cards.iter().any(|card| card.id == *id);
-                    next = self.boolean_child(node, found, scene)?;
+                    next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::GiveInfo(id) => {
                     scenario_runtime::InfoCard::grant(
@@ -1293,11 +1323,11 @@ impl Conversation {
                 Kind::RemoveInfo(id) => scene.info_cards.retain(|card| card.id != *id),
                 Kind::BranchStep(name) => {
                     if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
-                        next = self.child(node, scene, |label| {
+                        next = self.child(node, scene, (inn_state, status), |label| {
                             classic_value_label(label) == Some(step.value)
                         })?;
                         if next.is_none() {
-                            next = self.child(node, scene, |label| {
+                            next = self.child(node, scene, (inn_state, status), |label| {
                                 classic_value_label(label) == Some(-1)
                             })?;
                         }
@@ -1305,7 +1335,12 @@ impl Conversation {
                 }
                 Kind::BranchStepThreshold(name, minimum) => {
                     if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
-                        next = self.boolean_child(node, step.value >= *minimum, scene)?;
+                        next = self.boolean_child(
+                            node,
+                            step.value >= *minimum,
+                            scene,
+                            (inn_state, status),
+                        )?;
                     }
                 }
                 Kind::SubstituteStep(source, destination) => {
@@ -1315,7 +1350,7 @@ impl Conversation {
                         destination,
                         self.selected_slot(),
                     );
-                    next = self.child(node, scene, |_| true)?;
+                    next = self.child(node, scene, (inn_state, status), |_| true)?;
                 }
                 Kind::CompareSteps(first, second) => {
                     let label = compare_classic_steps(
@@ -1323,31 +1358,37 @@ impl Conversation {
                         first,
                         second,
                     );
-                    next = self.child(node, scene, |name| Some(name) == label)?;
+                    next =
+                        self.child(node, scene, (inn_state, status), |name| Some(name) == label)?;
                 }
-                Kind::CheckStep(..) if !self.check(id, scene)? => next = None,
+                Kind::CheckStep(..) if !self.check(id, scene, (inn_state, status))? => next = None,
                 Kind::CheckStep(..) => {}
-                Kind::SetWsnVariable(assignment) => assignment.apply(
-                    &mut scene.wsn_variables,
-                    scene.steps.as_mut().ok(),
-                    scene.flags.as_mut().ok(),
-                    -1,
-                ),
-                Kind::BranchWsnVariable(expression) => {
-                    let result = crate::wsn_expression::condition(
-                        expression,
-                        &scene.wsn_variables,
-                        scene.steps.as_ref().ok(),
-                        scene.flags.as_ref().ok(),
-                        -1,
+                Kind::SetWsnVariable(assignment) => {
+                    let references = scenario_runtime::WsnReferences::area(
+                        (inn_state, status),
+                        self.selected,
+                        &scene.companions,
+                        &scene.party_beasts,
+                        scene.wsn_selected_card.as_ref(),
                     );
-                    next = self.boolean_child(node, result, scene)?;
+                    assignment.apply(
+                        &mut scene.wsn_variables,
+                        scene.steps.as_mut().ok(),
+                        scene.flags.as_mut().ok(),
+                        &|name, arguments| references.get(name, arguments),
+                    );
                 }
-                Kind::CheckWsnVariable(_) if !self.check(id, scene)? => next = None,
+                Kind::BranchWsnVariable(expression) => {
+                    let result = self.wsn_condition(expression, scene, (inn_state, status));
+                    next = self.boolean_child(node, result, scene, (inn_state, status))?;
+                }
+                Kind::CheckWsnVariable(_) if !self.check(id, scene, (inn_state, status))? => {
+                    next = None
+                }
                 Kind::CheckWsnVariable(_) => {}
                 Kind::ChangeStep(name, change) => {
                     change.apply(scene.steps.as_mut().map_err(|error| error.clone())?, name);
-                    next = self.child(node, scene, |_| true)?;
+                    next = self.child(node, scene, (inn_state, status), |_| true)?;
                 }
                 Kind::Local { target, call } => {
                     let start = self
@@ -1413,6 +1454,7 @@ impl Conversation {
                         node,
                         i64::from(inn_state.party.money) >= i64::from(*amount),
                         scene,
+                        (inn_state, status),
                     )?;
                 }
                 Kind::BranchCoupon { name, scope } => {
@@ -1463,7 +1505,7 @@ impl Conversation {
                             ))
                         }
                     };
-                    next = self.boolean_child(node, passes, scene)?;
+                    next = self.boolean_child(node, passes, scene, (inn_state, status))?;
                 }
                 Kind::ChangeCoupon { name, value, scope } => {
                     if classic_coupon_change_allowed(name, *scope)?
@@ -1493,7 +1535,12 @@ impl Conversation {
                     }
                 }
                 Kind::BranchGossip(name) => {
-                    next = self.boolean_child(node, inn_state.gossips.contains(name), scene)?;
+                    next = self.boolean_child(
+                        node,
+                        inn_state.gossips.contains(name),
+                        scene,
+                        (inn_state, status),
+                    )?;
                 }
                 Kind::ChangeWsnCouponHolders {
                     holding,
@@ -1511,6 +1558,7 @@ impl Conversation {
                         node,
                         inn_state.completion_stamps.contains(title),
                         scene,
+                        (inn_state, status),
                     )?;
                 }
                 Kind::ChangeCompletionStamp { title, add } => {
@@ -1602,7 +1650,7 @@ impl Conversation {
                     self.selected = selected;
                     match result {
                         AreaSkillResult::Branch(found) => {
-                            next = self.boolean_child(node, found, scene)?
+                            next = self.boolean_child(node, found, scene, (inn_state, status))?
                         }
                         AreaSkillResult::Learn(learning) => {
                             self.current = Some(id);
@@ -1631,7 +1679,7 @@ impl Conversation {
                     )?;
                     self.selected = selected;
                     if let Some(found) = found {
-                        next = self.boolean_child(node, found, scene)?;
+                        next = self.boolean_child(node, found, scene, (inn_state, status))?;
                     }
                 }
                 Kind::WsnCouponBranch(branch) => {
@@ -1656,7 +1704,7 @@ impl Conversation {
                         branch,
                     )?;
                     self.selected = selected;
-                    next = self.boolean_child(node, found, scene)?;
+                    next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::WsnItemBranch(branch) => {
                     let (found, selected) = scenario_runtime::area_wsn_item_branch(
@@ -1668,7 +1716,7 @@ impl Conversation {
                         *branch,
                     )?;
                     self.selected = selected;
-                    next = self.boolean_child(node, found, scene)?;
+                    next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::SearchItem {
                     remove,
@@ -1689,7 +1737,7 @@ impl Conversation {
                     )?;
                     self.selected = selected;
                     if !remove {
-                        next = self.boolean_child(node, found, scene)?;
+                        next = self.boolean_child(node, found, scene, (inn_state, status))?;
                     }
                 }
                 Kind::Start | Kind::Message(_, _) | Kind::WsnRandomMessage(_) => (),
@@ -1737,13 +1785,19 @@ impl Conversation {
         Ok(())
     }
 
-    fn shows_message(&self, node: &Node, text: &str, scene: &Scene) -> Result<bool, String> {
+    fn shows_message(
+        &self,
+        node: &Node,
+        text: &str,
+        scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
+    ) -> Result<bool, String> {
         if !text.is_empty() {
             return Ok(true);
         }
         let mut named = 0;
         for &child in &node.children {
-            if !self.tree.nodes[child].name.is_empty() && self.check(child, scene)? {
+            if !self.tree.nodes[child].name.is_empty() && self.check(child, scene, party)? {
                 named += 1;
             }
         }
@@ -1808,26 +1862,55 @@ impl Conversation {
         node: &Node,
         passes: bool,
         scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
     ) -> Result<Option<usize>, String> {
         let label = if passes { "○" } else { "×" };
-        self.child(node, scene, |name| name == label)
+        self.child(node, scene, party, |name| name == label)
     }
 
     fn child(
         &self,
         node: &Node,
         scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
         matches: impl Fn(&str) -> bool,
     ) -> Result<Option<usize>, String> {
         for &id in &node.children {
-            if matches(&self.tree.nodes[id].name) && self.check(id, scene)? {
+            if matches(&self.tree.nodes[id].name) && self.check(id, scene, party)? {
                 return Ok(Some(id));
             }
         }
         Ok(None)
     }
 
-    fn check(&self, node: usize, scene: &Scene) -> Result<bool, String> {
+    fn wsn_condition(
+        &self,
+        expression: &str,
+        scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
+    ) -> bool {
+        let references = scenario_runtime::WsnReferences::area(
+            party,
+            self.selected,
+            &scene.companions,
+            &scene.party_beasts,
+            scene.wsn_selected_card.as_ref(),
+        );
+        crate::wsn_expression::condition(
+            expression,
+            &scene.wsn_variables,
+            scene.steps.as_ref().ok(),
+            scene.flags.as_ref().ok(),
+            &|name, arguments| references.get(name, arguments),
+        )
+    }
+
+    fn check(
+        &self,
+        node: usize,
+        scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
+    ) -> Result<bool, String> {
         match &self.tree.nodes[node].kind {
             Kind::CheckFlag(name) => Ok(scene
                 .flags
@@ -1841,13 +1924,7 @@ impl Conversation {
                 .map_err(Clone::clone)?
                 .get(name)
                 .is_some_and(|step| comparison.matches(*reference, step.value))),
-            Kind::CheckWsnVariable(expression) => Ok(crate::wsn_expression::condition(
-                expression,
-                &scene.wsn_variables,
-                scene.steps.as_ref().ok(),
-                scene.flags.as_ref().ok(),
-                -1,
-            )),
+            Kind::CheckWsnVariable(expression) => Ok(self.wsn_condition(expression, scene, party)),
             _ => Ok(true),
         }
     }

@@ -5,9 +5,11 @@ edition = "2021"
 rust-version = "1.89"
 
 [dependencies]
+dec = "0.4.11"
 encoding_rs = "0.8"
 flate2 = "1.1.2"
+glob = "0.3.4"
 roxmltree = "0.21.1"
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["arbitrary_precision"] }
 zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2"] }

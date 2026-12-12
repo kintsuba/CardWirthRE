@@ -448,6 +448,27 @@ impl MemberStatus {
         self.conditions[condition as usize]
     }
 
+    pub(crate) fn wsn_status_value(&self, state: u8, rounds: bool) -> i64 {
+        match LifeStatus::read(state) {
+            Ok(LifeStatus::Poisoned) => self.poison.into(),
+            Ok(LifeStatus::Paralyzed) => self.paralysis.into(),
+            Ok(LifeStatus::Mentality(mentality)) => self
+                .mentality
+                .filter(|(current, _)| *current == mentality)
+                .map_or(0, |(_, turns)| turns.into()),
+            Ok(LifeStatus::Timed(condition)) => self.condition_turns(condition).into(),
+            Ok(LifeStatus::Enhanced(kind, true)) => {
+                let (value, duration) = self.enhancements[kind as usize];
+                if rounds {
+                    duration.into()
+                } else {
+                    value.into()
+                }
+            }
+            _ => 0,
+        }
+    }
+
     pub(crate) fn write_life_view(&self, view: &mut Value) {
         view["level"] = json!(self.level);
         view["hp"] = json!(self.hp);

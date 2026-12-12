@@ -33,10 +33,11 @@ pub(super) enum Kind {
 #[derive(Clone)]
 pub(crate) struct WsnSelectedCard {
     pub(crate) name: String,
-    codes: Vec<String>,
-    kind: Kind,
-    owner: Option<Selected>,
-    source: Option<BattleCard>,
+    pub(super) codes: Vec<String>,
+    pub(super) kind: Kind,
+    pub(super) owner: Option<Selected>,
+    pub(super) source: Option<BattleCard>,
+    pub(super) backpack_index: Option<usize>,
 }
 
 impl WsnSelectedCard {
@@ -47,6 +48,7 @@ impl WsnSelectedCard {
             kind,
             owner: None,
             source: None,
+            backpack_index: None,
         }
     }
 
@@ -254,9 +256,19 @@ impl EventState {
                 }
             }
             if branch.beast {
-                for beast in self.party_beasts.get(&slot).into_iter().flatten() {
+                for (index, beast) in self
+                    .party_beasts
+                    .get(&slot)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let source = BattleCard::Beast {
+                        slot: index as u32,
+                        name: beast.selection.name.as_str().into(),
+                    };
                     let card = WsnSelectedCard::from_selection(&beast.selection, Kind::Beast)
-                        .held(owner, None);
+                        .held(owner, Some(&source));
                     if branch.matches(&card) {
                         return Ok(Some(card));
                     }
@@ -318,10 +330,11 @@ impl EventState {
                 }
             }
             (cast, card) => self.cast_state(cast)?.card(card).map(|found| {
-                let kind = if matches!(card, BattleCard::Skill { .. }) {
-                    Kind::Skill
-                } else {
-                    Kind::Item
+                let kind = match card {
+                    BattleCard::Skill { .. } => Kind::Skill,
+                    BattleCard::Item { .. } => Kind::Item,
+                    BattleCard::Beast { .. } => Kind::Beast,
+                    BattleCard::Action(_) => unreachable!(),
                 };
                 WsnSelectedCard::from_selection(&found.selection, kind)
             }),
@@ -333,8 +346,8 @@ impl EventState {
         &self,
         branch: &WsnKeycodeBranch,
     ) -> Result<Option<WsnSelectedCard>, String> {
-        for card in &self.inn_state.party.backpack {
-            let card = match card {
+        for (index, card) in self.inn_state.party.backpack.iter().enumerate() {
+            let mut card = match card {
                 BackpackCard::NextSkill(card) if branch.skill => skill_keycodes(card)?,
                 BackpackCard::ClassicItem(card) if branch.item => {
                     WsnSelectedCard::from_selection(&read_stored_item(card)?.selection, Kind::Item)
@@ -355,6 +368,7 @@ impl EventState {
                 _ => continue,
             };
             if branch.matches(&card) {
+                card.backpack_index = Some(index);
                 return Ok(Some(card));
             }
         }

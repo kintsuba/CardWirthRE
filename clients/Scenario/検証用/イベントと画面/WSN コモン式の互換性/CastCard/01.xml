@@ -1,0 +1,6 @@
+<CastCard dataVersion="5">
+  <Property>
+    <Id>1</Id><Name>番兵</Name><Level>2</Level><Life max="14">14</Life>
+    <Status><Bind duration="2"/></Status>
+  </Property>
+</CastCard>

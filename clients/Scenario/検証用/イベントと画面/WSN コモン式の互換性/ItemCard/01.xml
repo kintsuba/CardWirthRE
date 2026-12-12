@@ -1,0 +1,12 @@
+<ItemCard dataVersion="5">
+  <Property>
+    <Id>1</Id><Name>観測薬</Name><Premium>Rare</Premium><Price>72</Price>
+    <Target>None</Target><EffectType>None</EffectType><ResistType>Unfail</ResistType>
+    <UseLimit max="4">4</UseLimit><KeyCodes>観測</KeyCodes>
+  </Property>
+  <Motions><Motion type="NoEffect"/></Motions>
+  <Events><Event><Contents><ContentsLine>
+    <Set type="Variant" variant="参照結果"><Expression>CARDNAME(SELECTEDCARD()) ~ " / " ~ CARDCOUNT(SELECTEDCARD())</Expression></Set>
+    <Talk type="Message"><Text>@参照結果@</Text></Talk>
+  </ContentsLine></Contents></Event></Events>
+</ItemCard>

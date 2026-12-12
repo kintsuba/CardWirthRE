@@ -761,7 +761,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         );
     };
     let choices: Vec<_> = conversation
-        .choices(&session.scene)?
+        .choices(&session.scene, (&session.inn_state, &session.status))?
         .into_iter()
         .map(|(id, label, _)| json!({"id":id,"label":label}))
         .collect();

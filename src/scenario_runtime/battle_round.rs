@@ -1917,6 +1917,7 @@ mod tests {
                     description: String::new(),
                     uses: None,
                     limit: None,
+                    price: 0,
                     attached: false,
                     saved_attachment: None,
                     checkpoint_source: None,

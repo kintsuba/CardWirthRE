@@ -25,6 +25,7 @@ pub(crate) struct CombatCard {
     pub(super) description: String,
     pub(super) uses: Option<u32>,
     pub(super) limit: Option<u32>,
+    pub(super) price: i64,
     pub(super) attached: bool,
     pub(super) saved_attachment: Option<SavedAttachment>,
     pub(super) checkpoint_source: Option<CardSource>,
@@ -431,7 +432,17 @@ impl EventState {
         } else {
             Kind::Item
         };
-        let selected_card = WsnSelectedCard::from_selection(&card, kind).held(actor, battle_card);
+        let field_card = field.map(|(_, _, index)| {
+            let slot = index as u32;
+            let name = card.name.as_str().into();
+            if card.skill {
+                BattleCard::Skill { slot, name }
+            } else {
+                BattleCard::Item { slot, name }
+            }
+        });
+        let selected_card = WsnSelectedCard::from_selection(&card, kind)
+            .held(actor, battle_card.or(field_card.as_ref()));
         if battle_card.is_some() && kind != Kind::Beast {
             self.fighter_mut(actor)?.1.used = Some(selected_card.clone());
         }

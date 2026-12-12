@@ -1,6 +1,7 @@
 """Run the same WSN through the protocol as a folder and as a compressed archive."""
 
 import argparse
+from decimal import Decimal
 import json
 import math
 from pathlib import Path
@@ -564,6 +565,71 @@ def check_common_minimum():
         "1000 / 1000 / 上限到達",
         "1000 / 1000 / 上限到達",
     ]
+
+
+def check_expression_compatibility(root):
+    title = "WSN コモン式の互換性"
+    scenario = (Path(__file__).resolve().parents[1] / "clients" / "Scenario" / "検証用"
+                / "イベントと画面" / title / "Summary.xml")
+    inn = root / "expression-inn.json"
+    inn.write_text(json.dumps({
+        "format": "reiwa-cardwirth-inn",
+        "version": 7,
+        "name": "検証宿",
+        "party": {
+            "name": "観測隊", "money": 50, "backpack": [],
+            "members": [{"name": "リサ", "level": 3, "coupons": {"検証": 2}}],
+        },
+        "wsn_scenario_variables": {
+            title: {"検証係": {"variants": {"旧値": {"Number": 0.625}}}},
+        },
+    }, ensure_ascii=False), encoding="utf-8")
+
+    def click(card):
+        return dict(command="click", id=card)
+
+    def run(*requests):
+        replies = engine_requests(*requests)
+        assert all("result" in reply for reply in replies), replies
+        return [reply["result"] for reply in replies]
+
+    start = dict(command="start", path=str(scenario), inn_path=str(inn))
+    resume = dict(command="resume", inn_path=str(inn))
+    proceed = dict(command="choose", id=0)
+    first = run(start, click(1), proceed, click(0), proceed, click(2), proceed,
+                click(4), proceed, click(3), click(4), proceed,
+                dict(command="equip_item", member_slot=0, backpack_index=0),
+                dict(command="use_item", member_slot=0, item_index=0), proceed,
+                dict(command="suspend"))
+    assert first[1]["message"].startswith('0.625 / 0 / LIST("初期値", LIST(TRUE))')
+    assert first[3]["message"] == "十進分岐は真。1.2345679 / 1.23 / -0 / 99 / 1 / 0 / 未設定", first[3]
+    assert first[5]["message"] == "検証宿 / 観測隊 / 50 / 1 / リサ / 1 / 3 / 2 / 1 /  / 0 / -1 / -1", first[5]
+    assert first[5]["choices"] == [dict(id=0, label="所持金を確認")]
+    assert first[7]["message"] == "札なし  / 0 / -1", first[7]
+    assert first[10]["message"] == "観測薬 / 2 / 1 / 72 / -1 / 4 / 観測 /  / 1 / 2 / 0", first[10]
+    assert first[13]["message"] == "観測薬 / 4", first[13]
+    assert first[-1]["phase"] == "suspended"
+
+    # Keep the historical JSON Number shape, with no binary conversion on save.
+    expected_third = {"Number": Decimal("0.3333333333333333333333333333")}
+    checkpoint = inn.read_text(encoding="utf-8")
+    saved = json.loads(checkpoint, parse_float=Decimal)
+    assert saved["next_checkpoint"]["variants"]["三分の一"] == expected_third
+    assert '"旧値":{"Number":0.625}' in checkpoint
+    inn.write_text(checkpoint.replace('"旧値":{"Number":0.625}', '"旧値":{"Number":6.25e-1}'),
+                   encoding="utf-8")
+    resumed = run(resume, click(1), proceed, click(6))
+    expected = '0.625 / 0.3 / LIST(0.3, LIST("A""B", TRUE), -4) / LIST("28桁\n", "A""B", TRUE, -4) / CARDINFO(-1, 1)'
+    assert resumed[1]["message"] == expected, resumed[1]
+    assert resumed[-1]["inn_saved"]
+    saved = json.loads(inn.read_text(encoding="utf-8"), parse_float=Decimal)
+    assert saved["wsn_scenario_variables"][title]["検証係"]["variants"]["三分の一"] == expected_third
+
+    reopened = run(start, click(1), proceed, click(5),
+                   dict(command="set_battle_action", member_slot=0, hand_index=0),
+                   dict(command="start_battle_round"))
+    assert reopened[1]["message"] == expected
+    assert reopened[-1]["message"] == "1 / 2 / 番兵 / 2 / 2 / 0 / 0", reopened[-1]
 
 
 def check_dialogue_columns():
@@ -1398,16 +1464,20 @@ def local_variables_fixture(path, policy, author="検証係", complete=True, kin
 {menu("札を受け取る", grant)}{menu("場面の変数", report)}{menu("場面の変数を変える", set_global)}
 {menu("帰宿", f'<End complete="{str(complete)}"/>')}
 </MenuCards></Area>"""
-    local = variables(policy, 0, "False", "札") + "</Variants>"
+    local = (variables(policy, 0, "False", "札")
+             + '<Variant defaulttype="String" defaultvalue="未参照" initialize="EventExit"><Name>参照した型</Name></Variant>'
+             + "</Variants>")
     if policy == "Default":
         local = local.replace(' initialize="Default"', '')
     expression = 'VAR("共有") &gt; 0'
-    check = f"""<Branch type="Variant"><Expression>{expression}</Expression><Contents>
-<Talk type="Message" name="○"><Text>同じ作品 / @共通@ / $段階$ / %状態% / @型@ / @共有@</Text>
+    check = f"""<ContentsLine><Start/>
+<Set type="Variant" variant="参照した型"><Expression>VAR("型")</Expression></Set>
+<Branch type="Variant"><Expression>{expression}</Expression><Contents>
+<Talk type="Message" name="○"><Text>同じ作品 / @共通@ / $段階$ / %状態% / @参照した型@ / @共有@</Text>
 <Contents>{choice("2にする", 2, "True", "&quot;文字列&quot;")}{choice("5にする", 5, "False", "TRUE")}</Contents>
 </Talk>
-<Talk type="Message" name="×"><Text>別作品 / @共通@ / $段階$ / %状態% / @型@ / @共有@</Text></Talk>
-</Contents></Branch>"""
+<Talk type="Message" name="×"><Text>別作品 / @共通@ / $段階$ / %状態% / @参照した型@ / @共有@</Text></Talk>
+</Contents></Branch></ContentsLine>"""
     card = f"""<{kind}><Property><Id>1</Id><Name>観測札</Name><Target>None</Target>
 <Level>1</Level><UseLimit max="10">10</UseLimit></Property>{local}
 <Events><Event><Contents>{check}</Contents></Event></Events></{kind}>"""
@@ -1559,6 +1629,7 @@ if __name__ == "__main__":
             check_background_variables(Path(directory))
             check_dialogue_columns()
             check_common_minimum()
+            check_expression_compatibility(Path(directory))
             check_battle(Path(directory))
             check_round_and_defeat_settings(Path(directory))
             check_audio(Path(directory))

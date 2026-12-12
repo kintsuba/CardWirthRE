@@ -443,6 +443,11 @@ pub(super) fn read_card(
         description: display_text(text(props, "Description")),
         uses,
         limit,
+        price: i64::from(integer(
+            child(props, "Price").and_then(|node| node.text()),
+            0,
+            "card price",
+        )?),
         attached,
         rarity,
         premium: rarity == Some(2),

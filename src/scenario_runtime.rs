@@ -34,6 +34,8 @@ pub(crate) mod inventory;
 mod next_checkpoint;
 mod variable_scope;
 mod wsn_content;
+mod wsn_references;
+pub(crate) use wsn_references::{AreaParty, WsnReferences};
 
 pub(crate) use area_session::{
     area_beasts, area_has_keycode, area_items, area_skills, area_wsn_coupon_branch,
@@ -1318,17 +1320,18 @@ fn read_next_cast_card(input: &mut &[u8], kind: u8, owner_level: u8) -> Result<C
     number(input, "NEXT cast card ID")?;
     let description = text(input, "NEXT cast card description")?.replace("\r\n", "\n");
     let effect = read_card_effect(input, 0)?;
-    take(input, 2, "NEXT cast card rarity and options")?;
+    let rarity = take(input, 2, "NEXT cast card rarity and options")?[0];
     text(input, "NEXT cast card scenario")?;
     text(input, "NEXT cast card author")?;
     let events = read_card_events(input)?;
     byte(input, "NEXT cast card hold flag")?;
     let first = number(input, "NEXT cast card parameter")?;
     let mut owner_enhancements = [0; 3];
+    let mut price = 0;
     let (level, uses, limit) = match kind {
         3 => {
             let second = number(input, "NEXT cast card parameter")?;
-            number(input, "NEXT cast item price")?;
+            price = i64::from(number(input, "NEXT cast item price")?);
             for bonus in &mut owner_enhancements {
                 *bonus = signed_number(input, "NEXT cast item owner enhancement")?.clamp(-10, 10);
             }
@@ -1364,6 +1367,7 @@ fn read_next_cast_card(input: &mut &[u8], kind: u8, owner_level: u8) -> Result<C
         },
         uses,
         limit,
+        price,
         attached: false,
         saved_attachment: None,
         checkpoint_source: Some(CardSource::Cast {
@@ -1371,7 +1375,7 @@ fn read_next_cast_card(input: &mut &[u8], kind: u8, owner_level: u8) -> Result<C
             data: Rc::from(&start[..start.len() - input.len()]),
         }),
         premium: false,
-        rarity: None,
+        rarity: Some(rarity),
         owner_enhancements,
     })
 }
@@ -2531,6 +2535,7 @@ impl SkillDefinition {
             description: self.description.clone(),
             uses,
             limit: uses,
+            price: 0,
             attached: false,
             saved_attachment: None,
             checkpoint_source: Some(CardSource::Skill(data)),
@@ -2721,6 +2726,7 @@ fn stored_item_has_keycode(item: &BackpackItem, keycode: &str) -> Result<bool, S
 struct ItemUse {
     initial_uses: Option<u32>,
     max_uses: u32,
+    price: i64,
     recycle: bool,
     premium: bool,
     rarity: Option<u8>,
@@ -2759,6 +2765,7 @@ impl ItemUse {
         Ok(Self {
             initial_uses: card.uses,
             max_uses: card.limit.unwrap_or(0),
+            price: card.price,
             recycle,
             premium: card.premium,
             rarity: card.rarity,
@@ -2778,7 +2785,7 @@ impl ItemUse {
         byte(&mut input, "NEXT item hold flag")?;
         let uses = number(&mut input, "NEXT item uses")?;
         let max_uses = number(&mut input, "NEXT item maximum uses")?;
-        number(&mut input, "NEXT item price")?;
+        let price = i64::from(number(&mut input, "NEXT item price")?);
         let mut owner_enhancements = [0; 3];
         for bonus in &mut owner_enhancements {
             *bonus = signed_number(&mut input, "NEXT item owner enhancement")?.clamp(-10, 10);
@@ -2790,6 +2797,7 @@ impl ItemUse {
         Ok(Self {
             initial_uses: (uses != 0 || max_uses != 0 || recycle).then_some(uses),
             max_uses,
+            price,
             recycle,
             premium: rarity == 2,
             rarity: Some(rarity),
@@ -3024,6 +3032,7 @@ fn read_beast_record(input: &mut &[u8], embedded_depth: u8) -> Result<(u32, Comb
             },
             uses,
             limit: uses,
+            price: 0,
             attached,
             saved_attachment: attached
                 .then(|| SavedAttachment::Next(Rc::from(&start[..start.len() - input.len()]))),
