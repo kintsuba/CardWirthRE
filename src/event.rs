@@ -1958,6 +1958,18 @@ pub(crate) fn classic_member_candidates(
     candidates
 }
 
+pub(crate) fn classic_card_grant_candidates(
+    status: &[MemberStatus],
+    members: Option<&[Member]>,
+) -> Vec<u8> {
+    let active = classic_member_candidates(status, members, false);
+    if active.is_empty() {
+        classic_member_candidates(status, members, true)
+    } else {
+        active
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct RatedMemberSelection {
     pub(crate) all: bool,
@@ -2282,14 +2294,7 @@ impl Party {
                     })
                     .into_iter()
                     .collect(),
-                1 => {
-                    let active = classic_member_candidates(status, Some(members), false);
-                    if active.is_empty() {
-                        classic_member_candidates(status, Some(members), true)
-                    } else {
-                        active
-                    }
-                }
+                1 => classic_card_grant_candidates(status, Some(members)),
                 _ => classic_member_candidates(status, Some(members), true),
             };
             if slots.is_empty() {

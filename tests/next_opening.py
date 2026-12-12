@@ -1687,6 +1687,7 @@ def write_pocket_rewards_fixture(folder):
     (folder / "Beast1.wid").write_bytes(beast)
     skill_record = skill_wid(folder.name).replace(next_text(NAME), next_text("検証用の手当て"), 1)
     (folder / "Skill1.wid").write_bytes(skill_record[:-1] + b"\0")
+    write_test_item(folder, "範囲確認の札", "アイテムの所持範囲を確認します。")
 
     def branch(op, payload, expected, continuation, failure="予期しない分岐です。", *, after_failure=()):
         error = next_message(failure, *after_failure)
@@ -1716,11 +1717,31 @@ def write_pocket_rewards_fixture(folder):
         "全員指定で配布しました。全員の技能欄にはありません。",
         after_failure=(more_skills,),
     ))
+    items = next_message("アイテムの判定と喪失の順序を確認しました。")
+    for op, count, scope, expected in reversed([
+        (27, 1, 2, None),  # One copy for each member.
+        (27, 1, 3, None),  # One more in the backpack.
+        (20, 2, 2, False),  # The first member without enough copies is selected.
+        (20, 2, 5, False),  # Field checks individual holders and backpack.
+        (20, 2, 4, True),  # Party and backpack can satisfy the count together.
+        (34, 1, 0, None),  # Uses the selection left by the failed check.
+        (20, 1, 0, False),
+        (20, 1, 1, True),  # Now only the second member can satisfy this.
+        (34, 1, 4, None),  # Party pockets are cleared before the backpack.
+        (20, 1, 0, False),
+        (20, 1, 3, True),
+    ]):
+        items = card(op, count, scope, items) if expected is None else pocket(op, count, scope, expected, items)
+
+    lost_skills = next_message("技能を全員から1枚ずつ失いました。")
+    lost_skills = card(35, 1, 2, pocket(21, 1, 2, True, pocket(21, 2, 1, False, lost_skills)))
     write_next_area(folder, next_node(0), [
         next_menu("召喚獣を配る", party_beast, 100),
         next_menu("技能を伝授する", skill, 245),
         next_menu("戦って称号を調べる", next_node(2, payload=b"\1"), 390),
         next_menu("宿に戻る", next_node(3, payload=b"\0"), 535),
+        next_menu("アイテムの所持範囲を調べる", items, 100),
+        next_menu("技能を失う", lost_skills, 245),
     ])
 
     mark = "範囲確認の印"
@@ -1766,7 +1787,10 @@ def write_pocket_rewards_fixture(folder):
 
     checked = next_message("敵の召喚獣の付与・所持・喪失を確認しました。", check_coupons)
     lost = check_beast(0, False, checked, "フィールド全体から除いても、敵に召喚獣が残っています。")
-    field = check_beast(5, True, card(37, 0, 5, lost), "フィールド全体で敵の召喚獣を見つけられませんでした。")
+    # Re-select a party member first. The field branch must select the enemy before the selected loss check.
+    field = coupon("＿１", 1, True, check_beast(5, True,
+        check_beast(0, True, card(37, 0, 5, lost), "フィールド判定で敵が選ばれませんでした。"),
+        "フィールド全体で敵の召喚獣を見つけられませんでした。"))
     enemy_beast = card(30, 1, 0, check_beast(0, True, field, "選んだ敵に召喚獣を付与できませんでした。"))
     opening = card(37, 0, 4, check_enemy(
         enemy_beast, "召喚獣確認用の敵を選べませんでした。", after_failure=(check_coupons,),
@@ -1790,9 +1814,10 @@ def check_pocket_rewards_fixture(folder):
     def click(index):
         return dict(command="click", id=index)
 
-    _, beast, beast_area, party_skill, first, second, skills, skill_area, enemy_beast, *battle = engine_requests(
+    (_, beast, beast_area, party_skill, first, second, skills, skill_area,
+     lost_skills, after_loss, items, after_items, enemy_beast, *battle) = engine_requests(
         start, click(0), CHOOSE, click(1), CHOOSE, dict(CHOOSE, id=0), dict(CHOOSE, id=1),
-        CHOOSE, click(2), *([CHOOSE] * 6),
+        CHOOSE, click(5), CHOOSE, click(4), CHOOSE, click(2), *([CHOOSE] * 6),
     )
     assert beast["message"] == "先頭の召喚獣を失い、もう一人と荷物袋には残りました。"
     assert not beast_area["skill_members"][0].get("beasts")
@@ -1803,6 +1828,13 @@ def check_pocket_rewards_fixture(folder):
     assert all(len(member["skills"]) == 2 for member in skill_area["skill_members"])
     assert skills["message"] == "荷物袋を指定して、さらに2枚配布しました。"
     assert skills["backpack"] == beast["backpack"]
+    assert lost_skills["message"] == "技能を全員から1枚ずつ失いました。"
+    assert all(len(member["skills"]) == 1 for member in after_loss["skill_members"])
+    assert items["message"] == "アイテムの判定と喪失の順序を確認しました。"
+    bag_beast, bag_item = items["backpack"]
+    assert [bag_beast] == beast["backpack"]
+    assert (bag_item["kind"], bag_item["name"], bag_item["quantity"]) == ("item", "範囲確認の札", 1)
+    assert all(not member.get("items") for member in after_items["skill_members"])
     assert enemy_beast["message"] == "敵の召喚獣の付与・所持・喪失を確認しました。"
     assert [step["message"] for step in battle[:-1]] == [
         "全体に付与後、味方に称号なし。",

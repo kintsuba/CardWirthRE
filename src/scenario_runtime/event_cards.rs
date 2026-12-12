@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+enum EventCardKind {
+    Item,
+    Skill,
+    Beast,
+}
+
 #[derive(Clone)]
 pub(crate) struct SkillLearning {
     pub(super) card: BackpackSkill,
@@ -367,6 +374,175 @@ impl EventState {
         Ok(enemies)
     }
 
+    fn selected_card_target(&mut self) -> Option<Selected> {
+        if self.classic {
+            self.classic_selected_member()
+        } else {
+            self.card_search_selection()
+        }
+    }
+
+    fn supports_selected_card_target(&self, kind: EventCardKind, target: Selected) -> bool {
+        self.classic
+            || matches!(kind, EventCardKind::Beast)
+            || !matches!(target, Selected::Companion(_))
+    }
+
+    fn random_card_member(&self) -> Option<Selected> {
+        if self.classic {
+            event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                .map(Selected::Party)
+        } else {
+            self.random_party_member(None)
+        }
+    }
+
+    fn party_card_candidates(&self) -> Vec<u8> {
+        if self.classic {
+            self.classic_card_candidates()
+        } else {
+            self.member_candidates(true)
+        }
+    }
+
+    fn next_random_card_grant_candidates(&self) -> Vec<u8> {
+        let active = self.member_candidates(false);
+        if active.is_empty() {
+            self.member_candidates(true)
+        } else {
+            active
+        }
+    }
+
+    fn search_card_backpack(
+        &self,
+        mut remaining: u32,
+        count: impl Fn(&BackpackCard) -> Result<u32, String>,
+    ) -> Result<u32, String> {
+        for card in &self.inn_state.party.backpack {
+            if remaining == 0 {
+                break;
+            }
+            remaining = remaining.saturating_sub(count(card)?);
+        }
+        Ok(remaining)
+    }
+
+    // Common branch order: party in slot order, backpack, then visible enemies for the field.
+    // Scopes 1/2 test individual party pockets (any/all); scope 4 pools party and backpack.
+    // Scope 5 tests individual holders, with the backpack as a separate holder.
+    // Scopes 3/6/7 search the backpack, then learners for legacy skill searches.
+    fn search_owned_cards(
+        &mut self,
+        kind: EventCardKind,
+        scope: u8,
+        quantity: u32,
+        count: impl Fn(&mut Self, Selected, u32) -> Result<u32, String>,
+        search_backpack: impl FnOnce(&Self, u32) -> Result<u32, String>,
+    ) -> Result<bool, String> {
+        let mut remaining = quantity;
+        let mut first_holder = None;
+        if matches!(scope, 1 | 2 | 4 | 5) {
+            for slot in self.party_card_candidates() {
+                let holder = Selected::Party(slot);
+                let found = count(self, holder, quantity)?;
+                match scope {
+                    2 if found < quantity => {
+                        self.selected = Some(holder);
+                        return Ok(false);
+                    }
+                    1 | 5 if found >= quantity => {
+                        self.selected = Some(holder);
+                        return Ok(true);
+                    }
+                    4 => {
+                        remaining = remaining.saturating_sub(found);
+                        if found >= quantity
+                            && (!matches!(kind, EventCardKind::Skill) || self.classic)
+                        {
+                            first_holder.get_or_insert(holder);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if scope == 2 {
+                let rolled = self.random_card_member();
+                self.selected = if self.classic {
+                    rolled.or(self.selected)
+                } else {
+                    rolled
+                };
+                return Ok(true);
+            }
+            if scope == 1 {
+                return Ok(false);
+            }
+            // Beast branches publish a pooled-scope holder only after a successful search.
+            if !matches!(kind, EventCardKind::Beast) {
+                self.selected = first_holder.or(self.selected);
+            }
+        }
+        remaining = search_backpack(self, remaining)?;
+        if matches!(kind, EventCardKind::Skill) && matches!(scope, 3 | 6 | 7) {
+            // Modern skills belong to their learners, including for legacy backpack searches.
+            for slot in self.party_card_candidates() {
+                remaining -= count(self, Selected::Party(slot), remaining)?;
+            }
+        }
+        if scope == 5 && remaining != 0 {
+            for index in self.visible_card_search_enemies()? {
+                let holder = Selected::Enemy(index);
+                if self.classic && self.fighter_reversed(holder) {
+                    continue;
+                }
+                if count(self, holder, quantity)? >= quantity {
+                    self.selected = Some(holder);
+                    return Ok(true);
+                }
+            }
+        }
+        if remaining == 0 && matches!(kind, EventCardKind::Beast) {
+            self.selected = first_holder.or(self.selected);
+        }
+        Ok(remaining == 0)
+    }
+
+    // Loss scopes 0/1 resolve one holder without changing the selection for a random loss.
+    // Item and beast loss visit party pockets before the backpack. Skill loss starts in
+    // the backpack for scopes 3/6/7. Field loss visits visible enemies last.
+    fn card_loss_target(&mut self, scope: u8) -> Option<Selected> {
+        match scope {
+            0 => self.selected_card_target(),
+            1 => self.random_card_member(),
+            _ => None,
+        }
+    }
+
+    fn card_loss_casts(
+        &mut self,
+        kind: EventCardKind,
+        scope: u8,
+        target: Option<Selected>,
+    ) -> Result<Vec<Selected>, String> {
+        if scope == 5 {
+            return Ok(self
+                .visible_card_search_enemies()?
+                .into_iter()
+                .map(Selected::Enemy)
+                .collect());
+        }
+        Ok(target
+            .filter(|target| scope == 0 && !matches!(target, Selected::Party(_)))
+            // Only NEXT item loss excludes selected companions.
+            .filter(|&target| {
+                !matches!(kind, EventCardKind::Item)
+                    || self.supports_selected_card_target(kind, target)
+            })
+            .into_iter()
+            .collect())
+    }
+
     pub(super) fn give_item(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
         if scope > 7 {
             return Err(format!("unsupported NEXT item grant scope {scope}"));
@@ -380,12 +556,7 @@ impl EventState {
         let slots: Vec<_> = if scope == 0 {
             self.selected_party_for_item().into_iter().collect()
         } else if scope == 1 {
-            let active = self.member_candidates(false);
-            if active.is_empty() {
-                self.member_candidates(true)
-            } else {
-                active
-            }
+            self.next_random_card_grant_candidates()
         } else {
             (0..self.party_size).collect()
         };
@@ -573,127 +744,50 @@ impl EventState {
         let Some((name, description)) = self.item_identity(id)? else {
             return Ok(false);
         };
-        let selected = if scope == 0 {
-            let target = if self.classic {
-                self.classic_selected_member()
-            } else {
-                self.card_search_selection()
-            };
-            match target {
-                Some(Selected::Party(slot)) => Some(slot),
-                Some(cast) if self.classic || matches!(cast, Selected::Enemy(_)) => {
-                    return Ok(self
-                        .cast_state(cast)?
-                        .item_cards
-                        .iter()
-                        .filter(|card| card.matches_identity(&name, &description))
-                        .take(quantity as usize)
-                        .count()
-                        == quantity as usize);
-                }
-                _ => return Ok(false),
-            }
-        } else {
-            None
-        };
-        let mut remaining = quantity;
-        if matches!(scope, 0..=2 | 4 | 5) {
-            let mut first_holder = None;
-            let candidates = if self.classic {
-                selected.map_or_else(
-                    || {
-                        event::classic_member_candidates(
-                            &self.status,
-                            self.inn_state.party.members.as_deref(),
-                            true,
-                        )
-                    },
-                    |slot| vec![slot],
-                )
-            } else {
-                self.member_candidates(true)
-            };
-            for slot in candidates {
-                if selected.is_some_and(|selected| selected != slot) {
-                    continue;
-                }
-                let mut count = 0;
-                if let Some(members) = &self.inn_state.party.members {
+        let count = |state: &mut Self, target, limit| match target {
+            Selected::Party(slot) => {
+                let mut found = 0;
+                if let Some(members) = &state.inn_state.party.members {
                     for item in &members[usize::from(slot)].items {
                         if equipped_item_matches(item, &name, &description)? {
-                            count += 1;
+                            found += 1;
                         }
                     }
                 }
-                match scope {
-                    0 => return Ok(count >= quantity),
-                    2 if count < quantity => {
-                        self.selected = Some(Selected::Party(slot));
-                        return Ok(false);
-                    }
-                    1 | 5 if count >= quantity => {
-                        self.selected = Some(Selected::Party(slot));
-                        return Ok(true);
-                    }
-                    4 => {
-                        if count >= quantity && first_holder.is_none() {
-                            first_holder = Some(Selected::Party(slot));
-                        }
-                        remaining = remaining.saturating_sub(count);
-                    }
-                    _ => {}
-                }
+                Ok(found)
             }
-            if scope == 2 {
-                self.selected = if self.classic {
-                    event::classic_random_member(
-                        &self.status,
-                        self.inn_state.party.members.as_deref(),
-                    )
-                    .map(Selected::Party)
-                    .or(self.selected)
-                } else {
-                    self.random_party_member(None)
-                };
-                return Ok(true);
-            }
-            if let Some(holder) = first_holder {
-                self.selected = Some(holder);
-            }
-        }
-        if scope == 1 {
-            return Ok(false);
-        }
-        if !matches!(scope, 3..=7) {
-            return Err(format!("unsupported NEXT item branch scope {scope}"));
-        }
-        for card in &self.inn_state.party.backpack {
-            if remaining == 0 {
-                break;
-            }
-            remaining =
-                remaining.saturating_sub(matching_item_quantity(card, &name, &description)?);
-        }
-        if scope == 5 && remaining != 0 {
-            for index in self.visible_card_search_enemies()? {
-                if self.classic && self.fighter_reversed(Selected::Enemy(index)) {
-                    continue;
-                }
-                if self
-                    .enemy_state(index)?
-                    .item_cards
-                    .iter()
-                    .filter(|card| card.matches_identity(&name, &description))
-                    .take(quantity as usize)
-                    .count()
-                    == quantity as usize
+            cast => Ok(state
+                .cast_state(cast)?
+                .item_cards
+                .iter()
+                .filter(|card| card.matches_identity(&name, &description))
+                .take(limit as usize)
+                .count() as u32),
+        };
+        if scope == 0 {
+            return match self.selected_card_target() {
+                Some(Selected::Party(slot))
+                    if !self.classic && !self.member_candidates(true).contains(&slot) =>
                 {
-                    self.selected = Some(Selected::Enemy(index));
-                    return Ok(true);
+                    Err("unsupported NEXT item branch scope 0".into())
                 }
-            }
+                Some(target) if self.supports_selected_card_target(EventCardKind::Item, target) => {
+                    Ok(count(self, target, quantity)? >= quantity)
+                }
+                _ => Ok(false),
+            };
         }
-        Ok(remaining == 0)
+        self.search_owned_cards(
+            EventCardKind::Item,
+            scope,
+            quantity,
+            count,
+            |state, remaining| {
+                state.search_card_backpack(remaining, |card| {
+                    matching_item_quantity(card, &name, &description)
+                })
+            },
+        )
     }
 
     pub(super) fn give_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
@@ -724,10 +818,7 @@ impl EventState {
             .map_err(|error| at(&wid.path, error))?;
         let mut overflow = 0_u32;
         if scope == 1 {
-            let mut slots = self.member_candidates(false);
-            if slots.is_empty() {
-                slots = self.member_candidates(true);
-            }
+            let slots = self.next_random_card_grant_candidates();
             let mut remaining = quantity;
             while remaining != 0 {
                 let Some(slot) = random_slot(&slots) else {
@@ -795,14 +886,10 @@ impl EventState {
                 }
             }
             1 => {
-                let mut slots = event::classic_member_candidates(
+                let slots = event::classic_card_grant_candidates(
                     &self.status,
                     self.inn_state.party.members.as_deref(),
-                    false,
                 );
-                if slots.is_empty() {
-                    slots = self.classic_card_candidates();
-                }
                 let mut remaining = quantity;
                 while remaining > 0 {
                     let Some(slot) = random_slot(&slots) else {
@@ -906,98 +993,36 @@ impl EventState {
         let Some((name, description)) = self.beast_identity(id)? else {
             return Ok(false);
         };
-        let count = |beasts: &[CombatCard]| {
-            beasts
+        let count = |state: &mut Self, target, limit| {
+            let beasts: &[CombatCard] = match target {
+                Selected::Party(slot) => state.party_beasts.get(&slot).map_or(&[], Vec::as_slice),
+                cast => &state.cast_state(cast)?.beasts,
+            };
+            Ok(beasts
                 .iter()
                 .filter(|card| {
                     !card.exhausted_beast() && card.matches_identity(&name, &description)
                 })
-                .take(quantity as usize)
-                .count() as u32
+                .take(limit as usize)
+                .count() as u32)
         };
         if scope == 0 {
-            let target = if self.classic {
-                self.classic_selected_member()
-            } else {
-                self.card_search_selection()
+            return match self.selected_card_target() {
+                Some(target) => Ok(count(self, target, quantity)? == quantity),
+                None => Ok(false),
             };
-            return Ok(match target {
-                Some(Selected::Party(slot)) => {
-                    count(self.party_beasts.get(&slot).map_or(&[], Vec::as_slice)) == quantity
-                }
-                Some(target) => count(&self.cast_state(target)?.beasts) == quantity,
-                None => false,
-            });
         }
-        let mut remaining = quantity;
-        let mut holder = None;
-        if matches!(scope, 1 | 2 | 4 | 5) {
-            let slots = if self.classic {
-                self.classic_card_candidates()
-            } else {
-                self.member_candidates(true)
-            };
-            for slot in slots {
-                let found = count(self.party_beasts.get(&slot).map_or(&[], Vec::as_slice));
-                match scope {
-                    2 if found < quantity => {
-                        self.selected = Some(Selected::Party(slot));
-                        return Ok(false);
-                    }
-                    1 | 5 if found == quantity => {
-                        self.selected = Some(Selected::Party(slot));
-                        return Ok(true);
-                    }
-                    4 => {
-                        remaining = remaining.saturating_sub(found);
-                        if found == quantity && holder.is_none() {
-                            holder = Some(Selected::Party(slot));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if scope == 2 {
-                self.selected = if self.classic {
-                    event::classic_random_member(
-                        &self.status,
-                        self.inn_state.party.members.as_deref(),
-                    )
-                    .map(Selected::Party)
-                    .or(self.selected)
-                } else {
-                    self.random_party_member(None)
-                };
-                return Ok(true);
-            }
-            if scope == 1 {
-                return Ok(false);
-            }
-        }
-        for card in &self.inn_state.party.backpack {
-            if remaining == 0 {
-                break;
-            }
-            remaining =
-                remaining.saturating_sub(matching_beast_quantity(card, &name, &description)?);
-        }
-        if scope == 5 && remaining > 0 {
-            for index in self.visible_card_search_enemies()? {
-                if self.classic && self.fighter_reversed(Selected::Enemy(index)) {
-                    continue;
-                }
-                if count(&self.enemy_state(index)?.beasts) == quantity {
-                    self.selected = Some(Selected::Enemy(index));
-                    return Ok(true);
-                }
-            }
-        }
-        if remaining == 0 {
-            if let Some(holder) = holder {
-                self.selected = Some(holder);
-            }
-        }
-        Ok(remaining == 0)
+        self.search_owned_cards(
+            EventCardKind::Beast,
+            scope,
+            quantity,
+            count,
+            |state, remaining| {
+                state.search_card_backpack(remaining, |card| {
+                    matching_beast_quantity(card, &name, &description)
+                })
+            },
+        )
     }
 
     pub(super) fn remove_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
@@ -1022,16 +1047,7 @@ impl EventState {
                 }
             }
         };
-        let target = match scope {
-            0 if self.classic => self.classic_selected_member(),
-            0 => self.card_search_selection(),
-            1 if self.classic => {
-                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
-                    .map(Selected::Party)
-            }
-            1 => self.random_party_member(None),
-            _ => None,
-        };
+        let target = self.card_loss_target(scope);
         if matches!(scope, 2 | 4 | 5) {
             let slots = if self.classic && scope != 5 {
                 self.classic_card_candidates()
@@ -1052,14 +1068,10 @@ impl EventState {
             remaining =
                 self.remove_from_shared_bag(&name, &description, remaining, Header::Beast)?;
         }
-        let casts = match (scope, target) {
-            (5, _) if remaining != Some(0) => self
-                .visible_card_search_enemies()?
-                .into_iter()
-                .map(Selected::Enemy)
-                .collect(),
-            (0, Some(target @ (Selected::Enemy(_) | Selected::Companion(_)))) => vec![target],
-            _ => Vec::new(),
+        let casts = if remaining != Some(0) {
+            self.card_loss_casts(EventCardKind::Beast, scope, target)?
+        } else {
+            Vec::new()
         };
         for target in casts {
             remove(&mut self.cast_state(target)?.beasts, &mut remaining);
@@ -1119,16 +1131,7 @@ impl EventState {
         let Some((name, description)) = self.item_identity(id)? else {
             return Ok(());
         };
-        let target = match scope {
-            0 if self.classic => self.classic_selected_member(),
-            0 => self.card_search_selection(),
-            1 if self.classic => {
-                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
-                    .map(Selected::Party)
-            }
-            1 => self.random_party_member(None),
-            _ => None,
-        };
+        let target = self.card_loss_target(scope);
         let mut remaining = (quantity != 0).then_some(quantity);
         if matches!(scope, 2 | 4 | 5) || matches!(target, Some(Selected::Party(_))) {
             for (slot, member) in self
@@ -1170,16 +1173,7 @@ impl EventState {
                 self.remove_from_shared_bag(&name, &description, remaining, Header::Item)?;
         }
         if remaining != Some(0) {
-            let casts: Vec<_> = match (scope, target) {
-                (5, _) => self
-                    .visible_card_search_enemies()?
-                    .into_iter()
-                    .map(Selected::Enemy)
-                    .collect(),
-                (0, Some(target @ Selected::Enemy(_))) => vec![target],
-                (0, Some(target @ Selected::Companion(_))) if self.classic => vec![target],
-                _ => Vec::new(),
-            };
+            let casts = self.card_loss_casts(EventCardKind::Item, scope, target)?;
             for target in casts {
                 let matches: Vec<_> = self
                     .cast_state(target)?
@@ -1475,11 +1469,7 @@ impl EventState {
         let mut unassigned = if scope >= 3 { quantity } else { 0 };
         match scope {
             0 => {
-                let target = if self.classic {
-                    self.classic_selected_member()
-                } else {
-                    self.card_search_selection()
-                };
+                let target = self.selected_card_target();
                 match target {
                     Some(Selected::Party(slot)) => {
                         self.teach_skill(slot, &card, skill.level, quantity)?
@@ -1492,28 +1482,14 @@ impl EventState {
             }
             1 => {
                 for _ in 0..quantity {
-                    let slot = if self.classic {
-                        event::classic_random_member(
-                            &self.status,
-                            self.inn_state.party.members.as_deref(),
-                        )
-                    } else {
-                        match self.random_party_member(None) {
-                            Some(Selected::Party(slot)) => Some(slot),
-                            _ => None,
-                        }
+                    let Some(Selected::Party(slot)) = self.random_card_member() else {
+                        break;
                     };
-                    let Some(slot) = slot else { break };
                     self.teach_skill(slot, &card, skill.level, 1)?;
                 }
             }
             2 => {
-                let slots = if self.classic {
-                    self.classic_card_candidates()
-                } else {
-                    self.member_candidates(true)
-                };
-                for slot in slots {
+                for slot in self.party_card_candidates() {
                     self.teach_skill(slot, &card, skill.level, quantity)?;
                 }
             }
@@ -1630,26 +1606,22 @@ impl EventState {
         let matches = |skill: &SkillDefinition| {
             skill.name == target.name && skill.description == target.description
         };
-        let cast_has_skill = |cast: &CastState| {
-            cast.skill_cards
+        let count = |state: &mut Self, holder, limit| match holder {
+            Selected::Party(slot) => state.party_skill_count(slot, limit, &matches),
+            cast => Ok(state
+                .cast_state(cast)?
+                .skill_cards
                 .iter()
                 .filter(|card| card.matches_identity(&target.name, &target.description))
-                .take(quantity as usize)
-                .count()
-                == quantity as usize
+                .take(limit as usize)
+                .count() as u32),
         };
         if scope == 0 {
-            let target = if self.classic {
-                self.classic_selected_member()
-            } else {
-                self.card_search_selection()
-            };
-            return match target {
-                Some(Selected::Party(slot)) => {
-                    Ok(self.party_skill_count(slot, quantity, &matches)? == quantity)
-                }
-                Some(cast) if self.classic || matches!(cast, Selected::Enemy(_)) => {
-                    Ok(cast_has_skill(self.cast_state(cast)?))
+            return match self.selected_card_target() {
+                Some(target)
+                    if self.supports_selected_card_target(EventCardKind::Skill, target) =>
+                {
+                    Ok(count(self, target, quantity)? == quantity)
                 }
                 _ => Ok(false),
             };
@@ -1657,86 +1629,24 @@ impl EventState {
         if scope > if self.classic { 5 } else { 7 } {
             return Err(format!("unsupported skill branch scope {scope}"));
         }
-        let mut remaining = quantity;
-        let mut holder = None;
-        if matches!(scope, 1 | 2 | 4 | 5) {
-            let slots = if self.classic {
-                self.classic_card_candidates()
-            } else {
-                self.member_candidates(true)
-            };
-            for slot in slots {
-                let count = self.party_skill_count(slot, quantity, &matches)?;
-                match scope {
-                    2 if count < quantity => {
-                        self.selected = Some(Selected::Party(slot));
-                        return Ok(false);
-                    }
-                    1 | 5 if count == quantity => {
-                        self.selected = Some(Selected::Party(slot));
-                        return Ok(true);
-                    }
-                    4 => {
-                        remaining = remaining.saturating_sub(count);
-                        if self.classic && count == quantity && holder.is_none() {
-                            holder = Some(Selected::Party(slot));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if scope == 2 {
-                self.selected = if self.classic {
-                    event::classic_random_member(
-                        &self.status,
-                        self.inn_state.party.members.as_deref(),
-                    )
-                    .map(Selected::Party)
-                    .or(self.selected)
-                } else {
-                    self.random_party_member(None)
-                };
-                return Ok(true);
-            }
-            if scope == 1 {
-                return Ok(false);
-            }
-            if let Some(holder) = holder {
-                self.selected = Some(holder);
-            }
-        }
-        let shared = self
-            .inn_state
-            .party
-            .backpack
-            .iter()
-            .filter_map(|card| match card {
-                BackpackCard::NextSkill(skill) => Some(skill),
-                _ => None,
-            });
-        remaining -= Self::count_skill_matches(shared, remaining, &matches)?;
-        if matches!(scope, 3 | 6 | 7) {
-            // Skills now belong to their learner, including legacy backpack searches.
-            let slots = if self.classic {
-                self.classic_card_candidates()
-            } else {
-                self.member_candidates(true)
-            };
-            for slot in slots {
-                remaining -= self.party_skill_count(slot, remaining, &matches)?;
-            }
-        } else if scope == 5 && remaining != 0 {
-            for index in self.visible_card_search_enemies()? {
-                if self.classic && self.fighter_reversed(Selected::Enemy(index)) {
-                    continue;
-                }
-                if cast_has_skill(self.enemy_state(index)?) {
-                    self.selected = Some(Selected::Enemy(index));
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(remaining == 0)
+        self.search_owned_cards(
+            EventCardKind::Skill,
+            scope,
+            quantity,
+            count,
+            |state, remaining| {
+                let skills = state
+                    .inn_state
+                    .party
+                    .backpack
+                    .iter()
+                    .filter_map(|card| match card {
+                        BackpackCard::NextSkill(skill) => Some(skill),
+                        _ => None,
+                    });
+                Ok(remaining - Self::count_skill_matches(skills, remaining, &matches)?)
+            },
+        )
     }
 
     pub(super) fn remove_skill(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
@@ -1756,16 +1666,7 @@ impl EventState {
             let card = read_owned_skill(card)?;
             Ok(card.name == name && card.description == description)
         };
-        let target = match scope {
-            0 if self.classic => self.classic_selected_member(),
-            0 => self.card_search_selection(),
-            1 if self.classic => {
-                event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
-                    .map(Selected::Party)
-            }
-            1 => self.random_party_member(None),
-            _ => None,
-        };
+        let target = self.card_loss_target(scope);
         let limit = if quantity == 0 {
             usize::MAX
         } else {
@@ -1851,15 +1752,7 @@ impl EventState {
         if remaining == 0 {
             return Ok(());
         }
-        let casts = match (scope, target) {
-            (5, _) => self
-                .visible_card_search_enemies()?
-                .into_iter()
-                .map(Selected::Enemy)
-                .collect(),
-            (0, Some(target @ (Selected::Enemy(_) | Selected::Companion(_)))) => vec![target],
-            _ => Vec::new(),
-        };
+        let casts = self.card_loss_casts(EventCardKind::Skill, scope, target)?;
         for target in casts {
             // Load the cast before borrowing its pocket and the round independently.
             self.cast_state(target)?;
