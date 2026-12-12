@@ -1126,6 +1126,78 @@ def check_round_and_defeat_settings(root):
         assert followup["result"]["message"] == "ラウンド終了"
 
 
+def write_defense_fixture(path):
+    path.mkdir(parents=True, exist_ok=True)
+    file = path / "WSN 防御ボーナスの重複.wsn"
+    cases = (
+        ("+5 × 6", [1] * 6),
+        ("+5 × 7", [1] * 7),
+        ("単独 +10", [2]),
+        ("+10 × 2", [2, 2]),
+        ("+5 × 7 と -1", [1] * 7 + [3]),
+        ("+10 × 2 と -10", [2, 2, 4]),
+    )
+    summary = """<Summary dataVersion="2"><Property><Name>WSN 防御ボーナスの重複</Name>
+<Author>検証用</Author><Description>通常ダメージと最大値ダメージで、防御補正の境界を確認します。</Description>
+<Level min="1" max="10"/><StartAreaId>1</StartAreaId></Property></Summary>"""
+    area = """<Area><Property><Id>1</Id><Name>防御試験場</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions>
+<Contents><Start type="Battle" id="1"/></Contents></Event></Events></Area>"""
+    enemies = "".join(
+        f'<EnemyCard><Property><Id>{i}</Id><Location left="{60 + 95 * (i - 1)}" top="155"/>'
+        '</Property></EnemyCard>' for i in range(1, len(cases) + 1)
+    )
+    battle = f"""<Battle><Property><Id>1</Id><Name>防御試験</Name></Property>
+<EnemyCards spreadtype="Custom">{enemies}</EnemyCards>
+<Events><Event><Ignitions><Number>5</Number></Ignitions><Contents><ContentsLine>
+<Effect targetm="CouponHolder" holdingcoupon="防御試験対象" effecttype="None" resisttype="Unfail">
+<Motions><Motion type="Damage" damagetype="Normal" value="0"/></Motions></Effect>
+<Talk type="Message"><Text>通常ダメージ後。左から HP 199、200、200、200、199、199 を確認します。</Text></Talk>
+<Effect targetm="CouponHolder" holdingcoupon="防御試験対象" effecttype="None" resisttype="Unfail">
+<Motions><Motion type="Damage" damagetype="Max" value="0"/></Motions></Effect>
+<Talk type="Message"><Text>最大値ダメージ後。全員の HP が 0 になります。</Text></Talk>
+</ContentsLine></Contents></Event>
+<Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Talk type="Message"><Text>全員を倒しました。</Text></Talk><End complete="True"/>
+</ContentsLine></Contents></Event></Events></Battle>"""
+    with ZipFile(file, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("Summary.xml", summary)
+        archive.writestr("Area/01.xml", area)
+        archive.writestr("Battle/01.xml", battle)
+        for i, (name, items) in enumerate(cases, 1):
+            cards = "".join(
+                f"<ItemCard><Property><LinkId>{item}</LinkId></Property></ItemCard>" for item in items
+            )
+            archive.writestr(f"CastCard/{i:02}.xml", f"""<CastCard><Property>
+<Id>{i}</Id><Name>{name}</Name><Level>10</Level><Life max="200">200</Life>
+<Status><FaceUp duration="10"/></Status>
+<Ability><Physical dex="10"/></Ability><ImagePath>Material/標的.bmp</ImagePath>
+<Coupons><Coupon value="0">防御試験対象</Coupon></Coupons>
+</Property><ItemCards>{cards}</ItemCards></CastCard>""")
+        for i, defense in enumerate((5, 10, -1, -10), 1):
+            archive.writestr(f"ItemCard/{i:02}.xml", f"""<ItemCard><Property>
+<Id>{i}</Id><Name>防御 {defense:+}</Name><UseLimit max="0">0</UseLimit>
+<Ability physical="Dex" mental="Brave"/><EnhanceOwner defense="{defense}"/>
+</Property><Motions/></ItemCard>""")
+        archive.writestr("Material/標的.bmp", ART)
+    return file
+
+
+def check_defense_stacking(root):
+    path = write_defense_fixture(root)
+    choose = dict(command="choose", id=0)
+    replies = engine_requests(
+        dict(command="start", path=str(path), member_levels=[3]),
+        choose, choose, dict(command="start_battle_round"), choose,
+    )
+    normal, maximum, _, victory, finished = (reply["result"] for reply in replies)
+    assert normal["message"].startswith("通常ダメージ後"), normal
+    assert [enemy["hp"] for enemy in normal["battle"]["enemies"]] == [199, 200, 200, 200, 199, 199]
+    assert maximum["message"].startswith("最大値ダメージ後"), maximum
+    assert victory["message"] == "全員を倒しました。" and victory["battle_result"] == "victory"
+    assert finished["finished"]
+
+
 def write_audio_fixture(path):
     def event(number, contents):
         return f"""<Event><Ignitions><Number>{number}</Number></Ignitions>
@@ -1991,9 +2063,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path, metavar="DIRECTORY", help="write a sample .wsn")
     parser.add_argument("--audio-fixture", type=Path, metavar="DIRECTORY", help="write the audio comparison scenario")
+    parser.add_argument("--defense-fixture", type=Path, metavar="DIRECTORY", help="write the defense comparison scenario")
     options = parser.parse_args()
     if options.audio_fixture:
         print(write_audio_fixture(options.audio_fixture).resolve())
+    elif options.defense_fixture:
+        print(write_defense_fixture(options.defense_fixture).resolve())
     elif options.fixtures:
         path = options.fixtures / "風待ちの塔.wsn"
         archive_fixture(path)
@@ -2013,6 +2088,7 @@ if __name__ == "__main__":
             check_battle(Path(directory))
             check_event_execution_paths(Path(directory))
             check_round_and_defeat_settings(Path(directory))
+            check_defense_stacking(Path(directory))
             check_audio(Path(directory))
             check_effect_ignition(Path(directory))
             check_beast_grant(Path(directory))

@@ -244,26 +244,39 @@ impl BattleProfile {
     }
 
     pub(super) fn defense(self, status: &MemberStatus, cards: &[[i32; 3]]) -> f64 {
-        let values = [self.defense, status.enhancement(Enhancement::Defense)]
-            .into_iter()
-            .chain(cards.iter().map(|bonuses| bonuses[2]));
-        let (strongest, bonus, penalty) =
-            values.fold((0, 1.0, 1.0), |(strongest, bonus, penalty), value| {
-                let factor = 1.0 - f64::from(value) / 10.0;
-                if value > 0 {
-                    (strongest.max(value), bonus * factor, penalty)
-                } else {
-                    (strongest, bonus, penalty * factor)
-                }
-            });
-        if strongest == 10 {
-            let partial_penalty = [self.defense, status.enhancement(Enhancement::Defense)]
-                .into_iter()
-                .chain(cards.iter().map(|bonuses| bonuses[2]))
+        let values = cards
+            .iter()
+            .map(|bonuses| bonuses[2])
+            .chain([self.defense, status.enhancement(Enhancement::Defense)]);
+        let (full_bonuses, bonus, penalty) =
+            values
+                .clone()
+                .fold((0, 1.0, 1.0), |(full, bonus, penalty), value| {
+                    let factor = 1.0 - f64::from(value) / 10.0;
+                    if value > 0 {
+                        (full + usize::from(value == 10), bonus * factor, penalty)
+                    } else {
+                        (full, bonus, penalty * factor)
+                    }
+                });
+        // Reboot truncates the remaining percentage after each bonus and
+        // only counts bonuses after the last explicit +10 for this threshold.
+        let remaining_percent = values
+            .clone()
+            .rev()
+            .take_while(|&value| value != 10)
+            .filter(|value| (1..10).contains(value))
+            .fold(100, |remaining, value| remaining * (10 - value) / 10);
+        let full_bonuses = full_bonuses + usize::from(remaining_percent == 0);
+        if full_bonuses > 0 {
+            let (product, divisor) = values
                 .filter(|&value| value < 0)
-                .map(|value| 1.0 + f64::from(value) / 10.0)
-                .product::<f64>();
-            (partial_penalty * 10.0).trunc()
+                // Even 22 penalties of -1 leave less than one point.
+                .take(22)
+                .fold((10.0, 1.0), |(product, divisor), value| {
+                    (product * f64::from(10 + value), divisor * 10.0)
+                });
+            (product / divisor).trunc() + (full_bonuses - 1) as f64 * 5.0
         } else {
             ((2.0 - bonus - penalty) * 10.0_f64).clamp(-10.0, 9.9)
         }
@@ -666,6 +679,12 @@ impl EventState {
         if let Some(used) = self.battle_round.enhancements.get(&target) {
             bonuses.push(*used);
         }
+        bonuses.extend(
+            self.beasts_mut(target)?
+                .iter()
+                .filter(|beast| beast.uses != Some(0))
+                .map(|beast| beast.owner_enhancements),
+        );
         match target {
             Selected::Party(slot) => {
                 if let Some(members) = &self.inn_state.party.members {
@@ -696,12 +715,6 @@ impl EventState {
                 }
             }
         }
-        bonuses.extend(
-            self.beasts_mut(target)?
-                .iter()
-                .filter(|beast| beast.uses != Some(0))
-                .map(|beast| beast.owner_enhancements),
-        );
         Ok(bonuses)
     }
 
@@ -2092,6 +2105,31 @@ impl EventState {
 mod tests {
     use super::super::next_binary::read_card_effect;
     use super::*;
+
+    #[test]
+    fn defense_full_bonus_threshold_and_penalties() {
+        let profile = BattleProfile::default();
+        let cases: &[(&[i32], f64, u32)] = &[
+            (&[5; 6], 9.84375, 198),
+            (&[5; 7], 10.0, 200),
+            (&[10], 10.0, 200),
+            (&[10, 10], 15.0, 200),
+            (&[10, -1], 9.0, 180),
+            (&[10, 10, -10], 5.0, 100),
+            (&[10, 10, -1], 14.0, 200),
+            (&[5, 5, 5, 5, 5, 5, 5, -1], 9.0, 180),
+            (&[5, 5, 5, 5, 5, 5, 5, 10, -1], 9.0, 180),
+            (&[10, 5, 5, 5, 5, 5, 5, 5, -1], 14.0, 200),
+        ];
+        for &(values, expected_defense, expected_hp) in cases {
+            let mut status = MemberStatus::for_cast(1, 200, 200, 0);
+            let bonuses: Vec<_> = values.iter().map(|&value| [0, 0, value]).collect();
+            let defense = profile.defense(&status, &bonuses);
+            assert_eq!(defense, expected_defense, "{values:?}");
+            status.damage_fixed_with_defense(200, defense, false);
+            assert_eq!(status.hp(), expected_hp, "{values:?}");
+        }
+    }
 
     #[test]
     fn discarding_a_hand_preserves_items_and_pending_draws() {

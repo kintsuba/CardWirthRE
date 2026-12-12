@@ -69,7 +69,7 @@ pub(crate) struct Scene {
 pub(crate) struct ClassicCompatibility {
     pub(crate) cancel_before_redisposition: bool,
     pub(crate) keep_companions: bool,
-    legacy_status_order: bool,
+    pub(crate) engine_1_20_or_earlier: bool,
 }
 
 impl ClassicCompatibility {
@@ -94,7 +94,7 @@ impl ClassicCompatibility {
                     if key.trim().eq_ignore_ascii_case("engine") {
                         if let Ok(version) = value.parse::<f32>() {
                             rules.keep_companions = version <= 1.50;
-                            rules.legacy_status_order = version <= 1.20;
+                            rules.engine_1_20_or_earlier = version <= 1.20;
                         }
                     } else if key
                         .trim()
@@ -112,7 +112,7 @@ impl ClassicCompatibility {
     pub(crate) fn status(self, condition: LifeStatus) -> LifeStatus {
         use crate::skill::Mentality::Sleep;
 
-        if !self.legacy_status_order {
+        if !self.engine_1_20_or_earlier {
             return condition;
         }
         match condition {
@@ -1551,7 +1551,7 @@ impl Conversation {
                         inn_state.party.members.as_deref_mut(),
                         &mut scene.party_beasts,
                         &mut self.sounds,
-                        scene.compatibility.cancel_before_redisposition,
+                        scene.compatibility,
                     )?;
                     if scene.wsn_files.is_some() {
                         self.audio.extend(

@@ -90,6 +90,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn maximum_damage_bypasses_defense_except_in_legacy_mode() {
+        let mut status = MemberStatus::for_cast(1, 200, 200, 0);
+        let motion = CharacterMotion::FullDamage { absorb: true };
+        let mut compatibility = event::ClassicCompatibility::default();
+        compatibility.engine_1_20_or_earlier = true;
+        assert_eq!(
+            motion
+                .clone()
+                .apply_status(&mut status, 10.0, true, compatibility),
+            (false, 0)
+        );
+        assert_eq!(status.hp(), 200);
+
+        compatibility.engine_1_20_or_earlier = false;
+        assert_eq!(
+            motion.apply_status(&mut status, 10.0, true, compatibility),
+            (true, 100)
+        );
+        assert_eq!(status.hp(), 100);
+    }
+
+    #[test]
     fn retargeted_effects_follow_party_field_and_companion_join_order() {
         let companions = [9, 2].map(|id| Companion {
             id,
@@ -361,7 +383,7 @@ impl EventEffect {
         mut members: Option<&mut [Member]>,
         party_beasts: &mut PartyBeasts,
         sounds: &mut Vec<String>,
-        defer_removal: bool,
+        compatibility: event::ClassicCompatibility,
     ) -> Result<Vec<u8>, String> {
         let mut vanished = Vec::new();
         for slot in self.party_targets(selected, status, members.as_deref()) {
@@ -376,17 +398,17 @@ impl EventEffect {
                 .as_deref_mut()
                 .and_then(|members| members.get_mut(index));
             let profile = BattleProfile::for_member(member.as_deref());
-            let bonuses: Vec<_> = member
-                .iter()
-                .flat_map(|member| member.items.iter())
-                .filter_map(|item| battle_round::equipped_item_bonus(profile, item))
+            let bonuses: Vec<_> = party_beasts
+                .get(&slot)
+                .into_iter()
+                .flatten()
+                .filter(|beast| beast.uses != Some(0))
+                .map(|beast| beast.owner_enhancements)
                 .chain(
-                    party_beasts
-                        .get(&slot)
-                        .into_iter()
-                        .flatten()
-                        .filter(|beast| beast.uses != Some(0))
-                        .map(|beast| beast.owner_enhancements),
+                    member
+                        .iter()
+                        .flat_map(|member| member.items.iter())
+                        .filter_map(|item| battle_round::equipped_item_bonus(profile, item)),
                 )
                 .collect();
             if profile.blocks_effect(self.attribute, status) {
@@ -410,7 +432,7 @@ impl EventEffect {
                         add_summons(party_beasts.entry(slot).or_default(), cards, status, true);
                     }
                     Some(CharacterMotion::VanishTarget) => {
-                        status.vanish(defer_removal);
+                        status.vanish(compatibility.cancel_before_redisposition);
                         if *selected == Some(slot) {
                             *selected = None;
                         }
@@ -440,7 +462,12 @@ impl EventEffect {
                     )
                     | None => {}
                     Some(motion) => {
-                        motion.apply_status(status, profile.defense(status, &bonuses), resisted);
+                        motion.apply_status(
+                            status,
+                            profile.defense(status, &bonuses),
+                            resisted,
+                            compatibility,
+                        );
                         if let Some(beasts) = party_beasts.get_mut(&slot) {
                             dismiss_unconscious_summons(beasts, status);
                         }
@@ -1057,7 +1084,13 @@ pub(super) enum CharacterMotion {
 }
 
 impl CharacterMotion {
-    fn apply_status(self, status: &mut MemberStatus, defense: f64, resisted: bool) -> (bool, u32) {
+    fn apply_status(
+        self,
+        status: &mut MemberStatus,
+        defense: f64,
+        resisted: bool,
+        compatibility: event::ClassicCompatibility,
+    ) -> (bool, u32) {
         let changed = match self {
             Self::Heal(amount) => status.heal(amount) > 0,
             Self::FullHeal => {
@@ -1071,6 +1104,11 @@ impl CharacterMotion {
                 return (damage > 0, damage);
             }
             Self::FullDamage { absorb } => {
+                let defense = if compatibility.engine_1_20_or_earlier {
+                    defense
+                } else {
+                    0.0
+                };
                 let damage = status.damage_fixed_with_defense(status.max_hp(), defense, resisted);
                 return (damage > 0, if absorb { damage } else { 0 });
             }
@@ -1345,7 +1383,8 @@ impl EventState {
                     }
                 }
                 motion => {
-                    let (applied, drain) = motion.apply_status(status, defense, resisted);
+                    let (applied, drain) =
+                        motion.apply_status(status, defense, resisted, compatibility);
                     changed |= applied;
                     absorbed = absorbed.saturating_add(drain);
                     if classic {
