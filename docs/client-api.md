@@ -251,14 +251,18 @@ WSN の会話では、`%フラグ名%` と `$ステップ名$` を発話時の�
 {"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"#I、冒険者達が来ました。","spans":[{"color":"white","text":"レン、冒険者達が来ました。"}],"choices":[{"id":0,"label":"OK"}],"portrait":"","speaker_slot":0}}
 ```
 
-WSN の `Talk/Message` と `Talk/Dialog` では、水平中央寄せ（`centeringx`）、垂直中央寄せ（`centeringy`）、禁則処理（`boundarycheck`）のいずれかが有効な場合に `message_layout` を返します。本文の各行を中央寄せするかは `centering_x`、本文全体を縦に中央寄せするかは `centering_y`、折り返し時に行頭・行末の禁則を適用するかは `boundary_check` の真偽値で指定します。各項目の既定値は `false` です。オブジェクトの省略時は左上揃えで、禁則処理の指定なしとして表示します。会話ごとの指定で、選択肢の配置には影響しません。
+WSN の `Talk/Message` と `Talk/Dialog` では、水平中央寄せ（`centeringx`）、垂直中央寄せ（`centeringy`）、禁則処理（`boundarycheck`）、等幅表示（`monospace`）のいずれかが有効な場合に `message_layout` を返します。本文の各行を中央寄せするかは `centering_x`、本文全体を縦に中央寄せするかは `centering_y`、折り返し時に行頭・行末の禁則を適用するかは `boundary_check` の真偽値で指定します。各項目の既定値は `false` です。オブジェクトの省略時は左上揃えで、禁則処理の指定なしとして表示します。会話ごとの指定で、選択肢の配置には影響しません。
+
+REIWA 独自拡張として、作者は WSN の `<Talk type="Message" monospace="True">` または `<Talk type="Dialog" monospace="True">` で、その会話の本文に等幅表示を指定できます。台詞は `Talk` 内のどの `Dialog` が選ばれても同じ指定を使います。属性は大文字・小文字を区別せず、省略、空文字、`False` は無効です。それ以外の値は不正です。既存エンジン向けには通常の WSN 本文としても読めるように記述してください。Py Reboot の会話表示ではこの属性は参照されません。
+
+指定が有効な会話では `message_layout.monospace` を `true` で返します。ほかの配置指定が無効でもオブジェクトを返し、この項目の省略は等幅表示の作者指定なしを表します。等幅表示では全角2：半角1の送り幅を想定します。書体名と実際の表示方針はクライアント側のユーザー設定に従います。指定は次の会話へ持ち越しません。
 
 `spans` がある場合、各要素の `text` を順に表示します。エンジンが解決した名前や特殊文字（例として NEXT の `#d` は `♦`）が入るため、クライアントで再置換しません。ログにも各 `text` を連結したものを使えます。`spans` が省略された場合は `message` を使います。
 
-水平中央寄せと禁則処理を指定した WSN の会話応答例です。
+等幅表示を指定した WSN の会話応答例です。各行の罫線は全角2文字分と半角4文字分の同じ桁に並びます。
 
 ```json
-{"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"　門番です。\n通って構いません。","spans":[{"color":"white","text":"　門番です。\n"},{"color":"yellow","text":"通って構いません。"}],"portrait":"","choices":[{"id":0,"label":"OK"}],"message_layout":{"centering_x":true,"centering_y":false,"boundary_check":true}}}
+{"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"漢字│\nAB12│\nｱｲｳｴ│\n　　│\n    │","spans":[{"color":"white","text":"漢字│\nAB12│\nｱｲｳｴ│\n　　│\n    │"}],"portrait":"","choices":[{"id":0,"label":"OK"}],"message_layout":{"centering_x":false,"centering_y":false,"boundary_check":false,"monospace":true}}}
 ```
 
 画像付きの WSN の会話応答例です。

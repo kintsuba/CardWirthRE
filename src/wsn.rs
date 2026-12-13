@@ -840,6 +840,7 @@ fn content(
             centering_x: layout_flag("centeringx")?,
             centering_y: layout_flag("centeringy")?,
             boundary_check: layout_flag("boundarycheck")?,
+            monospace: layout_flag("monospace")?,
         }
     } else {
         event::MessageLayout::default()

@@ -1,0 +1,7 @@
+<Summary dataVersion="3">
+  <Property>
+    <Name>WSN 会話の等幅表示</Name><Author>検証係</Author>
+    <Description>作者指定あり・なしの本文と台詞で、全角・半角・空白の後ろの罫線を見比べる。</Description>
+    <Level min="1" max="10"/><StartAreaId>1</StartAreaId>
+  </Property>
+</Summary>

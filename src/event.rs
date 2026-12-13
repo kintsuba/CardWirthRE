@@ -386,6 +386,8 @@ pub(crate) struct MessageLayout {
     pub(crate) centering_x: bool,
     pub(crate) centering_y: bool,
     pub(crate) boundary_check: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) monospace: bool,
 }
 
 impl MessageLayout {

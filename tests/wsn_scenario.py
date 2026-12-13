@@ -672,6 +672,25 @@ def check_dialogue_columns():
     )
 
 
+def check_dialogue_monospace():
+    scenario = (Path(__file__).resolve().parents[1] / "clients" / "Scenario" / "検証用"
+                / "イベントと画面" / "WSN 会話の等幅表示" / "Summary.xml")
+    start = dict(command="start", path=str(scenario), member_levels=[1])
+    choose = dict(command="choose", id=0)
+    opening, plain, dialogue, area, explicit_false = (
+        reply["result"] for reply in engine_requests(start, choose, choose, choose, dict(command="click", id=0))
+    )
+    for view in (opening, dialogue):
+        assert view["message_layout"] == dict(
+            centering_x=False, centering_y=False, boundary_check=False, monospace=True
+        )
+    for view in (plain, area, explicit_false):
+        assert "message_layout" not in view
+    sample = "漢字│\nAB12│\nｱｲｳｴ│\n　　│\n    │"
+    for view in (opening, plain, dialogue, explicit_false):
+        assert "".join(span["text"] for span in view["spans"]).endswith(sample)
+
+
 def check_battle(root):
     # Use the normal card API to hit the enemy, then reopen the inn in a new engine.
     strike = """<ItemCard><Property>
@@ -866,7 +885,7 @@ def check_event_execution_paths(root):
 <Contents><Start name="○"/><Start name="×"/></Contents></Branch>"""
     clear_member = f"""<Branch type="Coupon" targets="Random" coupon="存在しない称号"><Contents>
 {message("予期しない称号分岐", "○")}{message("偽", "×")}</Contents></Branch>"""
-    entry = """<Talk type="Message" columns="2" centeringx="True" centeringy="True" boundarycheck="True">
+    entry = """<Talk type="Message" columns="2" centeringx="True" centeringy="True" boundarycheck="True" monospace="True">
 <Text>&amp;R入口&amp;W / @進度@ / $段階$ / %開門% / #m / #c</Text>
 <Contents><Check type="Variant" name="非表示"><Expression>FALSE</Expression></Check>
 <Start name="進む"><Contents>"""
@@ -990,7 +1009,9 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
         assert result(views[0])["choices"] == [{"id": 1, "label": "進む"}], route
         assert result(views[0])["selection_columns"] == 2, route
         assert result(views[0])["spans"][0] == {"color": "red", "text": "入口"}, route
-        assert result(views[0])["message_layout"] == dict(centering_x=True, centering_y=True, boundary_check=True), route
+        assert result(views[0])["message_layout"] == dict(
+            centering_x=True, centering_y=True, boundary_check=True, monospace=True
+        ), route
         assert result(views[1])["speaker_slot"] == 1, route
         assert "message_layout" not in result(views[1]), route
     assert result(area_idle)["phase"] == result(card_done)["phase"] == "area"
@@ -2278,6 +2299,7 @@ if __name__ == "__main__":
             check_keycode_branches(Path(directory))
             check_background_variables(Path(directory))
             check_dialogue_columns()
+            check_dialogue_monospace()
             check_common_minimum()
             check_expression_compatibility(Path(directory))
             check_battle(Path(directory))
