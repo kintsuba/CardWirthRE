@@ -825,11 +825,31 @@ fn content(
     } else {
         1
     };
+    let message_layout = if xml.has_tag_name("Talk")
+        && matches!(xml.attribute("type"), Some("Message" | "Dialog"))
+    {
+        let layout_flag = |name| {
+            bool_value(
+                xml.attribute(name)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("False"),
+                name,
+            )
+        };
+        event::MessageLayout {
+            centering_x: layout_flag("centeringx")?,
+            centering_y: layout_flag("centeringy")?,
+            boundary_check: layout_flag("boundarycheck")?,
+        }
+    } else {
+        event::MessageLayout::default()
+    };
     nodes.push(Node {
         name: xml.attribute("name").unwrap_or_default().to_owned(),
         kind: kind(xml)?,
         children,
         selection_columns,
+        message_layout,
     });
     Ok(id)
 }

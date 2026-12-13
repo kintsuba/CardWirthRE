@@ -926,9 +926,10 @@ impl EventState {
                     text,
                     portrait,
                     columns,
+                    layout,
                 } => {
                     let portrait = self.message_portrait(portrait);
-                    if let Some(outcome) = self.message(&node, text, portrait, *columns)? {
+                    if let Some(outcome) = self.message(&node, text, portrait, *columns, *layout)? {
                         return Ok(outcome);
                     }
                 }
@@ -937,6 +938,7 @@ impl EventState {
                     lines,
                     columns,
                     select_speaker,
+                    layout,
                 } => {
                     let slot = match speaker {
                         DialogueSpeaker::Selected => self.selected_or_random()?,
@@ -972,6 +974,7 @@ impl EventState {
                             &lines[line].text,
                             Portrait::PartyMember(slot),
                             *columns,
+                            *layout,
                         )? {
                             return Ok(outcome);
                         }
@@ -1062,6 +1065,7 @@ impl EventState {
         text: &str,
         portrait: Portrait<'_>,
         columns: u32,
+        layout: event::MessageLayout,
     ) -> Result<Option<Outcome>, String> {
         let wsn = self.wsn_files.is_some() || self.foreign_card();
         let text = if wsn {
@@ -1099,6 +1103,7 @@ impl EventState {
             "bgm": self.bgm,
             "sounds": self.sounds,
         });
+        layout.add_to(&mut view);
         match portrait {
             Portrait::Image(path) => {
                 view["portrait"] = json!(path);

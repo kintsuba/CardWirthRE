@@ -759,6 +759,7 @@ fn read_action(
                 text: message,
                 portrait,
                 columns,
+                layout: event::MessageLayout::default(),
             }
         }
         7 => Action::Music(text(input, "BGM path")?),
@@ -1305,6 +1306,7 @@ fn read_dialogue(input: &mut &[u8]) -> Result<Action, String> {
             lines,
             columns,
             select_speaker: options & 1 != 0,
+            layout: event::MessageLayout::default(),
         },
         Some(_) => Action::Unsupported("character dialogue options"),
         None => Action::Unsupported("character dialogue speaker"),

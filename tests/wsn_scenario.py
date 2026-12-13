@@ -866,7 +866,7 @@ def check_event_execution_paths(root):
 <Contents><Start name="○"/><Start name="×"/></Contents></Branch>"""
     clear_member = f"""<Branch type="Coupon" targets="Random" coupon="存在しない称号"><Contents>
 {message("予期しない称号分岐", "○")}{message("偽", "×")}</Contents></Branch>"""
-    entry = """<Talk type="Message" columns="2">
+    entry = """<Talk type="Message" columns="2" centeringx="True" centeringy="True" boundarycheck="True">
 <Text>&amp;R入口&amp;W / @進度@ / $段階$ / %開門% / #m / #c</Text>
 <Contents><Check type="Variant" name="非表示"><Expression>FALSE</Expression></Check>
 <Start name="進む"><Contents>"""
@@ -990,7 +990,9 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
         assert result(views[0])["choices"] == [{"id": 1, "label": "進む"}], route
         assert result(views[0])["selection_columns"] == 2, route
         assert result(views[0])["spans"][0] == {"color": "red", "text": "入口"}, route
+        assert result(views[0])["message_layout"] == dict(centering_x=True, centering_y=True, boundary_check=True), route
         assert result(views[1])["speaker_slot"] == 1, route
+        assert "message_layout" not in result(views[1]), route
     assert result(area_idle)["phase"] == result(card_done)["phase"] == "area"
     assert result(battle_ready)["phase"] == "battle"
     assert result(victory)["battle_result"] == "victory" and result(victory)["phase"] == "area"
@@ -1941,9 +1943,12 @@ def check_item_loss(root):
 def check_random_portrait(root):
     area = """<Area><Property><Id>7</Id><Name>港</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
-<Talk type="Message" path="Material/??Random"><Text>#I：何だろう。</Text></Talk>
-<Talk type="Message"><ImagePaths><ImagePath>Material/??Random</ImagePath></ImagePaths>
+<Talk type="Message" path="Material/??Random" centeringx="True"><Text>#I：何だろう。</Text></Talk>
+<Talk type="Message" centeringy="true"><ImagePaths><ImagePath>Material/??Random</ImagePath></ImagePaths>
 <Text>#I：そうか。</Text></Talk>
+<Talk type="Dialog" targetm="Random" boundarycheck="True"><Dialogs>
+<Dialog><Text>#I：了解。</Text></Dialog></Dialogs></Talk>
+<Talk type="Message" centeringx="False" centeringy="" boundarycheck="false"><Text>明示的に無効。</Text></Talk>
 <Talk type="Message"><Text>語り手なし。</Text></Talk>
 </ContentsLine></Contents></Event></Events></Area>"""
     path = root / "random-portrait.wsn"
@@ -1960,11 +1965,18 @@ def check_random_portrait(root):
     )), encoding="utf-8")
     start = dict(command="start", path=str(path), inn_path=str(save))
     choose = dict(command="choose", id=0)
-    first, second, plain = engine_requests(start, choose, choose)
-    for reply, line in ((first, "何だろう。"), (second, "そうか。")):
+    first, second, third, off, plain = engine_requests(start, *([choose] * 4))
+    for reply, line, flags in (
+        (first, "何だろう。", (True, False, False)),
+        (second, "そうか。", (False, True, False)),
+        (third, "了解。", (False, False, True)),
+    ):
         view = reply["result"]
         assert view["portrait"] == "" and "portrait_image" not in view
         assert view["spans"] == [dict(color="white", text=f'{names[view["speaker_slot"]]}：{line}')]
+        assert view["message_layout"] == dict(zip(("centering_x", "centering_y", "boundary_check"), flags))
+        assert view["choices"] == [dict(id=0, label="OK")]
+    assert "message_layout" not in off["result"] and "message_layout" not in plain["result"]
     assert "speaker_slot" not in plain["result"]
 
 

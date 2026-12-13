@@ -174,12 +174,14 @@ enum Action {
         text: String,
         portrait: String,
         columns: u32,
+        layout: event::MessageLayout,
     },
     Dialogue {
         speaker: DialogueSpeaker,
         lines: Vec<DialogueLine>,
         columns: u32,
         select_speaker: bool,
+        layout: event::MessageLayout,
     },
     Music(String),
     Sound(String),
@@ -693,6 +695,7 @@ mod tests {
             text: text.into(),
             portrait: String::new(),
             columns: 1,
+            layout: event::MessageLayout::default(),
         };
         let roots = Rc::from([
             test_node(

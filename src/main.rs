@@ -780,6 +780,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
     if wsn_path.is_some() {
         result["selection_columns"] = json!(conversation.selection_columns());
+        conversation.message_layout().add_to(&mut result);
     }
     if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
         let image = wsn::read_portrait(path, portrait)?;

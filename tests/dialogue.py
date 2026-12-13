@@ -79,6 +79,7 @@ def check_character_dialogue(directory):
     write_classic_area(directory, selected)
     start = dict(command="start", path=str(directory / "Summary.wsm"), member_levels=[2, 2])
     first, other, rated, blank, answer = engine_requests(start, *([CHOOSE] * 4))
+    assert all("message_layout" not in reply for reply in (first, other, rated, blank, answer))
     assert first["message"] == "選択中です。" and other["message"] == "選択外です。"
     assert {first["speaker_slot"], other["speaker_slot"]} == {0, 1}
     assert rated["speaker_slot"] == 1 and rated["message"] == "二人目の台詞です。\n改行します。"

@@ -378,6 +378,22 @@ pub(crate) struct Node {
     pub(crate) kind: Kind,
     pub(crate) children: Vec<usize>,
     pub(crate) selection_columns: u32,
+    pub(crate) message_layout: MessageLayout,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize)]
+pub(crate) struct MessageLayout {
+    pub(crate) centering_x: bool,
+    pub(crate) centering_y: bool,
+    pub(crate) boundary_check: bool,
+}
+
+impl MessageLayout {
+    pub(crate) fn add_to(self, view: &mut serde_json::Value) {
+        if self != Self::default() {
+            view["message_layout"] = serde_json::json!(self);
+        }
+    }
 }
 
 pub(crate) enum Kind {
@@ -878,6 +894,12 @@ impl Conversation {
         self.dialogue_line
             .map(|(slot, _)| slot)
             .or(self.message_speaker)
+    }
+
+    pub(crate) fn message_layout(&self) -> MessageLayout {
+        self.current.map_or_else(MessageLayout::default, |id| {
+            self.tree.nodes[id].message_layout
+        })
     }
 
     pub(crate) fn selection_columns(&self) -> u32 {
@@ -2868,6 +2890,7 @@ fn read_node(
         kind,
         children,
         selection_columns: 1,
+        message_layout: MessageLayout::default(),
     });
     Ok(id)
 }

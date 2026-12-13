@@ -251,7 +251,17 @@ WSN の会話では、`%フラグ名%` と `$ステップ名$` を発話時の�
 {"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"#I、冒険者達が来ました。","spans":[{"color":"white","text":"レン、冒険者達が来ました。"}],"choices":[{"id":0,"label":"OK"}],"portrait":"","speaker_slot":0}}
 ```
 
-WSNの会話応答例です。
+WSN の `Talk/Message` と `Talk/Dialog` では、水平中央寄せ（`centeringx`）、垂直中央寄せ（`centeringy`）、禁則処理（`boundarycheck`）のいずれかが有効な場合に `message_layout` を返します。本文の各行を中央寄せするかは `centering_x`、本文全体を縦に中央寄せするかは `centering_y`、折り返し時に行頭・行末の禁則を適用するかは `boundary_check` の真偽値で指定します。各項目の既定値は `false` です。オブジェクトの省略時は左上揃えで、禁則処理の指定なしとして表示します。会話ごとの指定で、選択肢の配置には影響しません。
+
+`spans` がある場合、各要素の `text` を順に表示します。エンジンが解決した名前や特殊文字（例として NEXT の `#d` は `♦`）が入るため、クライアントで再置換しません。ログにも各 `text` を連結したものを使えます。`spans` が省略された場合は `message` を使います。
+
+水平中央寄せと禁則処理を指定した WSN の会話応答例です。
+
+```json
+{"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"　門番です。\n通って構いません。","spans":[{"color":"white","text":"　門番です。\n"},{"color":"yellow","text":"通って構いません。"}],"portrait":"","choices":[{"id":0,"label":"OK"}],"message_layout":{"centering_x":true,"centering_y":false,"boundary_check":true}}}
+```
+
+画像付きの WSN の会話応答例です。
 
 ```json
 {"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"門番です。","choices":[{"id":0,"label":"OK"}],"portrait":"Material/奥.bmp","portrait_image":[66,77,58,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,1,0,0,0,1,0,0,0,1,0,24,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,131,68,102,0]}}

@@ -2545,6 +2545,7 @@ def check_rated_dialogue(folder):
         "command": "start", "path": str(folder / "Summary.wsm"),
         "party_size": 2, "member_coupons": [["不向き"], ["調査役"]],
     }, CHOOSE, CHOOSE)
+    assert all("message_layout" not in reply for reply in replies)
     assert [(reply["speaker_slot"], reply["message"]) for reply in replies] == [
         (1, "称号に応じたセリフ"), (0, "選択が変わっていない"), (1, "選択中の話者"),
     ]
