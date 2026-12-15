@@ -1371,6 +1371,8 @@ def check_battle_hand_fixture(folder):
     assert concealed["message"] == "番兵の暴露を解除しました。"
     hidden = concealed["battle"]["enemies"][0]
     assert hidden["injury"] == "injured"
+    assert "face_up" not in hidden.get("status_effects", [])
+    assert "face_up" in initial["battle"]["enemies"][0]["status_effects"]
     assert not {"hp", "max_hp", "face_up_turns"} & hidden.keys()
     assert exposed["message"] == "番兵が暴露状態になりました。"
     assert battle["phase"] == "battle"
@@ -1509,6 +1511,7 @@ def check_sleeping_enemy(folder):
     )
     started = replies[3]
     enemy = started["battle"]["enemies"][0]
+    assert "sleep" in enemy["status_effects"]
     assert not enemy["active"] and enemy["targetable"] and enemy["mentality"] == "sleep"
     assert replies[-1]["message"] == "番兵に勝利しました。"
 

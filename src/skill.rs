@@ -95,6 +95,18 @@ pub(crate) enum Mentality {
     Panic,
 }
 
+impl Mentality {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Sleep => "sleep",
+            Self::Confuse => "confuse",
+            Self::Overheat => "overheat",
+            Self::Brave => "brave",
+            Self::Panic => "panic",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum TimedCondition {
     Bind,
@@ -469,6 +481,47 @@ impl MemberStatus {
         }
     }
 
+    // Reboot shows status icons even when the enemy's life and durations are hidden.
+    pub(crate) fn write_status_icons(&self, view: &mut Value) {
+        let mut icons = Vec::new();
+        if self.matches_life_status(LifeStatus::Petrified) {
+            icons.push("petrified");
+        } else if self.matches_life_status(LifeStatus::Paralyzed) {
+            icons.push("paralysis");
+        }
+        if let Some((kind, _)) = self.mentality {
+            icons.push(kind.key());
+        }
+        if self.matches_life_status(LifeStatus::Poisoned) {
+            icons.push("poison");
+        }
+        for (condition, key) in [
+            (TimedCondition::Bind, "bind"),
+            (TimedCondition::Silence, "silence"),
+            (TimedCondition::FaceUp, "face_up"),
+            (TimedCondition::AntiMagic, "antimagic"),
+        ] {
+            if self.condition_turns(condition) > 0 {
+                icons.push(key);
+            }
+        }
+        for (kind, up, down) in [
+            (Enhancement::Action, "action_up", "action_down"),
+            (Enhancement::Avoidance, "avoidance_up", "avoidance_down"),
+            (Enhancement::Resistance, "resistance_up", "resistance_down"),
+            (Enhancement::Defense, "defense_up", "defense_down"),
+        ] {
+            match self.enhancement(kind) {
+                0 => (),
+                1.. => icons.push(up),
+                _ => icons.push(down),
+            }
+        }
+        if !icons.is_empty() {
+            view["status_effects"] = json!(icons);
+        }
+    }
+
     pub(crate) fn write_life_view(&self, view: &mut Value) {
         view["level"] = json!(self.level);
         view["hp"] = json!(self.hp);
@@ -477,14 +530,7 @@ impl MemberStatus {
             view["paralysis"] = json!(self.paralysis);
         }
         if let Some((kind, turns)) = self.mentality {
-            let name = match kind {
-                Mentality::Sleep => "sleep",
-                Mentality::Confuse => "confuse",
-                Mentality::Overheat => "overheat",
-                Mentality::Brave => "brave",
-                Mentality::Panic => "panic",
-            };
-            view["mentality"] = json!(name);
+            view["mentality"] = json!(kind.key());
             view["mentality_turns"] = json!(turns);
         }
         for (condition, key) in [
@@ -529,6 +575,7 @@ impl MemberStatus {
             "skills": skills,
             "active": self.matches_life_status(LifeStatus::Active),
         });
+        self.write_status_icons(&mut view);
         self.write_life_view(&mut view);
         view
     }
@@ -584,4 +631,49 @@ fn roll_amount(base: u32, cap: u32, dice: &RandomState) -> u32 {
         total = total.saturating_add((dice.hash_one(base / 5) % u64::from(sides)) as u32 + 1);
     }
     total.max(1).min(cap)
+}
+
+#[cfg(test)]
+mod status_icon_tests {
+    use super::*;
+
+    #[test]
+    fn public_effects_do_not_expose_magnitudes_or_expired_bonuses() {
+        let mut status = MemberStatus::new(1);
+        status.set_condition(TimedCondition::Bind, 1);
+        status.set_enhancement(Enhancement::Defense, -7, 1);
+        status.set_enhancement(Enhancement::Action, 3, 1);
+        let mut hidden = json!({});
+        status.write_status_icons(&mut hidden);
+        assert_eq!(
+            hidden,
+            json!({"status_effects":["bind","action_up","defense_down"]})
+        );
+        status.elapse_turn(0);
+        assert!(status.view(None, None).get("status_effects").is_none());
+    }
+
+    #[test]
+    fn paralysis_replaces_sleep_and_poison_survives_unconsciousness() {
+        let mut status = MemberStatus::for_cast(1, 10, 10, 5);
+        status.set_mentality(Some(Mentality::Sleep), 8);
+        assert_eq!(
+            status.view(None, None)["status_effects"],
+            json!(["sleep", "poison"])
+        );
+        status.change_paralysis(20);
+        assert_eq!(
+            status.view(None, None)["status_effects"],
+            json!(["paralysis", "poison"])
+        );
+        status.change_paralysis(1);
+        assert_eq!(
+            status.view(None, None)["status_effects"],
+            json!(["petrified", "poison"])
+        );
+        status.change_paralysis(-21);
+        status.lose_hp(10);
+        assert_eq!(status.hp, 0);
+        assert_eq!(status.view(None, None)["status_effects"], json!(["poison"]));
+    }
 }

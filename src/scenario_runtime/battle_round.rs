@@ -2115,6 +2115,7 @@ impl EventState {
             } else {
                 "healthy"
             });
+            status.write_status_icons(&mut view);
             if turns > 0 {
                 status.write_life_view(&mut view);
             }

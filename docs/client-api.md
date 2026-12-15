@@ -295,6 +295,9 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 - `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクション札の対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。負傷段階 `injury` は常に `healthy`、`injured`、`heavy`、`unconscious` のいずれかです。暴露中の例は `{"id":0,"name":"番兵","injury":"injured","face_up_turns":3,"hp":12,"max_hp":16,"level":1}` です。暴露中に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
 - `skill_members` と `battle_hands`、 `battle_orders` の添字は、いずれも0始まりの隊列位置です。 `skill_members` には味方の `name`、 `hp`、 `max_hp`、 `active` が入ります。消滅した冒険者は `vanished: true` です。行動できない冒険者の手札は空です。
+- `battle.enemies[]` と `skill_members[]` に状態があるとき、`status_effects` に公開用の識別子を配列で返します。省略時は空として扱います。例として、暴露されていない敵にも `{"id":0,"name":"番兵","injury":"injured","status_effects":["sleep","poison","defense_down"]}` のように状態の種類を表示できます。強度や残りターン、HP はこの配列に含めません。
+  - 中毒は `poison`、麻痺と石化は排他的に `paralysis` または `petrified`。精神状態は `sleep`、`confuse`、`overheat`、`brave`、`panic` のいずれかです。
+  - 呪縛・沈黙・暴露・魔法無効化は `bind`、`silence`、`face_up`、`antimagic` です。行動力・回避力・抵抗力・防御力の一時的な上昇と低下は `action`、`avoidance`、`resistance`、`defense` に `_up` または `_down` を付けます。
 - `battle_hands` の札は `name` と `kind`（`action`、`skill`、`item`）を持ちます。 `action` の `id` はアクション札の種類、技能・道具の `slot` は装備位置です。選択にはそのどちらでもなく、現在の手札内の位置を使います。道具の `remaining_uses`、技能に対応する `skill_members[member_slot].skills[slot].remaining_uses` は残り回数です。技能の手札には上限を取得できれば `max_uses` が付きます（例 `{"kind":"skill","slot":0,"name":"旅の手当て","target":"none","max_uses":5}`）。リサイクル道具には `recycle: true` が付きます。
 - `battle_orders` は各人の現在の選択です。自動選択も含まれます。未選択は `null` で、選択済みなら `hand_index` と、対象に応じて `enemy_id` または `target_member_slot` が入ります。
 
