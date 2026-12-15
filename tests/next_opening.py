@@ -1369,7 +1369,9 @@ def check_battle_hand_fixture(folder):
     assert initial["battle"]["enemies"][0]["face_up_turns"] == 1
     assert initial["battle"]["enemies"][0]["hp"] == 12
     assert concealed["message"] == "番兵の暴露を解除しました。"
-    assert "hp" not in concealed["battle"]["enemies"][0]
+    hidden = concealed["battle"]["enemies"][0]
+    assert hidden["injury"] == "injured"
+    assert not {"hp", "max_hp", "face_up_turns"} & hidden.keys()
     assert exposed["message"] == "番兵が暴露状態になりました。"
     assert battle["phase"] == "battle"
     assert battle["battle"]["enemies"][0]["face_up_turns"] == 3
@@ -1378,7 +1380,7 @@ def check_battle_hand_fixture(folder):
     assert len(first) == len(second) == 5
     for hand in (first, second):
         assert [card["id"] for card in hand[:2]] == [0, 2]
-    assert second[2] == {"kind": "skill", "slot": 0, "name": "旅の手当て", "target": "none"}
+    assert second[2] == {"kind": "skill", "slot": 0, "name": "旅の手当て", "target": "none", "max_uses": 5}, second
 
 
 def write_battle_round_fixture(folder, *, ending="victory", enemy_asleep=False):
@@ -1542,9 +1544,9 @@ def check_battle_fixture(folder):
         "id": 1, "name": "番兵との遭遇", "auto_arrange": False,
         "enemies": [
             {"id": 0, "cast_id": 1, "name": "番兵", "scale": 100, "x": 170, "y": 100,
-             "portrait_slot": None},
+             "portrait_slot": None, "injury": "healthy"},
         ],
-    }
+    }, entering["battle"]
     assert reinforcement["message"] == "援軍が現れました。"
     assert reinforcement["background"]["image_path"] == "Black.bmp"
     assert reinforcement["background_layers"] == area["background_layers"][:1]

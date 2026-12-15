@@ -943,6 +943,21 @@ impl EventState {
                     .map(|definition| (definition, item))
             }) {
                 view["remaining_uses"] = json!(definition.remaining(item.remaining_uses()));
+                if definition.recycle {
+                    view["recycle"] = json!(true);
+                }
+            }
+        } else if let BattleCard::Skill { slot, .. } = card {
+            if let Some(skill) = self
+                .inn_state
+                .party
+                .members
+                .as_ref()
+                .and_then(|members| members.get(member))
+                .and_then(|owner| owner.skills.get(*slot as usize))
+                .and_then(|card| read_owned_skill(card).ok())
+            {
+                view["max_uses"] = json!(skill_use_limit(self.status[member].level, skill.level));
             }
         }
         if let Ok(target) = self.battle_card_target(member, card) {
@@ -2091,6 +2106,15 @@ impl EventState {
                 view["targetable"] =
                     json!(!reversed && status.matches_life_status(LifeStatus::Alive));
             }
+            view["injury"] = json!(if status.matches_life_status(LifeStatus::Unconscious) {
+                "unconscious"
+            } else if status.matches_life_status(LifeStatus::HeavyInjured) {
+                "heavy"
+            } else if status.matches_life_status(LifeStatus::Injured) {
+                "injured"
+            } else {
+                "healthy"
+            });
             if turns > 0 {
                 status.write_life_view(&mut view);
             }

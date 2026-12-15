@@ -3,6 +3,7 @@ use super::*;
 #[derive(Default)]
 struct Metadata {
     uses: Option<u32>,
+    recycle: bool,
     level: Option<i32>,
     rarity: Option<u8>,
 }
@@ -14,6 +15,7 @@ impl Metadata {
             |item| Self {
                 uses: item.remaining(remaining),
                 rarity: item.rarity,
+                recycle: item.recycle,
                 ..Self::default()
             },
         )
@@ -22,6 +24,7 @@ impl Metadata {
     fn skill(definition: Option<&SkillDefinition>, uses: Option<u32>) -> Self {
         Self {
             uses,
+            recycle: false,
             level: definition.map(|skill| skill.level),
             rarity: definition.and_then(|skill| skill.rarity),
         }
@@ -29,6 +32,13 @@ impl Metadata {
 
     fn beast(card: Option<&CombatCard>) -> Self {
         Self {
+            recycle: card.is_some_and(|c| {
+                c.selection
+                    .effect
+                    .keycodes
+                    .iter()
+                    .any(|k| k == RECYCLE_KEYCODE)
+            }),
             uses: card.and_then(|beast| beast.uses),
             rarity: card.and_then(|beast| beast.rarity),
             ..Self::default()
@@ -67,6 +77,9 @@ fn card_view(
     let mut view = json!({"kind":kind,"index":index,"name":name,"quantity":quantity,
         "description":description,"remaining_uses":metadata.uses,"movable":movable,
         "rarity":match metadata.rarity { Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None }});
+    if metadata.recycle {
+        view["recycle"] = json!(true);
+    }
     if kind == "skill" {
         view["skill_level"] = json!(metadata.level);
     }
@@ -201,6 +214,9 @@ pub(crate) fn view(party: &Party) -> Value {
                     ),
                     !skill.learned,
                 );
+                if let Some(limit) = limit {
+                    view["max_uses"] = json!(limit);
+                }
                 if skill.wsn.is_some() {
                     view["description"] =
                         json!(definition.as_ref().map(|skill| &skill.description));

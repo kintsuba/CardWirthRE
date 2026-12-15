@@ -225,7 +225,7 @@ def check_inventory(directory):
     assert empty == dict(revision=state["revision"], has_checkpoint=False, backpack=[], pockets=[[], []])
 
     save = json.loads(path.read_bytes())
-    classic = classic_combat_card(3, "傷薬", 2, life_motion(0, 0, 2), rarity=1)
+    classic = classic_combat_card(3, "傷薬", 2, life_motion(0, 0, 2), rarity=1, keycode="リサイクル")
     next_item = bytearray(card(directory, 3, 2, "薬瓶", 1, life_motion(0, 5)))
     rarity_offset = next_item.rindex(next_text(directory.name) + next_text("令和版CardWirth")) - 2
     next_item[rarity_offset] = 2
@@ -245,6 +245,9 @@ def check_inventory(directory):
     assert view["backpack"][1]["description"] == "戦闘カードの確認用です。"
     assert not view["backpack"][4]["movable"]
     assert [entry["rarity"] for entry in view["backpack"]] == ["rare", "premium", "normal", "normal", "normal"]
+    assert view["backpack"][0]["recycle"] is True
+    assert "recycle" not in view["backpack"][1]
+    assert "max_uses" not in view["backpack"][2]
     assert view["backpack"][2]["skill_level"] == 1
     assert "skill_level" not in view["backpack"][1]
 
@@ -287,7 +290,9 @@ def check_inventory(directory):
     updated = move(updated, "skill", 1, slot=1)["result"]
     updated = move(updated, "beast", 1, slot=1)["result"]
     assert [entry["kind"] for entry in updated["pockets"][1]] == ["skill", "item", "beast"]
-    assert updated["pockets"][1][0]["skill_level"] == 1
+    skill = updated["pockets"][1][0]
+    assert skill["skill_level"] == 1
+    assert skill["max_uses"] == skill["remaining_uses"] > 0
     assert updated["pockets"][1][1]["rarity"] == "premium"
     assert request("inn_inventory")["result"] == updated
     waiting = request("inn_dismiss_adventurer", member_slot=1, revision=updated["revision"])["result"]

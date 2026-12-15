@@ -293,9 +293,9 @@ REIWA 独自拡張として、作者は WSN の `<Talk type="Message" monospace=
 
 Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は戦闘の行動を入力できる場面です。戦闘中のイベントで別の `phase` が返ったら、その場面の `choices` などに従います。戦闘が継続中ならイベント中も `battle` が入ります。
 
-- `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクション札の対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。開示された場合に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
+- `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクション札の対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。負傷段階 `injury` は常に `healthy`、`injured`、`heavy`、`unconscious` のいずれかです。暴露中の例は `{"id":0,"name":"番兵","injury":"injured","face_up_turns":3,"hp":12,"max_hp":16,"level":1}` です。暴露中に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
 - `skill_members` と `battle_hands`、 `battle_orders` の添字は、いずれも0始まりの隊列位置です。 `skill_members` には味方の `name`、 `hp`、 `max_hp`、 `active` が入ります。消滅した冒険者は `vanished: true` です。行動できない冒険者の手札は空です。
-- `battle_hands` の札は `name` と `kind`（`action`、`skill`、`item`）を持ちます。 `action` の `id` はアクション札の種類、技能・道具の `slot` は装備位置です。選択にはそのどちらでもなく、現在の手札内の位置を使います。道具の `remaining_uses`、技能に対応する `skill_members[member_slot].skills[slot].remaining_uses` は残り回数です。
+- `battle_hands` の札は `name` と `kind`（`action`、`skill`、`item`）を持ちます。 `action` の `id` はアクション札の種類、技能・道具の `slot` は装備位置です。選択にはそのどちらでもなく、現在の手札内の位置を使います。道具の `remaining_uses`、技能に対応する `skill_members[member_slot].skills[slot].remaining_uses` は残り回数です。技能の手札には上限を取得できれば `max_uses` が付きます（例 `{"kind":"skill","slot":0,"name":"旅の手当て","target":"none","max_uses":5}`）。リサイクル道具には `recycle: true` が付きます。
 - `battle_orders` は各人の現在の選択です。自動選択も含まれます。未選択は `null` で、選択済みなら `hand_index` と、対象に応じて `enemy_id` または `target_member_slot` が入ります。
 
 `set_battle_action` は `member_slot` と `hand_index` で選択を更新します。札の `target` が `enemy` なら `enemy_id`、 `ally` なら `target_member_slot`、 `either` ならどちらか一方を渡します。 `none` の場合は対象キーを省略します。 `target` がない札は選択できません。技能・道具の対象には、消滅・反転していない気絶者を指定できます。無効な対象、位置、場面ではエラーを返し、前の入力待ちが維持されます。
@@ -680,12 +680,12 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 隊列の名前と持ち札を対応させて表示するときは、`inn_get` とこの応答の `revision` が一致していることを確認してください。
 
-ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`、`rare`、`premium` で返します。判明しないときは `null` です。技能に限り `skill_level` を返し、レベルを読み取れないときは `null` です。古いエンジンはこれらの項目を返さない場合があります。`adventure_inventory` も同じ項目を返します。
+ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`、`rare`、`premium` で返します。判明しないときは `null` です。リサイクル可能な道具と召喚獣には `recycle: true` が付きます。持ち札の技能は上限が判明すれば `max_uses` を返します。技能に限り `skill_level` を返し、レベルを読み取れないときは `null` です。古いエンジンはこれらの項目を返さない場合があります。`adventure_inventory` も同じ項目を返します。
 
 カード要素の例です。
 
 ```json
-{"kind":"skill","index":0,"name":"傷の手当て","quantity":1,"description":"自分の体力を回復する技能。","remaining_uses":null,"movable":true,"skill_level":1,"rarity":"normal"}
+{"kind":"skill","index":0,"name":"傷の手当て","quantity":1,"description":"自分の体力を回復する技能。","remaining_uses":3,"max_uses":5,"movable":true,"skill_level":1,"rarity":"normal"}
 ```
 
 ```json
