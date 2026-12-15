@@ -267,6 +267,80 @@ pub(crate) fn view(party: &Party) -> Value {
     json!({"backpack": backpack, "pockets": pockets})
 }
 
+pub(crate) fn move_cards(
+    party: &mut Party,
+    request: &Value,
+    inn_path: &Path,
+) -> Result<(), String> {
+    let source = request["source"]
+        .as_str()
+        .filter(|source| matches!(*source, "backpack" | "member"))
+        .ok_or("source must be backpack or member")?;
+    let moves = request["moves"]
+        .as_array()
+        .filter(|moves| (1..=128).contains(&moves.len()))
+        .ok_or("moves must be a nonempty bounded list")?;
+    let mut rows = Vec::with_capacity(moves.len());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total = 0_u64;
+    for (row, entry) in moves.iter().enumerate() {
+        let position = entry["card_index"]
+            .as_u64()
+            .ok_or_else(|| format!("move {row}: invalid card_index"))?;
+        let slot = entry["member_slot"]
+            .as_u64()
+            .ok_or_else(|| format!("move {row}: invalid member_slot"))?;
+        let kind = entry["kind"]
+            .as_str()
+            .ok_or_else(|| format!("move {row}: missing kind"))?;
+        let quantity = entry["quantity"]
+            .as_u64()
+            .filter(|&n| n > 0)
+            .ok_or_else(|| format!("move {row}: quantity must be positive"))?;
+        total = total.saturating_add(quantity);
+        if total > 1024
+            || ((source == "member" || kind == "skill" || kind == "beast") && quantity != 1)
+        {
+            return Err(format!("move {row}: unsupported quantity"));
+        }
+        let key = if source == "backpack" {
+            (0, "", position)
+        } else {
+            (slot, kind, position)
+        };
+        if !seen.insert(key) {
+            return Err(format!("move {row}: duplicate source card"));
+        }
+        rows.push((position, row, slot, kind, quantity));
+    }
+    // Indexes are from the revision snapshot, not the shrinking working list.
+    rows.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    let mut staged = party.clone();
+    for (position, row, slot, kind, quantity) in rows {
+        if source == "backpack" && quantity > 1 {
+            let available = staged
+                .backpack
+                .get(position as usize)
+                .and_then(|card| match card {
+                    BackpackCard::ClassicItem(item) => Some(item.quantity),
+                    BackpackCard::NextItem(item) => Some(item.quantity),
+                    _ => None,
+                });
+            if !available.is_some_and(|n| u64::from(n) >= quantity) {
+                return Err(format!("move {row}: insufficient cards in source stack"));
+            }
+        }
+        let move_one =
+            json!({"source":source, "card_index":position, "member_slot":slot, "kind":kind});
+        for _ in 0..quantity {
+            move_card(&mut staged, &move_one, inn_path)
+                .map_err(|error| format!("move {row}: {error}"))?;
+        }
+    }
+    *party = staged;
+    Ok(())
+}
+
 pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> Result<(), String> {
     let index = |key: &str| {
         request[key]

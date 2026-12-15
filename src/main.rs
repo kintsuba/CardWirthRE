@@ -941,6 +941,7 @@ fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
             command @ ("inn_get"
             | "inn_inventory"
             | "inn_move_card"
+            | "inn_move_cards"
             | "inn_create"
             | "inn_add_member"
             | "inn_reorder"
@@ -949,7 +950,24 @@ fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
             | "inn_register_adventurer"
             | "inn_dismiss_adventurer"
             | "inn_enlist_adventurer"),
-        ) => inn::manage(command, &req),
+        ) => {
+            if matches!(command, "inn_move_card" | "inn_move_cards") {
+                if let Some(path) = req["inn_path"].as_str().map(Path::new) {
+                    let active = match session.as_ref() {
+                        Some(Session::Area(active)) if !active.terminal => active
+                            .inn
+                            .as_ref()
+                            .is_some_and(|inn| inn.matches_path(path)),
+                        Some(Session::Next { session, .. }) => session.uses_active_inn(path),
+                        _ => false,
+                    };
+                    if active {
+                        return Err("cannot move inn cards during an active adventure".into());
+                    }
+                }
+            }
+            inn::manage(command, &req)
+        }
         Some(command @ ("resume" | "discard_adventure")) => {
             let path = Path::new(
                 req["inn_path"]

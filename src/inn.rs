@@ -77,8 +77,12 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             "this inn has a saved {format} adventure; use resume or discard_adventure"
         ));
     }
-    if command == "inn_move_card" {
-        crate::scenario_runtime::inventory::move_card(&mut state.party, request, path)?;
+    if matches!(command, "inn_move_card" | "inn_move_cards") {
+        if command == "inn_move_cards" {
+            crate::scenario_runtime::inventory::move_cards(&mut state.party, request, path)?;
+        } else {
+            crate::scenario_runtime::inventory::move_card(&mut state.party, request, path)?;
+        }
         validate_party(&state.party)?;
         let bytes = inn.write(&state, None)?;
         return Ok(inventory_view(&state, &bytes, false));
@@ -388,6 +392,12 @@ fn is_zero(value: &u32) -> bool {
 }
 
 impl Inn {
+    pub(crate) fn matches_path(&self, path: &Path) -> bool {
+        fs::canonicalize(path)
+            .ok()
+            .is_some_and(|path| fs::canonicalize(&self.path).is_ok_and(|active| active == path))
+    }
+
     pub fn open(path: &Path, money: Option<u32>) -> Result<(Self, InnState), String> {
         let name = path.file_name().ok_or("inn path must name a file")?;
         let parent = path

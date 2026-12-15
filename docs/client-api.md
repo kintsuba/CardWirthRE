@@ -16,7 +16,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
 | 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と持ち札を取得する |
-| 宿 | [`inn_move_card`](#inn_move_card) | カードを共有荷物袋と持ち札の間で移す |
+| 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と持ち札の間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
@@ -697,6 +697,16 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 ### 進行の追加通知
 
 要求に `"progress_events":true` を付けた場合、成功応答の `result.progress_events` に、その要求の処理中に実際に入ったエリアを時系列で返します。未指定では応答は変わりません。エンジンが一度の要求で複数のエリアを経由したときも各遷移が残ります。開始時点のエリア、会話や選択肢、戦闘結果の重複記録は含みません。HP、ダメージ、使用回数も含みません。現時点の通知種別は `{"kind":"area_entered","area_id":2}` のみです。
+
+### inn_move_cards
+
+`inn_inventory` で取得した `revision` と、その時点のカード番号を使います。すべて同じ移動元を指定し、同じ元カードを複数回指定しません。荷物袋の道具スタックは枚数を指定できます。それ以外の個別カードは1枚ずつ指定します。
+
+```json
+{"version":1,"command":"inn_move_cards","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","moves":[{"member_slot":0,"kind":"item","card_index":0,"quantity":2},{"member_slot":1,"kind":"skill","card_index":1,"quantity":1}]}
+```
+
+成功時は更新後の `inn_inventory` 相当の応答です。1件でも失敗した場合は宿を変更せず、行単位のエラーは `move 0:` のように元の配列のゼロ始まり番号を付けます。古いリビジョン、中断中の宿、および同じ接続で対象の宿を使って冒険中の場合は拒否します。
 
 ### inn_move_card
 

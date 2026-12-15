@@ -141,6 +141,10 @@ impl Session {
         Ok(view)
     }
 
+    pub(crate) fn uses_active_inn(&self, path: &Path) -> bool {
+        !self.finished && self.inn.as_ref().is_some_and(|inn| inn.matches_path(path))
+    }
+
     pub fn inn_name(&self) -> Option<&str> {
         self.state.inn_state.name.as_deref()
     }
@@ -286,11 +290,11 @@ impl Session {
                     state.leave_card_event(true)?;
                     let (destination, entry) =
                         Area::load(&state.directory, id).map_err(|error| at(&area.path, error))?;
+                    crate::record_area_entered(i64::from(id));
                     area = destination;
                     state.leave_battle();
                     state.battle_round.clear_result_context();
                     compose_background(&mut state.backgrounds, &area.backgrounds, true);
-                    crate::record_area_entered(i64::from(id));
                     state.moved_menu_cards.clear();
                     state.selected = None;
                     // Area entry replaces the current event, including its callers.
@@ -716,12 +720,12 @@ impl EventState {
             classic: false,
             classic_steps: Ok(HashMap::new()),
             classic_compatibility: event::ClassicCompatibility::default(),
+            classic_packages: Default::default(),
             classic_companions: Companions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
-            classic_packages: Default::default(),
             visual_playback: None,
             waits_ms: Vec::new(),
             backgrounds,

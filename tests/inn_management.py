@@ -98,12 +98,15 @@ def check_existing_inn(directory):
     folder = directory / "同時に操作する冒険"
     write_summary(folder, 70000, "別の処理による宿の更新を確認します。")
     write_next_area(folder, next_message("冒険から帰宿します。", next_node(3, payload=b"\0")))
-    opened, changed, returned = engine_requests(
+    opened, blocked, changed, returned = engine_requests(
         dict(command="start", path=str(folder / "Summary.wsm"), inn_path=str(path)),
+        dict(command="inn_move_cards", inn_path=str(path), revision=legacy["revision"], source="backpack",
+             moves=[dict(member_slot=0, kind="item", card_index=0, quantity=1)]),
         dict(command="inn_add_member", inn_path=str(path), name="ネネ", revision=legacy["revision"]),
         CHOOSE,
     )
     assert opened["result"]["message"] == "冒険から帰宿します。"
+    assert "during an active adventure" in blocked["error"]
     assert changed["result"]["members"][-1]["name"] == "ネネ"
     assert (changed["result"]["shared_money"], changed["result"]["money"]) == (1250, 500)
     assert "changed by another session" in returned["error"]
@@ -119,6 +122,16 @@ def check_existing_inn(directory):
     assert returned["result"]["inn_saved"]
     reopened = request("inn_get")["result"]
     assert (reopened["shared_money"], reopened["money"]) == (1250, 500)
+
+    # A missing destination in a normal scenario must not rewrite the inn.
+    from coupon_roundtrip import compact
+    write_next_area(folder, next_message("移動前", next_node(5, payload=compact(2))))
+    before = path.read_bytes()
+    start = dict(command="start", path=str(folder / "Summary.wsm"), inn_path=str(path))
+    opened, failed = engine_requests(start, CHOOSE)
+    assert opened["result"]["message"] == "移動前"
+    assert "no readable NEXT v7 area with ID 2" in failed["error"]
+    assert path.read_bytes() == before
 
 
 def check_adventurer_registration(directory):
@@ -238,6 +251,23 @@ def check_inventory(directory):
     def move(view, kind, index, *, source="backpack", slot=0):
         return request("inn_move_card", revision=view["revision"], source=source,
                        member_slot=slot, kind=kind, card_index=index)
+
+    def bulk(revision, moves):
+        return request("inn_move_cards", revision=revision, source="backpack", moves=moves)
+
+    def row(index, quantity, kind="item", slot=0):
+        return dict(card_index=index, member_slot=slot, kind=kind, quantity=quantity)
+
+    original = path.read_bytes()
+    assert "move 0:" in bulk(view["revision"], [row(0, 3), row(1, 1)])["error"]
+    assert path.read_bytes() == original
+    assert "duplicate source" in bulk(view["revision"], [row(0, 1), row(0, 1)])["error"]
+    assert path.read_bytes() == original
+    bulk_view = bulk(view["revision"], [row(0, 2), row(1, 1, slot=1)])["result"]
+    assert bulk_view["backpack"][0]["quantity"] == 2
+    assert [len(pocket) for pocket in bulk_view["pockets"]] == [2, 1]
+    assert "changed by another session" in bulk(view["revision"], [row(0, 1)])["error"]
+    path.write_bytes(original)
 
     updated = move(view, "item", 0)["result"]
     assert updated["backpack"][0]["quantity"] == 3
