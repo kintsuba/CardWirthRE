@@ -60,10 +60,14 @@ impl EventState {
         if card.flag.is_empty() {
             return Ok(true);
         }
+        let next_menu = !self.classic && self.wsn_files.is_none();
         self.variables()?
             .flags
             .get(&card.flag)
             .map(|flag| flag.value)
+            // NEXT retains a menu card with an unresolved visibility reference.
+            // This is not a default value for flag reads in the event interpreter.
+            .or_else(|| next_menu.then_some(true))
             .ok_or_else(|| format!("undefined NEXT menu card flag {:?}", card.flag))
     }
 

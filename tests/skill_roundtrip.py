@@ -55,11 +55,11 @@ def skill_wid(scenario, keycode=""):
     )
 
 
-def next_menu(name, event, x, *, y=140, expand_variables=False, group=""):
+def next_menu(name, event, x, *, y=140, expand_variables=False, group="", flag=""):
     return (
         b"\x80\x07\x00" + number(0) + next_text(name) + bytes(2)
         + b"\1" + number(0x07000001) + next_node(0, "Start", [event])
-        + b"\1\1\0\0" + b"\0" + compact(100) + compact(x * 2) + compact(y * 2)
+        + b"\1\1\0\0" + next_text(flag) + compact(100) + compact(x * 2) + compact(y * 2)
         + bytes([0x20 if expand_variables else 0]) + next_text(group)
     )
 

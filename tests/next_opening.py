@@ -63,6 +63,25 @@ def check_unselected_coupon_retains_target(folder):
             assert shown == "○/○/印あり"
 
 
+def check_menu_visibility_with_missing_flag(folder):
+    write_summary(folder, 70000, "表示フラグ")
+    summary = folder / "Summary.wsm"
+    flags = b"".join(next_text(name) + bytes([default]) + next_text("はい") + next_text("いいえ")
+                     for name, default in (("表示", 1), ("非表示", 0)))
+    summary.write_bytes(summary.read_bytes()[:-3] + compact(2) + flags + bytes(2))
+    menus = [next_menu(name, next_message(name), x, flag=flag)
+             for name, x, flag in (("未定義の札", 50, "設定\\未定義"),
+                                   ("オンの札", 150, "表示"), ("オフの札", 250, "非表示"))]
+    write_next_area(folder, next_message("準備"), menus)
+    start = dict(command="start", path=str(summary), party_size=2)
+    _, opened, selected = engine_requests(start, CHOOSE, dict(command="click", id=0))
+    assert [card["label"] for card in opened["cards"]] == ["未定義の札", "オンの札"], opened
+    assert selected["message"] == "未定義の札"
+    write_next_area(folder, next_node(16, payload=next_text("設定\\未定義") + b"\x01"), menus)
+    [failed] = engine_replies(start)
+    assert "undefined NEXT flag" in failed["error"], failed
+
+
 def check_area_lookup_with_corrupt_wid(folder):
     write_summary(folder, 70000, "破損したWIDがある場合のエリア検索を確認します。")
     start = dict(command="start", path=str(folder / "Summary.wsm"), party_size=2)
@@ -2592,6 +2611,7 @@ def check_rated_dialogue(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
+        check_menu_visibility_with_missing_flag(Path(folder) / "menu-undefined-flag")
         check_unselected_coupon_retains_target(Path(folder) / "selected-coupon")
         with tempfile.TemporaryDirectory() as progress:
             check_opt_in_progress_events(Path(progress) / "scenario")
