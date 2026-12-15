@@ -1853,7 +1853,7 @@ impl Conversation {
             return Ok(());
         }
         if self.jump_depth >= 63 {
-            return Err("classic event jumps exceed supported depth".into());
+            return Err("classic event exceeds supported call depth".into());
         }
         if let Some(next) = next {
             self.returns.push(EventReturn {
@@ -2696,7 +2696,7 @@ impl ClassicPackages {
         };
         work.loads += 1;
         if work.loads > 64 {
-            return Err("classic package read/parse exceeds supported work budget".into());
+            return Err("classic package reads/parses exceed supported count".into());
         }
         let file = fs::File::open(&path)
             .map_err(|e| format!("classic package read I/O {}: {e}", path.display()))?;
@@ -2789,7 +2789,7 @@ pub(crate) fn read_battle_events(
 
 pub(crate) fn check_classic_work(actions: usize) -> Result<(), String> {
     if actions > 16_384 {
-        return Err("classic event jumps exceed supported depth or action budget".into());
+        return Err("classic event exceeds supported action count".into());
     }
     Ok(())
 }

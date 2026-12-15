@@ -214,7 +214,7 @@ def check_classic_package_and_branches(directory):
     assert messages == [
         "その他です。", "外側は途中です。", "$未定義$・内側は完了です。", "呼び出し元に戻りました。",
     ], messages
-    assert "classic event jumps exceed supported depth" in replies[4]["error"]
+    assert replies[4]["error"] == "classic event exceeds supported action count"
     assert replies[5]["result"]["message"] == "未定義なら先頭です。"
 
 
@@ -250,7 +250,7 @@ def check_classic_event_jumps(directory):
     assert [reply["result"]["message"] for reply in replies[:3]] == [
         "パッケージです。", "リンク元です。", "コール元です。",
     ]
-    assert "classic event jumps exceed supported depth" in replies[3]["error"]
+    assert replies[3]["error"] == "classic event exceeds supported action count"
     assert replies[4]["result"]["message"] == "パッケージです。"
     assert replies[5]["result"]["phase"] == "area"
 

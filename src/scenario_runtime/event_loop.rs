@@ -83,7 +83,12 @@ impl EventState {
             self.scenario_ignition = frame.scenario_ignition;
             let has_caller = !callers.is_empty();
             if frame.depth >= 64 {
-                return Err("NEXT event jumps exceed supported depth".into());
+                return Err(if self.classic && !wsn {
+                    "classic event exceeds supported call depth"
+                } else {
+                    "NEXT event jumps exceed supported depth"
+                }
+                .into());
             }
             let next = match frame.next.take() {
                 Some(Continuation::Node(node)) => Some(node),
