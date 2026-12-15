@@ -182,7 +182,7 @@ pub(crate) struct EventEffect {
 
 pub(crate) fn read_classic_effect(
     input: &mut &[u8],
-    tree_depth: usize,
+    budget: &mut event::ClassicBudget,
     embedded_depth: u8,
 ) -> Result<Option<EventEffect>, String> {
     let level = read_i32(input, "classic effect level")?.clamp(-65536, 65536);
@@ -194,7 +194,7 @@ pub(crate) fn read_classic_effect(
     let visual = byte(input, "classic effect visual")?;
     let count = u32::try_from(read_i32(input, "classic effect motion count")?)
         .map_err(|_| "invalid classic effect motion count")?;
-    let motions = read_motion_records(input, count, embedded_depth, Some(tree_depth), false)?;
+    let motions = read_motion_records(input, count, embedded_depth, Some(budget), false)?;
     let Some(mut motions) = motions.into_iter().collect::<Option<Vec<_>>>() else {
         return Ok(None);
     };

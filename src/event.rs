@@ -49,6 +49,7 @@ struct EventTree {
 #[derive(Clone)]
 pub(crate) struct Scene {
     pub(crate) area_id: i32,
+    pub(crate) classic_packages: ClassicPackages,
     pub(crate) wsn_files: Option<Rc<crate::wsn::Files>>,
     pub(crate) wsn_identity: Option<[String; 2]>,
     pub(crate) party_environment: crate::wsn::PartyEnvironment,
@@ -145,6 +146,7 @@ impl Scene {
     pub(crate) fn new(flags: Result<HashMap<String, Flag>, String>) -> Self {
         Self {
             area_id: 0,
+            classic_packages: Default::default(),
             wsn_files: None,
             wsn_identity: None,
             party_environment: Default::default(),
@@ -415,6 +417,7 @@ pub(crate) enum Kind {
     SelectRatedMember(RatedMemberSelection),
     BranchFlag(String),
     BranchRandom(u32),
+    WsnMultiRandom,
     SelectRandomCast(ClassicRandomCast),
     BranchKeycode {
         scope: u8,
@@ -442,6 +445,7 @@ pub(crate) enum Kind {
     CompareSteps(String, String),
     CheckStep(String, i32, StepComparison),
     ChangeStep(String, StepChange),
+    WsnSubstituteStep(String, String),
     Local {
         target: String,
         call: bool,
@@ -505,6 +509,7 @@ pub(crate) enum Kind {
     },
     Message(String, String),
     WsnRandomMessage(String),
+    WsnSelectedMessage(String),
     Dialogue(DialogueSpeaker, Vec<DialogueLine>),
     End {
         complete: bool,
@@ -771,6 +776,25 @@ pub(crate) enum StepChange {
     Down,
 }
 
+pub(crate) fn substitute_step_value(
+    from: &str,
+    source: Option<&ClassicStep>,
+    target: Option<&ClassicStep>,
+    selected: Option<u8>,
+) -> Option<i32> {
+    let target = target?;
+    if let Some(source) = source {
+        return Some(source.value);
+    }
+    if from.eq_ignore_ascii_case("??Random") {
+        return Some(scenario_runtime::random_below((target.maximum() + 1) as u32) as i32);
+    }
+    if from.eq_ignore_ascii_case("??SelectedPlayer") {
+        return Some(selected.map_or(0, |slot| i32::from(slot) + 1));
+    }
+    None
+}
+
 impl StepChange {
     pub(crate) fn apply(self, steps: &mut HashMap<String, ClassicStep>, name: &str) {
         if let Some(step) = steps.get_mut(name) {
@@ -883,7 +907,7 @@ impl Conversation {
         let node = &self.tree.nodes[self.current?];
         match &node.kind {
             Kind::Message(text, portrait) => Some((text, portrait)),
-            Kind::WsnRandomMessage(text) => Some((text, "")),
+            Kind::WsnRandomMessage(text) | Kind::WsnSelectedMessage(text) => Some((text, "")),
             Kind::Dialogue(_, lines) => {
                 let (_, line) = self.dialogue_line?;
                 Some((&lines[line].text, ""))
@@ -1065,6 +1089,8 @@ impl Conversation {
         self.skill_learning = None;
         let wsn = scene.wsn_files.is_some();
         let mut visited = 0;
+        let mut packages = ClassicPackageWork::default();
+
         loop {
             let Some(id) = next else {
                 let Some(return_to) = self.returns.pop() else {
@@ -1079,16 +1105,28 @@ impl Conversation {
             if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
                 return Err("WSN event exceeds supported action count".into());
             }
+            if !wsn {
+                check_classic_work(visited)?;
+            }
             let tree = Arc::clone(&self.tree);
             let node = &tree.nodes[id];
             next = self.child(node, scene, (inn_state, status), |_| true)?;
             match &node.kind {
-                Kind::Message(text, _) | Kind::WsnRandomMessage(text)
+                Kind::Message(text, _)
+                | Kind::WsnRandomMessage(text)
+                | Kind::WsnSelectedMessage(text)
                     if self.shows_message(node, text, scene, (inn_state, status))? =>
                 {
                     if matches!(node.kind, Kind::WsnRandomMessage(_)) {
                         self.message_speaker =
                             classic_random_member(status, inn_state.party.members.as_deref());
+                    } else if matches!(node.kind, Kind::WsnSelectedMessage(_)) {
+                        if self.selected.is_none() {
+                            self.selected =
+                                classic_random_member(status, inn_state.party.members.as_deref())
+                                    .map(scenario_runtime::Selected::Party);
+                        }
+                        self.message_speaker = self.selected_slot();
                     }
                     self.current = Some(id);
                     return Ok(());
@@ -1224,6 +1262,17 @@ impl Conversation {
                         next = self.boolean_child(node, flag.value, scene, (inn_state, status))?;
                     }
                 }
+                Kind::WsnMultiRandom => {
+                    let mut candidates = Vec::new();
+                    for &id in &node.children {
+                        if self.check(id, scene, (inn_state, status))? {
+                            candidates.push(id);
+                        }
+                    }
+                    next = (!candidates.is_empty()).then(|| {
+                        candidates[scenario_runtime::random_below(candidates.len() as u32) as usize]
+                    });
+                }
                 Kind::BranchRandom(percent) => {
                     next = self.boolean_child(
                         node,
@@ -1323,7 +1372,17 @@ impl Conversation {
                         (inn_state, status),
                     )?;
                 }
-                Kind::ChangeCast { id, join } => scene.companions.change(directory, *id, *join)?,
+                Kind::ChangeCast { id, join } => {
+                    scene.companions.change(directory, *id, *join)?;
+                    if wsn
+                        && !join
+                        && self
+                            .selected_companion()
+                            .is_some_and(|selected| u32::try_from(*id).ok() == Some(selected))
+                    {
+                        self.selected = None;
+                    }
+                }
                 Kind::WsnJoinCast(id, _) => {
                     let path = scene.wsn_files.as_deref().ok_or("no WSN scenario path")?;
                     scene.companions.join_wsn(path, *id)?;
@@ -1404,6 +1463,15 @@ impl Conversation {
                     next = None
                 }
                 Kind::CheckWsnVariable(_) => {}
+                Kind::WsnSubstituteStep(from, to) => {
+                    let selected = self.selected_slot();
+                    let steps = scene.steps.as_mut().map_err(|error| error.clone())?;
+                    if let Some(value) =
+                        substitute_step_value(from, steps.get(from), steps.get(to), selected)
+                    {
+                        StepChange::Set(value).apply(steps, to);
+                    }
+                }
                 Kind::ChangeStep(name, change) => {
                     change.apply(scene.steps.as_mut().map_err(|error| error.clone())?, name);
                     next = self.child(node, scene, (inn_state, status), |_| true)?;
@@ -1416,19 +1484,19 @@ impl Conversation {
                         .copied()
                         .find(|&root| self.tree.nodes[root].name == *target);
                     if let Some(start) = start {
-                        self.jump(if *call { next } else { None }, wsn)?;
+                        self.jump(if *call { next } else { None })?;
                         next = Some(start);
                     }
                 }
                 Kind::Package { id, call } => {
                     let package = match &scene.wsn_files {
                         Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => read_classic_package(directory, *id)?,
+                        None => scene.classic_packages.load(directory, *id, &mut packages)?,
                     };
                     if let Some(package) = package {
                         // Reboot gives package links a continuation inside an active call.
                         let returns = *call || !self.returns.is_empty();
-                        self.jump(if returns { next } else { None }, wsn)?;
+                        self.jump(if returns { next } else { None })?;
                         self.tree = package.tree;
                         next = package.current;
                     }
@@ -1750,7 +1818,10 @@ impl Conversation {
                         next = self.boolean_child(node, found, scene, (inn_state, status))?;
                     }
                 }
-                Kind::Start | Kind::Message(_, _) | Kind::WsnRandomMessage(_) => (),
+                Kind::Start
+                | Kind::Message(_, _)
+                | Kind::WsnRandomMessage(_)
+                | Kind::WsnSelectedMessage(_) => (),
                 Kind::ChangeArea(id) => {
                     self.area_change = Some(*id);
                     return Ok(());
@@ -1777,8 +1848,8 @@ impl Conversation {
         Ok(())
     }
 
-    fn jump(&mut self, next: Option<usize>, wsn: bool) -> Result<(), String> {
-        if wsn && next.is_none() {
+    fn jump(&mut self, next: Option<usize>) -> Result<(), String> {
+        if next.is_none() {
             return Ok(());
         }
         if self.jump_depth >= 63 {
@@ -2478,9 +2549,13 @@ fn read_entry(input: &mut &[u8], expected_area_id: i32) -> Result<Conversation, 
 }
 
 pub(crate) fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
+    conversation_from_tree(Arc::new(EventTree { nodes, roots }))
+}
+
+fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
     Conversation {
-        current: roots.first().copied(),
-        tree: Arc::new(EventTree { nodes, roots }),
+        current: tree.roots.first().copied(),
+        tree,
         returns: Vec::new(),
         jump_depth: 0,
         selected: None,
@@ -2507,43 +2582,173 @@ pub(crate) fn classic_value_label(name: &str) -> Option<i32> {
     }
 }
 
-pub(crate) fn read_classic_package(
-    directory: &Path,
-    id: i32,
-) -> Result<Option<Conversation>, String> {
-    for entry in
-        fs::read_dir(directory).map_err(|error| format!("{}: {error}", directory.display()))?
-    {
-        let path = entry.map_err(|error| error.to_string())?.path();
+#[derive(Clone, Default)]
+pub(crate) struct ClassicPackages(Rc<std::cell::RefCell<ClassicPackageStore>>);
+
+#[derive(Default)]
+struct ClassicPackageStore {
+    directory: Option<PathBuf>,
+    index: Option<HashMap<i32, PathBuf>>,
+    trees: HashMap<i32, (Arc<EventTree>, usize)>,
+    order: std::collections::VecDeque<i32>,
+    source_bytes: usize,
+    nodes: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct ClassicPackageWork {
+    loads: usize,
+    bytes: usize,
+}
+
+const CLASSIC_PACKAGE_FILE_LIMIT: usize = 32 * 1024 * 1024;
+
+fn classic_package_index(directory: &Path) -> Result<HashMap<i32, PathBuf>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut index = HashMap::new();
+    for entry in fs::read_dir(directory).map_err(|e| format!("classic package directory: {e}"))? {
+        let entry = entry.map_err(|e| format!("classic package index: {e}"))?;
+        let path = entry.path();
         if !path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("wid"))
+            .is_some_and(|x| x.eq_ignore_ascii_case("wid"))
             || !path
                 .file_stem()
-                .and_then(|stem| stem.to_str())
-                .is_some_and(|stem| stem.to_ascii_lowercase().starts_with("package"))
-            || !path.is_file()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.to_ascii_lowercase().starts_with("package"))
         {
             continue;
         }
+        let ty = entry
+            .file_type()
+            .map_err(|e| format!("classic package index {}: {e}", path.display()))?;
+        if !ty.is_file() {
+            continue;
+        }
+        if index.len() >= 8192 {
+            return Err("classic package index exceeds supported work budget".into());
+        }
+        let mut file = fs::File::open(&path)
+            .map_err(|e| format!("classic package header I/O {}: {e}", path.display()))?;
+        let mut header = [0; 8];
+        let mut id = [0; 4];
+        let mut malformed = false;
+        let read = (|| -> std::io::Result<()> {
+            file.read_exact(&mut header)?;
+            let length = i32::from_le_bytes(header[4..8].try_into().unwrap());
+            if length < 0 || length as usize > CLASSIC_PACKAGE_FILE_LIMIT {
+                malformed = true;
+                return Ok(());
+            }
+            file.seek(SeekFrom::Current(i64::from(length)))?;
+            file.read_exact(&mut id)
+        })();
+        if let Err(e) = read {
+            let category = if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                "malformed classic package header"
+            } else {
+                "classic package header I/O"
+            };
+            return Err(format!("{category} {}: {e}", path.display()));
+        }
+        if malformed {
+            return Err(format!(
+                "malformed classic package header {}",
+                path.display()
+            ));
+        }
+        let id = i32::from_le_bytes(id);
+        if index.insert(id, path).is_some() {
+            return Err(format!("duplicate classic package ID {id}"));
+        }
+    }
+    Ok(index)
+}
+
+impl ClassicPackages {
+    pub(crate) fn load(
+        &self,
+        directory: &Path,
+        id: i32,
+        work: &mut ClassicPackageWork,
+    ) -> Result<Option<Conversation>, String> {
+        use std::io::Read;
+        let mut store = self.0.borrow_mut();
+        if store.directory.as_deref() != Some(directory) {
+            *store = ClassicPackageStore {
+                directory: Some(directory.to_path_buf()),
+                ..Default::default()
+            };
+        }
+        if let Some((tree, _)) = store.trees.get(&id) {
+            return Ok(Some(conversation_from_tree(tree.clone())));
+        }
+        if store.index.is_none() {
+            store.index = Some(classic_package_index(directory)?);
+        }
+        let Some(path) = store
+            .index
+            .as_ref()
+            .and_then(|index| index.get(&id))
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        work.loads += 1;
+        if work.loads > 64 {
+            return Err("classic package read/parse exceeds supported work budget".into());
+        }
+        let file = fs::File::open(&path)
+            .map_err(|e| format!("classic package read I/O {}: {e}", path.display()))?;
+        let available = CLASSIC_PACKAGE_FILE_LIMIT.saturating_sub(work.bytes);
+        let mut bytes = Vec::new();
+        file.take(available as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("classic package read I/O {}: {e}", path.display()))?;
+        if bytes.len() > available {
+            return Err("classic package read/parse exceeds supported byte budget".into());
+        }
+        work.bytes += bytes.len();
         let read = || -> Result<Option<Conversation>, String> {
-            let bytes = fs::read(&path).map_err(|error| error.to_string())?;
             let mut input = bytes.as_slice();
             read_i32(&mut input, "classic package header")?;
             read_field(&mut input, "classic package name")?;
-            if read_i32(&mut input, "classic package ID")? != id
-                || read_count(&mut input, "classic package event count")? == 0
-            {
+            if read_i32(&mut input, "classic package ID")? != id {
+                return Err("classic package ID changed since indexing".into());
+            }
+            if read_count(&mut input, "classic package event count")? == 0 {
                 return Ok(None);
             }
             let package = read_simple_event(&mut input)?;
             Ok(package.current.is_some().then_some(package))
         };
-        if let Some(package) = read().map_err(|error| format!("{}: {error}", path.display()))? {
-            return Ok(Some(package));
+        let package =
+            read().map_err(|e| format!("classic package parse {}: {e}", path.display()))?;
+        if let Some(package) = &package {
+            const CACHE_BYTES: usize = 8 * 1024 * 1024;
+            const CACHE_NODES: usize = 32_768;
+            let nodes = package.tree.nodes.len();
+            if bytes.len() <= CACHE_BYTES && nodes <= CACHE_NODES {
+                while store.source_bytes + bytes.len() > CACHE_BYTES
+                    || store.nodes + nodes > CACHE_NODES
+                    || store.trees.len() >= 256
+                {
+                    let Some(old) = store.order.pop_front() else {
+                        break;
+                    };
+                    if let Some((old_tree, size)) = store.trees.remove(&old) {
+                        store.nodes -= old_tree.nodes.len();
+                        store.source_bytes -= size;
+                    }
+                }
+                store.source_bytes += bytes.len();
+                store.nodes += nodes;
+                store.order.push_back(id);
+                store.trees.insert(id, (package.tree.clone(), bytes.len()));
+            }
         }
+        Ok(package)
     }
-    Ok(None)
 }
 
 pub(crate) fn read_triggered(
@@ -2551,8 +2756,9 @@ pub(crate) fn read_triggered(
     trigger: i32,
 ) -> Result<Option<Conversation>, String> {
     let mut matching_event = None;
+    let mut budget = ClassicBudget::new(input);
     for _ in 0..read_count(input, "event count")? {
-        let event = read_simple_event(input)?;
+        let event = read_card_event(input, &mut budget, 0)?;
         let mut matches = false;
         for _ in 0..read_count(input, "event ignition count")? {
             matches |= read_i32(input, "event ignition number")? == trigger;
@@ -2568,9 +2774,10 @@ pub(crate) fn read_triggered(
 pub(crate) fn read_battle_events(
     input: &mut &[u8],
 ) -> Result<Vec<(Conversation, Vec<i32>, String)>, String> {
+    let mut budget = ClassicBudget::new(input);
     (0..read_count(input, "event count")?)
         .map(|_| {
-            let event = read_simple_event(input)?;
+            let event = read_card_event(input, &mut budget, 0)?;
             let triggers = (0..read_count(input, "event ignition count")?)
                 .map(|_| read_i32(input, "event ignition number"))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -2580,18 +2787,58 @@ pub(crate) fn read_battle_events(
         .collect()
 }
 
+pub(crate) fn check_classic_work(actions: usize) -> Result<(), String> {
+    if actions > 16_384 {
+        return Err("classic event jumps exceed supported depth or action budget".into());
+    }
+    Ok(())
+}
+
 fn read_simple_event(input: &mut &[u8]) -> Result<Conversation, String> {
-    read_card_event(input, 0, 0)
+    read_card_event(input, &mut ClassicBudget::new(input), 0)
+}
+
+// A single forward-only reader shares this allowance across sibling roots,
+// events and embedded cards. Count work, not the shape of the event tree.
+pub(crate) struct ClassicBudget {
+    remaining: usize,
+    minimum_left: usize,
+}
+
+impl ClassicBudget {
+    pub(crate) fn new(input: &[u8]) -> Self {
+        Self {
+            remaining: 65_536,
+            minimum_left: input.len().saturating_sub(32 * 1024 * 1024),
+        }
+    }
+
+    pub(crate) fn charge(&mut self, input: &[u8]) -> Result<(), String> {
+        self.check_size(input)?;
+        self.remaining = self
+            .remaining
+            .checked_sub(1)
+            .ok_or("classic event exceeds supported work budget")?;
+        Ok(())
+    }
+
+    pub(crate) fn check_size(&self, input: &[u8]) -> Result<(), String> {
+        if input.len() < self.minimum_left {
+            return Err("classic event exceeds supported byte budget".into());
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn read_card_event(
     input: &mut &[u8],
-    tree_depth: usize,
+    budget: &mut ClassicBudget,
     embedded_depth: u8,
 ) -> Result<Conversation, String> {
+    budget.charge(input)?;
     let mut nodes = Vec::new();
     let roots = (0..read_count(input, "event root count")?)
-        .map(|_| read_node(input, &mut nodes, tree_depth, embedded_depth))
+        .map(|_| read_node(input, &mut nodes, budget, embedded_depth))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(conversation(nodes, roots))
 }
@@ -2607,12 +2854,54 @@ fn read_count(input: &mut &[u8], label: &str) -> Result<usize, String> {
 fn read_node(
     input: &mut &[u8],
     nodes: &mut Vec<Node>,
-    depth: usize,
+    budget: &mut ClassicBudget,
     embedded_depth: u8,
 ) -> Result<usize, String> {
-    if depth >= 128 {
-        return Err("event tree exceeds supported depth".into());
+    // Classic stores the header before all children, but properties after them.
+    // Keep unfinished parents here so even branching trees use one reader frame.
+    let mut parents = Vec::new();
+    let mut current = read_node_header(input, budget)?;
+    loop {
+        if current.children.len() < current.child_count {
+            parents.push(current);
+            current = read_node_header(input, budget)?;
+            continue;
+        }
+
+        let kind = read_node_properties(
+            input,
+            current.opcode,
+            current.version,
+            budget,
+            embedded_depth,
+        )?;
+        budget.check_size(input)?;
+        let id = nodes.len();
+        nodes.push(Node {
+            name: current.name,
+            kind,
+            children: current.children,
+            selection_columns: 1,
+            message_layout: MessageLayout::default(),
+        });
+        let Some(parent) = parents.pop() else {
+            return Ok(id);
+        };
+        current = parent;
+        current.children.push(id);
     }
+}
+
+struct PendingNode {
+    opcode: u8,
+    name: String,
+    version: i32,
+    child_count: usize,
+    children: Vec<usize>,
+}
+
+fn read_node_header(input: &mut &[u8], budget: &mut ClassicBudget) -> Result<PendingNode, String> {
+    budget.charge(input)?;
     let opcode = take(input, 1, "content opcode")?[0];
     let name = decode(read_field(input, "content name")?)?;
     let (version, count) = match read_i32(input, "content child count")? {
@@ -2621,16 +2910,28 @@ fn read_node(
         n @ 50_000..=59_999 => (5, n - 50_000),
         n => return Err(format!("unsupported content count/version {n}")),
     };
-    let mut children = Vec::new();
-    for _ in 0..count {
-        children.push(read_node(input, nodes, depth + 1, embedded_depth)?);
-    }
+    Ok(PendingNode {
+        opcode,
+        name,
+        version,
+        child_count: count as usize,
+        children: Vec::new(),
+    })
+}
+
+fn read_node_properties(
+    input: &mut &[u8],
+    opcode: u8,
+    version: i32,
+    budget: &mut ClassicBudget,
+    embedded_depth: u8,
+) -> Result<Kind, String> {
     if version == 5 {
         read_i32(input, "version 5 content marker")?;
     }
     // Properties follow the child trees in classic content.
     // https://bitbucket.org/k4nagatsuki/cardwirthpy-reboot/src/master/cw/binary/content.py
-    let kind = match opcode {
+    Ok(match opcode {
         0 => Kind::Start,
         1 | 52 => Kind::Local {
             target: decode(read_field(input, "classic start target")?)?,
@@ -2648,11 +2949,9 @@ fn read_node(
         8 => Kind::ChangeBackground(scenario_runtime::read_classic_backgrounds(input)?),
         9 => Kind::Sound(decode(read_field(input, "sound path")?)?),
         10 => Kind::Wait(read_i32(input, "wait duration")?),
-        11 if version >= 4 => {
-            scenario_runtime::read_classic_effect(input, depth + 1, embedded_depth)?
-                .map(Kind::Effect)
-                .unwrap_or(Kind::Blocked(opcode))
-        }
+        11 if version >= 4 => scenario_runtime::read_classic_effect(input, budget, embedded_depth)?
+            .map(Kind::Effect)
+            .unwrap_or(Kind::Blocked(opcode)),
         12 => Kind::SelectMember {
             all: take(input, 1, "member selection scope")?[0] != 0,
             random: take(input, 1, "random member selection")?[0] != 0,
@@ -2885,16 +3184,7 @@ fn read_node(
             read_unsupported(input, opcode)?;
             Kind::Blocked(opcode)
         }
-    };
-    let id = nodes.len();
-    nodes.push(Node {
-        name,
-        kind,
-        children,
-        selection_columns: 1,
-        message_layout: MessageLayout::default(),
-    });
-    Ok(id)
+    })
 }
 
 fn read_card_quantity_scope(input: &mut &[u8], version: i32) -> Result<(u32, u8), String> {
@@ -3040,6 +3330,95 @@ mod tests {
         number(&mut bytes, ignition);
         field(&mut bytes, b"");
         bytes
+    }
+
+    #[test]
+    fn classic_branch_keeps_siblings_in_order_and_reads_properties_last() {
+        fn header(bytes: &mut Vec<u8>, opcode: u8, name: &[u8], count: i32) {
+            bytes.push(opcode);
+            bytes.extend_from_slice(&(name.len() as i32).to_le_bytes());
+            bytes.extend_from_slice(name);
+            bytes.extend_from_slice(&count.to_le_bytes());
+        }
+
+        let mut bytes = 1_i32.to_le_bytes().to_vec();
+        header(&mut bytes, 15, b"Branch\0", 50_002);
+        header(&mut bytes, 0, b"First\0", 40_001);
+        header(&mut bytes, 10, b"Pause\0", 0);
+        bytes.extend_from_slice(&3_i32.to_le_bytes());
+        header(&mut bytes, 10, b"Second\0", 50_000);
+        bytes.extend_from_slice(&0_i32.to_le_bytes()); // v5 marker for Second
+        bytes.extend_from_slice(&7_i32.to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes()); // v5 marker for Branch
+        bytes.extend_from_slice(&5_i32.to_le_bytes());
+        bytes.extend_from_slice(b"Flag\0");
+
+        let mut input = bytes.as_slice();
+        let event = read_simple_event(&mut input).unwrap();
+        assert!(input.is_empty());
+        let nodes = &event.tree.nodes;
+        assert_eq!(event.tree.roots, [3]);
+        assert_eq!(nodes[3].children, [1, 2]);
+        assert_eq!(nodes[1].children, [0]);
+        assert_eq!(nodes[1].name, "First");
+        assert_eq!(nodes[2].name, "Second");
+        assert!(matches!(nodes[0].kind, Kind::Wait(3)));
+        assert!(matches!(nodes[2].kind, Kind::Wait(7)));
+        assert!(matches!(&nodes[3].kind, Kind::BranchFlag(name) if name == "Flag"));
+    }
+
+    #[test]
+    fn classic_tail_transfer_does_not_consume_a_return_frame() {
+        let mut event = conversation(Vec::new(), Vec::new());
+        event.jump(Some(1)).unwrap();
+        event.jump(None).unwrap();
+        assert_eq!(event.jump_depth, 1);
+        assert_eq!(event.returns.len(), 1);
+    }
+
+    #[test]
+    fn classic_package_index_reuses_definition_but_not_execution_state() {
+        let dir =
+            std::env::temp_dir().join(format!("reiwa-classic-package-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("Package99.wid");
+        let mut data = Vec::new();
+        for value in [0_i32, 0, 7, 1, 1] {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        data.push(0); // Start
+        data.extend_from_slice(&0_i32.to_le_bytes()); // name
+        data.extend_from_slice(&40_000_i32.to_le_bytes()); // no children
+        fs::write(&path, &data).unwrap();
+        let cache = ClassicPackages::default();
+        let mut work = ClassicPackageWork::default();
+        let mut first = cache.load(&dir, 7, &mut work).unwrap().unwrap();
+        first.current = None;
+        let second = cache.clone().load(&dir, 7, &mut work).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&first.tree, &second.tree));
+        assert_eq!(second.current, Some(0));
+        assert!(cache.load(&dir, 99, &mut work).unwrap().is_none());
+        assert_eq!(work.loads, 1);
+        let duplicate = dir.join("Package2.wid");
+        fs::write(&duplicate, data).unwrap();
+        let error = ClassicPackages::default()
+            .load(&dir, 7, &mut work)
+            .err()
+            .unwrap();
+        assert!(error.contains("duplicate classic package ID"));
+        fs::remove_file(duplicate).unwrap();
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn classic_budget_is_shared_across_roots() {
+        let mut budget = ClassicBudget {
+            remaining: 1,
+            minimum_left: 0,
+        };
+        budget.charge(&[]).unwrap();
+        assert!(budget.charge(&[]).is_err());
     }
 
     #[test]

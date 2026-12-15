@@ -78,6 +78,7 @@ impl EventState {
                 .as_ref()
                 .is_some_and(|card| card.wsn_scope.is_some());
         let mut visited = 0;
+        let mut packages = event::ClassicPackageWork::default();
         while let Some((frame, callers)) = frames.split_last_mut() {
             self.scenario_ignition = frame.scenario_ignition;
             let has_caller = !callers.is_empty();
@@ -119,6 +120,9 @@ impl EventState {
             visited += 1;
             if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
                 return Err("WSN event exceeds supported action count".into());
+            }
+            if self.classic && !wsn {
+                event::check_classic_work(visited)?;
             }
             frame.next = Some(Continuation::Children(node.clone()));
             match &node.action {
@@ -601,6 +605,19 @@ impl EventState {
                     };
                     frame.next = self.boolean_branch(&node, result)?;
                 }
+                Action::WsnMultiRandom => {
+                    let mut candidates = Vec::new();
+                    for child in &node.children {
+                        if self.check(&child.action)? {
+                            candidates.push(child.clone());
+                        }
+                    }
+                    frame.next = (!candidates.is_empty()).then(|| {
+                        Continuation::Node(
+                            candidates[random_below(candidates.len() as u32) as usize].clone(),
+                        )
+                    });
+                }
                 Action::BranchRandom(percent) => {
                     frame.next = self.boolean_branch(&node, random_below(100) < *percent)?;
                 }
@@ -674,6 +691,23 @@ impl EventState {
                             })
                         })?
                         .map(Continuation::Node);
+                    }
+                }
+                Action::WsnSubstituteStep(from, to) => {
+                    let selected = match self.selected {
+                        Some(Selected::Party(slot)) => Some(slot),
+                        _ => None,
+                    };
+                    let value = event::substitute_step_value(
+                        from,
+                        self.event_step(from)?,
+                        self.event_step(to)?,
+                        selected,
+                    );
+                    if let Some(value) = value {
+                        if let Some(steps) = self.event_steps_mut(to)? {
+                            event::StepChange::Set(value).apply(steps, to);
+                        }
                     }
                 }
                 Action::ChangeClassicStep(name, change) => {
@@ -879,7 +913,7 @@ impl EventState {
                     let returns = *call && (!classic || !node.children.is_empty());
                     let target_frame = Frame {
                         next: Some(Continuation::Node(start)),
-                        depth: frame.depth + usize::from(returns || !wsn),
+                        depth: frame.depth + usize::from(returns || (!classic && !wsn)),
                         ..frame.clone()
                     };
                     if returns {
@@ -892,12 +926,14 @@ impl EventState {
                     let package = match &self.wsn_files {
                         Some(_) if self.foreign_card() => None,
                         Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => event::read_classic_package(&self.directory, *id)?,
+                        None => self
+                            .classic_packages
+                            .load(&self.directory, *id, &mut packages)?,
                     };
                     if let Some(package) = package {
                         let returns = (*call || has_caller) && !node.children.is_empty();
                         let target_frame = Frame {
-                            depth: frame.depth + usize::from(returns || !wsn),
+                            depth: frame.depth + usize::from(returns),
                             scenario_ignition: wsn || frame.scenario_ignition,
                             ..Frame::entry(event_actions::event_roots(&package))
                         };

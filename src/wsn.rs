@@ -570,7 +570,10 @@ enum CellContent {
 
 impl Background {
     fn supports(cell: Xml<'_, '_>) -> bool {
-        matches!(cell.tag_name().name(), "BgImage" | "ColorCell" | "TextCell")
+        matches!(
+            cell.tag_name().name(),
+            "BgImage" | "ColorCell" | "TextCell" | "PCCell"
+        )
     }
 
     fn parse(cell: Xml<'_, '_>) -> Result<Self, String> {
@@ -587,6 +590,17 @@ impl Background {
                 CellContent::Image(image_path(cell)),
                 bool_value(cell.attribute("mask").unwrap_or("False"), "background mask")?,
             ),
+            "PCCell" => {
+                let member = number(text(cell, "PCNumber"), "WSN background party member")?;
+                let number = u8::try_from(member)
+                    .ok()
+                    .filter(|n| (1..=6).contains(n))
+                    .unwrap_or(0);
+                (
+                    CellContent::Ready(BackgroundContent::PartyPortrait(number)),
+                    false,
+                )
+            }
             "ColorCell" => (CellContent::Ready(parse_color_cell(cell)?), false),
             "TextCell" => (CellContent::Ready(parse_text_cell(cell)?), false),
             tag => return Err(format!("unsupported WSN background cell {tag}")),
@@ -977,6 +991,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 },
             }
         }
+        ("Branch", "MultiRandom") => Kind::WsnMultiRandom,
         ("Branch", "Random") => Kind::BranchRandom(value("random branch")?.clamp(0, 100) as u32),
         ("Branch", "RandomSelect") => {
             let ranges = elements(child(xml, "CastRanges")).fold(0, |ranges, range| {
@@ -1028,6 +1043,8 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             let text = display_text(text(xml, "Text"));
             if portrait.ends_with("??Random") {
                 Kind::WsnRandomMessage(text)
+            } else if portrait.ends_with("??Selected") {
+                Kind::WsnSelectedMessage(text)
             } else {
                 Kind::Message(text, portrait)
             }
@@ -1138,6 +1155,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ),
         ("Set", "Flag") => Kind::ChangeFlag(flag(), Some(bool_value(attr("value"), "flag value")?)),
         ("Reverse", "Flag") => Kind::ChangeFlag(flag(), None),
+        ("Substitute", "Step") => {
+            Kind::WsnSubstituteStep(attr("from").to_owned(), attr("to").to_owned())
+        }
         ("Set", "Step") => Kind::ChangeStep(
             attr("step").to_owned(),
             StepChange::Set(value("step value")?),
@@ -1247,7 +1267,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 scope,
             }
         }
-        ("Lose", "Skill") | ("Get", "Skill") if tag == "Lose" || attr("targets") == "Selected" => {
+        ("Lose", "Skill") | ("Get", "Skill")
+            if tag == "Lose" || matches!(attr("targets"), "Selected" | "Backpack") =>
+        {
             Kind::SkillCard {
                 operation: if tag == "Get" {
                     crate::scenario_runtime::CardOperation::Grant
@@ -1319,6 +1341,16 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             },
         },
         // WSN gossip uses the XML attribute default of an empty name.
+        ("Branch", "CompleteStamp") => Kind::InnRecord(InnRecordCommand::Branch(
+            InnRecord::CompletionStamp(attr("scenario").to_owned()),
+        )),
+        ("Get", "CompleteStamp") if !attr("scenario").is_empty() => {
+            Kind::InnRecord(InnRecordCommand::Change {
+                record: InnRecord::CompletionStamp(attr("scenario").to_owned()),
+                add: true,
+            })
+        }
+        ("Get", "CompleteStamp") => Kind::Start,
         ("Branch", "Gossip") => Kind::InnRecord(InnRecordCommand::Branch(InnRecord::Gossip(
             attr("gossip").to_owned(),
         ))),

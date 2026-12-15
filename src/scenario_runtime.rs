@@ -140,6 +140,18 @@ struct Node {
     action: Action,
 }
 
+// Releasing the last handle to a long event chain must not recurse either.
+impl Drop for Node {
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.children);
+        while let Some(child) = pending.pop() {
+            if let Ok(mut child) = Rc::try_unwrap(child) {
+                pending.append(&mut child.children);
+            }
+        }
+    }
+}
+
 type Roots = Rc<[Rc<Node>]>;
 
 #[derive(Clone, Copy)]
@@ -332,6 +344,7 @@ enum Action {
         category: KeycodeCategory,
     },
     BranchRandom(u32),
+    WsnMultiRandom,
     SelectClassicRandomCast(event::ClassicRandomCast),
     SelectRandomCast {
         ranges: u8,
@@ -356,6 +369,7 @@ enum Action {
     BranchStep(String),
     BranchClassicStep(String),
     ChangeClassicStep(String, event::StepChange),
+    WsnSubstituteStep(String, String),
     ClassicPackage {
         id: i32,
         call: bool,
@@ -527,6 +541,7 @@ struct EventState {
     classic: bool,
     classic_steps: Result<HashMap<String, ClassicStep>, String>,
     classic_compatibility: event::ClassicCompatibility,
+    classic_packages: event::ClassicPackages,
     classic_companions: Companions,
     music: String,
     wsn_music: crate::wsn_audio::Music,
@@ -749,6 +764,7 @@ mod tests {
                 classic: false,
                 classic_steps: Ok(HashMap::new()),
                 classic_compatibility: event::ClassicCompatibility::default(),
+                classic_packages: Default::default(),
                 classic_companions: Companions::default(),
                 variables: Some(crate::scenario::NextVariables {
                     flags: HashMap::from([(
@@ -837,6 +853,7 @@ mod tests {
             classic: false,
             classic_steps: Ok(HashMap::new()),
             classic_compatibility: event::ClassicCompatibility::default(),
+            classic_packages: Default::default(),
             classic_companions: Companions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),

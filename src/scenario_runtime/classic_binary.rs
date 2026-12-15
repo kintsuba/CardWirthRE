@@ -155,7 +155,9 @@ pub(super) fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState),
     let max_hp = unsigned(input, "classic cast maximum life")?;
     let paralysis = unsigned(input, "classic cast paralysis")?;
     let poison = unsigned(input, "classic cast poison")?;
-    let profile = BattleProfile::read_numbers(input, traits, read_i32, unsigned)?;
+    let profile = BattleProfile::read_numbers(input, traits, read_i32, |input, label| {
+        Ok(read_i32(input, label)?.clamp(0, 65_536) as u32)
+    })?;
     let mut status = MemberStatus::for_cast(level, hp, max_hp, poison);
     status.change_paralysis(paralysis.min(40) as i32);
     let mentality = byte(input, "classic cast mentality")?
@@ -213,6 +215,33 @@ pub(super) fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState),
             beasts,
         },
     ))
+}
+
+#[cfg(test)]
+mod classic_cast_compatibility {
+    use super::*;
+
+    #[test]
+    fn negative_classic_agility_is_clamped_without_rejecting_the_cast() {
+        let mut bytes = vec![0; 10];
+        let put = |buf: &mut Vec<u8>, values: &[i32]| {
+            buf.extend(values.iter().flat_map(|n| n.to_le_bytes()));
+        };
+        put(&mut bytes, &[1, 0, 0, 10, 10, 0, 0]); // level, money, description, HP, ailments
+        put(&mut bytes, &[0, 0, 0, 4, -256, 3, 2, 5, 6, 0, 0, 0, 0, 0]);
+        bytes.push(0); // mentality
+        put(&mut bytes, &[0; 5]); // duration and conditions
+        for _ in Enhancement::ALL {
+            put(&mut bytes, &[0, 0]);
+        }
+        put(&mut bytes, &[0; 4]); // items, skills, beasts and coupons
+        let mut input = bytes.as_slice();
+        let (profile, _) = read_cast(&mut input).unwrap();
+        assert!(input.is_empty());
+        assert_eq!(profile.aptitude(0, 0), 4);
+        assert_eq!(profile.aptitude(1, 0), 0);
+        assert_eq!(profile.aptitude(2, 0), 3);
+    }
 }
 
 pub(crate) fn import_classic_party_profiles(path: &Path, party: &mut Party) -> Result<(), String> {
@@ -278,13 +307,13 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
         take(input, 1 + 13 * 4, "classic adventurer status")?;
         for kind in [3, 5] {
             for _ in 0..unsigned(input, "classic adventurer pocket size")? {
-                read_card(input, kind, level, 0, 0)?;
+                read_card(input, kind, level)?;
             }
         }
         let mut classic_attachments = Vec::new();
         for _ in 0..unsigned(input, "classic adventurer beast count")? {
             let start = *input;
-            if read_card(input, 6, level, 0, 0)?.attached {
+            if read_card(input, 6, level)?.attached {
                 classic_attachments.push(Rc::from(&start[..start.len() - input.len()]));
             }
         }
@@ -332,7 +361,7 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
 
 pub(crate) fn read_classic_beast(data: &[u8]) -> Result<CombatCard, String> {
     let mut input = data;
-    let card = read_card(&mut input, 6, 1, 0, 0)?;
+    let card = read_card(&mut input, 6, 1)?;
     if !input.is_empty() {
         return Err("unexpected data after classic beast".into());
     }
@@ -365,7 +394,7 @@ pub(super) fn classic_granted_beast(data: &[u8]) -> Result<CombatCard, String> {
 
 pub(super) fn read_classic_attachment(data: &Rc<[u8]>, level: u8) -> Result<CombatCard, String> {
     let mut input = data.as_ref();
-    let mut card = read_card(&mut input, 6, level, 0, 0)?;
+    let mut card = read_card(&mut input, 6, level)?;
     if !input.is_empty() {
         return Err("invalid classic attachment".into());
     }
@@ -381,7 +410,7 @@ pub(super) fn read_classic_attachment(data: &Rc<[u8]>, level: u8) -> Result<Comb
 
 fn read_cards(input: &mut &[u8], kind: u8, level: u8) -> Result<Vec<CombatCard>, String> {
     (0..unsigned(input, "classic cast card count")?)
-        .map(|_| read_card(input, kind, level, 0, 0))
+        .map(|_| read_card(input, kind, level))
         .collect()
 }
 
@@ -389,9 +418,24 @@ pub(super) fn read_card(
     input: &mut &[u8],
     kind: u8,
     owner_level: u8,
-    embedded_depth: u8,
-    tree_depth: usize,
 ) -> Result<CombatCard, String> {
+    read_card_with_budget(
+        input,
+        kind,
+        owner_level,
+        0,
+        &mut event::ClassicBudget::new(input),
+    )
+}
+
+pub(super) fn read_card_with_budget(
+    input: &mut &[u8],
+    kind: u8,
+    owner_level: u8,
+    embedded_depth: u8,
+    budget: &mut event::ClassicBudget,
+) -> Result<CombatCard, String> {
+    budget.charge(input)?;
     let resource_kind = byte(input, "classic card kind")?;
     read_field(input, "classic card image")?;
     let name = classic_text(input, "classic card name")?;
@@ -416,7 +460,7 @@ pub(super) fn read_card(
     let success_rate = read_i32(input, "classic card success rate")?;
     byte(input, "classic card visual")?;
     let count = unsigned(input, "classic motion count")?;
-    let motions = read_motion_records(input, count, embedded_depth, Some(tree_depth), version < 4)?
+    let motions = read_motion_records(input, count, embedded_depth, Some(budget), version < 4)?
         .into_iter()
         .collect();
     let mut enhancements = [0; 3];
@@ -441,7 +485,7 @@ pub(super) fn read_card(
         read_field(input, "classic card author")?;
         let events = (0..unsigned(input, "classic card event count")?)
             .map(|_| {
-                event::read_card_event(input, tree_depth, embedded_depth)
+                event::read_card_event(input, budget, embedded_depth)
                     .map(|event| event_roots(&event))
             })
             .collect::<Result<_, _>>()?;

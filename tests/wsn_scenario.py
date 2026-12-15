@@ -369,6 +369,10 @@ def check_coupon_branches(root):
         (then(join, branch('targets="Npc" coupon="同行者の印"',
                            branch('name="○" targets="Selected" coupon="#mの印" spchars="True"'))),
          "○", None),
+        (then(join, branch('targets="Npc" coupon="同行者の印"',
+                           '<ContentsLine><Start name="○"/><Lose type="Cast" id="1"/>'
+                           + branch('targets="Selected" coupon="共通"') + '</ContentsLine>')),
+         "○", None),
         (branch('targets="Npc" coupon="甲" invert="True"'), "×", None),
         (then(reverse, branch('targets="Party" coupon="甲"')), "○", None),
         (select('<Get type="Coupon" targets="Selected" coupon="：Ｒ" value="0"><Contents>'
@@ -1969,6 +1973,10 @@ def check_random_portrait(root):
 <Text>#I：そうか。</Text></Talk>
 <Talk type="Dialog" targetm="Random" boundarycheck="True"><Dialogs>
 <Dialog><Text>#I：了解。</Text></Dialog></Dialogs></Talk>
+<Talk type="Message" path="Material/??Selected"><Text>選択中。</Text></Talk>
+<Talk type="Message"><ImagePaths><ImagePath>Material/??Selected</ImagePath></ImagePaths>
+<Text>再確認。</Text></Talk>
+<Talk type="Message" centeringx="True" centeringy="True" boundarycheck="True"><Text>三つとも有効。</Text></Talk>
 <Talk type="Message" centeringx="False" centeringy="" boundarycheck="false"><Text>明示的に無効。</Text></Talk>
 <Talk type="Message"><Text>語り手なし。</Text></Talk>
 </ContentsLine></Contents></Event></Events></Area>"""
@@ -1986,7 +1994,7 @@ def check_random_portrait(root):
     )), encoding="utf-8")
     start = dict(command="start", path=str(path), inn_path=str(save))
     choose = dict(command="choose", id=0)
-    first, second, third, off, plain = engine_requests(start, *([choose] * 4))
+    first, second, third, selected, retained, combined, off, plain = engine_requests(start, *([choose] * 7))
     for reply, line, flags in (
         (first, "何だろう。", (True, False, False)),
         (second, "そうか。", (False, True, False)),
@@ -1997,8 +2005,50 @@ def check_random_portrait(root):
         assert view["spans"] == [dict(color="white", text=f'{names[view["speaker_slot"]]}：{line}')]
         assert view["message_layout"] == dict(zip(("centering_x", "centering_y", "boundary_check"), flags))
         assert view["choices"] == [dict(id=0, label="OK")]
+    assert combined["result"]["message_layout"] == dict(centering_x=True, centering_y=True, boundary_check=True)
     assert "message_layout" not in off["result"] and "message_layout" not in plain["result"]
+    assert selected["result"]["speaker_slot"] in range(len(names))
+    assert retained["result"]["speaker_slot"] == selected["result"]["speaker_slot"]
+    assert selected["result"]["portrait"] == retained["result"]["portrait"] == ""
     assert "speaker_slot" not in plain["result"]
+
+
+def check_wsn_compatibility_commands(root):
+    path = root / "compatibility-commands.wsn"
+    area = """<Area><Property><Id>7</Id><Name>港</Name></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Substitute type="Step" from="??SelectedPlayer" to="段階"/>
+<Set type="Step" step="段階" value="1"/>
+<Substitute type="Step" from="段階" to="予備"/>
+<Get type="Skill" id="1" number="2" targets="Backpack"/>
+<Change type="BgImage"><BgImages><PCCell><PCNumber>2</PCNumber>
+<Location left="3" top="4"/><Size width="74" height="94"/><Layer>201</Layer>
+</PCCell></BgImages></Change>
+<Get type="CompleteStamp" scenario="以前の冒険"/>
+<Branch type="CompleteStamp" scenario="以前の冒険"><Contents>
+<Branch type="MultiRandom" name="○"><Contents>
+<ContentsLine><Check type="Flag" flag="存在しない旗"/><Talk type="Message"><Text>不正候補。</Text></Talk></ContentsLine>
+<Talk type="Message"><Text>終了印あり。$予備$</Text></Talk>
+</Contents></Branch>
+<Talk type="Message" name="×"><Text>終了印なし。</Text></Talk>
+</Contents></Branch>
+</ContentsLine></Contents></Event></Events>
+<MenuCards><MenuCard><Property><Name>帰宿</Name></Property><Events><Event><Ignitions><Number>1</Number></Ignitions>
+<Contents><End complete="False"/></Contents></Event></Events></MenuCard></MenuCards></Area>"""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY.replace("</Steps>",
+            '<Step default="0"><Name>予備</Name><Value>未設定</Value><Value>代入済み</Value></Step></Steps>'))
+        archive.writestr("Area/01.xml", area)
+        archive.writestr("SkillCard/01.xml", '<SkillCard><Property><Id>1</Id><Name>荷物袋試験札</Name>'
+                         '<Target>None</Target><Level>1</Level><UseLimit max="1">1</UseLimit>'
+                         '</Property></SkillCard>')
+    reply, _, inventory = engine_requests(dict(command="start", path=str(path)),
+                                          dict(command="choose", id=0), dict(command="adventure_inventory"))
+    assert reply["result"]["message"] == "終了印あり。代入済み", reply
+    assert json.dumps(inventory, ensure_ascii=False).count("荷物袋試験札") == 2, inventory
+    [portrait] = reply["result"]["background_layers"]
+    assert portrait["kind"] == "party_portrait" and portrait["member_slot"] == 1
+    assert portrait["foreground"] is True and (portrait["x"], portrait["y"]) == (3, 4)
 
 
 def check_money_branch(root):
@@ -2321,4 +2371,5 @@ if __name__ == "__main__":
             check_local_variables(Path(directory))
             check_local_beasts(Path(directory))
             check_random_portrait(Path(directory))
+            check_wsn_compatibility_commands(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

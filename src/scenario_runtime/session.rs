@@ -312,7 +312,21 @@ impl Session {
                 }
                 Outcome::BattleStart(id) => {
                     state.leave_card_event(true)?;
-                    let (battle, opening) = Battle::load(&state.directory, id)?;
+                    let (battle, opening) = if state.classic {
+                        let battle = Rc::new(if let Some(files) = &state.wsn_files {
+                            wsn_content::read_battle(files, id)?
+                        } else {
+                            classic_binary::read_battle(&state.directory, id)?
+                        });
+                        let opening = numeric_event(&battle.events, 5).unwrap_or_default();
+                        (battle, opening)
+                    } else {
+                        Battle::load(&state.directory, id)?
+                    };
+                    scene_changes += 1;
+                    if scene_changes > 64 {
+                        return Err("too many event scene changes".into());
+                    }
                     state.enter_battle(battle);
                     frames = vec![Frame::entry(opening)];
                 }
@@ -706,6 +720,7 @@ impl EventState {
             sounds: Vec::new(),
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
+            classic_packages: Default::default(),
             visual_playback: None,
             waits_ms: Vec::new(),
             backgrounds,

@@ -860,7 +860,7 @@ pub(super) fn read_stored_item(item: &BackpackItem) -> Result<CombatCard, String
         return wsn_content::read_owned_card(wsn, &item.origin, "ItemCard", 1);
     }
     let mut input = item.classic_wid.as_ref();
-    let card = classic_binary::read_card(&mut input, 3, 1, 0, 0)?;
+    let card = classic_binary::read_card(&mut input, 3, 1)?;
     if !input.is_empty() {
         return Err("unexpected data after classic item".into());
     }

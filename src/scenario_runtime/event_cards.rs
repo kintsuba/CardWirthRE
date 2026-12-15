@@ -1491,7 +1491,7 @@ impl EventState {
         scope: u8,
     ) -> Result<Option<SkillLearning>, String> {
         if self.wsn_files.is_some() {
-            self.give_wsn_skill(id, quantity)?;
+            self.give_wsn_skill(id, quantity, scope == 3)?;
             return Ok(None);
         }
         if scope > if self.classic { 5 } else { 7 } {
@@ -1561,7 +1561,29 @@ impl EventState {
         )
     }
 
-    fn give_wsn_skill(&mut self, id: u32, quantity: u32) -> Result<(), String> {
+    fn give_wsn_skill(&mut self, id: u32, quantity: u32, backpack: bool) -> Result<(), String> {
+        if backpack {
+            if quantity > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+                return Err("WSN skill grant exceeds supported quantity".into());
+            }
+            let path = self.wsn_files.clone().ok_or("no WSN scenario path")?;
+            if let Some(stored) = wsn_content::load_owned_card(&path, "SkillCard", id as i32)? {
+                self.inn_state.party.backpack.extend(std::iter::repeat_n(
+                    BackpackCard::NextSkill(BackpackSkill {
+                        id,
+                        name: stored.name,
+                        origin: stored.origin,
+                        wid: Default::default(),
+                        wsn: stored.wsn,
+                        learned: false,
+                        remaining_uses: None,
+                        return_uses: None,
+                    }),
+                    quantity as usize,
+                ));
+            }
+            return Ok(());
+        }
         if quantity == 0 {
             return Ok(());
         }

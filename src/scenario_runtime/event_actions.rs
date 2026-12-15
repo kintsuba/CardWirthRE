@@ -11,8 +11,31 @@ pub(super) fn event_roots(event: &event::Conversation) -> Roots {
 }
 
 fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
-    let node = &nodes[index];
-    let action = match &node.kind {
+    // A Classic event may be a long chain. Convert it in postorder without
+    // rebuilding the recursion that the binary reader deliberately avoids.
+    let mut stack = vec![(index, Vec::new())];
+    loop {
+        let (id, children) = stack.last().unwrap();
+        let node = &nodes[*id];
+        if let Some(&child) = node.children.get(children.len()) {
+            stack.push((child, Vec::new()));
+            continue;
+        }
+        let (_, children) = stack.pop().unwrap();
+        let converted = Rc::new(Node {
+            name: node.name.clone(),
+            action: convert_action(node),
+            children,
+        });
+        let Some((_, siblings)) = stack.last_mut() else {
+            return converted;
+        };
+        siblings.push(converted);
+    }
+}
+
+fn convert_action(node: &event::Node) -> Action {
+    match &node.kind {
         Kind::Start => Action::Start,
         Kind::ChangeArea(id) => Action::ChangeClassicArea(*id),
         Kind::End { complete } => Action::End {
@@ -24,6 +47,12 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::WsnRandomMessage(text) => Action::Message {
             text: text.clone(),
             portrait: "??Random".into(),
+            columns: node.selection_columns,
+            layout: node.message_layout,
+        },
+        Kind::WsnSelectedMessage(text) => Action::Message {
+            text: text.clone(),
+            portrait: "??Selected".into(),
             columns: node.selection_columns,
             layout: node.message_layout,
         },
@@ -63,6 +92,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
             comparison: *comparison,
         },
         Kind::BranchFlag(name) => Action::BranchFlag(name.clone()),
+        Kind::WsnMultiRandom => Action::WsnMultiRandom,
         Kind::BranchRandom(percent) => Action::BranchRandom(*percent),
         Kind::BranchKeycode {
             scope,
@@ -105,6 +135,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
         Kind::CheckStep(name, value, comparison) => {
             Action::CheckClassicStep(name.clone(), *value, *comparison)
         }
+        Kind::WsnSubstituteStep(from, to) => Action::WsnSubstituteStep(from.clone(), to.clone()),
         Kind::ChangeStep(name, change) => Action::ChangeClassicStep(name.clone(), *change),
         Kind::Local { target, call } => Action::Local {
             target: target.clone(),
@@ -228,16 +259,7 @@ fn convert_node(nodes: &[event::Node], index: usize) -> Rc<Node> {
                 }
             }
         }
-        Kind::Battle(_) => Action::Unsupported("classic battle event content"),
+        Kind::Battle(id) => Action::StartBattle(*id),
         Kind::Blocked(_) => Action::Unsupported("classic battle event content"),
-    };
-    Rc::new(Node {
-        name: node.name.clone(),
-        children: node
-            .children
-            .iter()
-            .map(|&child| convert_node(nodes, child))
-            .collect(),
-        action,
-    })
+    }
 }

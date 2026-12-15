@@ -447,7 +447,7 @@ pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
         let (id, _, _) = crate::cards::read_classic_card_header(&mut input, 5)?
             .ok_or("invalid classic skill header")?;
         let mut input = bytes;
-        let card = classic_binary::read_card(&mut input, 5, 1, 0, 0)?;
+        let card = classic_binary::read_card(&mut input, 5, 1)?;
         if !input.is_empty() || card.selection.name.is_empty() {
             return Err("invalid classic skill record".into());
         }
@@ -1134,7 +1134,7 @@ pub(super) fn read_motion_records(
     input: &mut &[u8],
     count: u32,
     embedded_depth: u8,
-    classic_tree_depth: Option<usize>,
+    mut classic_budget: Option<&mut event::ClassicBudget>,
     legacy_classic: bool,
 ) -> Result<Vec<Option<AttributedMotion>>, String> {
     let mut motions = Vec::new();
@@ -1154,8 +1154,8 @@ pub(super) fn read_motion_records(
                 if embedded_depth >= 16 {
                     return Err("NEXT embedded beast cards exceed supported depth".into());
                 }
-                let card = if let Some(tree_depth) = classic_tree_depth {
-                    classic_binary::read_card(input, 6, 1, embedded_depth + 1, tree_depth)?
+                let card = if let Some(budget) = classic_budget.as_deref_mut() {
+                    classic_binary::read_card_with_budget(input, 6, 1, embedded_depth + 1, budget)?
                 } else {
                     read_beast_record(input, embedded_depth + 1)?.1
                 };
@@ -1577,6 +1577,7 @@ mod tests {
             classic: false,
             classic_steps: Ok(HashMap::new()),
             classic_compatibility: event::ClassicCompatibility::default(),
+            classic_packages: Default::default(),
             classic_companions: Companions::default(),
             bgm: Vec::new(),
             sounds: Vec::new(),

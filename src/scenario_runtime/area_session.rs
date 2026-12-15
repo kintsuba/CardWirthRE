@@ -117,6 +117,7 @@ impl Session {
         AreaState {
             scene: event::Scene {
                 area_id: self.area.id as i32,
+                classic_packages: state.classic_packages,
                 wsn_files: state.wsn_files,
                 wsn_identity: state.wsn_identity,
                 party_environment: state.party_environment,
@@ -294,6 +295,7 @@ fn with_area_cards<T>(
     temporary_inn.party = party;
     let temporary_scene = event::Scene {
         area_id: scene.area_id,
+        classic_packages: scene.classic_packages.clone(),
         wsn_files: scene.wsn_files.clone(),
         wsn_identity: scene.wsn_identity.clone(),
         party_environment: scene.party_environment,
@@ -388,6 +390,7 @@ impl EventState {
     ) -> Self {
         let event::Scene {
             area_id: _,
+            classic_packages,
             wsn_files,
             wsn_identity,
             party_environment,
@@ -434,6 +437,7 @@ impl EventState {
             classic: true,
             classic_steps,
             classic_compatibility,
+            classic_packages,
             classic_companions,
             bgm: Vec::new(),
             sounds: Vec::new(),
