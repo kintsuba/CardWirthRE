@@ -303,6 +303,7 @@ fn advance_area_with_budget(
             session.conversation.end_without_completion();
             break;
         };
+        record_area_entered(i64::from(id));
         bgm.append(&mut session.conversation.bgm);
         sounds.append(&mut session.conversation.sounds);
         audio.extend(
@@ -905,8 +906,19 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
     result
 }
 
-fn handle(line: &str, session: &mut Option<Session>) -> Result<Value, String> {
-    let req: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+thread_local! {
+    static PROGRESS_EVENTS: std::cell::RefCell<Option<Vec<Value>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn record_area_entered(id: i64) {
+    PROGRESS_EVENTS.with_borrow_mut(|events| {
+        if let Some(events) = events {
+            events.push(json!({"kind":"area_entered", "area_id":id}));
+        }
+    });
+}
+
+fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
     if req["version"].as_u64() != Some(1) {
         return Err("unsupported protocol version".into());
     }
@@ -1346,8 +1358,21 @@ fn main() -> io::Result<()> {
     let mut output = io::stdout().lock();
     let mut session = None;
     for line in io::stdin().lock().lines() {
-        let reply = match handle(&line?, &mut session) {
-            Ok(result) => json!({"version":1,"result":result}),
+        let result = serde_json::from_str::<Value>(&line?)
+            .map_err(|e| e.to_string())
+            .and_then(|req| {
+                let track = req["progress_events"] == true;
+                PROGRESS_EVENTS.with_borrow_mut(|events| *events = track.then(Vec::new));
+                handle(req, &mut session)
+            });
+        let events = PROGRESS_EVENTS.with_borrow_mut(Option::take);
+        let reply = match result {
+            Ok(mut result) => {
+                if let (Some(events), Some(response)) = (events, result.as_object_mut()) {
+                    response.insert("progress_events".into(), json!(events));
+                }
+                json!({"version":1,"result":result})
+            }
             Err(error) => json!({"version":1,"error":error}),
         };
         writeln!(output, "{reply}")?;

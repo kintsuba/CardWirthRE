@@ -290,6 +290,7 @@ impl Session {
                     state.leave_battle();
                     state.battle_round.clear_result_context();
                     compose_background(&mut state.backgrounds, &area.backgrounds, true);
+                    crate::record_area_entered(i64::from(id));
                     state.moved_menu_cards.clear();
                     state.selected = None;
                     // Area entry replaces the current event, including its callers.

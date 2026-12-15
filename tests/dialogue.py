@@ -318,11 +318,13 @@ def check_classic_area_change(directory):
     start = dict(command="start", path=str(directory / "Summary.wsm"),
                  inn_path=str(directory / "inn.json"))
     opening, arrived, returned, again, finished = (
-        reply["result"] for reply in engine_replies(start, CHOOSE, dict(CHOOSE, id=1), CHOOSE, CHOOSE)
+        reply["result"] for reply in engine_replies(start, dict(CHOOSE, progress_events=True), dict(CHOOSE, id=1), CHOOSE, CHOOSE)
     )
     assert opening["message"] == returned["message"] == "出発します。"
     assert arrived["message"] == again["message"] == "着きました。"
     assert arrived["waits_ms"] == [200, 300]
+    assert arrived["progress_events"] == [{"kind":"area_entered","area_id":2}, {"kind":"area_entered","area_id":3}]
+    assert "progress_events" not in opening and "progress_events" not in again
     assert finished["finished"] and finished["inn_saved"]
     assert "completion_stamps" not in (directory / "inn.json").read_text(encoding="utf-8")
 

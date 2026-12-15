@@ -694,6 +694,10 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 {"version":1,"result":{"revision":"d27e8719e9cbb536","has_checkpoint":false,"backpack":[],"pockets":[]}}
 ```
 
+### 進行の追加通知
+
+要求に `"progress_events":true` を付けた場合、成功応答の `result.progress_events` に、その要求の処理中に実際に入ったエリアを時系列で返します。未指定では応答は変わりません。エンジンが一度の要求で複数のエリアを経由したときも各遷移が残ります。開始時点のエリア、会話や選択肢、戦闘結果の重複記録は含みません。HP、ダメージ、使用回数も含みません。現時点の通知種別は `{"kind":"area_entered","area_id":2}` のみです。
+
 ### inn_move_card
 
 `source` に `backpack` を指定すると共有荷物袋から `member_slot` の隊列メンバーへ渡します。`member` を指定すると同じメンバーの持ち札から共有荷物袋へ戻します。同じカードが複数枚ある場合も1回の要求で1枚だけ移します。`card_index` と `revision` は直前の一覧から取得してください。

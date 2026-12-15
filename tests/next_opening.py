@@ -24,6 +24,23 @@ def engine_requests(*requests):
     return [reply["result"] for reply in replies]
 
 
+def check_opt_in_progress_events(folder):
+    write_summary(folder, 70000, "進行通知")
+    move = lambda destination: next_node(5, payload=compact(destination))
+    write_next_area(folder, next_message("出発", move(2)))
+    write_next_area(folder, move(3), area_id=2)
+    write_next_area(folder, next_message("到着"), area_id=3)
+    start = dict(command="start", path=str(folder / "Summary.wsm"), party_size=2)
+    opened, arrived, following = engine_requests(
+        start, dict(CHOOSE, progress_events=True), CHOOSE,
+    )
+    assert "progress_events" not in opened and "progress_events" not in following
+    assert arrived["message"] == "到着"
+    assert arrived["progress_events"] == [
+        {"kind":"area_entered","area_id":2}, {"kind":"area_entered","area_id":3},
+    ]
+
+
 def check_area_lookup_with_corrupt_wid(folder):
     write_summary(folder, 70000, "破損したWIDがある場合のエリア検索を確認します。")
     start = dict(command="start", path=str(folder / "Summary.wsm"), party_size=2)
@@ -2553,6 +2570,8 @@ def check_rated_dialogue(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as progress:
+            check_opt_in_progress_events(Path(progress) / "scenario")
         check_area_lookup_with_corrupt_wid(Path(folder) / "wid-lookup")
         check_flag_branches(Path(folder) / "flags")
         check_variable_comparison_fixture(Path(folder) / "variable-comparison")
