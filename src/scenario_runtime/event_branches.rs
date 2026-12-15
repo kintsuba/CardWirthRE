@@ -374,9 +374,9 @@ impl EventState {
                 self.selected = Some(Selected::Party(0));
                 Ok(0)
             }
-            None => {
-                Err("NEXT event requires random member selection with no selected member".into())
-            }
+            None => self
+                .selected_or_random()?
+                .ok_or_else(|| "NEXT event requires an eligible party member".into()),
         }
     }
 

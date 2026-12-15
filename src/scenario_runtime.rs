@@ -869,7 +869,18 @@ mod tests {
             inn_state: InnState::new(0),
             status: vec![MemberStatus::new(1); 2],
         };
-        assert!(preview.branch_coupon("＿２", 0, false).is_err());
+        let matching_second = preview.branch_coupon("＿２", 0, false).unwrap();
+        let initially_selected = preview.selected;
+        assert!(matches!(initially_selected, Some(Selected::Party(0 | 1))));
+        assert_eq!(
+            matching_second,
+            initially_selected == Some(Selected::Party(1))
+        );
+        assert_eq!(
+            matching_second,
+            preview.branch_coupon("＿２", 0, false).unwrap()
+        );
+        assert_eq!(preview.selected, initially_selected);
         assert!(preview.branch_coupon("＿２", 1, false).unwrap());
         assert_eq!(preview.selected, Some(Selected::Party(1)));
         assert!(!preview.branch_coupon("＿１", 0, false).unwrap());

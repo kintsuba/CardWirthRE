@@ -41,6 +41,28 @@ def check_opt_in_progress_events(folder):
     ]
 
 
+def check_unselected_coupon_retains_target(folder):
+    write_summary(folder, 70000, "選択中の称号分岐")
+    marker = next_text("検証印") + bytes([0, 0, 0])
+
+    def report(first, second, branch):
+        return next_message(f"{first}/{second}/#m", name=branch)
+
+    def second(first, branch):
+        return next_node(25, branch, [report(first, "○", "○"), report(first, "×", "×")], marker)
+
+    write_next_area(folder, next_node(25, children=[second("○", "○"), second("×", "×")], payload=marker))
+    for names, coupons in ((["印あり", "印なし"], [["検証印"], []]),
+                           (["印なし", "印あり"], [[], ["検証印"]]),
+                           (["印あり"], [["検証印"]])):
+        [view] = engine_requests(dict(command="start", path=str(folder / "Summary.wsm"),
+                                      party_size=len(names), member_names=names, member_coupons=coupons))
+        shown = "".join(span["text"] for span in view["spans"])
+        assert shown in {"○/○/印あり", "×/×/印なし"}, view
+        if len(names) == 1:
+            assert shown == "○/○/印あり"
+
+
 def check_area_lookup_with_corrupt_wid(folder):
     write_summary(folder, 70000, "破損したWIDがある場合のエリア検索を確認します。")
     start = dict(command="start", path=str(folder / "Summary.wsm"), party_size=2)
@@ -2570,6 +2592,7 @@ def check_rated_dialogue(folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
+        check_unselected_coupon_retains_target(Path(folder) / "selected-coupon")
         with tempfile.TemporaryDirectory() as progress:
             check_opt_in_progress_events(Path(progress) / "scenario")
         check_area_lookup_with_corrupt_wid(Path(folder) / "wid-lookup")
