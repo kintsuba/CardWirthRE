@@ -1446,11 +1446,11 @@ def verify_checkpoint(folder):
         return dict(command="click", id=index)
 
     use = dict(command="use_skill", member_slot=0, skill_index=0)
-    first, learning, denied, ready, used, locked, no_save, no_suspend = engine_replies(
-        start, click(0), save, CHOOSE, use, click(0), save, suspend,
+    first, learning, ready, used, locked, no_save, no_suspend = engine_replies(
+        start, click(0), CHOOSE, use, click(0), save, suspend,
     )
     assert first["result"]["money"] == 7 and learning["result"]["phase"] == "skill_learning"
-    assert "idle area" in denied["error"] and not inn.exists()
+    assert learning["result"]["can_save"] and not inn.exists()
     assert locked["result"]["can_save"] is False
     assert all("disabled saving" in reply["error"] for reply in (no_save, no_suspend))
     assert used["result"]["skill_members"][0]["skills"][0]["remaining_uses"] == (
@@ -1529,6 +1529,59 @@ def verify_checkpoint(folder):
     assert "no saved NEXT adventure" in engine_replies(discard)[0]["error"]
 
 
+def verify_interaction_checkpoint(folder):
+    summary = write_fixture(folder)
+    inn = folder / "interaction-inn.json"
+    start = dict(command="start", path=str(summary), inn_path=str(inn), party_size=2,
+                 member_levels=[2, 2], member_names=["first", "second"])
+    resume = dict(command="resume", inn_path=str(inn))
+    suspend = dict(command="suspend")
+    click = dict(command="click", id=0)
+    before, suspended = engine_requests(start, suspend)
+    assert before["phase"] == "message" and before["can_save"], before
+    assert suspended["phase"] == "suspended"
+    checkpoint = json.loads(inn.read_bytes())["next_checkpoint"]
+    assert checkpoint["version"] == 2 and checkpoint["pending"]["frames"]
+    after, ready, entered = engine_requests(resume, CHOOSE, click)
+    for key in ("message", "choices", "members"):
+        assert after[key] == before[key], key
+    assert len(ready["members"][0]["items"]) == 2, ready
+    assert entered["phase"] == "battle" and entered["can_save"], entered
+
+    order = dict(command="set_battle_action", member_slot=0, hand_index=2)
+    # Resume the original prompt again, set an action from the actual hand
+    # and suspend without running the selected action.
+    _, _, entered = engine_requests(resume, CHOOSE, click)
+    order["hand_index"] = next(i for i, card in enumerate(entered["battle_hands"][0])
+                               if card["name"] == ATTACK)
+    _, _, _, selected, suspended = engine_requests(resume, CHOOSE, click, order, suspend)
+    assert selected["can_save"] and suspended["phase"] == "suspended"
+    restored, usage = engine_requests(resume, dict(command="start_battle_round"))
+    for key in ("battle_hands", "battle_orders", "battle", "members", "skill_members"):
+        assert restored.get(key) == selected.get(key), (key, restored.get(key), selected.get(key))
+    assert usage["message"] == "攻撃札の使用時イベントです。", usage
+
+    # Files changed since suspension must be rejected without changing the inn.
+    saved = inn.read_bytes()
+    area = folder / "Area1.wid"
+    area.write_bytes(area.read_bytes() + b"edited")
+    rejected, = engine_replies(resume)
+    assert "changed" in rejected["error"] and inn.read_bytes() == saved, rejected
+
+
+def verify_lock_at_interaction(folder):
+    write_summary(folder, 70000, "NEXT checkpoint lock")
+    summary = folder / "Summary.wsm"
+    lock = next_node(78, payload=b"\2", children=[next_message("Locked")])
+    write_next_area(folder, lock)
+    inn = folder / "lock.json"
+    first, denied = engine_replies(dict(command="start", path=str(summary), inn_path=str(inn), party_size=1),
+                                  dict(command="suspend"))
+    assert first["result"]["phase"] == "message"
+    assert not first["result"]["can_save"] and "disabled saving" in denied["error"]
+    assert not inn.exists()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path)
@@ -1584,4 +1637,6 @@ if __name__ == "__main__":
             verify_classic_vanished_card_owner(Path(folder) / "対象消去と使用中の道具")
             verify_classic_companion_vanish(Path(folder) / "同行者の対象消去")
             verify_checkpoint(Path(folder) / "NEXT中断再開")
+            verify_interaction_checkpoint(Path(folder) / "NEXT interaction checkpoint")
+            verify_lock_at_interaction(Path(folder) / "NEXT suspension lock")
     print("Classic and NEXT combat cards, battle events, summons and escape passed")

@@ -363,7 +363,7 @@ pub(super) fn checked_effect(
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Order {
     hand_index: usize,
     target: Option<Selected>,
@@ -381,7 +381,7 @@ impl Order {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct BattleRound {
     pub(super) number: i32,
     pub(super) resolving: bool,
@@ -398,18 +398,66 @@ pub(super) struct BattleRound {
     queue: Option<std::collections::VecDeque<QueuedAction>>,
     time_elapsed: bool,
     end_event_started: bool,
+    #[serde(with = "fighter_enhancements")]
     enhancements: HashMap<Selected, [i32; 3]>,
     pub(super) dead_enemies: std::collections::HashSet<usize>,
     cancelled: std::collections::HashSet<Selected>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) enum PreviousMusic {
     Legacy(String),
     Wsn(crate::wsn_audio::Playback),
 }
 
+mod fighter_enhancements {
+    use super::*;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        items: &HashMap<Selected, [i32; 3]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        items.iter().collect::<Vec<_>>().serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<HashMap<Selected, [i32; 3]>, D::Error> {
+        Ok(Vec::<(Selected, [i32; 3])>::deserialize(deserializer)?.into_iter().collect())
+    }
+}
+
 impl BattleRound {
+    pub(super) fn valid_checkpoint(
+        &self,
+        decks: &[BattleDeck],
+        party: usize,
+        enemies: usize,
+        companion_exists: impl Fn(u32) -> bool,
+    ) -> bool {
+        let fighter = |selected: Selected| match selected {
+            Selected::Party(slot) => usize::from(slot) < party,
+            Selected::Enemy(index) => index < enemies,
+            Selected::Companion(id) => companion_exists(id),
+        };
+        self.number >= 0
+            && decks.len() == party
+            && decks.iter().all(BattleDeck::valid_checkpoint)
+            && (self.orders.len() == party || self.number == 0 && self.orders.is_empty())
+            && self.orders.iter().zip(decks).all(|(order, deck)| {
+                order.as_ref().is_none_or(|order| {
+                    order.hand_index < deck.hand.len() && order.target.is_none_or(fighter)
+                })
+            })
+            && self.dead_enemies.iter().all(|&id| id < enemies)
+            && self.companions.iter().chain(&self.recruited_this_round).copied().all(&companion_exists)
+            && self.enhancements.keys().chain(&self.cancelled).copied().all(fighter)
+            && self.queue.as_ref().is_none_or(|queue| queue.iter().all(|action| {
+                fighter(action.actor) && action.target.is_none_or(fighter) && action.card.valid_checkpoint()
+            }))
+    }
+
     pub(super) fn clear_result_context(&mut self) {
         self.ending_defeat = false;
         self.result_battle_id = None;
@@ -1707,7 +1755,7 @@ impl EventState {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct QueuedAction {
     actor: Selected,
     target: Option<Selected>,
@@ -1830,6 +1878,10 @@ pub(super) enum BattleCard {
 }
 
 impl BattleCard {
+    fn valid_checkpoint(&self) -> bool {
+        !matches!(self, Self::Action(id) if !(-1..=7).contains(id))
+    }
+
     fn keep_after_pocket_removal(&mut self, index: usize, item: bool) -> bool {
         let slot = match self {
             Self::Item { slot, .. } if item => slot,
@@ -1888,13 +1940,13 @@ fn equipped_battle_items(member: Option<&Member>) -> Vec<BattleCard> {
         .collect()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 pub(super) enum NextDraw {
     Action(i8),
     Skill,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct BattleDeck {
     next_cards: std::collections::VecDeque<NextDraw>,
     pub(super) discard_hand: bool,
@@ -1904,6 +1956,12 @@ pub(super) struct BattleDeck {
 }
 
 impl BattleDeck {
+    pub(super) fn valid_checkpoint(&self) -> bool {
+        self.hand.iter().chain(&self.talon).all(BattleCard::valid_checkpoint)
+            && self.next_cards.iter().all(|card| !matches!(card, NextDraw::Action(id) if !(-1..=7).contains(id)))
+            && self.used.as_ref().and_then(|card| card.source.as_ref()).is_none_or(BattleCard::valid_checkpoint)
+    }
+
     fn remove_pocket_card(&mut self, index: usize, item: bool) -> Vec<usize> {
         let mut removed = Vec::new();
         let mut hand_index = 0;

@@ -17,6 +17,7 @@ pub(super) struct Frame {
     pub(super) depth: usize,
     pub(super) package_path: Option<Rc<Path>>,
     pub(super) scenario_ignition: bool,
+    pub(super) checkpoint_source: Option<next_checkpoint::FrameSource>,
 }
 
 #[derive(Clone)]
@@ -34,6 +35,7 @@ impl Frame {
             depth: 0,
             package_path: None,
             scenario_ignition: false,
+            checkpoint_source: None,
         }
     }
 }
@@ -48,6 +50,7 @@ pub(super) struct Choice {
 pub(super) struct Pending {
     pub(super) input: PendingInput,
     pub(super) frames: Vec<Frame>,
+    pub(super) checkpoint_view: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -955,6 +958,7 @@ impl EventState {
                     let target_frame = Frame {
                         depth: frame.depth + 1,
                         package_path: Some(Rc::from(wid.path.as_path())),
+                        checkpoint_source: Some(next_checkpoint::FrameSource::Package(*id)),
                         ..Frame::entry(roots)
                     };
                     if *call {

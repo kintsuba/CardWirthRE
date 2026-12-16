@@ -99,6 +99,7 @@ impl Session {
             finished: false,
             camp_open: false,
             party_wiped: false,
+            next_source: None,
         })
     }
 
