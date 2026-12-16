@@ -57,7 +57,10 @@ def battle_choices(result):
             choices.append((f"{name}の行動を選ぶ", (slot, cards)))
     if result.get("can_escape"):
         choices.append(("逃走する", "escape"))
+    choices.extend(save_choices(result))
     choice = pick(choices)
+    if isinstance(choice, dict):
+        return choice
     if choice is None:
         return {"command": "start_battle_round"}
     if choice == "escape":
@@ -69,6 +72,15 @@ def battle_choices(result):
     if target != "none":
         request.update(pick(targets[target]))
     return request
+
+
+def save_choices(result):
+    if not result.get("can_save"):
+        return []
+    return [
+        ("冒険を保存する", {"command": "save_adventure"}),
+        ("保存して中断する", {"command": "suspend"}),
+    ]
 
 
 def pick(choices):
@@ -307,11 +319,6 @@ def play(engine, request):
                     choices.extend(item_actions(result))
                     if not camp_open and result.get("restrictions", {}).get("camp") is False:
                         choices.append(("キャンプを開く", {"command": "open_camp"}))
-                    if result.get("can_save"):
-                        choices.extend([
-                            ("冒険を保存する", {"command": "save_adventure"}),
-                            ("保存して中断する", {"command": "suspend"}),
-                        ])
                     if result.get("skill_moves_open"):
                         choices.append(("技能の移動を終える", {"command": "finish_skill_moves"}))
                 elif phase == "battle":
@@ -325,6 +332,7 @@ def play(engine, request):
                         (choice["label"], {"command": "choose", "id": choice["id"]})
                         for choice in result["choices"]
                     ]
+                choices.extend(save_choices(result))
                 request = {"version": 1, **pick(choices)}
                 if request.pop("choose_ally", False):
                     request["target_member_slot"] = pick([
@@ -341,8 +349,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--preview", action="store_true")
     modes.add_argument("--play", action="store_true")
-    modes.add_argument("--resume", action="store_true", help="宿のJSONファイルからNEXTの冒険を再開")
-    modes.add_argument("--discard-adventure", action="store_true", help="中断したNEXTの冒険を破棄して宿に戻る")
+    modes.add_argument("--resume", action="store_true", help="宿のJSONファイルから冒険を再開")
+    modes.add_argument("--discard-adventure", action="store_true", help="中断した冒険を破棄して宿に戻る")
     parser.add_argument("--party-size", type=int, choices=range(1, 7))
     parser.add_argument("--money", type=int, help="新しいパーティーの所持金（sp）")
     parser.add_argument("--inn", help="宿を保存するJSONファイル")
