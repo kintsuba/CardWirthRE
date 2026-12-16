@@ -98,6 +98,7 @@ impl Session {
             inn: None,
             finished: false,
             camp_open: false,
+            party_wiped: false,
         })
     }
 

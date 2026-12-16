@@ -230,6 +230,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         inn: Some(inn),
         battle: None,
         terminal: false,
+        wiped_inn: None,
         music: saved.music,
     };
     let mut result = crate::view(&session)?;

@@ -452,6 +452,7 @@ pub struct Session {
     inn: Option<Inn>,
     finished: bool,
     camp_open: bool,
+    party_wiped: bool,
 }
 
 struct Area {
@@ -803,6 +804,7 @@ mod tests {
             inn: None,
             finished: false,
             camp_open: false,
+            party_wiped: false,
         };
         let question = session
             .advance(session.state.clone(), vec![Frame::entry(roots)])

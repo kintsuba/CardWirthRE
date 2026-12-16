@@ -396,36 +396,54 @@ impl InnState {
     }
 
     pub(crate) fn record_permanent_losses(&mut self, status: &[crate::skill::MemberStatus]) {
+        self.record_album_losses(|slot| {
+            status
+                .get(slot)
+                .is_some_and(|member| member.vanished && !member.vanish_pending)
+        });
+    }
+
+    pub(crate) fn party_wiped(&self, status: &[crate::skill::MemberStatus]) -> bool {
+        self.party
+            .members
+            .as_ref()
+            .is_some_and(|members| !members.is_empty() && members.len() == status.len())
+            && status
+                .iter()
+                .all(|member| !member.matches_life_status(crate::skill::LifeStatus::Alive))
+    }
+
+    pub(crate) fn lose_party(&mut self) {
+        self.record_album_losses(|_| true);
+        self.party = Party::new(0);
+    }
+
+    fn record_album_losses(&mut self, lost: impl Fn(usize) -> bool) {
         let Some(members) = &self.party.members else {
             return;
         };
         self.album
-            .extend(members.iter().zip(status).enumerate().filter_map(
-                |(slot, (member, status))| {
-                    if !status.vanished
-                        || status.vanish_pending
-                        || member.coupons.contains_key("＿消滅予約")
-                    {
-                        return None;
-                    }
-                    let mut coupons = member.coupons.clone();
-                    coupons.retain(|name, _| !name.starts_with(['：', '；']));
-                    coupons.insert("＿死亡".into(), 0);
-                    coupons.insert("旅の中、帰らぬ人となる…".into(), 0);
-                    Some(AlbumEntry {
-                        name: member
-                            .name
-                            .clone()
-                            .unwrap_or_else(|| format!("冒険者 {}", slot + 1)),
-                        level: member.level,
-                        profile: member
-                            .registration
-                            .as_ref()
-                            .and_then(|entry| entry.profile.clone()),
-                        coupons,
-                    })
-                },
-            ));
+            .extend(members.iter().enumerate().filter_map(|(slot, member)| {
+                if !lost(slot) || member.coupons.contains_key("＿消滅予約") {
+                    return None;
+                }
+                let mut coupons = member.coupons.clone();
+                coupons.retain(|name, _| !name.starts_with(['：', '；']));
+                coupons.insert("＿死亡".into(), 0);
+                coupons.insert("旅の中、帰らぬ人となる…".into(), 0);
+                Some(AlbumEntry {
+                    name: member
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| format!("冒険者 {}", slot + 1)),
+                    level: member.level,
+                    profile: member
+                        .registration
+                        .as_ref()
+                        .and_then(|entry| entry.profile.clone()),
+                    coupons,
+                })
+            }));
     }
 
     fn has_party(&self) -> bool {
@@ -652,6 +670,10 @@ impl Inn {
             .validate_adventurers()
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok((state, checkpoint))
+    }
+
+    pub(crate) fn can_accept_defeat(&self) -> bool {
+        self.exists() && self.baseline.has_party()
     }
 
     pub(crate) fn exists(&self) -> bool {

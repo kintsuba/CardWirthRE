@@ -107,6 +107,7 @@ pub fn open_next(
         inn,
         finished: false,
         camp_open: false,
+        party_wiped: false,
     };
     let view = session.advance(session.state.clone(), vec![Frame::entry(nodes)])?;
     Ok((session, view))
@@ -139,6 +140,42 @@ impl Session {
         self.camp_open = open;
         view["camp_open"] = json!(open);
         Ok(view)
+    }
+
+    pub(crate) fn wiped_inn_state(&self) -> Option<Result<InnState, String>> {
+        self.party_wiped.then(|| {
+            let state = &self.state;
+            let mut inn = state.inn_state.clone();
+            if let (Some(path), Some(identity)) = (&state.wsn_files, &state.wsn_identity) {
+                crate::wsn_variables::save_scenario(
+                    path,
+                    identity,
+                    false,
+                    &state
+                        .variables
+                        .as_ref()
+                        .ok_or("missing scenario flags")?
+                        .flags,
+                    state.classic_steps.as_ref().map_err(Clone::clone)?,
+                    &state.wsn_variables,
+                    &mut inn,
+                )?;
+            }
+            inn.lose_party();
+            Ok(inn)
+        })
+    }
+
+    pub(crate) fn accept_defeat(&self) -> Result<(), String> {
+        let inn = self
+            .inn
+            .as_ref()
+            .filter(|inn| inn.can_accept_defeat())
+            .ok_or("no saved inn party in this adventure")?;
+        let wiped = self
+            .wiped_inn_state()
+            .ok_or("no terminal party wipe to accept")??;
+        inn.save(&wiped)
     }
 
     pub(crate) fn uses_active_inn(&self, path: &Path) -> bool {
@@ -494,6 +531,12 @@ impl Session {
                 return Err(at(&area.path, "NEXT scene changes exceed supported depth"));
             }
         };
+        let party_wiped = finished
+            && matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over"))
+            && state.inn_state.party_wiped(&state.status);
+        if party_wiped && self.inn.as_ref().is_some_and(Inn::can_accept_defeat) {
+            view["can_accept_defeat"] = json!(true);
+        }
         state.battle_round.write_updates(&mut view);
         if !state.audio.is_empty() {
             view["audio"] = json!(std::mem::take(&mut state.audio));
@@ -636,6 +679,7 @@ impl Session {
         self.area = area;
         self.pending = pending;
         self.finished = finished;
+        self.party_wiped = party_wiped;
         self.camp_open = camp_open;
         Ok(view)
     }

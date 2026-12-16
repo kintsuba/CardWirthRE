@@ -318,7 +318,7 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 {"version":1,"command":"escape_battle"}
 ```
 
-進行に応じて `battle_actions` に実行した札の `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` では宿に成果を書き込みません。
+進行に応じて `battle_actions` に実行した札の `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` が表示された時点では宿に書き込みません。物理的な全滅で保存済みのパーティがあると、終端応答に `can_accept_defeat: true` が入ります。確認後に同じ接続へ `{"version":1,"command":"accept_defeat"}` を送ると、アルバムに対象の冒険者を記録し、パーティと所持金・持ち物を失います。金庫・待機中の冒険者・手動セーブ枠には移しません。成功応答は `{"finished":true,"phase":"defeat_accepted","inn_saved":true}` です。同じ接続で開始・再開した宿だけを対象とし、他の書き込みがあれば拒否します。手動編集モードでは作業中の宿にのみ保存します。結果を受け入れず接続を閉じた場合、従来どおり宿は変わりません。
 
 ### 冒険中のキャンプ
 

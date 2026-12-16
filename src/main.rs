@@ -74,6 +74,7 @@ struct AreaSession {
     inn: Option<inn::Inn>,
     battle: Option<scenario_runtime::Session>,
     terminal: bool,
+    wiped_inn: Option<Result<inn::InnState, String>>,
     music: String,
 }
 
@@ -145,6 +146,7 @@ fn open_event(
         inn,
         battle: None,
         terminal: false,
+        wiped_inn: None,
         music: String::new(),
     })
 }
@@ -477,6 +479,32 @@ fn advance_area_with_budget(
     }
     if session.conversation.game_over {
         session.terminal = true;
+        if session
+            .inn
+            .as_ref()
+            .is_some_and(inn::Inn::can_accept_defeat)
+            && session.inn_state.party_wiped(&session.status)
+        {
+            session.wiped_inn = Some((|| {
+                let mut wiped = session.inn_state.clone();
+                if let (Some(path), Some(identity)) =
+                    (&session.scene.wsn_files, &session.scene.wsn_identity)
+                {
+                    wsn_variables::save_scenario(
+                        path,
+                        identity,
+                        false,
+                        session.scene.flags.as_ref().map_err(Clone::clone)?,
+                        session.scene.steps.as_ref().map_err(Clone::clone)?,
+                        &session.scene.wsn_variables,
+                        &mut wiped,
+                    )?;
+                }
+                wiped.lose_party();
+                Ok(wiped)
+            })());
+            result["can_accept_defeat"] = json!(true);
+        }
     }
     if session.conversation.ends_scenario() {
         if session.conversation.completes_scenario() {
@@ -513,6 +541,16 @@ fn finish_area_action_with_budget(
 ) -> Result<Value, String> {
     let mut result = next_view(&session.title, result, &battle);
     if result["finished"] == true {
+        if session
+            .inn
+            .as_ref()
+            .is_some_and(inn::Inn::can_accept_defeat)
+        {
+            session.wiped_inn = battle.wiped_inn_state();
+            if session.wiped_inn.is_some() {
+                result["can_accept_defeat"] = json!(true);
+            }
+        }
         let (mut inn_state, status) = battle.into_finished_area_party(!matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
@@ -1049,6 +1087,28 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 session: opened,
             });
             Ok(result)
+        }
+        Some("accept_defeat") => {
+            match session.as_ref() {
+                Some(Session::Next { session, .. }) => session.accept_defeat()?,
+                Some(Session::Area(active)) => {
+                    let inn = active
+                        .inn
+                        .as_ref()
+                        .filter(|inn| inn.can_accept_defeat())
+                        .ok_or("no saved inn party in this adventure")?;
+                    let wiped = active
+                        .wiped_inn
+                        .as_ref()
+                        .ok_or("no terminal party wipe to accept")?
+                        .as_ref()
+                        .map_err(Clone::clone)?;
+                    inn.save(wiped)?;
+                }
+                None => return Err("no adventure session".into()),
+            }
+            *session = None;
+            Ok(json!({"finished":true,"phase":"defeat_accepted","inn_saved":true}))
         }
         Some(command @ ("save_adventure" | "suspend")) => {
             match session.as_mut() {

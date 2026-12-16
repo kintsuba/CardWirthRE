@@ -417,6 +417,7 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
         inn: Some(inn),
         finished: false,
         camp_open: checkpoint.camp_open,
+        party_wiped: false,
     };
     let result = session.advance(session.state.clone(), Vec::new())?;
     Ok((session, summary.title, result))
