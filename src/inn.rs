@@ -1,4 +1,5 @@
 mod adventurer;
+pub(crate) mod edit;
 mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -262,6 +263,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,
         "supports_inn_snapshots": true,
+        "supports_inn_edit_sessions": true,
         "supports_shared_storage": true,
         "max_money": MAX_PARTY_MONEY,
         "has_checkpoint": has_checkpoint,
@@ -507,16 +509,20 @@ impl Inn {
             .is_some_and(|path| fs::canonicalize(&self.path).is_ok_and(|active| active == path))
     }
 
-    pub fn open(path: &Path, money: Option<u32>) -> Result<(Self, InnState), String> {
+    fn resolve_path(path: &Path) -> Result<PathBuf, String> {
         let name = path.file_name().ok_or("inn path must name a file")?;
         let parent = path
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let path = parent
+        Ok(parent
             .canonicalize()
             .map_err(|error| format!("{}: {error}", parent.display()))?
-            .join(name);
+            .join(name))
+    }
+
+    pub fn open(path: &Path, money: Option<u32>) -> Result<(Self, InnState), String> {
+        let path = Self::resolve_path(path)?;
         let original = read_save(&path)?;
         let mut checkpoint = None;
         let state = if let Some(bytes) = &original {
@@ -587,6 +593,10 @@ impl Inn {
             },
             state,
         ))
+    }
+
+    pub(crate) fn exists(&self) -> bool {
+        self.original.is_some()
     }
 
     pub fn save(&self, state: &InnState) -> Result<(), String> {

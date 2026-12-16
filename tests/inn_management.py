@@ -24,6 +24,7 @@ def check_management(directory):
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
                          supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True,
+                         supports_inn_edit_sessions=True,
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
     original = path.read_bytes()
@@ -284,6 +285,7 @@ def check_inventory(directory):
 
     check_storage(path, view, directory)
     check_snapshot(path, view, directory)
+    check_edit_workspaces(path, directory)
 
     original = path.read_bytes()
     assert "move 0:" in bulk(view["revision"], [row(0, 3), row(1, 1)])["error"]
@@ -628,6 +630,203 @@ def check_snapshot(path, view, directory):
     path.write_bytes(initial)
 
 
+def check_edit_workspaces(path, directory):
+    request = inn_requests(path)
+    initial = path.read_bytes()
+    seeded = json.loads(initial)
+    seeded["shared_money"], seeded["party"]["money"] = 700, 500
+    path.write_text(json.dumps(seeded), encoding="utf-8")
+    committed = path.read_bytes()
+    snapshot = request("inn_snapshot_status")["result"]
+    source = request("inn_get")["result"]
+    one, two, three = ("1"*32, "2"*32, "3"*32)
+
+    def begin(edit_id, source=source):
+        return request("inn_edit_begin", edit_id=edit_id, revision=source["revision"])["result"]
+
+    def status(edit_id):
+        return request("inn_edit_status", edit_id=edit_id)["result"]
+
+    def close(command, edit_id, state):
+        return request(command, edit_id=edit_id, revision=state["revision"])
+
+    assert "edit_id" in request("inn_edit_begin", edit_id="../bad",
+                                revision=source["revision"])["error"]
+    assert "changed by another session" in request("inn_edit_begin", edit_id=one,
+                                                  revision="stale")["error"]
+    first = begin(one)
+    assert first == status(one)
+    assert not first["dirty"] and not first["conflict"]
+    assert first["base_revision"] == source["revision"] and path.read_bytes() == committed
+    assert "already exists" in request("inn_edit_begin", edit_id=one,
+                                       revision=source["revision"])["error"]
+    second = begin(two)
+    funds = request("inn_set_party_money", edit_id=one, revision=first["revision"],
+                    money=900)["result"]
+    moved = request("inn_move_storage_cards", edit_id=one, source="backpack", revision=funds["revision"],
+                    moves=[dict(kind="item", card_index=0, quantity=2)])["result"]
+    staged = request("inn_reorder", edit_id=one, revision=moved["revision"], order=[1, 0])["result"]
+    assert status(one)["dirty"] and not status(one)["conflict"]
+    assert request("inn_get", edit_id=one)["result"] == staged
+    assert status(two) == second
+    assert request("inn_get")["result"] == source and path.read_bytes() == committed
+    assert "not supported" in request("inn_save_snapshot", edit_id=one,
+                                      revision=staged["revision"])["error"]
+    assert request("inn_snapshot_status")["result"] == snapshot
+    assert "does not exist" in close("inn_edit_discard", three, staged)["error"]
+    assert "changed by another session" in close("inn_edit_discard", one, first)["error"]
+
+    # A legacy/no-edit-id process writes directly. No work can silently win.
+    outside = request("inn_add_member", name="別の操作", revision=source["revision"])["result"]
+    newer = path.read_bytes()
+    assert status(one)["conflict"] and status(two)["conflict"]
+    assert "committed inn was changed" in close("inn_edit_commit", one, staged)["error"]
+    assert path.read_bytes() == newer
+    assert close("inn_edit_discard", one, staged)["result"]["closed"]
+    assert close("inn_edit_discard", two, second)["result"]["closed"]
+    assert "does not exist" in request("inn_get", edit_id=one)["error"]
+    assert request("inn_get")["result"] == outside
+
+    current = begin(three, outside)
+    cash = request("inn_set_party_money", edit_id=three, revision=current["revision"],
+                   money=835)["result"]
+    staged = request("inn_move_storage_cards", edit_id=three, source="backpack",
+                     revision=cash["revision"],
+                     moves=[dict(kind="item", card_index=0, quantity=1)])["result"]
+    assert path.read_bytes() == newer
+    lock_path = path.with_name(f".{path.name}.lock")
+    lock_path.unlink()
+    lock_path.mkdir()
+    denied = close("inn_edit_commit", three, staged)
+    assert "error" in denied and path.read_bytes() == newer
+    lock_path.rmdir()
+    assert status(three)["dirty"]
+    parallel = begin("4"*32, outside)
+    saved = close("inn_edit_commit", three, staged)["result"]
+    assert saved["committed"] and saved["closed"] and saved["money"] == 835
+    assert request("inn_get")["result"]["revision"] == saved["revision"]
+    assert request("inn_inventory")["result"]["storage"] == staged["storage"]
+    assert "does not exist" in request("inn_get", edit_id=three)["error"]
+    assert status("4"*32)["conflict"]
+    assert "committed inn was changed" in close("inn_edit_commit", "4"*32, parallel)["error"]
+    assert close("inn_edit_discard", "4"*32, parallel)["result"]["closed"]
+    assert request("inn_snapshot_status")["result"] == snapshot
+    path.write_bytes(initial)
+
+
+def check_edit_adventures(directory):
+    import subprocess
+    from engine_test_client import ENGINE, encode_request
+    from skill_roundtrip import next_menu
+    ids = ("a"*32, "b"*32, "c"*32)
+
+    next_folder = directory / "NEXT手動保存"
+    write_summary(next_folder, 70000, "手動保存の冒険です。")
+    write_next_area(next_folder, next_node(0),
+                    [next_menu("帰宿", next_node(3, payload=b"\0"), 150)])
+    wsn = directory / "WSN手動保存"
+    (wsn / "Area").mkdir(parents=True)
+    (wsn / "Summary.xml").write_text(
+        """<Summary dataVersion="4"><Property><Name>手動保存歩き</Name>
+        <Author>検証</Author><StartAreaId>1</StartAreaId></Property></Summary>""",
+        encoding="utf-8")
+    (wsn / "Area" / "Area1.xml").write_text(
+        """<Area><Property><Id>1</Id><Name>入口</Name></Property>
+        <MenuCards><MenuCard><Property><Name>帰宿</Name></Property>
+        <Events><Event><Ignitions><Number>1</Number></Ignitions>
+        <Contents><End complete="True"/></Contents></Event></Events></MenuCard></MenuCards>
+        <Events><Event><Ignitions><Number>1</Number></Ignitions>
+        <Contents><Get type="Money" value="37"/></Contents></Event></Events></Area>""",
+        encoding="utf-8")
+
+    for number, (summary, reward) in enumerate(((next_folder / "Summary.wsm", 0),
+                                                (wsn / "Summary.xml", 37))):
+        path = directory / f"編集冒険{number}.json"
+        request = inn_requests(path)
+        state = request("inn_create", name="冒険の宿", initial_shared_money=4000)["result"]
+        state = request("inn_add_member", name="確認", revision=state["revision"])["result"]
+        previous = path.read_bytes()
+        start = dict(command="start", path=str(summary), inn_path=str(path))
+        click = dict(command="click", id=0)
+        suspend = dict(command="suspend")
+        current = request("inn_edit_begin", revision=state["revision"], edit_id=ids[0])["result"]
+        opened, blocked, stopped = engine_requests(
+            dict(start, edit_id=ids[0]),
+            dict(command="inn_edit_commit", inn_path=str(path), edit_id=ids[0],
+                 revision=current["revision"]),
+            suspend,
+        )
+        assert opened["result"]["phase"] == "area", opened
+        assert "active adventure" in blocked["error"]
+        assert stopped["result"]["phase"] == "suspended", stopped
+        assert path.read_bytes() == previous
+        assert request("inn_get")["result"]["has_checkpoint"] is False
+        assert "error" in request("resume")
+        checkpoint = request("inn_edit_status", edit_id=ids[0])["result"]
+        assert checkpoint["has_checkpoint"] and checkpoint["dirty"]
+        refused = request("inn_edit_commit", edit_id=ids[0], revision=checkpoint["revision"])
+        assert "resume or discard" in refused["error"]
+        # Reopen in another process, then commit after return in that same
+        # process, which must no longer treat the finished scenario as active.
+        with subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              encoding="utf-8") as engine:
+            def send(command, **fields):
+                engine.stdin.write(encode_request(dict(command=command, **fields)))
+                engine.stdin.flush()
+                return json.loads(engine.stdout.readline())
+            target = dict(inn_path=str(path), edit_id=ids[0])
+            assert send("resume", **target)["result"]["phase"] == "area"
+            assert send("click", id=0)["result"]["inn_saved"]
+            work = send("inn_edit_status", **target)["result"]
+            assert not work["has_checkpoint"] and path.read_bytes() == previous
+            assert work["money"] == 4000 + reward
+            assert send("inn_edit_commit", revision=work["revision"],
+                        **target)["result"]["committed"]
+            engine.stdin.close()
+        after = request("inn_get")["result"]
+        assert after["money"] == 4000 + reward
+
+        # Explicit abandonment of a workspace keeps the live inn intact.
+        previous = path.read_bytes()
+        request("inn_edit_begin", revision=after["revision"], edit_id=ids[1])["result"]
+        _, stopped = engine_requests(dict(start, edit_id=ids[1]), suspend)
+        assert stopped["result"]["phase"] == "suspended"
+        checkpoint = request("inn_edit_status", edit_id=ids[1])["result"]
+        assert request("inn_edit_discard", edit_id=ids[1],
+                       revision=checkpoint["revision"])["result"]["closed"]
+        assert path.read_bytes() == previous
+
+        # Old clients still autosave the same return immediately.
+        _, returned = engine_requests(start, click)
+        assert returned["result"]["inn_saved"]
+        assert request("inn_get")["result"]["money"] == 4000 + reward * 2
+
+    # Classic still has no adventure checkpoint; its normal win stays staged.
+    from coupon_roundtrip import write_classic_area
+    from dialogue import message, node
+    classic = directory / "Classic手動保存"
+    write_summary(classic, 40000, "クラシックの手動保存テストです。")
+    write_classic_area(classic, message("", "帰宿します。", [node(3, "", [], b"\x01")]))
+    path = directory / "Classic編集冒険.json"
+    request = inn_requests(path)
+    state = request("inn_create", name="クラシック")["result"]
+    state = request("inn_add_member", name="確認", revision=state["revision"])["result"]
+    request("inn_edit_begin", revision=state["revision"], edit_id=ids[2])["result"]
+    before = path.read_bytes()
+    opened, denied, returned = engine_requests(
+        dict(command="start", path=str(classic / "Summary.wsm"), inn_path=str(path), edit_id=ids[2]),
+        dict(command="suspend"), CHOOSE,
+    )
+    assert opened["result"]["message"] == "帰宿します。"
+    assert "error" in denied
+    assert returned["result"]["inn_saved"]
+    assert path.read_bytes() == before
+    work = request("inn_edit_status", edit_id=ids[2])["result"]
+    assert work["dirty"] and not work["has_checkpoint"]
+    assert request("inn_edit_commit", edit_id=ids[2], revision=work["revision"])["result"]["closed"]
+    assert path.read_bytes() != before
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         check_management(Path(folder))
@@ -635,4 +834,5 @@ if __name__ == "__main__":
         check_adventurer_registration(Path(folder))
         check_inventory(Path(folder))
         check_formation_funds(Path(folder))
+        check_edit_adventures(Path(folder))
     print("Inn creation, registration, enlistment, reordering, restart, and concurrent writes passed")

@@ -918,9 +918,32 @@ pub(crate) fn record_area_entered(id: i64) {
     });
 }
 
-fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
+fn adventuring_inn(session: Option<&Session>, path: &Path) -> bool {
+    match session {
+        Some(Session::Area(active)) if !active.terminal && !active.conversation.ends_scenario() => {
+            active
+                .inn
+                .as_ref()
+                .is_some_and(|inn| inn.matches_path(path))
+        }
+        Some(Session::Next { session, .. }) => session.uses_active_inn(path),
+        _ => false,
+    }
+}
+
+fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String> {
     if req["version"].as_u64() != Some(1) {
         return Err("unsupported protocol version".into());
+    }
+    if let Some(command) = req["command"].as_str() {
+        if inn::edit::is_session_command(command) {
+            return inn::edit::manage(command, &req, |path| {
+                adventuring_inn(session.as_ref(), path)
+            });
+        }
+        if req.get("edit_id").is_some() {
+            req["inn_path"] = json!(inn::edit::route(command, &req)?);
+        }
     }
     match req["command"].as_str() {
         Some("list") => scan(Path::new(
@@ -967,15 +990,7 @@ fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
                     | "inn_save_snapshot"
             ) {
                 if let Some(path) = req["inn_path"].as_str().map(Path::new) {
-                    let active = match session.as_ref() {
-                        Some(Session::Area(active)) if !active.terminal => active
-                            .inn
-                            .as_ref()
-                            .is_some_and(|inn| inn.matches_path(path)),
-                        Some(Session::Next { session, .. }) => session.uses_active_inn(path),
-                        _ => false,
-                    };
-                    if active {
+                    if adventuring_inn(session.as_ref(), path) {
                         return Err(match command {
                             "inn_set_party_money" => {
                                 "cannot redistribute inn money during an active adventure"
@@ -1085,6 +1100,9 @@ fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
             }
             let (inn, mut inn_state) = if let Some(path) = inn_path {
                 let (inn, state) = inn::Inn::open(Path::new(path), money)?;
+                if req.get("edit_id").is_some() && !inn.exists() {
+                    return Err("inn editing session has no working save".into());
+                }
                 if let Some(checkpoint) = inn.checkpoint() {
                     let format = if wsn_checkpoint::is_wsn(checkpoint) {
                         "WSN"

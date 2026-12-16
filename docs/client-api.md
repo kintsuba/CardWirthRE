@@ -19,6 +19,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_snapshot_status`](#宿の手動保存点) | 宿の手動保存点の状態を取得する |
 | 宿 | [`inn_save_snapshot`](#宿の手動保存点) | 宿を手動保存点に保存する |
 | 宿 | [`inn_restore_snapshot`](#宿の手動保存点) | 手動保存点を別の宿として復元する |
+| 宿 | [`inn_edit_begin`](#宿の手動編集セッション) / [`inn_edit_status`](#宿の手動編集セッション) | 確定済みの宿とは別に作業を始め、未保存状態を確認する |
+| 宿 | [`inn_edit_commit`](#宿の手動編集セッション) / [`inn_edit_discard`](#宿の手動編集セッション) | 作業を確定、または破棄して閉じる |
 | 宿 | [`inn_move_storage_cards`](#inn_move_storage_cards) | 荷物袋とカード置場の間で札を移す |
 | 宿 | [`inn_set_party_money`](#inn_set_party_money) | 共有資金とパーティ所持金を振り分ける |
 | 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と持ち札の間で移す |
@@ -706,6 +708,30 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 ```
 
 保存点から新しい宿を作り、更新後の `inn_get` と同じ形式を返します。保存点・元の宿は変えません。新しい名前と未使用の保存先が必要です。保存点のリビジョンが異なる場合、データが不正・非対応の場合、または保存先に競合がある場合は更新しません。元の宿への上書き復元はありません。
+
+### 宿の手動編集セッション
+
+対応するエンジンは宿管理応答に `supports_inn_edit_sessions: true` を含めます。既定は従来どおり即時保存です。手動モードを使う場合のみ、クライアントが新しいランダムなUUIDをハイフンなし・小文字16進32文字の `edit_id` として生成します。閉じたIDは使い回しません。
+
+```json
+{"version":1,"command":"inn_edit_begin","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695","revision":"0123456789abcdef"}
+{"version":1,"command":"inn_edit_status","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695"}
+```
+
+開始には確定済みの宿の `revision` を渡します。応答は宿管理情報に `dirty`（作業ファイルが開始時点と異なる）、`conflict`（確定済みの宿が開始時点と異なる）、`base_revision` を加えた形です。`revision` は以後、作業中の宿の改訂です。作業ファイルはプロセスを閉じても残りますが、同じ宿とIDで明示的にアクセスしない限り通常の起動には入りません。確定済みの宿と作業ファイル、#88の手動保存点は別です。
+
+`inn_get`、`inn_inventory`、編成・登録・資金・カード操作、`start`、`resume`、`discard_adventure` に元の `inn_path` と `edit_id` を渡すと、作業中の宿だけを扱います。`edit_id` を省略した要求は確定済みの宿を扱います。冒険を開始・再開した接続の `save_adventure` / `suspend` ではIDを渡さず、開いた作業中の宿が使われます。その接続の帰宿応答で `inn_saved` が `true` でも、保存先は作業ファイルです。NEXT・WSNの中断条件、Classicの中断非対応は変えません。
+
+```json
+{"version":1,"command":"inn_edit_commit","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695","revision":"fedcba9876543210"}
+{"version":1,"command":"inn_edit_discard","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695","revision":"fedcba9876543210"}
+```
+
+確定と破棄には作業中の `revision` を使います。確定は開始時点の確定済みデータと現時点の内容が完全に一致する場合だけ許可し、作業状態を原子的に反映します。結果は最新の宿管理情報と `committed: true`、`closed` です。破棄は確定済みの宿を変更せずに作業を閉じ、`closed` を返します。作業を閉じた後も続けたい場合は新しい `edit_id` で始めます。作業ファイルの掃除だけに失敗した場合は `cleanup_error` が返り、`committed` と `closed` はそれぞれの実際の結果を示します。
+
+この接続で対象宿の冒険中は確定・破棄できません。作業中の宿に中断データがある状態からは確定できません。冒険を再開して帰宿するか、作業中の宿の中断データだけを破棄してから確定します。作業全体を破棄した場合は中断データも一緒に処分します。古いリビジョンや競合、書き込み失敗により確定済みの宿を上書きすることはありません。
+
+このAPIは#88の保存点を作成・更新しません。確定した時点を別枠にも残したい場合は、確定後の `revision` を使い、`edit_id` なしで `inn_save_snapshot` を呼びます。編集中のデータから直接#88の保存点を作ることはできません。
 
 ## 荷物袋
 
