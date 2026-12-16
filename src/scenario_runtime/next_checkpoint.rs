@@ -122,12 +122,20 @@ impl SavedCard {
     }
 }
 
-pub(super) fn restore_activation_card(source: CardSource, level: u8) -> Result<CombatCard, String> {
-    if matches!(source, CardSource::Wsn { .. }) {
-        return Err("unsupported WSN activation in NEXT".into());
+pub(super) fn restore_activation_card(
+    source: CardSource,
+    level: u8,
+    files: Option<&crate::wsn::Files>,
+) -> Result<CombatCard, String> {
+    SavedCard {
+        source,
+        uses: None,
+        limit: None,
+        attached: false,
+        variables: Default::default(),
+        wsn_attachment: None,
     }
-    SavedCard { source, uses: None, limit: None, attached: false,
-        variables: Default::default(), wsn_attachment: None }.restore(level, None)
+    .restore(level, files)
 }
 
 fn capture_cards(cards: &[CombatCard]) -> Result<Vec<SavedCard>, String> {
@@ -338,8 +346,12 @@ impl FrameSource {
                 return Some(Self::Menu(index));
             }
         }
-        if state.card_activation.as_ref().and_then(|card| card.next_roots.as_ref())
-            .is_some_and(|roots| Rc::ptr_eq(roots, &frame.roots)) {
+        if state
+            .card_activation
+            .as_ref()
+            .and_then(|card| card.next_roots.as_ref())
+            .is_some_and(|roots| Rc::ptr_eq(roots, &frame.roots))
+        {
             return Some(Self::ActiveCard);
         }
         let battle = state.battle.as_deref()?;
@@ -374,7 +386,10 @@ impl FrameSource {
                     .and_then(|enemy| enemy.events.get(index))
                     .map(|event| event.roots.clone())
             }
-            Self::ActiveCard => state.card_activation.as_ref().and_then(|card| card.next_roots.clone()),
+            Self::ActiveCard => state
+                .card_activation
+                .as_ref()
+                .and_then(|card| card.next_roots.clone()),
             Self::Package(id) => {
                 let wid = find_wid(&state.directory, id, Header::Package)?;
                 return Ok((package(&wid)?, Some(Rc::from(wid.path.as_path()))));
@@ -760,7 +775,10 @@ impl Session {
             && !finished
             && !state.classic
             && !state.restrictions.save()
-            && state.card_activation.as_ref().is_none_or(|card| card.next_source.is_some() && pending.is_some())
+            && state
+                .card_activation
+                .as_ref()
+                .is_none_or(|card| card.next_source.is_some() && pending.is_some())
             && if let Some(pending) = pending {
                 pending.frames.iter().all(|frame| {
                     FrameSource::capture(area, state, frame).is_some()
@@ -866,7 +884,11 @@ impl Session {
             aftermath: (state.battle.is_none() && state.battle_round.result_battle_id.is_some())
                 .then(|| state.battle_round.clone()),
             source_revision: Some(source),
-            activation: state.card_activation.as_ref().map(card_play::SavedActivation::capture).transpose()?,
+            activation: state
+                .card_activation
+                .as_ref()
+                .map(card_play::SavedActivation::capture)
+                .transpose()?,
             selected_card: state.wsn_selected_card.clone(),
         };
         inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
@@ -1007,7 +1029,10 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
     state.restrictions = checkpoint.restrictions;
     state.party_visible = checkpoint.party_visible;
     state.play_music(&checkpoint.music);
-    state.card_activation = checkpoint.activation.map(|card| card.restore(&mut state)).transpose()?;
+    state.card_activation = checkpoint
+        .activation
+        .map(|card| card.restore(&mut state))
+        .transpose()?;
     state.wsn_selected_card = checkpoint.selected_card;
     let pending = checkpoint
         .pending
@@ -1100,6 +1125,8 @@ pub(crate) struct AreaBattlePause {
     music: String,
     selection: Option<Selected>,
     scenario_ignition: bool,
+    #[serde(default)]
+    activation: Option<card_play::SavedActivation>,
 }
 
 impl Session {
@@ -1107,7 +1134,9 @@ impl Session {
         self.state.classic
             && !self.finished
             && !self.state.restrictions.save()
-            && self.state.card_activation.is_none()
+            && self.state.card_activation.as_ref().is_none_or(|card| {
+                self.pending.is_some() && card_play::SavedActivation::capture(card).is_ok()
+            })
             && self.state.effect_targets.is_none()
             && self
                 .state
@@ -1117,7 +1146,9 @@ impl Session {
                 .as_ref()
                 .is_some_and(|members| members.len() == self.state.status.len())
             && (self.state.battle.is_some()
-                || (self.pending.is_some() && self.state.battle_round.result_battle_id.is_some()))
+                || (self.pending.is_some()
+                    && (self.state.battle_round.result_battle_id.is_some()
+                        || self.state.card_activation.is_some())))
             && self.pending.as_ref().is_none_or(|pending| {
                 SavedPending::capture(&self.state, &self.area, pending).is_ok()
             })
@@ -1141,10 +1172,16 @@ impl AreaBattlePause {
                 .as_ref()
                 .map(|pending| SavedPending::capture(state, &session.area, pending))
                 .transpose()?,
-            aftermath: state.battle.is_none().then(|| state.battle_round.clone()),
+            aftermath: (state.battle.is_none() && state.battle_round.result_battle_id.is_some())
+                .then(|| state.battle_round.clone()),
             music: state.music.clone(),
             selection: state.selected,
             scenario_ignition: state.scenario_ignition,
+            activation: state
+                .card_activation
+                .as_ref()
+                .map(card_play::SavedActivation::capture)
+                .transpose()?,
         })
     }
 
@@ -1176,8 +1213,8 @@ impl AreaBattlePause {
                 return Err("invalid battle aftermath in checkpoint".into());
             }
             state.battle_round = aftermath;
-        } else if state.battle.is_none() {
-            return Err("missing suspended battle".into());
+        } else if state.battle.is_none() && (self.activation.is_none() || self.pending.is_none()) {
+            return Err("missing suspended battle or card event".into());
         }
         state.selected = match self.selection {
             Some(Selected::Party(slot)) if usize::from(slot) < state.status.len() => self.selection,
@@ -1196,6 +1233,10 @@ impl AreaBattlePause {
             _ => return Err("invalid battle selection in checkpoint".into()),
         };
         state.scenario_ignition = self.scenario_ignition;
+        state.card_activation = self
+            .activation
+            .map(|card| card.restore(state))
+            .transpose()?;
         session.pending = self
             .pending
             .map(|pending| pending.restore(state, &session.area))

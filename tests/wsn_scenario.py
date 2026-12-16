@@ -985,20 +985,22 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
 
     (opened, area_entry, area_true, area_false, area_idle,
      battle_entry, battle_suspend, battle_true, battle_false, battle_ready, _, _, victory,
-     after_battle, _, _, card_entry, card_suspend, card_true, card_false, card_done,
+     after_battle, _, _, card_entry, card_suspend, restored_card, card_true, card_false, card_done,
      after_card, _, before_errors, failed_click, after_click, after_failed_selection, _, failed_card, after_use,
      failed_battle, after_start, unsupported_battle,
-     before_suspend, marker_report, _, prepared, suspended) = engine_requests(
+     before_suspend, marker_report, _, prepared, suspended) = (*engine_requests(
         start, click(0), proceed, choose, choose,
         click(1), dict(command="save_adventure"), proceed, choose, choose,
         dict(command="set_battle_action", member_slot=0, hand_index=0),
         dict(command="set_battle_action", member_slot=1, hand_index=0),
         dict(command="start_battle_round"),
-        click(2), choose, click(5), use(0), suspend, proceed, choose, choose,
+        click(2), choose, click(5), use(0), suspend,
+    ), *engine_requests(
+        dict(command="resume", inn_path=str(inn)), proceed, choose, choose,
         click(2), choose, inventory,
         click(3), inventory, click(2), choose, use(1), inventory, click(4), inventory,
         click(7), click(5), click(2), choose, click(5), suspend,
-    )
+    ))
     for route, views, entry, updated, card in (
         ("area", (area_entry, area_true, area_false), "2 / 最初 / 閉 / ", "3 / 到着 / 開", "目印"),
         ("battle", (battle_entry, battle_true, battle_false), "3 / 到着 / 開 / 乙子", "4 / 戦闘 / 閉", "目印"),
@@ -1027,7 +1029,8 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     assert shown(marker_report) == "帰着 / 5 / 使用 / 開 /  / 目印"
 
     assert result(battle_suspend)["adventure_saved"], battle_suspend
-    assert "cannot" in card_suspend["error"], card_suspend
+    assert result(card_suspend)["phase"] == "suspended", card_suspend
+    assert shown(restored_card) == shown(card_entry) and result(restored_card)["choices"] == result(card_entry)["choices"]
     for failed, after in ((failed_click, after_click), (failed_card, after_use), (failed_battle, after_start)):
         assert failed["error"].endswith("invalid WSN cast level: invalid"), failed
         assert result(after) == result(before_errors)

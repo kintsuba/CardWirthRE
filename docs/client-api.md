@@ -335,7 +335,9 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 ### 冒険の保存・再開
 
-NEXTとWSNの操作待ちのエリアで応答の `can_save` が `true` の場合、`save_adventure` は冒険を宿に保存してプレイを続けます。`suspend` は保存してセッションを閉じます。会話中や戦闘中、保存が禁止されている場面、宿を指定せずに開始したセッションでは保存できません。
+Classic・NEXT・WSNで、現在の応答の `can_save` が `true` なら、`save_adventure` は冒険を宿に保存してプレイを続け、`suspend` は保存して接続中のセッションを閉じます。操作待ちのエリアだけでなく、対応する会話・対象選択・戦闘の選択画面からも使えます。戦闘では配られた手札、選択したカード・対象・ラウンドを保持します。
+
+保存を禁止するシナリオ指定、宿のないセッション、完了済みの冒険、まだ復元を保証できない一部の効果発火やカードイベントでは `can_save` が `false` または省略されます。クライアントはエリアやシナリオ形式だけで判断せず、最新の応答を使用してください。
 
 ```json
 {"version":1,"command":"save_adventure"}
@@ -345,7 +347,7 @@ NEXTとWSNの操作待ちのエリアで応答の `can_save` が `true` の場�
 {"version":1,"command":"resume","inn_path":"inn.json"}
 ```
 
-`resume` は指定した宿に中断データがあれば新たにセッションを開きます。応答にはエリアの状態と、素材の基準になる `scenario_path`（NEXTでは `Summary.wsm`、WSNでは `.wsn` または `Summary.xml` の絶対パス）が含まれます。NEXTのキャンプ中に保存していれば `camp_open` は `true` です。中断データや元のシナリオを読み取れない場合はエラーです。
+`resume` は中断データからセッションを再構築し、続きのエリア・会話・戦闘などの状態を返します。`scenario_format` は `"Classic"`、`"NEXT"`、`"WSN"` のいずれかです。素材の基準になる `scenario_path` はClassic・NEXTでは `Summary.wsm`、WSNでは `.wsn` または `Summary.xml` の絶対パスです。NEXTのキャンプ中に保存していれば `camp_open` は `true` です。従来のNEXT・WSNの中断データも読み込めます。破損や参照先の変更で復元できない場合はエラーを返し、中断データは変更しません。
 
 確認した中断を安全に破棄するには、確認前に同じ宿の `inn_get` で取得した `revision` を `discard_adventure` に渡します（手動編集モードでは同じ `edit_id` と作業側の `revision` を指定）。その間に中断が更新されていれば別セッションによる変更として拒否します。破棄に成功すると出発前の宿を保持し、その中断だけを取り除きます。対応エンジンは宿管理応答に `supports_revisioned_discard: true` を含めます。`revision` を省略した従来の要求も使えます。
 
@@ -745,7 +747,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 開始には確定済みの宿の `revision` を渡します。応答は宿管理情報に `dirty`（作業ファイルが開始時点と異なる）、`conflict`（確定済みの宿が開始時点と異なる）、`base_revision` を加えた形です。`revision` は以後、作業中の宿の改訂です。作業ファイルはプロセスを閉じても残りますが、同じ宿とIDで明示的にアクセスしない限り通常の起動には入りません。確定済みの宿と作業ファイル、#88の手動保存点は別です。
 
-`inn_get`、`inn_inventory`、編成・登録・資金・カード操作、`start`、`resume`、`discard_adventure` に元の `inn_path` と `edit_id` を渡すと、作業中の宿だけを扱います。`edit_id` を省略した要求は確定済みの宿を扱います。冒険を開始・再開した接続の `save_adventure` / `suspend` ではIDを渡さず、開いた作業中の宿が使われます。その接続の帰宿応答で `inn_saved` が `true` でも、保存先は作業ファイルです。NEXT・WSNの中断条件、Classicの中断非対応は変えません。
+`inn_get`、`inn_inventory`、編成・登録・資金・カード操作、`start`、`resume`、`discard_adventure` に元の `inn_path` と `edit_id` を渡すと、作業中の宿だけを扱います。`edit_id` を省略した要求は確定済みの宿を扱います。冒険を開始・再開した接続の `save_adventure` / `suspend` ではIDを渡さず、開いた作業中の宿が使われます。その接続の帰宿応答で `inn_saved` が `true` でも、保存先は作業ファイルです。中断できるかどうかは最新の `can_save` に従います。
 
 ```json
 {"version":1,"command":"inn_edit_commit","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695","revision":"fedcba9876543210"}

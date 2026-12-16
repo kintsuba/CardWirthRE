@@ -143,6 +143,7 @@ pub(super) struct CardActivation {
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) enum CheckpointCard {
     Item(EquippedItem),
+    OwnedWsnSkill(BackpackSkill),
     Runtime(CardSource),
 }
 
@@ -164,21 +165,32 @@ pub(super) struct SavedActivation {
     healed: u32,
     damage: u32,
     charge: Option<(usize, usize, bool)>,
+    #[serde(default)]
+    variables: Option<crate::wsn_variables::SavedValues>,
 }
 
 impl SavedActivation {
     pub(super) fn capture(card: &CardActivation) -> Result<Self, String> {
-        if card.wsn_scope.is_some() {
-            return Err("cannot suspend a foreign WSN card event in NEXT".into());
+        let variables = card
+            .wsn_scope
+            .as_ref()
+            .and_then(|scope| scope.local.as_ref())
+            .map(|local| local.values());
+        if card.foreign_wsn || (variables.is_some() && card.charge.is_none()) {
+            return Err("cannot suspend this active WSN card scope safely".into());
         }
         let field = match card.field {
-            Some((kind, slot, index)) if matches!(kind, "item_used" | "skill_used") =>
-                Some((kind == "item_used", slot, index)),
+            Some((kind, slot, index)) if matches!(kind, "item_used" | "skill_used") => {
+                Some((kind == "item_used", slot, index))
+            }
             Some(_) => return Err("unsupported NEXT card continuation".into()),
             None => None,
         };
         Ok(Self {
-            source: card.next_source.clone().ok_or("missing NEXT source for active card")?,
+            source: card
+                .next_source
+                .clone()
+                .ok_or("missing NEXT source for active card")?,
             actor: card.actor,
             targets: card.targets.clone(),
             prior_selection: card.prior_selection,
@@ -194,42 +206,91 @@ impl SavedActivation {
             healed: card.healed,
             damage: card.damage,
             charge: card.charge,
+            variables,
         })
     }
 
     pub(super) fn restore(self, state: &mut EventState) -> Result<CardActivation, String> {
         let valid = |selected: Selected| match selected {
             Selected::Party(slot) => usize::from(slot) < state.status.len(),
-            Selected::Enemy(index) => state.battle.as_ref().is_some_and(|battle| index < battle.enemies.len()),
+            Selected::Enemy(index) => state
+                .battle
+                .as_ref()
+                .is_some_and(|battle| index < battle.enemies.len()),
             Selected::Companion(id) => state.classic_companions.get(id).is_some(),
         };
-        if !valid(self.actor) || !self.prior_selection.is_none_or(valid)
-            || !self.target_checked.is_none_or(valid) || !self.targets.event_target.is_none_or(valid)
-            || !self.targets.pending.iter().chain(&self.targets.excluded).copied().all(valid)
+        if !valid(self.actor)
+            || !self.prior_selection.is_none_or(valid)
+            || !self.target_checked.is_none_or(valid)
+            || !self.targets.event_target.is_none_or(valid)
+            || !self
+                .targets
+                .pending
+                .iter()
+                .chain(&self.targets.excluded)
+                .copied()
+                .all(valid)
         {
             return Err("invalid NEXT active card fighter".into());
         }
         if let Some((slot, index, item)) = self.charge {
-            if !state.inn_state.party.members.as_ref().and_then(|members| members.get(slot))
-                .is_some_and(|member| index < if item { member.items.len() } else { member.skills.len() })
+            if !state
+                .inn_state
+                .party
+                .members
+                .as_ref()
+                .and_then(|members| members.get(slot))
+                .is_some_and(|member| {
+                    index
+                        < if item {
+                            member.items.len()
+                        } else {
+                            member.skills.len()
+                        }
+                })
             {
                 return Err("invalid NEXT active card pocket".into());
             }
         }
         let level = state.card_status(self.actor)?.level;
-        let (effect, roots) = match &self.source {
+        let (effect, roots, mut scope) = match &self.source {
+            CheckpointCard::Item(EquippedItem::Classic(item)) if item.wsn.is_some() => {
+                let card = read_stored_item(item)?.selection;
+                (card.effect, card.events.into_iter().next(), card.wsn)
+            }
             CheckpointCard::Item(item) => {
                 let def = ItemUse::for_equipped(item)?;
-                (def.effect, def.events.into_iter().next())
+                (def.effect, def.events.into_iter().next(), None)
+            }
+            CheckpointCard::OwnedWsnSkill(skill) => {
+                let data = skill.wsn.as_ref().ok_or("missing owned WSN skill data")?;
+                let card = wsn_content::read_owned_card(data, &skill.origin, "SkillCard", level)?
+                    .selection;
+                (card.effect, card.events.into_iter().next(), card.wsn)
             }
             CheckpointCard::Runtime(source) => {
-                let card = next_checkpoint::restore_activation_card(source.clone(), level)?;
-                if card.selection.wsn.is_some() {
-                    return Err("unsupported active WSN card in NEXT checkpoint".into());
-                }
-                (card.selection.effect, card.selection.events.into_iter().next())
+                let card = next_checkpoint::restore_activation_card(
+                    source.clone(),
+                    level,
+                    state.wsn_files.as_deref(),
+                )?
+                .selection;
+                (card.effect, card.events.into_iter().next(), card.wsn)
             }
         };
+        if !state.classic && scope.is_some() {
+            return Err("unsupported active WSN card in NEXT checkpoint".into());
+        }
+        if let Some(variables) = self.variables {
+            if self.charge.is_none() {
+                return Err("missing owner of saved card-local variables".into());
+            }
+            scope
+                .as_mut()
+                .and_then(|scope| scope.local.as_mut())
+                .ok_or("missing active card-local variables")?
+                .apply(&variables);
+        }
         effect.check_supported()?;
         Ok(CardActivation {
             actor: self.actor,
@@ -237,8 +298,9 @@ impl SavedActivation {
             effect,
             prior_selection: self.prior_selection,
             log: self.log,
-            field: self.field.map(|(item, slot, index)|
-                (if item { "item_used" } else { "skill_used" }, slot, index)),
+            field: self.field.map(|(item, slot, index)| {
+                (if item { "item_used" } else { "skill_used" }, slot, index)
+            }),
             interrupted: self.interrupted,
             misfire: self.misfire,
             skill: self.skill,
@@ -249,7 +311,7 @@ impl SavedActivation {
             healed: self.healed,
             damage: self.damage,
             charge: self.charge,
-            wsn_scope: None,
+            wsn_scope: scope,
             foreign_wsn: false,
             next_source: Some(self.source),
             next_roots: roots,
@@ -584,7 +646,7 @@ impl EventState {
                 |identity| self.wsn_identity.as_ref() != Some(identity),
             )
         });
-        let next_source = (!self.classic && card.wsn.is_none())
+        let next_source = (!foreign_wsn && (self.classic || card.wsn.is_none()))
             .then(|| self.next_card_source(actor, battle_card.or(field_card.as_ref())))
             .flatten();
         let next_roots = next_source.as_ref().and(roots.clone());
@@ -616,21 +678,59 @@ impl EventState {
         Ok(roots.unwrap_or_default())
     }
 
-    fn next_card_source(&mut self, actor: Selected, card: Option<&BattleCard>) -> Option<CheckpointCard> {
+    fn next_card_source(
+        &mut self,
+        actor: Selected,
+        card: Option<&BattleCard>,
+    ) -> Option<CheckpointCard> {
         let card = card?;
         let source = match (actor, card) {
-            (Selected::Party(slot), BattleCard::Item { slot: index, .. }) =>
-                return self.inn_state.party.members.as_ref()?.get(usize::from(slot))?
-                    .items.get(*index as usize).cloned().map(CheckpointCard::Item),
-            (Selected::Party(slot), BattleCard::Skill { slot: index, .. }) =>
-                CardSource::Skill(self.inn_state.party.members.as_ref()?.get(usize::from(slot))?
-                    .skills.get(*index as usize)?.wid.clone()),
-            (Selected::Party(slot), BattleCard::Beast { slot: index, .. }) =>
-                self.party_beasts.get(&slot)?.get(*index as usize)?.checkpoint_source.clone()?,
+            (Selected::Party(slot), BattleCard::Item { slot: index, .. }) => {
+                return self
+                    .inn_state
+                    .party
+                    .members
+                    .as_ref()?
+                    .get(usize::from(slot))?
+                    .items
+                    .get(*index as usize)
+                    .cloned()
+                    .map(CheckpointCard::Item)
+            }
+            (Selected::Party(slot), BattleCard::Skill { slot: index, .. }) => {
+                let skill = self
+                    .inn_state
+                    .party
+                    .members
+                    .as_ref()?
+                    .get(usize::from(slot))?
+                    .skills
+                    .get(*index as usize)?;
+                if skill.wsn.is_some() {
+                    return Some(CheckpointCard::OwnedWsnSkill(skill.clone()));
+                }
+                CardSource::Skill(skill.wid.clone())
+            }
+            (Selected::Party(slot), BattleCard::Beast { slot: index, .. }) => self
+                .party_beasts
+                .get(&slot)?
+                .get(*index as usize)?
+                .checkpoint_source
+                .clone()?,
             (Selected::Party(_), BattleCard::Action(_)) => return None,
-            (actor, BattleCard::Beast { slot: index, .. }) =>
-                self.cast_state(actor).ok()?.beasts.get(*index as usize)?.checkpoint_source.clone()?,
-            (actor, card) => self.cast_state(actor).ok()?.card(card)?.checkpoint_source.clone()?,
+            (actor, BattleCard::Beast { slot: index, .. }) => self
+                .cast_state(actor)
+                .ok()?
+                .beasts
+                .get(*index as usize)?
+                .checkpoint_source
+                .clone()?,
+            (actor, card) => self
+                .cast_state(actor)
+                .ok()?
+                .card(card)?
+                .checkpoint_source
+                .clone()?,
         };
         Some(CheckpointCard::Runtime(source))
     }
