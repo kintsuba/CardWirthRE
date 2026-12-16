@@ -119,9 +119,8 @@ fn wsn_image(view: &mut Value, wsn: Option<&event::WsnItem>) {
     }
 }
 
-pub(crate) fn view(party: &Party) -> Value {
-    let backpack: Vec<_> = party
-        .backpack
+pub(crate) fn stock_view(cards: &[BackpackCard]) -> Vec<Value> {
+    cards
         .iter()
         .enumerate()
         .map(|(index, card)| match card {
@@ -178,7 +177,11 @@ pub(crate) fn view(party: &Party) -> Value {
                 )
             }
         })
-        .collect();
+        .collect()
+}
+
+pub(crate) fn view(party: &Party) -> Value {
+    let backpack = stock_view(&party.backpack);
     let pockets: Vec<_> = party
         .members
         .iter()
@@ -265,6 +268,87 @@ pub(crate) fn view(party: &Party) -> Value {
         })
         .collect();
     json!({"backpack": backpack, "pockets": pockets})
+}
+
+/// Move whole or partial stacks without decoding/rebuilding cards, which would
+/// lose origin, binary payload, remaining uses, or metadata.
+pub(crate) fn move_between_stocks(
+    source: &mut Vec<BackpackCard>,
+    destination: &mut Vec<BackpackCard>,
+    request: &Value,
+) -> Result<(), String> {
+    let moves = request["moves"]
+        .as_array()
+        .filter(|moves| (1..=128).contains(&moves.len()))
+        .ok_or("moves must be a nonempty bounded list")?;
+    let mut positions = std::collections::BTreeMap::new();
+    for (row, entry) in moves.iter().enumerate() {
+        let index = entry["card_index"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("move {row}: invalid card_index"))?;
+        let quantity = entry["quantity"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or_else(|| format!("move {row}: quantity must be positive"))?;
+        let card = source
+            .get(index)
+            .ok_or_else(|| format!("move {row}: unknown card at that index"))?;
+        let (kind, available) = stock_kind_and_quantity(card);
+        if entry["kind"].as_str() != Some(kind) {
+            return Err(format!("move {row}: kind does not match source card"));
+        }
+        if quantity > available || (kind != "item" && quantity != 1) {
+            return Err(format!("move {row}: unsupported quantity"));
+        }
+        if let BackpackCard::NextBeast(beast) = card {
+            if !read_beast_record(&mut beast.next_wid.as_ref(), 0)
+                .is_ok_and(|(_, card)| card.attached)
+            {
+                return Err(format!("move {row}: temporary beasts cannot be stored"));
+            }
+        }
+        if positions.insert(index, (quantity, available)).is_some() {
+            return Err(format!("move {row}: duplicate source card"));
+        }
+    }
+    // Validate every entry against the same snapshot before mutation. Remove
+    // backwards so indexes stay stable, then append in original source order.
+    let mut moved = Vec::with_capacity(positions.len());
+    for (index, (quantity, available)) in positions.into_iter().rev() {
+        let card = if quantity == available {
+            source.remove(index)
+        } else {
+            let mut card = source[index].clone();
+            set_stock_quantity(&mut source[index], available - quantity);
+            set_stock_quantity(&mut card, quantity);
+            card
+        };
+        moved.push(card);
+    }
+    destination.extend(moved.into_iter().rev());
+    Ok(())
+}
+
+fn stock_kind_and_quantity(card: &BackpackCard) -> (&'static str, u32) {
+    match card {
+        BackpackCard::ClassicItem(item) => ("item", item.quantity),
+        BackpackCard::NextItem(item) => ("item", item.quantity),
+        BackpackCard::NextSkill(_) => ("skill", 1),
+        BackpackCard::ClassicBeast(beast) => ("beast", beast.quantity),
+        BackpackCard::NextBeast(beast) => ("beast", beast.quantity),
+    }
+}
+
+fn set_stock_quantity(card: &mut BackpackCard, quantity: u32) {
+    match card {
+        BackpackCard::ClassicItem(card) | BackpackCard::ClassicBeast(card) => {
+            card.quantity = quantity
+        }
+        BackpackCard::NextItem(card) | BackpackCard::NextBeast(card) => card.quantity = quantity,
+        BackpackCard::NextSkill(_) => unreachable!("a skill has only one copy"),
+    }
 }
 
 pub(crate) fn move_cards(

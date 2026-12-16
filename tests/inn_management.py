@@ -23,7 +23,7 @@ def check_management(directory):
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
-                         supports_dismiss_adventurer=True,
+                         supports_dismiss_adventurer=True, supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
     original = path.read_bytes()
     assert "error" in request("inn_create", name="別の宿")
@@ -66,7 +66,9 @@ def check_management(directory):
     original = path.read_bytes()
     for command, fields in (("inn_add_member", dict(name="追加")),
                             ("inn_reorder", dict(order=order)),
-                            ("inn_dismiss_adventurer", dict(member_slot=0))):
+                            ("inn_dismiss_adventurer", dict(member_slot=0)),
+                            ("inn_move_storage_cards", dict(source="backpack", moves=[])),
+                            ("inn_set_party_money", dict(money=0))):
         assert "saved NEXT adventure" in request(command, revision=checkpoint["revision"],
                                                   **fields)["error"]
     assert path.read_bytes() == original
@@ -222,7 +224,9 @@ def check_inventory(directory):
     for name in ("リサ", "ロアン"):
         state = request("inn_add_member", name=name, revision=state["revision"])["result"]
     empty = request("inn_inventory")["result"]
-    assert empty == dict(revision=state["revision"], has_checkpoint=False, backpack=[], pockets=[[], []])
+    assert empty == dict(revision=state["revision"], has_checkpoint=False, backpack=[], pockets=[[], []],
+                         storage=[], has_party=True, money=0, shared_money=0, max_money=9_999_999,
+                         supports_shared_storage=True)
 
     save = json.loads(path.read_bytes())
     classic = classic_combat_card(3, "傷薬", 2, life_motion(0, 0, 2), rarity=1)
@@ -257,6 +261,8 @@ def check_inventory(directory):
 
     def row(index, quantity, kind="item", slot=0):
         return dict(card_index=index, member_slot=slot, kind=kind, quantity=quantity)
+
+    check_storage(path, view, directory)
 
     original = path.read_bytes()
     assert "move 0:" in bulk(view["revision"], [row(0, 3), row(1, 1)])["error"]
@@ -306,6 +312,114 @@ def check_inventory(directory):
     assert updated["pockets"][1] == []
     assert request("inn_inventory")["result"] == updated
 
+
+
+def check_storage(path, view, directory):
+    request = inn_requests(path)
+    original = path.read_bytes()
+
+    def move(state, source, *rows):
+        return request("inn_move_storage_cards", source=source, revision=state["revision"],
+                       moves=[dict(card_index=index, kind=kind, quantity=qty)
+                              for index, kind, qty in rows])
+
+    for source, rows in (
+        ("member", [(0, "item", 1)]),
+        ("backpack", [(0, "item", 1), (4, "beast", 1)]),
+        ("backpack", [(0, "item", 1), (0, "item", 1)]),
+        ("backpack", [(0, "item", 5)]),
+        ("backpack", [(0, "skill", 1)]),
+        ("backpack", [(1, "item", -1)]),
+        ("backpack", [(500, "item", 1)]),
+        ("backpack", []),
+    ):
+        assert "error" in move(view, source, *rows)
+        assert path.read_bytes() == original
+
+    moved = move(view, "backpack", (3, "beast", 1), (0, "item", 2), (2, "skill", 1))["result"]
+    stored = json.loads(path.read_bytes())
+    assert stored["version"] == 8
+    prior = json.loads(original)["party"]["backpack"]
+    assert stored["storage"] == [dict(prior[0], quantity=2), prior[2], prior[3]]
+    assert stored["party"]["backpack"] == [dict(prior[0], quantity=2), prior[1], prior[4]]
+    assert [entry["kind"] for entry in moved["storage"]] == ["item", "skill", "beast"]
+    assert [entry["index"] for entry in moved["storage"]] == [0, 1, 2]
+    assert all("origin" not in entry for entry in moved["storage"])
+    assert request("inn_inventory")["result"] == moved
+    assert "changed by another session" in move(view, "storage", (0, "item", 1))["error"]
+
+    # Duplicating an inn keeps the storage; neither copy changes the source.
+    backup_path = directory / "保管札の複製.json"
+    copy = request("inn_duplicate", revision=moved["revision"], destination=str(backup_path),
+                   name="保管札の複製")["result"]
+    copied = inn_requests(backup_path)("inn_inventory")["result"]
+    assert copied["storage"] == moved["storage"] and copy["revision"] == copied["revision"]
+    assert request("inn_inventory")["result"] == moved
+
+    # Adventure inventory excludes the inn storage, while returns preserve it.
+    from skill_roundtrip import create_classic_use_fixture
+    classic = create_classic_use_fixture(directory)
+    _, _, carried = engine_requests(
+        dict(command="start", path=str(classic), inn_path=str(path)),
+        CHOOSE, dict(command="adventure_inventory"),
+    )
+    assert "storage" not in carried["result"]
+    carried_cards = {(card["name"], card["quantity"]) for card in carried["result"]["backpack"]}
+    assert ("傷薬", 2) in carried_cards
+    assert all(card["name"] != "相棒" for card in carried["result"]["backpack"])
+    folder = directory / "保管札と冒険"
+    write_summary(folder, 70000, "保管札が持ち込み対象にならないことを確認します。")
+    write_next_area(folder, next_message("宿へ戻ります。", next_node(3, payload=b"\0")))
+    opened, blocked_move, blocked_money, returned = engine_requests(
+        dict(command="start", path=str(folder / "Summary.wsm"), inn_path=str(path)),
+        dict(command="inn_move_storage_cards", inn_path=str(path), revision=moved["revision"],
+             source="storage", moves=[dict(card_index=0, kind="item", quantity=1)]),
+        dict(command="inn_set_party_money", inn_path=str(path), revision=moved["revision"], money=0),
+        CHOOSE,
+    )
+    assert opened["result"]["message"] == "宿へ戻ります。"
+    assert "during an active adventure" in blocked_move["error"]
+    assert "during an active adventure" in blocked_money["error"]
+    assert returned["result"]["inn_saved"]
+    assert json.loads(path.read_bytes())["storage"] == stored["storage"]
+
+    state = request("inn_inventory")["result"]
+    for _ in range(2):
+        state = request("inn_dismiss_adventurer", revision=state["revision"], member_slot=0)["result"]
+    no_party = request("inn_inventory")["result"]
+    assert no_party["has_party"] is False and no_party["storage"] == moved["storage"]
+    before = path.read_bytes()
+    assert "requires a party" in move(no_party, "storage", (0, "item", 1))["error"]
+    assert "requires a party" in request("inn_set_party_money", money=0,
+                                        revision=no_party["revision"])["error"]
+    assert path.read_bytes() == before
+    state = request("inn_enlist_adventurer", revision=no_party["revision"], adventurer_id=1)["result"]
+    restored = move(state, "storage", (0, "item", 2), (1, "skill", 1), (2, "beast", 1))["result"]
+    assert not restored["storage"]
+    data = json.loads(path.read_bytes())
+    assert data["version"] == 7 and "storage" not in data
+    assert data["party"]["backpack"][-3:] == stored["storage"]
+    assert request("inn_inventory")["result"] == restored
+
+    save = data
+    save["shared_money"] = 9_999_998
+    save["party"]["money"] = 5
+    path.write_text(json.dumps(save), encoding="utf-8")
+    before = path.read_bytes()
+    state = request("inn_inventory")["result"]
+    for amount in (0, 3, 10_000_000, -1, 10.5, "500"):
+        reply = request("inn_set_party_money", revision=state["revision"], money=amount)
+        assert "outside the available balance range" in reply["error"], reply
+        assert path.read_bytes() == before
+    unchanged = request("inn_set_party_money", revision=state["revision"], money=5)["result"]
+    assert unchanged["revision"] == state["revision"] and path.read_bytes() == before
+    result = request("inn_set_party_money", revision=state["revision"], money=8_000_000)["result"]
+    assert (result["money"], result["shared_money"]) == (8_000_000, 2_000_003)
+    assert request("inn_get")["result"] == result
+    assert "changed by another session" in request("inn_set_party_money", revision=state["revision"],
+                                                   money=9_999_999)["error"]
+    assert request("inn_set_party_money", revision=result["revision"], money=4)["result"]["shared_money"] == 9_999_999
+    path.write_bytes(original)
 
 
 if __name__ == "__main__":

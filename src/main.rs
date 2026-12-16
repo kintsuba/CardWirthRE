@@ -942,6 +942,8 @@ fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
             | "inn_inventory"
             | "inn_move_card"
             | "inn_move_cards"
+            | "inn_move_storage_cards"
+            | "inn_set_party_money"
             | "inn_create"
             | "inn_add_member"
             | "inn_reorder"
@@ -951,7 +953,13 @@ fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
             | "inn_dismiss_adventurer"
             | "inn_enlist_adventurer"),
         ) => {
-            if matches!(command, "inn_move_card" | "inn_move_cards") {
+            if matches!(
+                command,
+                "inn_move_card"
+                    | "inn_move_cards"
+                    | "inn_move_storage_cards"
+                    | "inn_set_party_money"
+            ) {
                 if let Some(path) = req["inn_path"].as_str().map(Path::new) {
                     let active = match session.as_ref() {
                         Some(Session::Area(active)) if !active.terminal => active
@@ -962,7 +970,12 @@ fn handle(req: Value, session: &mut Option<Session>) -> Result<Value, String> {
                         _ => false,
                     };
                     if active {
-                        return Err("cannot move inn cards during an active adventure".into());
+                        return Err(if command == "inn_set_party_money" {
+                            "cannot redistribute inn money during an active adventure"
+                        } else {
+                            "cannot move inn cards during an active adventure"
+                        }
+                        .into());
                     }
                 }
             }

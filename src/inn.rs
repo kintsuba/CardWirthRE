@@ -17,7 +17,8 @@ pub(crate) use adventurer::Registration;
 use adventurer::{make_adventurer, Profile};
 
 const FORMAT: &str = "reiwa-cardwirth-inn";
-const VERSION: u32 = 7;
+const LEGACY_WRITE_VERSION: u32 = 7;
+const VERSION: u32 = 8;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
@@ -76,6 +77,40 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         return Err(format!(
             "this inn has a saved {format} adventure; use resume or discard_adventure"
         ));
+    }
+    if command == "inn_move_storage_cards" {
+        if !state.has_party() {
+            return Err("card transfer requires a party".into());
+        }
+        let (source, destination) = match request["source"].as_str() {
+            Some("backpack") => (&mut state.party.backpack, &mut state.storage),
+            Some("storage") => (&mut state.storage, &mut state.party.backpack),
+            _ => return Err("source must be backpack or storage".into()),
+        };
+        crate::scenario_runtime::inventory::move_between_stocks(source, destination, request)?;
+        validate_party(&state.party)?;
+        validate_inventory(&state.storage)?;
+        let bytes = inn.write(&state, None)?;
+        return Ok(inventory_view(&state, &bytes, false));
+    }
+    if command == "inn_set_party_money" {
+        if !state.has_party() {
+            return Err("money redistribution requires a party".into());
+        }
+        let total = u64::from(state.party.money) + u64::from(state.shared_money);
+        let max = u64::from(MAX_PARTY_MONEY);
+        let money = request["money"]
+            .as_u64()
+            .filter(|&money| money <= max && money <= total && total - money <= max)
+            .ok_or("party money is outside the available balance range")?
+            as u32;
+        if money == state.party.money {
+            return Ok(management_view(&state, original, false));
+        }
+        state.party.money = money;
+        state.shared_money = (total - u64::from(money)) as u32;
+        let bytes = inn.write(&state, None)?;
+        return Ok(management_view(&state, &bytes, false));
     }
     if matches!(command, "inn_move_card" | "inn_move_cards") {
         if command == "inn_move_cards" {
@@ -215,6 +250,8 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "members": member_views(state.party.members.as_deref().unwrap_or_default()),
         "adventurers": member_views(&state.adventurers),
         "supports_dismiss_adventurer": true,
+        "supports_shared_storage": true,
+        "max_money": MAX_PARTY_MONEY,
         "has_checkpoint": has_checkpoint,
         "revision": revision(bytes),
     })
@@ -224,6 +261,14 @@ fn inventory_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value
     let mut view = crate::scenario_runtime::inventory::view(&state.party);
     view["revision"] = json!(revision(bytes));
     view["has_checkpoint"] = json!(has_checkpoint);
+    view["storage"] = json!(crate::scenario_runtime::inventory::stock_view(
+        &state.storage
+    ));
+    view["money"] = json!(state.party.money);
+    view["shared_money"] = json!(state.shared_money);
+    view["max_money"] = json!(MAX_PARTY_MONEY);
+    view["has_party"] = json!(state.has_party());
+    view["supports_shared_storage"] = json!(true);
     view
 }
 
@@ -263,6 +308,8 @@ struct Save<T, C, A> {
     party: T,
     #[serde(default, skip_serializing_if = "is_zero")]
     shared_money: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    storage: Vec<BackpackCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -284,6 +331,8 @@ pub(crate) struct InnState {
     pub party: Party,
     #[serde(default, skip_serializing_if = "is_zero")]
     shared_money: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    storage: Vec<BackpackCard>,
     pub name: Option<String>,
     pub gossips: BTreeSet<String>,
     pub completion_stamps: BTreeSet<String>,
@@ -300,6 +349,7 @@ impl InnState {
         Self {
             party: Party::new(money),
             shared_money: 0,
+            storage: Vec::new(),
             name: None,
             gossips: BTreeSet::new(),
             completion_stamps: BTreeSet::new(),
@@ -307,6 +357,13 @@ impl InnState {
             last_adventurer_id: 0,
             adventurers: Vec::new(),
         }
+    }
+
+    fn has_party(&self) -> bool {
+        self.party
+            .members
+            .as_ref()
+            .is_some_and(|members| !members.is_empty())
     }
 
     pub(crate) fn validate_adventurers(&self) -> Result<(), String> {
@@ -430,6 +487,8 @@ impl Inn {
             }
             .map_err(|error| format!("{}: invalid inn party: {error}", path.display()))?;
             validate_party(&party).map_err(|error| format!("{}: {error}", path.display()))?;
+            validate_inventory(&save.storage)
+                .map_err(|error| format!("{}: invalid inn storage: {error}", path.display()))?;
             if save.shared_money > MAX_PARTY_MONEY {
                 return Err(format!("{}: inn has invalid shared money", path.display()));
             }
@@ -452,6 +511,7 @@ impl Inn {
             let state = InnState {
                 party,
                 shared_money: save.shared_money,
+                storage: save.storage,
                 name: save.name,
                 gossips: save.gossips,
                 completion_stamps: save.completion_stamps,
@@ -506,9 +566,14 @@ impl Inn {
     ) -> Result<Vec<u8>, String> {
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
-            version: VERSION,
+            version: if state.storage.is_empty() {
+                LEGACY_WRITE_VERSION
+            } else {
+                VERSION
+            },
             party: &state.party,
             shared_money: state.shared_money,
+            storage: state.storage.clone(),
             gossips: state.gossips.clone(),
             completion_stamps: state.completion_stamps.clone(),
             wsn_scenario_variables: state.wsn_scenario_variables.clone(),
@@ -604,7 +669,11 @@ pub(crate) fn validate_party(party: &Party) -> Result<(), String> {
         }
         validate_members(members)?;
     }
-    for card in &party.backpack {
+    validate_inventory(&party.backpack)
+}
+
+fn validate_inventory(cards: &[BackpackCard]) -> Result<(), String> {
+    for card in cards {
         match card {
             BackpackCard::ClassicItem(item) => validate_classic_item(item)?,
             BackpackCard::NextSkill(skill) => {

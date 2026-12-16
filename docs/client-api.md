@@ -16,6 +16,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
 | 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と持ち札を取得する |
+| 宿 | [`inn_move_storage_cards`](#inn_move_storage_cards) | 荷物袋とカード置場の間で札を移す |
+| 宿 | [`inn_set_party_money`](#inn_set_party_money) | 共有資金とパーティ所持金を振り分ける |
 | 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と持ち札の間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
@@ -694,8 +696,10 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 ```
 
 ```json
-{"version":1,"result":{"revision":"d27e8719e9cbb536","has_checkpoint":false,"backpack":[],"pockets":[]}}
+{"version":1,"result":{"revision":"d27e8719e9cbb536","has_checkpoint":false,"backpack":[],"pockets":[],"storage":[],"money":0,"shared_money":0,"max_money":9999999,"has_party":false,"supports_shared_storage":true}}
 ```
+
+`storage` は宿のカード置場で、各札は `backpack` と同じ形式です。`has_party` は編成済みの冒険者がいるかどうかを表します。`money` はパーティ所持金、`shared_money` は宿の共有資金、`max_money` は各残高の上限です。`supports_shared_storage: true` はカード置場と資金振り分けに対応するエンジンに限り、`inn_get` と `inn_inventory` の両方に含まれます。`adventure_inventory` には宿のカード置場や共有資金は出ません。
 
 ### 進行の追加通知
 
@@ -721,6 +725,28 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 
 成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。習得した技能は持ち主に固定され、NEXTの一時召喚獣は宿で持ち札にできません。
 
+
+### inn_move_storage_cards
+
+宿全体のカード置場と、現在のパーティの共有荷物袋の間でカードを移動します。冒険者の持ち札への直接移動は行いません。パーティがいない宿でも `inn_inventory.storage` は取得できますが、移動はできません。
+
+```json
+{"version":1,"command":"inn_move_storage_cards","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","moves":[{"kind":"item","card_index":0,"quantity":2}]}
+```
+
+`source` は `backpack`（荷物袋から置場へ）または `storage`（置場から荷物袋へ）です。直前の `inn_inventory` の `revision` と移動元の `index`・`kind` を渡し、同じ元の札を重複指定しないでください。道具の山は一部だけ移せます。技能・召喚獣は1枚ずつです。札の元データ・残り回数・移動元での順序を保ったまま、移動先の末尾に加えます（既存の山とは自動で合流しません）。成功時は更新後の `inn_inventory` と同じ形式です。古いリビジョン、無効な移動、冒険中の同じ宿、および中断データのある宿では更新しません。
+
+カード置場に札がある宿は保存形式8になります。従来の形式1〜7はそのまま読めますが、古いエンジンは形式8を開けません。置場を空にした後の保存は形式7に戻ります。
+
+### inn_set_party_money
+
+宿の共有資金とパーティ所持金の合計を変えずに、パーティが持つ金額を設定します。`money` は増減量ではなく、変更後のパーティ所持金です。
+
+```json
+{"version":1,"command":"inn_set_party_money","inn_path":"inn.json","revision":"0123456789abcdef","money":500}
+```
+
+`inn_get` または `inn_inventory` の `revision` を渡します。両方の残高は0以上かつ `max_money`（現在9,999,999）以下です。パーティがいない場合、現在の残高や上限で設定できない金額、古いリビジョン、冒険中の同じ宿、および中断データのある宿では更新しません。成功時は更新後の `inn_get` と同じ形式です。
 
 ## 通信例を再現する
 
