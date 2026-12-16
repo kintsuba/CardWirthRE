@@ -52,7 +52,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     let has_checkpoint = inn.checkpoint().is_some();
     if matches!(
         command,
-        "inn_snapshot_status" | "inn_save_snapshot" | "inn_restore_snapshot"
+        "inn_snapshot_list" | "inn_snapshot_status" | "inn_save_snapshot" | "inn_restore_snapshot"
     ) {
         return snapshot::manage(command, request, &inn, &state, original);
     }
@@ -263,6 +263,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,
         "supports_inn_snapshots": true,
+        "supports_inn_snapshot_slots": true,
         "supports_inn_edit_sessions": true,
         "supports_shared_storage": true,
         "max_money": MAX_PARTY_MONEY,
@@ -524,65 +525,13 @@ impl Inn {
     pub fn open(path: &Path, money: Option<u32>) -> Result<(Self, InnState), String> {
         let path = Self::resolve_path(path)?;
         let original = read_save(&path)?;
-        let mut checkpoint = None;
-        let state = if let Some(bytes) = &original {
+        let (state, checkpoint) = if let Some(bytes) = &original {
             if money.is_some() {
                 return Err("money can only be set when creating a new inn".into());
             }
-            let save: Save<Value, Value, Vec<Member>> = serde_json::from_slice(bytes)
-                .map_err(|error| format!("{}: invalid inn save: {error}", path.display()))?;
-            if save.format != FORMAT || !(1..=VERSION).contains(&save.version) {
-                return Err(format!(
-                    "{}: unsupported inn save format or version",
-                    path.display()
-                ));
-            }
-            checkpoint = save.next_checkpoint;
-            let party = if save.version == 1 {
-                serde_json::from_value::<LegacyParty>(save.party).map(Party::from)
-            } else {
-                serde_json::from_value(save.party)
-            }
-            .map_err(|error| format!("{}: invalid inn party: {error}", path.display()))?;
-            validate_party(&party).map_err(|error| format!("{}: {error}", path.display()))?;
-            validate_inventory(&save.storage)
-                .map_err(|error| format!("{}: invalid inn storage: {error}", path.display()))?;
-            if save.shared_money > MAX_PARTY_MONEY {
-                return Err(format!("{}: inn has invalid shared money", path.display()));
-            }
-            if save
-                .name
-                .as_ref()
-                .is_some_and(|name| name.trim().is_empty())
-            {
-                return Err(format!("{}: inn has an empty name", path.display()));
-            }
-            if save.gossips.contains("") {
-                return Err(format!("{}: inn has an empty gossip name", path.display()));
-            }
-            if save.completion_stamps.contains("") {
-                return Err(format!(
-                    "{}: inn has an empty completion stamp",
-                    path.display()
-                ));
-            }
-            let state = InnState {
-                party,
-                shared_money: save.shared_money,
-                storage: save.storage,
-                name: save.name,
-                gossips: save.gossips,
-                completion_stamps: save.completion_stamps,
-                wsn_scenario_variables: save.wsn_scenario_variables,
-                last_adventurer_id: save.last_adventurer_id,
-                adventurers: save.adventurers,
-            };
-            state
-                .validate_adventurers()
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            state
+            Self::decode_save(&path, bytes)?
         } else {
-            InnState::new(money.unwrap_or(0))
+            (InnState::new(money.unwrap_or(0)), None)
         };
         Ok((
             Self {
@@ -593,6 +542,61 @@ impl Inn {
             },
             state,
         ))
+    }
+
+    fn decode_save(path: &Path, bytes: &[u8]) -> Result<(InnState, Option<Value>), String> {
+        let save: Save<Value, Value, Vec<Member>> = serde_json::from_slice(bytes)
+            .map_err(|error| format!("{}: invalid inn save: {error}", path.display()))?;
+        if save.format != FORMAT || !(1..=VERSION).contains(&save.version) {
+            return Err(format!(
+                "{}: unsupported inn save format or version",
+                path.display()
+            ));
+        }
+        let checkpoint = save.next_checkpoint;
+        let party = if save.version == 1 {
+            serde_json::from_value::<LegacyParty>(save.party).map(Party::from)
+        } else {
+            serde_json::from_value(save.party)
+        }
+        .map_err(|error| format!("{}: invalid inn party: {error}", path.display()))?;
+        validate_party(&party).map_err(|error| format!("{}: {error}", path.display()))?;
+        validate_inventory(&save.storage)
+            .map_err(|error| format!("{}: invalid inn storage: {error}", path.display()))?;
+        if save.shared_money > MAX_PARTY_MONEY {
+            return Err(format!("{}: inn has invalid shared money", path.display()));
+        }
+        if save
+            .name
+            .as_ref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err(format!("{}: inn has an empty name", path.display()));
+        }
+        if save.gossips.contains("") {
+            return Err(format!("{}: inn has an empty gossip name", path.display()));
+        }
+        if save.completion_stamps.contains("") {
+            return Err(format!(
+                "{}: inn has an empty completion stamp",
+                path.display()
+            ));
+        }
+        let state = InnState {
+            party,
+            shared_money: save.shared_money,
+            storage: save.storage,
+            name: save.name,
+            gossips: save.gossips,
+            completion_stamps: save.completion_stamps,
+            wsn_scenario_variables: save.wsn_scenario_variables,
+            last_adventurer_id: save.last_adventurer_id,
+            adventurers: save.adventurers,
+        };
+        state
+            .validate_adventurers()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok((state, checkpoint))
     }
 
     pub(crate) fn exists(&self) -> bool {

@@ -963,6 +963,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some(
             command @ ("inn_get"
             | "inn_inventory"
+            | "inn_snapshot_list"
             | "inn_snapshot_status"
             | "inn_save_snapshot"
             | "inn_restore_snapshot"

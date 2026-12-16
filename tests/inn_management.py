@@ -23,7 +23,7 @@ def check_management(directory):
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
-                         supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True,
+                         supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True,
                          supports_inn_edit_sessions=True,
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
@@ -630,6 +630,89 @@ def check_snapshot(path, view, directory):
     path.write_bytes(initial)
 
 
+def check_snapshot_slots(directory):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = directory / "複数の保存枠.json"
+    request = inn_requests(path)
+    other = directory / "別の宿の保存枠.json"
+    state = request("inn_create", name="複数の保存枠")["result"]
+    inn_requests(other)("inn_create", name="別の宿")["result"]
+    assert state["supports_inn_snapshot_slots"]
+    assert request("inn_snapshot_list")["result"] == {"slots": []}
+    assert not list(directory.glob(f".{path.name}.manual-save*"))
+
+    for invalid in (-1, 0, 101, 1.5, "01", None, True):
+        for command in ("inn_snapshot_status", "inn_save_snapshot", "inn_restore_snapshot"):
+            assert "slot must be an integer" in request(command, slot=invalid)["error"]
+    assert "missing snapshot_revision" in request("inn_save_snapshot", slot=2,
+                                                  revision=state["revision"])["error"]
+    assert "changed by another session" in request("inn_save_snapshot", slot=2,
+                revision=state["revision"], snapshot_revision="not-empty")["error"]
+    assert request("inn_snapshot_status", slot=3)["result"]["exists"] is False
+    assert not list(directory.glob(f".{path.name}.manual-save*"))
+
+    # Pre-extension clients can write/read physical slot 1 and use their
+    # original revision tokens; the modern token has its own namespace.
+    first = request("inn_save_snapshot", revision=state["revision"])["result"]
+    first_path = path.with_name(f".{path.name}.manual-save")
+    first_bytes = first_path.read_bytes()
+    assert request("inn_snapshot_status")["result"] == first
+    modern_first, = request("inn_snapshot_list")["result"]["slots"]
+    assert modern_first["slot"] == 1 and modern_first["valid"]
+    assert modern_first["snapshot_revision"] != first["snapshot_revision"]
+    assert "changed by another session" in request("inn_save_snapshot", slot=1,
+                revision=state["revision"], snapshot_revision=None)["error"]
+
+    state = request("inn_add_member", name="ミオ", revision=state["revision"])["result"]
+    second = request("inn_save_snapshot", slot=2, revision=state["revision"],
+                     snapshot_revision=None)["result"]
+    assert second["slot"] == 2 and second["valid"] and second["member_names"] == ["ミオ"]
+    assert "changed by another session" in request("inn_save_snapshot", slot=2,
+                revision=state["revision"], snapshot_revision=modern_first["snapshot_revision"])["error"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outputs = list(pool.map(lambda _: request("inn_save_snapshot", slot=100,
+                    revision=state["revision"], snapshot_revision=None), range(2)))
+    assert sum("result" in reply for reply in outputs) == 1, outputs
+    hundred = request("inn_snapshot_status", slot=100)["result"]
+    live = path.read_bytes()
+    assert [item["slot"] for item in request("inn_snapshot_list")["result"]["slots"]] == [1, 2, 100]
+    assert inn_requests(other)("inn_snapshot_list")["result"]["slots"] == []
+    assert first_path.read_bytes() == first_bytes and request("inn_snapshot_status")["result"] == first
+    restored = request("inn_restore_snapshot", slot=100, snapshot_revision=hundred["snapshot_revision"],
+                       destination=str(directory / "枠100から復元.json"), name="枠100から復元")["result"]
+    assert restored["members"] == state["members"] and path.read_bytes() == live
+    assert request("inn_snapshot_status", slot=100)["result"] == hundred
+
+    # Check stale confirmation on an occupied slot across process calls.
+    state = request("inn_add_member", name="ユリ", revision=state["revision"])["result"]
+    updated = request("inn_save_snapshot", slot=100, revision=state["revision"],
+                      snapshot_revision=hundred["snapshot_revision"])["result"]
+    assert updated["member_names"] == ["ミオ", "ユリ"]
+    assert "changed by another session" in request("inn_save_snapshot", slot=100, revision=state["revision"],
+                        snapshot_revision=hundred["snapshot_revision"])["error"]
+    assert "changed by another session" in request("inn_restore_snapshot", slot=100,
+                 snapshot_revision=hundred["snapshot_revision"])["error"]
+
+    # A corrupt or unreadable slot does not poison its neighbors. It cannot
+    # be restored, and an unreadable one cannot be mistaken for an empty slot.
+    damaged_path = path.with_name(f".{path.name}.manual-save-02")
+    damaged_path.write_bytes(b'{broken')
+    blocked_path = path.with_name(f".{path.name}.manual-save-03")
+    blocked_path.mkdir()
+    rows = request("inn_snapshot_list")["result"]["slots"]
+    assert [(item["slot"], item["valid"]) for item in rows] == [(1, True), (2, False), (3, False), (100, True)]
+    corrupt = rows[1]
+    assert corrupt["snapshot_revision"] is not None and corrupt["error"]
+    assert "error" in request("inn_restore_snapshot", slot=2, snapshot_revision=corrupt["snapshot_revision"],
+                              destination=str(directory / "破損から復元.json"), name="破損から復元")
+    assert "error" in request("inn_save_snapshot", slot=3, revision=state["revision"], snapshot_revision=None)
+    assert blocked_path.is_dir()
+    assert request("inn_save_snapshot", slot=2, revision=state["revision"],
+                   snapshot_revision=corrupt["snapshot_revision"])["result"]["valid"]
+    assert first_path.read_bytes() == first_bytes
+
+
 def check_edit_workspaces(path, directory):
     request = inn_requests(path)
     initial = path.read_bytes()
@@ -835,4 +918,5 @@ if __name__ == "__main__":
         check_inventory(Path(folder))
         check_formation_funds(Path(folder))
         check_edit_adventures(Path(folder))
+        check_snapshot_slots(Path(folder))
     print("Inn creation, registration, enlistment, reordering, restart, and concurrent writes passed")

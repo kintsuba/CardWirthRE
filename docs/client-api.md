@@ -17,6 +17,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
 | 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と持ち札を取得する |
 | 宿 | [`inn_snapshot_status`](#宿の手動保存点) | 宿の手動保存点の状態を取得する |
+| 宿 | [`inn_snapshot_list`](#宿の手動保存点) | 宿の使用済み保存枠を一覧する |
 | 宿 | [`inn_save_snapshot`](#宿の手動保存点) | 宿を手動保存点に保存する |
 | 宿 | [`inn_restore_snapshot`](#宿の手動保存点) | 手動保存点を別の宿として復元する |
 | 宿 | [`inn_edit_begin`](#宿の手動編集セッション) / [`inn_edit_status`](#宿の手動編集セッション) | 確定済みの宿とは別に作業を始め、未保存状態を確認する |
@@ -694,20 +695,25 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### 宿の手動保存点
 
-対応するエンジンは宿管理応答に `supports_inn_snapshots: true` を含めます。手動保存点は宿ごとに1つで、宿ファイルの隣に `.<宿ファイル名>.manual-save` として書きます。宿操作や通常帰宿の自動保存は、手動保存点を更新しません。これは同一環境での復元用で、外部素材やシナリオのコピーは含みません。
+対応するエンジンは宿管理応答に `supports_inn_snapshot_slots: true` を含めます。手動保存点は宿ごとに01〜100の任意の枠に保存できます。空枠のためのファイルは作りません。宿操作や通常帰宿の自動保存、冒険中断、[手動編集セッション](#宿の手動編集セッション)の確定だけでは更新しません。同一環境での復元用で、外部素材やシナリオのコピーは含みません。
 
 ```json
-{"version":1,"command":"inn_snapshot_status","inn_path":"inn.json"}
-{"version":1,"command":"inn_save_snapshot","inn_path":"inn.json","revision":"0123456789abcdef"}
+{"version":1,"command":"inn_snapshot_list","inn_path":"inn.json"}
+{"version":1,"command":"inn_snapshot_status","inn_path":"inn.json","slot":2}
+{"version":1,"command":"inn_save_snapshot","inn_path":"inn.json","revision":"0123456789abcdef","slot":2,"snapshot_revision":null}
 ```
 
-いずれも `exists`、記録日時 `saved_at_unix`（Unix秒）、保存点そのものの `snapshot_revision` を返します。未作成なら後者2つは `null` です。保存点の作成には現在の宿の `revision` が必要で、中断データがある宿や、この接続での冒険中は作成できません。
+`inn_snapshot_list` は使用済みの枠だけを `slots` に、枠番号の昇順で返します。各枠には `slot`、`exists`、記録日時 `saved_at_unix`（Unix秒）、`snapshot_revision`、`valid`、`member_names`（パーティ内の名前）が含まれます。破損等の枠は `valid: false` と `error` で示し、他の枠は読み込めます。枠を指定した状態取得・保存も同じ形です。
+
+保存には現在の宿の `revision` と、選んだ枠の `snapshot_revision`（空枠なら `null`）の両方が必要です。確認後に別の操作で枠が更新された場合は拒否します。読める破損ファイルは明示確認後に上書きできますが、読めず枠の改訂を取得できない場合は空枠とは扱いません。冒険中の接続や中断データがある宿からは作成できません。
 
 ```json
-{"version":1,"command":"inn_restore_snapshot","inn_path":"inn.json","snapshot_revision":"0123456789abcdef","destination":"restored.json","name":"風待ち亭の復元"}
+{"version":1,"command":"inn_restore_snapshot","inn_path":"inn.json","slot":2,"snapshot_revision":"0123456789abcdef","destination":"restored.json","name":"風待ち亭の復元"}
 ```
 
-保存点から新しい宿を作り、更新後の `inn_get` と同じ形式を返します。保存点・元の宿は変えません。新しい名前と未使用の保存先が必要です。保存点のリビジョンが異なる場合、データが不正・非対応の場合、または保存先に競合がある場合は更新しません。元の宿への上書き復元はありません。
+保存点から別名・未使用先に新しい宿を作り、その `inn_get` 相当の情報を返します。元の宿と保存点は変えません。改訂の不一致、破損、非対応形式、使用済みの復元先では拒否します。元の宿への上書き復元はありません。
+
+従来の一枠用APIは `slot` の省略で引き続き使えます。このときの保存先は01、物理ファイルは従来の `.<宿ファイル名>.manual-save` です。省略APIと枠指定APIの `snapshot_revision` は互換ではありません。新規クライアントは一覧または枠指定の状態取得で得た改訂と枠番号を組で使います。
 
 ### 宿の手動編集セッション
 
