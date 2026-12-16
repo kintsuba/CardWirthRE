@@ -1526,7 +1526,7 @@ def verify_checkpoint(folder):
     recovered, = engine_requests(other_start)
     assert recovered["money"] == baseline["party"]["money"]
     discard = dict(command="discard_adventure", inn_path=str(inn))
-    assert "no saved NEXT adventure" in engine_replies(discard)[0]["error"]
+    assert "no saved adventure" in engine_replies(discard)[0]["error"]
 
 
 def verify_interaction_checkpoint(folder):

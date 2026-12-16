@@ -64,48 +64,52 @@ impl SavedCard {
     ) -> Result<CombatCard, String> {
         let mut card = if let Some(attachment) = self.wsn_attachment {
             wsn_content::read_owned_beast(&attachment, level)?
-        } else { match &self.source {
-            CardSource::Cast { kind, data } => {
-                let mut input = data.as_ref();
-                let card = read_next_cast_card(&mut input, *kind, level)?;
-                if !input.is_empty() {
-                    return Err("unexpected data after saved cast card".into());
+        } else {
+            match &self.source {
+                CardSource::Cast { kind, data } => {
+                    let mut input = data.as_ref();
+                    let card = read_next_cast_card(&mut input, *kind, level)?;
+                    if !input.is_empty() {
+                        return Err("unexpected data after saved cast card".into());
+                    }
+                    card
                 }
-                card
-            }
-            CardSource::Beast { data, depth } if *depth <= 16 => {
-                let mut input = data.as_ref();
-                let (_, card) = read_beast_record(&mut input, *depth)?;
-                if !input.is_empty() {
-                    return Err("unexpected data after saved beast".into());
+                CardSource::Beast { data, depth } if *depth <= 16 => {
+                    let mut input = data.as_ref();
+                    let (_, card) = read_beast_record(&mut input, *depth)?;
+                    if !input.is_empty() {
+                        return Err("unexpected data after saved beast".into());
+                    }
+                    card
                 }
-                card
-            }
-            CardSource::Beast { .. } => return Err("invalid saved beast depth".into()),
-            CardSource::Skill(data) => {
-                let skill = read_skill(data)?;
-                skill.cast_card(data.clone(), level)
-            }
-            CardSource::ClassicCard {
-                kind: kind @ 3 | kind @ 5 | kind @ 6,
-                data,
-            } => {
-                let mut input = data.as_ref();
-                let card = classic_binary::read_card(&mut input, *kind, level)?;
-                if !input.is_empty() {
-                    return Err("unexpected data after saved Classic card".into());
+                CardSource::Beast { .. } => return Err("invalid saved beast depth".into()),
+                CardSource::Skill(data) => {
+                    let skill = read_skill(data)?;
+                    skill.cast_card(data.clone(), level)
                 }
-                card
+                CardSource::ClassicCard {
+                    kind: kind @ 3 | kind @ 5 | kind @ 6,
+                    data,
+                } => {
+                    let mut input = data.as_ref();
+                    let card = classic_binary::read_card(&mut input, *kind, level)?;
+                    if !input.is_empty() {
+                        return Err("unexpected data after saved Classic card".into());
+                    }
+                    card
+                }
+                CardSource::ClassicCard { .. } => {
+                    return Err("invalid saved Classic card kind".into())
+                }
+                CardSource::ClassicAttachment(data) => {
+                    classic_binary::read_classic_attachment(data, level)?
+                }
+                CardSource::Wsn { xml, depth } => {
+                    let doc = crate::wsn::parse(xml, "checkpoint WSN card")?;
+                    wsn_content::read_card(doc.root_element(), wsn_files, level, *depth)?
+                }
             }
-            CardSource::ClassicCard { .. } => return Err("invalid saved Classic card kind".into()),
-            CardSource::ClassicAttachment(data) => {
-                classic_binary::read_classic_attachment(data, level)?
-            }
-            CardSource::Wsn { xml, depth } => {
-                let doc = crate::wsn::parse(xml, "checkpoint WSN card")?;
-                wsn_content::read_card(doc.root_element(), wsn_files, level, *depth)?
-            }
-        }};
+        };
         if let Some(local) = card
             .selection
             .wsn
@@ -1133,7 +1137,8 @@ impl Session {
             && !self.finished
             && !self.state.restrictions.save()
             && self.state.card_activation.as_ref().is_none_or(|card| {
-                self.pending.is_some() && card_play::SavedActivation::capture(&self.state, card).is_ok()
+                self.pending.is_some()
+                    && card_play::SavedActivation::capture(&self.state, card).is_ok()
             })
             && self.state.effect_targets.is_none()
             && self
