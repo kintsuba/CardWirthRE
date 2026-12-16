@@ -62,7 +62,9 @@ impl SavedCard {
         level: u8,
         wsn_files: Option<&crate::wsn::Files>,
     ) -> Result<CombatCard, String> {
-        let mut card = match &self.source {
+        let mut card = if let Some(attachment) = self.wsn_attachment {
+            wsn_content::read_owned_beast(&attachment, level)?
+        } else { match &self.source {
             CardSource::Cast { kind, data } => {
                 let mut input = data.as_ref();
                 let card = read_next_cast_card(&mut input, *kind, level)?;
@@ -103,10 +105,7 @@ impl SavedCard {
                 let doc = crate::wsn::parse(xml, "checkpoint WSN card")?;
                 wsn_content::read_card(doc.root_element(), wsn_files, level, *depth)?
             }
-        };
-        if let Some(attachment) = self.wsn_attachment {
-            card = wsn_content::read_owned_beast(&attachment, level)?;
-        }
+        }};
         if let Some(local) = card
             .selection
             .wsn
@@ -394,7 +393,7 @@ impl FrameSource {
                 let wid = find_wid(&state.directory, id, Header::Package)?;
                 return Ok((package(&wid)?, Some(Rc::from(wid.path.as_path()))));
             }
-            Self::ClassicPackage(id) if state.classic => {
+            Self::ClassicPackage(id) => {
                 let event = match state.wsn_files.as_deref() {
                     Some(files) => crate::wsn::read_package(files, id)?,
                     None => state.classic_packages.load(
@@ -406,7 +405,6 @@ impl FrameSource {
                 .ok_or("missing Classic or WSN checkpoint event package")?;
                 return Ok((event_actions::event_roots(&event), None));
             }
-            Self::ClassicPackage(_) => return Err("unexpected Classic event package".into()),
         }
         .ok_or("missing NEXT checkpoint event source")?;
         Ok((roots, None))
@@ -887,7 +885,7 @@ impl Session {
             activation: state
                 .card_activation
                 .as_ref()
-                .map(card_play::SavedActivation::capture)
+                .map(|card| card_play::SavedActivation::capture(state, card))
                 .transpose()?,
             selected_card: state.wsn_selected_card.clone(),
         };
@@ -1135,7 +1133,7 @@ impl Session {
             && !self.finished
             && !self.state.restrictions.save()
             && self.state.card_activation.as_ref().is_none_or(|card| {
-                self.pending.is_some() && card_play::SavedActivation::capture(card).is_ok()
+                self.pending.is_some() && card_play::SavedActivation::capture(&self.state, card).is_ok()
             })
             && self.state.effect_targets.is_none()
             && self
@@ -1180,7 +1178,7 @@ impl AreaBattlePause {
             activation: state
                 .card_activation
                 .as_ref()
-                .map(card_play::SavedActivation::capture)
+                .map(|card| card_play::SavedActivation::capture(state, card))
                 .transpose()?,
         })
     }

@@ -1624,6 +1624,115 @@ def verify_package_manual_checkpoint(folder):
     assert inn.read_bytes() == baseline
 
 
+def verify_foreign_wsn_checkpoint(folder):
+    from defeat_acceptance import saved_inn
+    write_summary(folder, 70000, "NEXT foreign card checkpoint")
+    write_next_area(folder, next_node(0), [next_menu("Return", next_node(3, payload=b"\0"), 200)])
+    summary = folder / "Summary.wsm"
+    inn = folder / "foreign-inn.json"
+    card = """<ItemCard><Property><Id>1</Id><Name>Imported WSN card</Name>
+<Target>None</Target><UseLimit max="10">10</UseLimit></Property>
+<Variants><Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>counter</Name></Variant></Variants>
+<Events><Event><Contents><ContentsLine><Start/>
+<Set type="Variant" variant="counter"><Expression>VAR("counter") + 7</Expression></Set>
+<Talk type="Message"><Text>Counter @counter@</Text></Talk>
+<Set type="Variant" variant="counter"><Expression>VAR("counter") + 2</Expression></Set>
+<Talk type="Message"><Text>Counter @counter@</Text></Talk>
+</ContentsLine></Contents></Event></Events></ItemCard>"""
+    old = json.loads(saved_inn(inn))
+    old["party"]["members"][0]["items"] = [dict(id=1, name="Imported WSN card", quantity=1,
+        origin=str(folder / "offline.wsn"), wsn=dict(xml=card, image=[], scenario=["Origin", "Author"]))]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    start = dict(command="start", path=str(summary), inn_path=str(inn))
+    resume = dict(command="resume", inn_path=str(inn))
+    use = dict(command="use_item", member_slot=0, item_index=0)
+    suspend = dict(command="suspend")
+    _, before, paused = engine_requests(start, use, suspend)
+    assert before["message"] == "Counter 7" and before["can_save"], before
+    assert paused["phase"] == "suspended"
+    resumed, during, paused = engine_requests(resume, CHOOSE, suspend)
+    assert resumed["message"] == "Counter 7" and during["message"] == "Counter 9"
+    assert during["can_save"] and paused["phase"] == "suspended"
+    resumed, _, again = engine_requests(resume, CHOOSE, use)
+    assert resumed["message"] == "Counter 9" and again["message"] == "Counter 16", again
+    finished, returned = engine_requests(resume, CHOOSE, dict(command="click", id=0))[-2:]
+    assert returned["inn_saved"]
+    assert finished["members"][0]["items"][0]["remaining_uses"] == 9
+
+    # An imported WSN skill uses the same local-variable checkpoint path.
+    skill = dict(id=1, name="Imported WSN card", learned=True, next_wid=[],
+                 origin=str(folder / "offline.wsn"),
+                 wsn=dict(xml=card.replace("ItemCard", "SkillCard"), image=[],
+                          scenario=["Origin", "Author"]))
+    old["party"]["members"][0]["items"] = []
+    old["party"]["members"][0]["skills"] = [skill]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    use_skill = dict(command="use_skill", member_slot=0, skill_index=0)
+    _, before, paused = engine_requests(start, use_skill, suspend)
+    assert before["message"] == "Counter 7" and before["can_save"]
+    assert paused["phase"] == "suspended"
+    resumed, later = engine_requests(resume, CHOOSE)
+    assert resumed["message"] == "Counter 7" and later["message"] == "Counter 9"
+
+    # The restored active beast must share its local state with the exact
+    # attached beast instance, so a later invocation sees its prior changes.
+    old["party"]["members"][0]["skills"] = []
+    beast_xml = card.replace("ItemCard", "BeastCard").replace(
+        '<UseLimit max="10">10</UseLimit>', '<UseLimit>5</UseLimit><Attachment>True</Attachment>')
+    old["party"]["members"][0]["wsn_attachments"] = [dict(id=1,
+        name="Imported WSN card", quantity=1, origin=str(folder / "offline.wsn"),
+        wsn=dict(xml=beast_xml, image=[], scenario=["Origin", "Author"]))]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    write_next_area(folder, next_node(0), [next_menu("Fight", next_node(2, payload=b"\1"), 200)])
+    (folder / "Battle1.wid").write_bytes(battle("Beast test", 1, [], [enemy(1, 220)]))
+    (folder / "Mate1.wid").write_bytes(cast("Sleeping target", 1, True))
+    run_round = dict(command="start_battle_round")
+    exchange = lambda slot: dict(command="set_battle_action", member_slot=slot, hand_index=0)
+    *_, during, paused = engine_requests(start, dict(command="click", id=0), exchange(0), exchange(1), run_round, suspend)
+    assert during["message"] == "Counter 7" and during["can_save"]
+    assert paused["phase"] == "suspended"
+    restored, during, next_round, *_, again = engine_requests(resume, CHOOSE, CHOOSE,
+        exchange(0), exchange(1), run_round)
+    assert restored["message"] == "Counter 7" and during["message"] == "Counter 9"
+    assert next_round["phase"] == "battle" and again["message"] == "Counter 16", again
+
+
+def verify_linked_wsn_checkpoint(folder):
+    from defeat_acceptance import saved_inn
+    from zipfile import ZipFile
+    write_summary(folder, 70000, "NEXT linked WSN checkpoint")
+    write_next_area(folder, next_node(0))
+    summary, inn, source = [folder / name for name in ("Summary.wsm", "linked-inn.json", "source.wsn")]
+
+    def publish_beast(name):
+        with ZipFile(source, "w") as zip:
+            zip.writestr("Summary.xml", "<Summary/>")
+            zip.writestr("BeastCard/7.xml", f"""<BeastCard><Property><Id>7</Id>
+<Name>{name}</Name><Target>None</Target><UseLimit>1</UseLimit></Property></BeastCard>""")
+
+    publish_beast("Original beast")
+    card = """<ItemCard><Property><Id>1</Id><Name>Linked item</Name>
+<Target>None</Target><UseLimit max="5">5</UseLimit></Property>
+<Motions><Motion type="SummonBeast" element="All"><Beasts><BeastCard>
+<Property><LinkId>7</LinkId></Property></BeastCard></Beasts></Motion></Motions>
+<Events><Event><Contents><Talk type="Message"><Text>Linked card prompt</Text></Talk>
+</Contents></Event></Events></ItemCard>"""
+    old = json.loads(saved_inn(inn))
+    old["party"]["members"][0]["items"] = [dict(id=1, name="Linked item", quantity=1,
+        origin=str(source), wsn=dict(xml=card, image=[], scenario=["Origin", "Author"]))]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    _, prompt, paused = engine_requests(dict(command="start", path=str(summary), inn_path=str(inn)),
+        dict(command="use_item", member_slot=0, item_index=0), dict(command="suspend"))
+    assert prompt["message"] == "Linked card prompt" and paused["phase"] == "suspended"
+    resume = dict(command="resume", inn_path=str(inn))
+    assert engine_requests(resume)[0]["message"] == prompt["message"]
+    saved = inn.read_bytes()
+    publish_beast("Revised beast")
+    refused, = engine_replies(resume)
+    assert "linked WSN card records changed" in refused["error"] and inn.read_bytes() == saved, refused
+
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path)
@@ -1682,4 +1791,6 @@ if __name__ == "__main__":
             verify_interaction_checkpoint(Path(folder) / "NEXT interaction checkpoint")
             verify_lock_at_interaction(Path(folder) / "NEXT suspension lock")
             verify_package_manual_checkpoint(Path(folder) / "NEXT package checkpoint")
+            verify_foreign_wsn_checkpoint(Path(folder) / "NEXT foreign WSN checkpoint")
+            verify_linked_wsn_checkpoint(Path(folder) / "NEXT linked WSN checkpoint")
     print("Classic and NEXT combat cards, battle events, summons and escape passed")
