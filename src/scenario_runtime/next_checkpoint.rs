@@ -122,6 +122,14 @@ impl SavedCard {
     }
 }
 
+pub(super) fn restore_activation_card(source: CardSource, level: u8) -> Result<CombatCard, String> {
+    if matches!(source, CardSource::Wsn { .. }) {
+        return Err("unsupported WSN activation in NEXT".into());
+    }
+    SavedCard { source, uses: None, limit: None, attached: false,
+        variables: Default::default(), wsn_attachment: None }.restore(level, None)
+}
+
 fn capture_cards(cards: &[CombatCard]) -> Result<Vec<SavedCard>, String> {
     cards.iter().map(SavedCard::capture).collect()
 }
@@ -299,6 +307,7 @@ pub(super) enum FrameSource {
     Enemy(u32, usize, usize),
     Package(u32),
     ClassicPackage(i32),
+    ActiveCard,
 }
 
 impl FrameSource {
@@ -310,7 +319,7 @@ impl FrameSource {
             .map(|index| Self::Battle(battle.id, index))
     }
 
-    fn capture(area: &Area, battle: Option<&Battle>, frame: &Frame) -> Option<Self> {
+    fn capture(area: &Area, state: &EventState, frame: &Frame) -> Option<Self> {
         if let Some(source) = &frame.checkpoint_source {
             return Some(source.clone());
         }
@@ -329,7 +338,11 @@ impl FrameSource {
                 return Some(Self::Menu(index));
             }
         }
-        let battle = battle?;
+        if state.card_activation.as_ref().and_then(|card| card.next_roots.as_ref())
+            .is_some_and(|roots| Rc::ptr_eq(roots, &frame.roots)) {
+            return Some(Self::ActiveCard);
+        }
+        let battle = state.battle.as_deref()?;
         Self::battle_event(battle, &frame.roots).or_else(|| {
             battle.enemies.iter().enumerate().find_map(|(slot, enemy)| {
                 enemy
@@ -361,6 +374,7 @@ impl FrameSource {
                     .and_then(|enemy| enemy.events.get(index))
                     .map(|event| event.roots.clone())
             }
+            Self::ActiveCard => state.card_activation.as_ref().and_then(|card| card.next_roots.clone()),
             Self::Package(id) => {
                 let wid = find_wid(&state.directory, id, Header::Package)?;
                 return Ok((package(&wid)?, Some(Rc::from(wid.path.as_path()))));
@@ -458,7 +472,7 @@ impl SavedPending {
             .frames
             .iter()
             .map(|frame| {
-                let source = FrameSource::capture(area, state.battle.as_deref(), frame)
+                let source = FrameSource::capture(area, state, frame)
                     .ok_or("the current NEXT event source cannot be suspended")?;
                 let next = match &frame.next {
                     None => None,
@@ -726,6 +740,10 @@ struct Checkpoint {
     aftermath: Option<BattleRound>,
     #[serde(default)]
     source_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activation: Option<card_play::SavedActivation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_card: Option<WsnSelectedCard>,
 }
 
 impl Session {
@@ -742,10 +760,10 @@ impl Session {
             && !finished
             && !state.classic
             && !state.restrictions.save()
-            && state.card_activation.is_none()
+            && state.card_activation.as_ref().is_none_or(|card| card.next_source.is_some() && pending.is_some())
             && if let Some(pending) = pending {
                 pending.frames.iter().all(|frame| {
-                    FrameSource::capture(area, state.battle.as_deref(), frame).is_some()
+                    FrameSource::capture(area, state, frame).is_some()
                         && !matches!(frame.next, Some(Continuation::Effect(_)))
                 })
             } else {
@@ -848,6 +866,8 @@ impl Session {
             aftermath: (state.battle.is_none() && state.battle_round.result_battle_id.is_some())
                 .then(|| state.battle_round.clone()),
             source_revision: Some(source),
+            activation: state.card_activation.as_ref().map(card_play::SavedActivation::capture).transpose()?,
+            selected_card: state.wsn_selected_card.clone(),
         };
         inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
     }
@@ -987,6 +1007,8 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
     state.restrictions = checkpoint.restrictions;
     state.party_visible = checkpoint.party_visible;
     state.play_music(&checkpoint.music);
+    state.card_activation = checkpoint.activation.map(|card| card.restore(&mut state)).transpose()?;
+    state.wsn_selected_card = checkpoint.selected_card;
     let pending = checkpoint
         .pending
         .map(|pending| pending.restore(&state, &area))

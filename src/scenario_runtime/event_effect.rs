@@ -42,7 +42,7 @@ impl EffectTargetScope {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct EffectTargets {
     pub(super) pending: VecDeque<Selected>,
     pub(super) excluded: HashSet<Selected>,

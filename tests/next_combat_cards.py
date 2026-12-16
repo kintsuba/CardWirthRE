@@ -1561,6 +1561,24 @@ def verify_interaction_checkpoint(folder):
         assert restored.get(key) == selected.get(key), (key, restored.get(key), selected.get(key))
     assert usage["message"] == "攻撃札の使用時イベントです。", usage
 
+    # A card event can itself wait for UI input while a battle is resolving.
+    # Continue both the card's effect and the remaining battle event sequence
+    # after a completely new process (rather than replaying the chosen action).
+    _, during_use, paused = engine_requests(resume, dict(command="start_battle_round"), suspend)
+    assert during_use["can_save"] and paused["phase"] == "suspended", during_use
+    restored_use, during_keycode, paused_again = engine_requests(resume, CHOOSE, suspend)
+    assert restored_use["message"] == during_use["message"]
+    assert during_keycode["message"] == "戦闘が攻撃のキーコードに反応しました。"
+    assert paused_again["phase"] == "suspended"
+    restored_keycode, *continuations = engine_requests(resume, *([CHOOSE] * 5))
+    assert restored_keycode["message"] == during_keycode["message"]
+    assert [r["message"] for r in continuations[:-1]] == [
+        "番人が攻撃のキーコードに反応しました。", "番人の死亡時イベントです。",
+        "番人の死亡時イベントです。", "カードの訓練に勝利しました。",
+    ]
+    assert not continuations[-1]["members"][0].get("items") or all(
+        item["name"] != ATTACK for item in continuations[-1]["members"][0]["items"])
+
     # Files changed since suspension must be rejected without changing the inn.
     saved = inn.read_bytes()
     area = folder / "Area1.wid"
@@ -1580,6 +1598,30 @@ def verify_lock_at_interaction(folder):
     assert first["result"]["phase"] == "message"
     assert not first["result"]["can_save"] and "disabled saving" in denied["error"]
     assert not inn.exists()
+
+
+def verify_package_manual_checkpoint(folder):
+    from defeat_acceptance import saved_inn
+    from engine_test_client import engine_requests as raw_requests
+    write_summary(folder, 70000, "NEXT package manual checkpoint")
+    summary = folder / "Summary.wsm"
+    package = number(7) + next_text("Pack") + b"\1\1" + tree(next_message("Inside"))
+    (folder / "Package1.wid").write_bytes(package)
+    call = next_node(54, children=[next_message("Returned")], payload=b"\1")
+    write_next_area(folder, call)
+    inn = folder / "manual-inn.json"
+    baseline = saved_inn(inn)
+    get = dict(command="inn_get", inn_path=str(inn))
+    revision = raw_requests(get)[0]["result"]["revision"]
+    edit = dict(edit_id="d1" * 16)
+    assert "result" in raw_requests(dict(get, command="inn_edit_begin", revision=revision, **edit))[0]
+    prompt, suspended = engine_requests(dict(get, command="start", path=str(summary), **edit),
+                                        dict(command="suspend"))
+    assert prompt["message"] == "Inside" and prompt["can_save"] and suspended["phase"] == "suspended"
+    assert inn.read_bytes() == baseline
+    prompt, returned = engine_requests(dict(get, command="resume", **edit), CHOOSE)
+    assert prompt["message"] == "Inside" and returned["message"] == "Returned"
+    assert inn.read_bytes() == baseline
 
 
 if __name__ == "__main__":
@@ -1639,4 +1681,5 @@ if __name__ == "__main__":
             verify_checkpoint(Path(folder) / "NEXT中断再開")
             verify_interaction_checkpoint(Path(folder) / "NEXT interaction checkpoint")
             verify_lock_at_interaction(Path(folder) / "NEXT suspension lock")
+            verify_package_manual_checkpoint(Path(folder) / "NEXT package checkpoint")
     print("Classic and NEXT combat cards, battle events, summons and escape passed")
