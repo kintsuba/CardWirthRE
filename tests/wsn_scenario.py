@@ -1706,6 +1706,17 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
             *expected_outcome, *continuation,
         ]
         target = {} if multi else {"enemy_id": 0}
+        if mode == "nested" and ignite:
+            # A pending effect-ignition callback is not an ordinary dialogue
+            # boundary. Refusal must not save or consume the pending choice.
+            missing = root / "unsupported-effect-inn.json"
+            opening, refused, still_inside = engine_requests(
+                dict(command="start", path=str(path), inn_path=str(missing), member_levels=[10]),
+                dict(command="suspend"), choose,
+            )
+            assert opening["result"]["phase"] == still_inside["result"]["phase"] == "message"
+            assert not opening["result"].get("can_save") and "error" in refused
+            assert not missing.exists()
         replies = engine_requests(
             dict(command="start", path=str(path), member_levels=[10]),
             choose, choose, choose, choose,
