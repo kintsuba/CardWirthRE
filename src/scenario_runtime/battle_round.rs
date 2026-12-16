@@ -1821,7 +1821,7 @@ fn wins_check(defender: i32, attacker: i32) -> bool {
     roll == 12 || (roll != 2 && defender + roll >= attacker + roll_2d6())
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(super) enum BattleCard {
     Action(i8),
     Item { slot: u32, name: Rc<str> },

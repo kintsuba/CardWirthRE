@@ -21,6 +21,7 @@ SUITES = (
     "scenario_catalog",
     "wsn_scenario",
     "background_inheritance",
+    "suspend_area",
 )
 
 

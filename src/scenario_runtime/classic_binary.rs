@@ -436,6 +436,7 @@ pub(super) fn read_card_with_budget(
     budget: &mut event::ClassicBudget,
 ) -> Result<CombatCard, String> {
     budget.charge(input)?;
+    let source = *input;
     let resource_kind = byte(input, "classic card kind")?;
     read_field(input, "classic card image")?;
     let name = classic_text(input, "classic card name")?;
@@ -566,7 +567,10 @@ pub(super) fn read_card_with_budget(
         price,
         attached,
         saved_attachment: None,
-        checkpoint_source: None,
+        checkpoint_source: Some(super::next_checkpoint::CardSource::ClassicCard {
+            kind,
+            data: Rc::from(&source[..source.len() - input.len()]),
+        }),
         premium: matches!(rarity, 2 | 5),
         rarity: match rarity {
             0..=2 => Some(rarity),

@@ -89,11 +89,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         return Ok(management_view(&state, original, has_checkpoint));
     }
     if let Some(checkpoint) = inn.checkpoint() {
-        let format = if crate::wsn_checkpoint::is_wsn(checkpoint) {
-            "WSN"
-        } else {
-            "NEXT"
-        };
+        let format = crate::wsn_checkpoint::format(checkpoint).label();
         return Err(format!(
             "this inn has a saved {format} adventure; use resume or discard_adventure"
         ));
@@ -696,7 +692,7 @@ impl Inn {
             }
         }
         if self.checkpoint.is_none() {
-            return Err("no saved NEXT adventure".into());
+            return Err("no saved adventure".into());
         }
         self.save(&self.baseline)
     }

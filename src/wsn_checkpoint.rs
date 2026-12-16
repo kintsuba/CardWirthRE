@@ -7,12 +7,13 @@ use serde_json::{json, Value};
 
 use crate::event::{self, BackpackCard, BackpackSkill, Scene};
 use crate::inn::{Inn, InnState};
-use crate::scenario::{ClassicStep, Flag};
+use crate::scenario::{ClassicStep, Flag, Format};
 use crate::scenario_runtime::{BackgroundCell, InfoCard, Selected, WsnFighters};
 use crate::skill::MemberStatus;
 use crate::{wsn, AreaSession};
 
-const VERSION: u32 = 1;
+const LEGACY_WSN_VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Deserialize, Serialize)]
 struct SkillUses {
@@ -60,20 +61,38 @@ struct Checkpoint {
     music: String,
     #[serde(default)]
     wsn_music: Option<crate::wsn_audio::Music>,
+    #[serde(default)]
+    conversation: Option<event::ConversationPause>,
+    #[serde(default)]
+    selected_card: Option<crate::scenario_runtime::WsnSelectedCard>,
 }
 
-pub(crate) fn is_wsn(value: &Value) -> bool {
-    value["format"] == "wsn"
+pub(crate) fn format(value: &Value) -> Format {
+    match value["format"].as_str() {
+        Some("classic") => Format::Classic,
+        Some("wsn") => Format::Wsn,
+        _ => Format::Next,
+    }
+}
+
+pub(crate) fn is_area(value: &Value) -> bool {
+    format(value) != Format::Next
+}
+
+pub(crate) fn can_save(session: &AreaSession) -> bool {
+    !session.terminal
+        && session.inn.is_some()
+        && session.battle.is_none()
+        && session.scene.flags.is_ok()
+        && session.scene.steps.is_ok()
+        && session.conversation.can_checkpoint()
 }
 
 pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
-    if session.terminal
-        || session.battle.is_some()
-        || session.conversation.awaits_choice()
-        || session.conversation.ends_scenario()
-        || session.conversation.game_over
-    {
-        return Err("WSN adventures can only be saved in an idle area".into());
+    if !can_save(session) {
+        return Err(if session.battle.is_some() {
+            "this adventure can only be saved in an idle area or a supported interaction, not during this battle"
+        } else { "the adventure cannot be suspended safely in this state" }.into());
     }
     let inn = session
         .inn
@@ -81,14 +100,17 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         .ok_or("saving an adventure requires inn_path")?;
     let scene = &session.scene;
     let checkpoint = Checkpoint {
-        format: "wsn".into(),
+        format: if scene.wsn_files.is_some() {
+            "wsn"
+        } else {
+            "classic"
+        }
+        .into(),
         version: VERSION,
-        path: scene
-            .wsn_files
-            .as_deref()
-            .ok_or("missing WSN scenario path")?
-            .path()
-            .to_owned(),
+        path: scene.wsn_files.as_deref().map_or_else(
+            || session.summary_path.clone(),
+            |files| files.path().to_owned(),
+        ),
         area: scene.area_id,
         inn_state: session.inn_state.clone(),
         status: session.status.clone(),
@@ -122,7 +144,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         steps: scene.steps.clone()?,
         variants: scene.wsn_variables.clone(),
         music: session.music.clone(),
-        wsn_music: Some(scene.wsn_music.clone()),
+        wsn_music: scene.wsn_files.as_ref().map(|_| scene.wsn_music.clone()),
+        conversation: session.conversation.checkpoint()?,
+        selected_card: scene.wsn_selected_card.clone(),
     };
     inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
 }
@@ -130,20 +154,30 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
 pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
     let value = inn
         .checkpoint()
-        .ok_or("this inn has no saved WSN adventure")?;
-    if value["version"].as_u64() != Some(u64::from(VERSION)) {
-        return Err("unsupported WSN checkpoint version".into());
+        .ok_or("this inn has no saved area adventure")?;
+    let format = format(value);
+    let version = value["version"].as_u64();
+    if version != Some(u64::from(VERSION))
+        && !(format == Format::Wsn && version == Some(u64::from(LEGACY_WSN_VERSION)))
+    {
+        return Err("unsupported area checkpoint version".into());
     }
     let mut saved: Checkpoint = serde_json::from_value(value.clone())
-        .map_err(|error| format!("invalid WSN checkpoint: {error}"))?;
+        .map_err(|error| format!("invalid area checkpoint: {error}"))?;
     if !saved.path.is_absolute() {
-        return Err("expected an absolute scenario path in the WSN checkpoint".into());
+        return Err("expected an absolute scenario path in the checkpoint".into());
     }
-    if !wsn::is_path(&saved.path) {
-        return Err("the saved scenario is not in WSN format".into());
+    let (summary, files) = match format {
+        Format::Wsn if wsn::is_path(&saved.path) => {
+            let files = Rc::new(wsn::Files::open(&saved.path)?);
+            (wsn::inspect_files(&files)?, Some(files))
+        }
+        Format::Classic => (crate::scenario::inspect(&saved.path)?, None),
+        _ => return Err("unexpected scenario format in area checkpoint".into()),
+    };
+    if summary.format != format {
+        return Err("the saved scenario format changed".into());
     }
-    let files = Rc::new(wsn::Files::open(&saved.path)?);
-    let summary = wsn::inspect_files(&files)?;
     crate::inn::validate_party(&saved.inn_state.party)?;
     saved.inn_state.validate_adventurers()?;
     let members = saved
@@ -188,24 +222,38 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         .ok_or("missing WSN scenario directory")?
         .to_owned();
     let mut scene = Scene::new(Ok(saved.flags));
-    let (_, cards) =
-        wsn::open_area(&files, saved.area, &mut scene)?.ok_or("missing area in WSN checkpoint")?;
-    scene.wsn_identity = Some([summary.title.clone(), summary.author]);
+    if let Some(files) = files {
+        scene.wsn_identity = Some([summary.title.clone(), summary.author]);
+        scene.party_environment = wsn::PartyEnvironment::read(&files)?;
+        scene.wsn_files = Some(files);
+    }
+    let (area_path, (entry, cards)) = crate::open_area(&directory, saved.area, &mut scene)?
+        .ok_or("missing area in checkpoint")?;
     scene.steps = Ok(saved.steps);
-    scene.party_environment = wsn::PartyEnvironment::read(&files)?;
-    scene.wsn_files = Some(files);
     scene.wsn_variables = saved.variants;
+    scene.wsn_selected_card = saved.selected_card;
     scene.backgrounds = saved.background;
     scene.party_visible = saved.party_visible;
     scene.info_cards = saved.info_cards;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
-    saved.fighters.restore(&mut scene, &saved.status)?;
+    saved
+        .fighters
+        .restore(&mut scene, &saved.status, &directory)?;
 
-    let mut conversation = event::conversation(Vec::new(), Vec::new());
+    let mut conversation = match saved.conversation {
+        Some(pause) => pause.restore(
+            &entry,
+            cards.as_ref().map_err(Clone::clone)?,
+            &scene,
+            &directory,
+            &saved.status,
+        )?,
+        None => event::conversation(Vec::new(), Vec::new()),
+    };
     conversation.set_selection(scene.valid_selection(saved.selection, &saved.status));
     let playback: Vec<_> = if let Some(music) = saved.wsn_music {
         music.tracks().cloned().collect()
-    } else if !saved.music.is_empty() {
+    } else if format == Format::Wsn && !saved.music.is_empty() {
         vec![crate::wsn_audio::Playback::bgm(&saved.music, 0)]
     } else {
         Vec::new()
@@ -218,13 +266,17 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
             &mut conversation.audio,
         );
     }
+    if format == Format::Classic && !saved.music.is_empty() {
+        conversation.bgm.push(saved.music.clone());
+    }
     let mut session = AreaSession {
         title: summary.title,
         conversation,
         cards,
         scene,
         directory,
-        area_path: saved.path,
+        summary_path: saved.path,
+        area_path,
         inn_state: saved.inn_state,
         status: saved.status,
         inn: Some(inn),
@@ -235,6 +287,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
     };
     let mut result = crate::view(&session)?;
     session.conversation.audio.clear();
-    result["scenario_path"] = json!(session.area_path);
+    result["scenario_path"] = json!(session.summary_path);
+    result["scenario_format"] = json!(format.label());
     Ok((session, result))
 }

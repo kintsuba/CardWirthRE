@@ -9,7 +9,7 @@ enum EventCardKind {
     Beast,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SkillLearning {
     pub(super) card: BackpackSkill,
     pub(super) level: i32,

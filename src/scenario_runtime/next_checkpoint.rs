@@ -14,6 +14,7 @@ pub(super) enum CardSource {
     Beast { data: Rc<[u8]>, depth: u8 },
     Skill(Arc<[u8]>),
     ClassicAttachment(Rc<[u8]>),
+    ClassicCard { kind: u8, data: Rc<[u8]> },
     Wsn { xml: Rc<str>, depth: u8 },
 }
 
@@ -35,10 +36,10 @@ struct SavedCard {
 impl SavedCard {
     fn capture(card: &CombatCard) -> Result<Self, String> {
         let source = match (&card.checkpoint_source, &card.saved_attachment) {
-            (Some(source), _) => source.clone(),
             (_, Some(SavedAttachment::Classic(data))) => {
                 CardSource::ClassicAttachment(data.clone())
             }
+            (Some(source), _) => source.clone(),
             _ => return Err("cannot save a card without its source record".into()),
         };
         Ok(Self {
@@ -83,6 +84,18 @@ impl SavedCard {
                 let skill = read_skill(data)?;
                 skill.cast_card(data.clone(), level)
             }
+            CardSource::ClassicCard {
+                kind: kind @ 3 | kind @ 5 | kind @ 6,
+                data,
+            } => {
+                let mut input = data.as_ref();
+                let card = classic_binary::read_card(&mut input, *kind, level)?;
+                if !input.is_empty() {
+                    return Err("unexpected data after saved Classic card".into());
+                }
+                card
+            }
+            CardSource::ClassicCard { .. } => return Err("invalid saved Classic card kind".into()),
             CardSource::ClassicAttachment(data) => {
                 classic_binary::read_classic_attachment(data, level)?
             }
@@ -153,11 +166,17 @@ impl SavedCompanion {
         self,
         directory: &Path,
         wsn_files: Option<&crate::wsn::Files>,
+        classic: bool,
     ) -> Result<companions::Companion, String> {
         let (name, profile) = if let Some(path) = wsn_files {
             let companion = wsn_content::load_companion(path, self.id)?
                 .ok_or("missing WSN companion in checkpoint")?;
             (companion.name, companion.profile)
+        } else if classic {
+            let wid = classic_binary::find_wid_optional(directory, self.id, 2)?
+                .ok_or("missing Classic companion in checkpoint")?;
+            let (profile, _) = classic_binary::read_cast(&mut &wid.bytes[wid.offset..])?;
+            (wid.name, profile)
         } else {
             let wid = find_wid(directory, self.id, Header::Cast)?;
             let (_, profile) = read_cast_status(&mut &wid.bytes[wid.offset..])?;
@@ -391,7 +410,7 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
         state
             .classic_companions
             .0
-            .push(companion.restore(directory, None)?);
+            .push(companion.restore(directory, None, false)?);
     }
     state.selected = match checkpoint.selected {
         Some(Selected::Party(slot)) if usize::from(slot) < party_size => checkpoint.selected,
@@ -450,11 +469,9 @@ impl WsnFighters {
         self,
         scene: &mut event::Scene,
         status: &[MemberStatus],
+        directory: &Path,
     ) -> Result<(), String> {
-        let path = scene
-            .wsn_files
-            .as_deref()
-            .ok_or("missing WSN checkpoint path")?;
+        let path = scene.wsn_files.as_deref();
         scene.party_beasts = self
             .party_beasts
             .into_iter()
@@ -463,13 +480,13 @@ impl WsnFighters {
                     .get(usize::from(slot))
                     .ok_or("invalid WSN beast owner")?
                     .level;
-                Ok::<_, String>((slot, restore_cards(beasts, level, Some(path))?))
+                Ok::<_, String>((slot, restore_cards(beasts, level, path)?))
             })
             .collect::<Result<_, _>>()?;
         scene.companions.0 = self
             .companions
             .into_iter()
-            .map(|companion| companion.restore(Path::new("."), Some(path)))
+            .map(|companion| companion.restore(directory, path, true))
             .collect::<Result<_, _>>()?;
         Ok(())
     }

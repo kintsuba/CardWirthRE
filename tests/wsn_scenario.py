@@ -1052,7 +1052,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     for field in ("selection", "flags", "steps", "variants", "fighters"):
         assert after[field] == before[field], field
     assert result(carried) == result(before_errors)
-    assert shown(report) == "帰着 / 5 / 使用 / 開 /  / #c"
+    assert shown(report) == shown(marker_report)
     assert not result(removed).get("companions")
     assert not result(after_remove)["backpack"]
 

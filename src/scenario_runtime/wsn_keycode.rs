@@ -22,7 +22,7 @@ pub(crate) struct WsnKeycodeBranch {
     pub(crate) has_not: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(super) enum Kind {
     Action,
     Skill,
@@ -30,7 +30,7 @@ pub(super) enum Kind {
     Beast,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct WsnSelectedCard {
     pub(crate) name: String,
     pub(super) codes: Vec<String>,

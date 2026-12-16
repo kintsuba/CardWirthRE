@@ -521,9 +521,12 @@ pub(crate) fn open_area(
     };
     let doc = parse(&xml, &file)?;
     let root = doc.root_element();
-    let entry = triggered(root)?.unwrap_or_else(|| event::conversation(Vec::new(), Vec::new()));
+    let stamp = event::conversation_stamp(xml.as_bytes());
+    let mut entry = triggered(root)?.unwrap_or_else(|| event::conversation(Vec::new(), Vec::new()));
+    entry.set_source(event::ConversationSource::Entry(stamp));
     let cards = elements(child(root, "MenuCards"))
-        .map(|card| {
+        .enumerate()
+        .map(|(id, card)| {
             let property = property(card, "MenuCard")?;
             let image_path = image_path(property);
             Ok(Card {
@@ -538,7 +541,10 @@ pub(crate) fn open_area(
                 flag: text(property, "Flag").to_owned(),
                 image: image(files, &image_path)?,
                 image_path,
-                click: triggered(card)?,
+                click: triggered(card)?.map(|mut event| {
+                    event.set_source(crate::event::ConversationSource::Menu(id, stamp));
+                    event
+                }),
             })
         })
         .collect();
@@ -800,7 +806,13 @@ pub(crate) fn read_package(files: &Files, id: i32) -> Result<Option<Conversation
         .ok_or_else(|| format!("no WSN package with ID {id}"))?;
     let doc = parse(&xml, &file)?;
     let first = elements(child(doc.root_element(), "Events")).next();
-    first.map(event).transpose()
+    let stamp = event::conversation_stamp(xml.as_bytes());
+    first.map(event).transpose().map(|event| {
+        event.map(|mut event| {
+            event.set_source(crate::event::ConversationSource::Package(id, stamp));
+            event
+        })
+    })
 }
 
 fn triggered(node: Xml<'_, '_>) -> Result<Option<Conversation>, String> {

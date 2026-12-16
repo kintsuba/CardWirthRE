@@ -69,6 +69,7 @@ struct AreaSession {
     scene: event::Scene,
     directory: PathBuf,
     area_path: PathBuf,
+    summary_path: PathBuf,
     inn_state: inn::InnState,
     status: Vec<skill::MemberStatus>,
     inn: Option<inn::Inn>,
@@ -139,6 +140,11 @@ fn open_event(
         conversation,
         cards,
         scene,
+        summary_path: directory.join(
+            summary_path
+                .file_name()
+                .ok_or("missing summary file name")?,
+        ),
         directory,
         area_path: path,
         inn_state,
@@ -247,11 +253,7 @@ fn view(session: &AreaSession) -> Result<Value, String> {
     if !session.conversation.audio.is_empty() {
         result["audio"] = json!(session.conversation.audio);
     }
-    if session.scene.wsn_files.is_some()
-        && result["phase"] == "area"
-        && result["finished"] != true
-        && session.inn.is_some()
-    {
+    if result["finished"] != true && wsn_checkpoint::can_save(session) {
         result["can_save"] = json!(true);
     }
     if result["phase"] == "area" && !session.status.is_empty() {
@@ -1074,13 +1076,14 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 inn.discard_checkpoint(expected)?;
                 return Ok(json!({"adventure_discarded": true}));
             }
-            if inn.checkpoint().is_some_and(wsn_checkpoint::is_wsn) {
+            if inn.checkpoint().is_some_and(wsn_checkpoint::is_area) {
                 let (opened, result) = wsn_checkpoint::resume(inn)?;
                 *session = Some(Session::Area(opened));
                 return Ok(result);
             }
             let (opened, title, mut result) = scenario_runtime::resume_next(inn)?;
             result["scenario_path"] = json!(opened.summary_path());
+            result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
             *session = Some(Session::Next {
                 title,
@@ -1113,10 +1116,10 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some(command @ ("save_adventure" | "suspend")) => {
             match session.as_mut() {
                 Some(Session::Next { session, .. }) => session.save_adventure()?,
-                Some(Session::Area(session)) if session.scene.wsn_files.is_some() => {
+                Some(Session::Area(session)) => {
                     wsn_checkpoint::save(session)?;
                 }
-                _ => return Err("no active NEXT session".into()),
+                _ => return Err("no active adventure session".into()),
             }
             if command == "suspend" {
                 *session = None;
@@ -1179,11 +1182,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     return Err("inn editing session has no working save".into());
                 }
                 if let Some(checkpoint) = inn.checkpoint() {
-                    let format = if wsn_checkpoint::is_wsn(checkpoint) {
-                        "WSN"
-                    } else {
-                        "NEXT"
-                    };
+                    let format = wsn_checkpoint::format(checkpoint).label();
                     return Err(format!(
                         "this inn has a saved {format} adventure; use resume or discard_adventure"
                     ));
@@ -1281,7 +1280,12 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 }
             }
             let mut opened = open_event(path, summary, wsn_files, inn_state, inn)?;
-            let result = advance_area(&mut opened)?;
+            let mut result = advance_area(&mut opened)?;
+            result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {
+                Format::Wsn.label()
+            } else {
+                Format::Classic.label()
+            });
             if command == "preview"
                 && !matches!(
                     result["phase"].as_str(),

@@ -894,7 +894,7 @@ def check_edit_adventures(directory):
         assert returned["result"]["inn_saved"]
         assert request("inn_get")["result"]["money"] == 4000 + reward * 2
 
-    # Classic still has no adventure checkpoint; its normal win stays staged.
+    # Classic dialogue can be suspended without committing the departure inn.
     from coupon_roundtrip import write_classic_area
     from dialogue import message, node
     classic = directory / "Classic手動保存"
@@ -906,12 +906,16 @@ def check_edit_adventures(directory):
     state = request("inn_add_member", name="確認", revision=state["revision"])["result"]
     request("inn_edit_begin", revision=state["revision"], edit_id=ids[2])["result"]
     before = path.read_bytes()
-    opened, denied, returned = engine_requests(
-        dict(command="start", path=str(classic / "Summary.wsm"), inn_path=str(path), edit_id=ids[2]),
-        dict(command="suspend"), CHOOSE,
+    target = dict(inn_path=str(path), edit_id=ids[2])
+    opened, stopped = engine_requests(
+        dict(command="start", path=str(classic / "Summary.wsm"), **target),
+        dict(command="suspend"),
     )
+    resumed, returned = engine_requests(dict(command="resume", **target), CHOOSE)
     assert opened["result"]["message"] == "帰宿します。"
-    assert "error" in denied
+    assert stopped["result"]["phase"] == "suspended"
+    assert resumed["result"]["scenario_format"] == "Classic"
+    assert resumed["result"]["message"] == opened["result"]["message"]
     assert returned["result"]["inn_saved"]
     assert path.read_bytes() == before
     work = request("inn_edit_status", edit_id=ids[2])["result"]
