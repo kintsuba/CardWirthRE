@@ -23,7 +23,7 @@ def check_management(directory):
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
-                         supports_dismiss_adventurer=True, supports_dissolve_party=True,
+                         supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True,
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
     original = path.read_bytes()
@@ -74,6 +74,9 @@ def check_management(directory):
                             ("inn_set_party_money", dict(money=0))):
         assert "saved NEXT adventure" in request(command, revision=checkpoint["revision"],
                                                   **fields)["error"]
+    assert "suspended adventure" in request("inn_save_snapshot",
+                                           revision=checkpoint["revision"])["error"]
+    assert request("inn_snapshot_status")["result"]["exists"] is False
     assert path.read_bytes() == original
 
 
@@ -92,6 +95,15 @@ def check_existing_inn(directory):
     assert legacy["adventurers"] == []
     assert legacy["money"] == 500
     assert legacy["shared_money"] == 0
+
+    # The slot stores pre-feature inn versions without re-encoding them.
+    old_bytes = path.read_bytes()
+    old_slot = request("inn_save_snapshot", revision=legacy["revision"])["result"]
+    assert path.with_name(f".{path.name}.manual-save").read_bytes() == old_bytes
+    restored = request("inn_restore_snapshot", snapshot_revision=old_slot["snapshot_revision"],
+                       destination=str(directory / "移行確認の宿.json"), name="移行確認の宿")["result"]
+    assert restored["members"] == legacy["members"] and restored["money"] == 500
+    assert path.read_bytes() == old_bytes
 
     # An inn with a configured reserve keeps it distinct across writes and reopenings.
     save = json.loads(path.read_bytes())
@@ -271,6 +283,7 @@ def check_inventory(directory):
         return dict(card_index=index, member_slot=slot, kind=kind, quantity=quantity)
 
     check_storage(path, view, directory)
+    check_snapshot(path, view, directory)
 
     original = path.read_bytes()
     assert "move 0:" in bulk(view["revision"], [row(0, 3), row(1, 1)])["error"]
@@ -528,6 +541,91 @@ def check_formation_funds(directory):
     state = request("inn_get")["result"]
     state = request("inn_enlist_adventurer", adventurer_id=1, revision=state["revision"])["result"]
     funds(state, 9_999_999, 99)
+
+
+def check_snapshot(path, view, directory):
+    request = inn_requests(path)
+    slot_path = path.with_name(f".{path.name}.manual-save")
+    initial = path.read_bytes()
+    assert request("inn_snapshot_status")["result"] == dict(
+        exists=False, saved_at_unix=None, snapshot_revision=None)
+
+    # A v8 inn with storage, backpack, party and split funds.
+    moved = request("inn_move_storage_cards", revision=view["revision"], source="backpack",
+                    moves=[dict(kind="item", card_index=0, quantity=2)])["result"]
+    data = json.loads(path.read_bytes())
+    data["shared_money"], data["party"]["money"] = 126, 874
+    path.write_text(json.dumps(data), encoding="utf-8")
+    saved_view = request("inn_inventory")["result"]
+    assert "changed by another session" in request("inn_save_snapshot",
+                                                  revision=moved["revision"])["error"]
+    assert not slot_path.exists()
+    slot_path.mkdir()
+    before_failed_write = path.read_bytes()
+    assert "regular file" in request("inn_save_snapshot", revision=saved_view["revision"])["error"]
+    assert slot_path.is_dir() and before_failed_write == path.read_bytes()
+    slot_path.rmdir()
+    current = path.read_bytes()
+    slot = request("inn_save_snapshot", revision=saved_view["revision"])["result"]
+    assert slot["exists"] and slot["saved_at_unix"] > 0
+    assert slot_path.read_bytes() == current == path.read_bytes()
+    assert request("inn_snapshot_status")["result"] == slot
+
+    # Automatic writes never move the manual save point.
+    changed = request("inn_set_party_money", revision=saved_view["revision"], money=50)["result"]
+    source_after_change = path.read_bytes()
+    assert request("inn_snapshot_status")["result"] == slot
+    assert slot_path.read_bytes() == current
+
+    restore_path = directory / "復元の宿.json"
+    def restore(dest=restore_path, name="復元の宿", revision=slot["snapshot_revision"]):
+        return request("inn_restore_snapshot", destination=str(dest), name=name,
+                       snapshot_revision=revision)
+
+    assert "different name" in restore(name=data["name"])["error"]
+    assert "destination already exists" in restore(dest=path)["error"]
+    assert "error" in restore(dest=directory / "存在しないフォルダ" / "復元.json")
+    assert "changed by another session" in restore(revision="obsolete")["error"]
+    assert path.read_bytes() == source_after_change and slot_path.read_bytes() == current
+    assert not restore_path.exists()
+
+    for bad in (b'{broken', json.dumps(dict(data, version=500)).encode("utf-8")):
+        slot_path.write_bytes(bad)
+        token = request("inn_snapshot_status")["result"]["snapshot_revision"]
+        assert "error" in restore(revision=token)
+        assert not restore_path.exists()
+        assert path.read_bytes() == source_after_change and slot_path.read_bytes() == bad
+    slot_path.write_bytes(current)
+
+    result = restore()["result"]
+    assert result["name"] == "復元の宿" and result["members"] == changed["members"]
+    assert (result["money"], result["shared_money"]) == (874, 126)
+    reopened = inn_requests(restore_path)("inn_inventory")["result"]
+    assert reopened["storage"] == saved_view["storage"] and reopened["backpack"] == saved_view["backpack"]
+    assert inn_requests(restore_path)("inn_get")["result"] == result
+    assert not reopened["has_checkpoint"]
+    assert path.read_bytes() == source_after_change and slot_path.read_bytes() == current
+    existing = restore_path.read_bytes()
+    assert "destination already exists" in restore()["error"]
+    assert restore_path.read_bytes() == existing
+
+    # A second explicit snapshot replaces only the slot, not the live inn.
+    newer = request("inn_save_snapshot", revision=changed["revision"])["result"]
+    assert newer["snapshot_revision"] != slot["snapshot_revision"]
+    assert "changed by another session" in restore(dest=directory / "旧世代.json")["error"]
+    assert path.read_bytes() == slot_path.read_bytes() == source_after_change
+
+    phase = directory / "手動セーブ中の冒険"
+    write_summary(phase, 70000, "冒険中は宿の手動セーブをしません。")
+    write_next_area(phase, next_message("冒険中です。", next_node(3, payload=b"\0")))
+    opened, denied = engine_requests(
+        dict(command="start", path=str(phase / "Summary.wsm"), inn_path=str(path)),
+        dict(command="inn_save_snapshot", inn_path=str(path), revision=changed["revision"]),
+    )
+    assert opened["result"]["message"] == "冒険中です。"
+    assert "active adventure" in denied["error"]
+    assert path.read_bytes() == slot_path.read_bytes() == source_after_change
+    path.write_bytes(initial)
 
 
 if __name__ == "__main__":

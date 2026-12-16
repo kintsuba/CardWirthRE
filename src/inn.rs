@@ -1,4 +1,5 @@
 mod adventurer;
+mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -48,6 +49,12 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
 
     let original = inn.original.as_ref().ok_or("inn does not exist")?;
     let has_checkpoint = inn.checkpoint().is_some();
+    if matches!(
+        command,
+        "inn_snapshot_status" | "inn_save_snapshot" | "inn_restore_snapshot"
+    ) {
+        return snapshot::manage(command, request, &inn, &state, original);
+    }
     if command == "inn_inventory" {
         return Ok(inventory_view(&state, original, has_checkpoint));
     }
@@ -254,6 +261,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "adventurers": member_views(&state.adventurers),
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,
+        "supports_inn_snapshots": true,
         "supports_shared_storage": true,
         "max_money": MAX_PARTY_MONEY,
         "has_checkpoint": has_checkpoint,
@@ -629,7 +637,7 @@ impl Inn {
         .map_err(|error| error.to_string())?;
         bytes.push(b'\n');
         let _lock = self.lock_current()?;
-        self.write_snapshot(&bytes)
+        self.write_snapshot_at(&self.path, &bytes)
             .map_err(|error| format!("{}: {error}", self.path.display()))?;
         Ok(bytes)
     }
@@ -674,13 +682,13 @@ impl Inn {
         }
     }
 
-    fn write_snapshot(&self, bytes: &[u8]) -> io::Result<()> {
+    fn write_snapshot_at(&self, destination: &Path, bytes: &[u8]) -> io::Result<()> {
         let (stage, mut file) = self.create_stage()?;
         let result = (|| {
             file.write_all(bytes)?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&stage, &self.path)
+            fs::rename(&stage, destination)
         })();
         if result.is_err() {
             let _ = fs::remove_file(stage);
