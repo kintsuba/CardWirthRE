@@ -650,6 +650,17 @@ struct MenuPosition {
     scale: u32,
 }
 
+pub(crate) fn validate_import_area(
+    summary: &Path,
+    scenario: &crate::scenario::Summary,
+) -> Result<(), String> {
+    let directory = summary.parent().ok_or("missing scenario directory")?;
+    let id = u32::try_from(scenario.start_area).map_err(|_| "invalid NEXT start area ID")?;
+    let (area, _) = Area::load(directory, id)?;
+    area.cards()?;
+    Ok(())
+}
+
 pub(crate) fn random_below(limit: u32) -> u32 {
     (RandomState::new().hash_one(0u8) % u64::from(limit)) as u32
 }

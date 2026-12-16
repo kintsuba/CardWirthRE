@@ -23,6 +23,7 @@ SUITES = (
     "background_inheritance",
     "suspend_area",
     "keyboard_progress",
+    "scenario_import",
 )
 
 

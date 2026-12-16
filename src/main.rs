@@ -3,6 +3,7 @@ mod event;
 mod event_commands;
 mod inn;
 mod scenario;
+mod scenario_import;
 mod scenario_runtime;
 mod skill;
 mod wsn;
@@ -27,7 +28,9 @@ fn scan(directory: &Path) -> Result<Value, String> {
             let item = item.map_err(|e| e.to_string())?;
             let kind = item.file_type().map_err(|e| e.to_string())?;
             if kind.is_dir() {
-                pending.push(fs::read_dir(item.path()).map_err(|e| e.to_string())?);
+                if !scenario_import::is_stage_name(&item.file_name()) {
+                    pending.push(fs::read_dir(item.path()).map_err(|e| e.to_string())?);
+                }
             } else if kind.is_file()
                 && (item.file_name().eq_ignore_ascii_case("summary.wsm")
                     || wsn::is_path(&item.path()))
@@ -998,6 +1001,9 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some("list") => scan(Path::new(
             req["directory"].as_str().ok_or("missing directory")?,
         )),
+        Some(command @ ("inspect_scenario_import" | "import_scenario")) => {
+            scenario_import::handle(command, &req)
+        }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             if !wsn::is_path(path)

@@ -359,6 +359,20 @@ Classic・NEXT・WSNで、現在の応答の `can_save` が `true` なら、`sav
 
 WSNの中断・再開では、カードごとのフラグ、ステップ、コモン変数と使用回数、プレイ中のシナリオ変数を保存時点から引き継ぎます。シナリオを終了して帰宿すると、カード内変数は各定義の `initialize` に従って保存または初期化されます。
 
+
+### シナリオの取り込み
+
+`inspect_scenario_import` で、ローカルのフォルダ、`Summary.wsm` / `Summary.xml`、`.wsn`、`.zip`、`.cab`、`.lzh`、`.lha` を検査します。Summaryファイルを指定したときは、その親フォルダが取り込み元になります。応答の `scenarios` には読み込めた全シナリオのタイトルと形式、`source_revision` には展開後の内容を照合するトークンが入ります。検査だけではシナリオ置き場は変更しません。
+
+`import_scenario` には同じ絶対パス、確認した `source_revision`、既存のシナリオ置き場の絶対パス `destination_directory` を渡します。変更・破損・非対応形式なら失敗し、再検査が必要です。検証できたファイル一式を新しいサブフォルダにまとめて配置し、`installed_path` と各シナリオの `path` を返します。同名のフォルダや取り込み元のデータは上書きしません。WSNは展開して入れ替えず、そのままコピーします。
+
+元データの読み出しと一時フォルダでの展開には上限があり、リンク、Windowsで衝突する名前、暗号化ZIP、分割CABなどは取り込めません。ZIP・CAB・LZHに入っている別のZIPなどは再帰展開しません（既存の読み込み形式であるWSNは対象）。RAR・7z・自己解凍書庫の展開には対応していません。成功はSummaryと開始エリアが読めることを示し、全イベントの互換性を保証するものではありません。
+
+```json
+{"version":1,"command":"inspect_scenario_import","path":"C:/Incoming/scenario.zip"}
+{"version":1,"command":"import_scenario","path":"C:/Incoming/scenario.zip","source_revision":"検査応答の値","destination_directory":"C:/CardWirth/Scenario"}
+```
+
 ## 宿と編成
 
 宿のパスはすべての宿管理コマンドで文字列の `inn_path` に渡します。応答には宿名 `name`、パーティの所持金 `money`、宿の共有資金 `shared_money`（新規作成と旧セーブでは 0 SP）、隊列順の `members`、登録順の待機冒険者 `adventurers`、中断データの有無 `has_checkpoint`、保存内容に対応する文字列 `revision` が入ります。旧データでは宿や冒険者の名前が `null` の場合があります。
