@@ -70,13 +70,13 @@ def check_menu_visibility_with_missing_flag(folder):
                      for name, default in (("表示", 1), ("非表示", 0)))
     summary.write_bytes(summary.read_bytes()[:-3] + compact(2) + flags + bytes(2))
     menus = [next_menu(name, next_message(name), x, flag=flag)
-             for name, x, flag in (("未定義の札", 50, "設定\\未定義"),
-                                   ("オンの札", 150, "表示"), ("オフの札", 250, "非表示"))]
+             for name, x, flag in (("未定義のカード", 50, "設定\\未定義"),
+                                   ("オンのカード", 150, "表示"), ("オフのカード", 250, "非表示"))]
     write_next_area(folder, next_message("準備"), menus)
     start = dict(command="start", path=str(summary), party_size=2)
     _, opened, selected = engine_requests(start, CHOOSE, dict(command="click", id=0))
-    assert [card["label"] for card in opened["cards"]] == ["未定義の札", "オンの札"], opened
-    assert selected["message"] == "未定義の札"
+    assert [card["label"] for card in opened["cards"]] == ["未定義のカード", "オンのカード"], opened
+    assert selected["message"] == "未定義のカード"
     write_next_area(folder, next_node(16, payload=next_text("設定\\未定義") + b"\x01"), menus)
     [failed] = engine_replies(start)
     assert "undefined NEXT flag" in failed["error"], failed
@@ -272,7 +272,7 @@ def check_cast_and_background_fixture(folder):
 
 def write_menu_controls_fixture(folder):
     write_summary(folder, 70000, "メニューカードの移動、操作制限、セリフの話者を確認します。")
-    write_test_item(folder, "確認札", "操作制限の確認用です。")
+    write_test_item(folder, "確認用カード", "操作制限の確認用です。")
 
     def dialogue(speaker, line, child, *, select=False):
         payload = bytes([speaker, 1]) + next_text("") + next_text(line) + bytes([select])
@@ -319,7 +319,7 @@ def check_menu_controls_fixture(folder):
                        equip_item, click(2), CHOOSE, click(0), click(3))
     )
     assert "disabled backpack access" in blocked["error"]
-    assert equipped["result"]["members"][0]["items"][0]["name"] == "確認札"
+    assert equipped["result"]["members"][0]["items"][0]["name"] == "確認用カード"
     for reply in (opened, moved, random, other, retained, unlocked, neighboring, returned):
         assert "error" not in reply, reply
     opened, moved, random, other, retained, unlocked, neighboring, returned = (
@@ -337,7 +337,7 @@ def check_menu_controls_fixture(folder):
         "backpack": False, "save": True, "camp": True,
     }
     assert returned["restrictions"] == {"backpack": False, "save": False, "camp": False}
-    assert unlocked["backpack"][0]["name"] == "確認札"
+    assert unlocked["backpack"][0]["name"] == "確認用カード"
     open_camp = dict(command="open_camp")
     opened, camp, hidden, table, _, locked, blocked = engine_replies(
         start, open_camp, click(0), dict(command="close_camp"),
@@ -403,10 +403,10 @@ def write_scene_assets_fixture(folder):
         return next_node(11, children=[child], payload=bytes([0, scope, 4, 2, 0])
                          + embedded_sound + b"\0\1" + damage)
 
-    card_event = effect(3, next_message("札を使った相手だけが傷を負います。"))
+    card_event = effect(3, next_message("カードを使った相手だけが傷を負います。"))
     heal = bytes([0, 8, 4, 0, 0, 0, 0, 0, 1]) + number(1)
-    item = (b"\x80\7\3" + number(0) + next_text("音の鳴る札") + b"\1"
-            + next_text("選んだ冒険者に効果がある道具です。")
+    item = (b"\x80\7\3" + number(0) + next_text("音の鳴るカード") + b"\1"
+            + next_text("選んだ冒険者に効果があるアイテムです。")
             + bytes([0, 2, 0, 0, 2, 4, 2, 0, 0, 1]) + heal + bytes(3)
             + embedded_sound + b"\1" + next_text("TestTone.wav") + bytes(3)
             + next_text(folder.name) + next_text("令和版CardWirth")
@@ -414,7 +414,7 @@ def write_scene_assets_fixture(folder):
             + bytes(7))
     (folder / "Item1.wid").write_bytes(item)
     (folder / "TestTone.wav").write_bytes(sound)
-    grant = next_node(27, children=[next_message("『音の鳴る札』を手札に配りました。")],
+    grant = next_node(27, children=[next_message("『音の鳴るカード』を手札に配りました。")],
                       payload=b"\1\1\2")
     # CWXEditor inserts a full-area empty image before overlays that inherit the background.
     empty = b"\1\0"  # Length-prefixed empty string with a terminator.
@@ -425,7 +425,7 @@ def write_scene_assets_fixture(folder):
     write_next_area(folder, opening, [
         next_menu("移動設定0", slide, 125, group="移動組"),
         next_menu("移動設定1", flip, 230, group="移動組"),
-        next_menu("札を受け取る", grant, 390),
+        next_menu("カードを受け取る", grant, 390),
         next_menu("ランダム効果", effect(1, next_message("一人が傷を負い、音が鳴ります。")), 505),
         next_menu("宿に戻る", next_node(3, payload=b"\0"), 505, y=260),
     ], auto_arrange=False)
@@ -487,7 +487,7 @@ def check_scene_assets_fixture(folder):
         movement, = view["visual_events"]
         assert movement["animation"] == animation
         assert movement["scene"]["cards"][0]["x"] == view["scene_cards"][0]["x"] == x
-    assert used["message"] == "札を使った相手だけが傷を負います。"
+    assert used["message"] == "カードを使った相手だけが傷を負います。"
     first, second = healed["skill_members"]
     assert first["hp"] == first["max_hp"] and second["hp"] < second["max_hp"]
     assert used["embedded_sounds"] == [dict(before_sound_index=0, sound_bytes=list(sound))] * 2
@@ -606,15 +606,15 @@ def write_test_item(folder, name, description, keycode=""):
 
 
 def write_item_overflow_probe(folder):
-    write_summary(folder, 70000, "手札の上限を超える道具を配り、荷物袋を調べます。")
-    write_test_item(folder, "配布確認の木札", "手札からあふれた分を調べるための道具です。")
+    write_summary(folder, 70000, "手札の上限を超えるアイテムを配り、荷物袋を調べます。")
+    write_test_item(folder, "配布確認の木札", "手札からあふれた分を調べるためのアイテムです。")
     check_bag = next_node(20, children=[
         next_message("共有荷物袋に余りがあります。", name="○"),
         next_message("共有荷物袋に余りはありません。", name="×"),
     ], payload=b"\1\1\3")
     give = next_node(27, children=[check_bag], payload=b"\1\x0a\2")
     write_next_area(folder, next_node(0, "Start"), [
-        next_menu("道具を10枚ずつ配る", give, 260),
+        next_menu("アイテムを10枚ずつ配る", give, 260),
         next_menu("宿に戻る", next_node(3, payload=b"\0"), 365),
     ], auto_arrange=False)
     return folder / "Summary.wsm"
@@ -629,7 +629,7 @@ def check_item_overflow_probe(summary):
 
 
 def write_equipped_item_fixture(folder, copies=1):
-    write_summary(folder, 70000, "冒険者の手札に道具を渡し、持ち主を調べて回収します。")
+    write_summary(folder, 70000, "冒険者の手札にアイテムを渡し、持ち主を調べて回収します。")
     write_test_item(folder, "調査員の木札", "調査員の目印です。", "調査員の印")
 
     def branch(op, payload, expected, continuation):
@@ -674,7 +674,7 @@ def check_equipped_item_fixture(folder):
         assert returned["inn_saved"]
 
         other = folder / f"reload-{count}"
-        write_summary(other, 70000, "別作品から道具の持ち主を調べます。")
+        write_summary(other, 70000, "別作品からアイテムの持ち主を調べます。")
         write_test_item(other, item["name"], "調査員の目印です。")
         write_next_area(other, next_node(20, children=[
             next_message("木札の持ち主は #M です。", name="○"),
@@ -694,7 +694,7 @@ def write_healing_items(folder):
     ):
         keycodes = b"\1" + next_text("リサイクル") if recycle else b"\0"
         item = (b"\x80\7\3" + number(0) + next_text(name) + compact(item_id)
-                + next_text("使った冒険者の生命点を回復します。")
+                + next_text("使った冒険者の生命力を回復します。")
                 + bytes([0, 2, 0, 0, 1, 4, 2, 0, 0, 1]) + heal + bytes(5)
                 + keycodes + bytes(2) + next_text(folder.name) + next_text("令和版CardWirth")
                 + bytes([0, 0, uses, uses, 0, 0, 0, 0]))
@@ -724,7 +724,7 @@ def check_member_card_use_with_camp_locked(folder):
 
 
 def write_item_use_fixture(folder):
-    write_summary(folder, 70000, "道具の回復効果と使用回数、荷物袋との移動を確認します。")
+    write_summary(folder, 70000, "アイテムの回復効果と使用回数、荷物袋との移動を確認します。")
     write_healing_items(folder)
     damage = bytes([0, 8, 4, 0, 0, 0, 0, 1, 1]) + number(8)
     opening = next_message("冒険者は負傷しています。傷薬を受け取って、荷物袋から手札に移してください。")
@@ -888,12 +888,12 @@ def check_battle_item_fixture(folder, *, remove_item=False):
 
 
 def write_branch_fixture(folder, average_threshold=3):
-    write_summary(folder, 70000, "レベル、ステップ、道具の所持分岐を確認します。")
+    write_summary(folder, 70000, "レベル、ステップ、アイテムの所持分岐を確認します。")
     summary = folder / "Summary.wsm"
     step = next_text("進み具合")
     # One numeric step (three values, default 1), no flags, and no level limits.
     summary.write_bytes(summary.read_bytes()[:-4] + b"\1" + step + b"\2\3\1\0\0\0")
-    write_test_item(folder, "分岐確認の木札", "分岐テスト用の道具。")
+    write_test_item(folder, "分岐確認の木札", "分岐テスト用のアイテム。")
 
     def branch(opcode, payload, succeeds, message, continuation):
         children = [next_message("予期しない分岐", name="○"),
@@ -937,8 +937,8 @@ def check_branch_fixture(folder):
 
 
 def write_field_search_fixture(folder):
-    write_summary(folder, 70000, "フィールド全体で道具と技能を調べます。")
-    write_test_item(folder, "探索確認の木札", "所持判定用の道具。")
+    write_summary(folder, 70000, "フィールド全体でアイテムと技能を調べます。")
+    write_test_item(folder, "探索確認の木札", "所持判定用のアイテム。")
     (folder / "Skill1.wid").write_bytes(skill_wid(folder.name)[:-1] + b"\0")
 
     def branch(opcode, count, scope, found, missing):
@@ -973,7 +973,7 @@ def check_field_search_fixture(folder):
 
 
 def write_battle_card_search_fixture(folder, *, teach_party=False):
-    write_summary(folder, 70000, "敵の道具・技能と召喚獣のキーコードを調べます。")
+    write_summary(folder, 70000, "敵のアイテム・技能と召喚獣のキーコードを調べます。")
     write_test_item(folder, "見張りの木札", "見張りが預かっている木札。", "木札の印")
     item = (folder / "Item1.wid").read_bytes()
     decoy = item.replace(next_text("見張りが預かっている木札。"), next_text("別の木札。"))
@@ -1117,7 +1117,7 @@ def write_battle_fixture(folder):
 def write_exploration_fixture(folder):
     write_summary(folder, 70000, "キーコード分岐、中毒の効果、効果中断を確認します。")
     keycode = "探索の手当て"
-    write_test_item(folder, keycode, "荷物袋に置く確認用の道具。")
+    write_test_item(folder, keycode, "荷物袋に置く確認用のアイテム。")
     (folder / "Skill1.wid").write_bytes(skill_wid(folder.name, keycode)[:-1] + b"\0")
 
     def branch(opcode, payload, yes, no):
@@ -1135,7 +1135,7 @@ def write_exploration_fixture(folder):
                    next_message("解毒できました。", interrupt, name="×"))
     cure = poison_effect(3, 2, 0, cured)
     injured = branch(47, b"\4\0", fail("○"),
-                     next_message("時間経過で生命点が減りました。", cure, name="×"))
+                     next_message("時間経過で生命力が減りました。", cure, name="×"))
     tick = next_node(45, children=[injured])
     poisoned = branch(47, b"\x08\0",
                       next_message("中毒になりました。", tick, name="○"), fail("×"))
@@ -1150,7 +1150,7 @@ def write_exploration_fixture(folder):
     call = next_node(54, children=[next_message("呼び出し元に戻りました。")], payload=b"\1")
 
     search_bag_only = branch(71, b"\1\2" + next_text(keycode), fail("○"),
-                             next_message("冒険者の手札に道具はありません。", name="×"))
+                             next_message("冒険者の手札にアイテムはありません。", name="×"))
     grant_skill = next_node(28, children=[next_message("準備できました。")], payload=b"\1\1\3")
     grant_item = next_node(27, children=[grant_skill], payload=b"\1\1\6")
     write_next_area(folder, grant_item, [next_menu("荷物袋との区別", search_bag_only, 120),
@@ -1168,8 +1168,8 @@ def check_exploration_fixture(folder):
     )
     assert replies[0]["phase"] == "skill_learning"
     assert [replies[index]["message"] for index in (1, 3, 5, 6, 7, 8)] == [
-        "準備できました。", "冒険者の手札に道具はありません。", "私が技能を持っています。",
-        "中毒になりました。", "時間経過で生命点が減りました。", "解毒できました。",
+        "準備できました。", "冒険者の手札にアイテムはありません。", "私が技能を持っています。",
+        "中毒になりました。", "時間経過で生命力が減りました。", "解毒できました。",
     ]
     assert replies[5]["speaker_slot"] == 1
     assert replies[9]["phase"] == "area"
@@ -1750,7 +1750,7 @@ def write_pocket_rewards_fixture(folder):
     (folder / "Beast1.wid").write_bytes(beast)
     skill_record = skill_wid(folder.name).replace(next_text(NAME), next_text("検証用の手当て"), 1)
     (folder / "Skill1.wid").write_bytes(skill_record[:-1] + b"\0")
-    write_test_item(folder, "範囲確認の札", "アイテムの所持範囲を確認します。")
+    write_test_item(folder, "範囲確認のカード", "アイテムの所持範囲を確認します。")
 
     def branch(op, payload, expected, continuation, failure="予期しない分岐です。", *, after_failure=()):
         error = next_message(failure, *after_failure)
@@ -1896,7 +1896,7 @@ def check_pocket_rewards_fixture(folder):
     assert items["message"] == "アイテムの判定と喪失の順序を確認しました。"
     bag_beast, bag_item = items["backpack"]
     assert [bag_beast] == beast["backpack"]
-    assert (bag_item["kind"], bag_item["name"], bag_item["quantity"]) == ("item", "範囲確認の札", 1)
+    assert (bag_item["kind"], bag_item["name"], bag_item["quantity"]) == ("item", "範囲確認のカード", 1)
     assert all(not member.get("items") for member in after_items["skill_members"])
     assert enemy_beast["message"] == "敵の召喚獣の付与・所持・喪失を確認しました。"
     assert [step["message"] for step in battle[:-1]] == [
@@ -1910,7 +1910,7 @@ def check_pocket_rewards_fixture(folder):
 
 
 def write_card_records_fixture(folder):
-    write_summary(folder, 70000, "召喚効果のある道具、召喚獣のキーコード、情報カードを確認します。")
+    write_summary(folder, 70000, "召喚効果のあるアイテム、召喚獣のキーコード、情報カードを確認します。")
     beast = beast_wid(folder.name, "小さな守り手", "回復を行う召喚獣。", "守り手の印")
     summon = bytes([8, 8, 4, 0, 0, 0, 0]) + number(1) + beast
     (folder / "Beast1.wid").write_bytes(beast)
@@ -2042,8 +2042,8 @@ def check_stamp_fixture(folder):
 
 
 def write_turn_fixture(folder, *, deep_tree=False):
-    write_summary(folder, 70000, "道具の回収と時限称号を確認します。")
-    write_test_item(folder, "回収確認の木札", "回収テスト用の道具。")
+    write_summary(folder, 70000, "アイテムの回収と時限称号を確認します。")
+    write_test_item(folder, "回収確認の木札", "回収テスト用のアイテム。")
     limited = next_text("：回収確認・2ターン")
     unlimited = next_text("；回収確認・期限なし")
 
@@ -2096,7 +2096,7 @@ def check_turn_fixture(folder):
 
 
 def write_background_recovery_fixture(folder):
-    write_summary(folder, 70000, "背景の重なりと生命点の回復を確認します。")
+    write_summary(folder, 70000, "背景の重なりと生命力の回復を確認します。")
 
     for name, width, height, color in [
         ("Blue.bmp", 632, 420, b"\x6e\x40\x20"), ("Orange.bmp", 124, 32, b"\x28\xa0\xeb"),
@@ -2122,11 +2122,11 @@ def write_background_recovery_fixture(folder):
         return next_node(11, children=[continuation], payload=b"\0\2\4\2\0\0\0\1" + motion)
 
     end = next_node(3, payload=b"\0")
-    healthy = next_node(47, children=[next_message("生命点が全回復しました。", end, name="○"),
+    healthy = next_node(47, children=[next_message("生命力が全回復しました。", end, name="○"),
                                       next_message("回復後も負傷しています。", name="×")], payload=b"\4\2")
     heal = effect(b"\0\x08\x07\0\0\0\0\0\2" + number(0), healthy)
     injured = next_node(47, children=[next_message("負傷しました。", heal, name="×"),
-                                      next_message("生命点が減っていません。", name="○")], payload=b"\4\2")
+                                      next_message("生命力が減っていません。", name="○")], payload=b"\4\2")
     damage = effect(b"\0\x08\x07\0\0\0\0\1\1" + number(10), injured)
     overlay = background(next_message("紫から緑の帯と白い文字を表示しました。", damage), gradient, title)
     layers = background(next_message("青い背景にオレンジの四角を重ねました。", overlay), blue, orange)
@@ -2148,7 +2148,7 @@ def check_background_recovery_fixture(folder):
     )
     assert (text["kind"], text["text"], text["font_size"]) == ("text", "背景セル確認", 24)
     assert injured["message"] == "負傷しました。"
-    assert healed["message"] == "生命点が全回復しました。"
+    assert healed["message"] == "生命力が全回復しました。"
     assert returned["finished"]
 
 
@@ -2211,7 +2211,7 @@ def write_step_ability_time_fixture(folder):
     numeric, labeled = map(next_text, ("数値", "段階"))
     labels = b"".join(map(next_text, ("初", "中", "終")))
     steps = (numeric + b"\2\5\0", labeled + b"\1\3" + labels + b"\0")
-    write_summary(folder, 70000, "ランダム値の代入、睡眠時の能力判定、時間経過による全滅を確認します。",
+    write_summary(folder, 70000, "ランダム値の代入、眠り時の能力判定、時間経過による全滅を確認します。",
                   next_steps=steps)
     summary = folder / "Summary.wsm"
 
@@ -2230,12 +2230,12 @@ def write_step_ability_time_fixture(folder):
     reset = bytes([3, 8, 7, 0, 0, 0, 0, 5]) + number(0)
     # Clear sleep after the check so the other menu entries start from the same state.
     inclusive = ability(
-        4, next_message("睡眠を含む判定に #m が成功しました。", effect(reset, next_node(0)), name="○"),
-        next_message("睡眠を含む判定は失敗しました。", effect(reset, next_node(0)), name="×"),
+        4, next_message("眠りを含む判定に #m が成功しました。", effect(reset, next_node(0)), name="○"),
+        next_message("眠りを含む判定は失敗しました。", effect(reset, next_node(0)), name="×"),
     )
     ordinary = ability(
         1, next_message("予期しない成功です。", name="○"),
-        next_message("全員睡眠中なので通常の判定は失敗しました。", inclusive, name="×"),
+        next_message("全員眠っているので通常の判定は失敗しました。", inclusive, name="×"),
     )
 
     poison = bytes([1, 8, 7, 0, 0, 0, 0, 2, 1]) + number(40)
@@ -2249,7 +2249,7 @@ def write_step_ability_time_fixture(folder):
         next_menu("ランダム代入", random_step(numeric, random_step(
             labeled, next_message("数値 $数値$ ・段階 $段階$"),
         )), 100),
-        next_menu("睡眠と判定", effect(sleep, ordinary), 235),
+        next_menu("眠りと判定", effect(sleep, ordinary), 235),
         next_menu("探索で時間経過", confirm_field, 365),
         next_menu("戦闘で時間経過", next_node(2, payload=b"\1"), 500),
     ])
@@ -2293,11 +2293,11 @@ def check_step_ability_time_fixture(folder):
     assert replies[2]["message"] in {
         f"数値 {number} ・段階 {label}" for number in range(5) for label in ("初", "中", "終")
     }
-    assert replies[4]["message"] == "全員睡眠中なので通常の判定は失敗しました。"
+    assert replies[4]["message"] == "全員眠っているので通常の判定は失敗しました。"
     assert replies[5]["spans"][0]["text"] in (
-        "睡眠を含む判定に ナギ が成功しました。",
-        "睡眠を含む判定に ソラ が成功しました。",
-        "睡眠を含む判定は失敗しました。",
+        "眠りを含む判定に ナギ が成功しました。",
+        "眠りを含む判定に ソラ が成功しました。",
+        "眠りを含む判定は失敗しました。",
     )
     assert replies[-1]["phase"] == "game_over" and replies[-1]["finished"]
     assert inn.read_bytes() == before
@@ -2376,25 +2376,25 @@ def write_ailments_fixture(folder):
     awake = check([(9, False), (0, True)], next_message("ダメージで目が覚めました。"))
     damage = effect([motion(0, 1, 1, b"\1")], awake)
     sleeping = check([(9, True), (12, False), (1, True), (2, True)],
-                     next_message("混乱から睡眠に変わりました。", damage))
+                     next_message("混乱から眠りに変わりました。", damage))
     sleep = effect([motion(3, 0, 3)], sleeping)
     confused = check([(12, True), (0, True)], next_message("混乱しました。", sleep))
     confuse = effect([motion(3, 1, 3)], confused)
 
     expired = check([(10, False), (16, False), (18, False), (0, True)],
-                    next_message("時間経過で沈黙と魔法無効化が解除されました。"))
+                    next_message("時間経過で沈黙と魔法無効が解除されました。"))
     tick = next_node(45, children=[expired])
     remaining = check([(10, False), (16, True), (18, True), (0, True)],
-                      next_message("束縛だけ解除されました。", tick))
+                      next_message("呪縛だけ解除されました。", tick))
     release = effect([motion(4, 1, 0)], remaining)
     afflicted = check([(10, True), (16, True), (18, True), (1, True), (2, True)],
-                      next_message("束縛・沈黙・魔法無効化が有効です。", release))
+                      next_message("呪縛・沈黙・魔法無効が有効です。", release))
     magic = effect([motion(4, action, 1) for action in (0, 2, 6)], afflicted)
 
     write_next_area(folder, next_message("左の冒険者で状態異常を確認します。"), [
         next_menu("麻痺と治療", select_first(paralyze), 80),
-        next_menu("混乱と睡眠", select_first(confuse), 260),
-        next_menu("束縛と沈黙", select_first(magic), 440),
+        next_menu("混乱と眠り", select_first(confuse), 260),
+        next_menu("呪縛と沈黙", select_first(magic), 440),
         next_menu("宿に戻る", next_node(3, payload=b"\0"), 530),
     ])
     return folder / "Summary.wsm"
@@ -2411,8 +2411,8 @@ def check_ailments_fixture(folder):
     paralysis, cured, _, confusion, sleep, awake, _, bound, released, expired, _, end = replies[2:]
     assert [reply["message"] for reply in (paralysis, cured, confusion, sleep, awake, bound, released, expired)] == [
         "麻痺で行動できなくなりました。", "麻痺が解除されました。", "混乱しました。",
-        "混乱から睡眠に変わりました。", "ダメージで目が覚めました。", "束縛・沈黙・魔法無効化が有効です。",
-        "束縛だけ解除されました。", "時間経過で沈黙と魔法無効化が解除されました。",
+        "混乱から眠りに変わりました。", "ダメージで目が覚めました。", "呪縛・沈黙・魔法無効が有効です。",
+        "呪縛だけ解除されました。", "時間経過で沈黙と魔法無効が解除されました。",
     ]
     assert end["finished"]
 
@@ -2491,7 +2491,7 @@ def check_enhancements_fixture(folder):
 
 
 def write_effect_attributes_fixture(folder):
-    write_summary(folder, 70000, "魔法無効化、炎への耐性、冷気への弱点を確認します。")
+    write_summary(folder, 70000, "魔法無効、炎への耐性、冷気への弱点を確認します。")
     failure = next_message("予期しない分岐です。")
 
     def check(status, expected, continuation, *, scope=0):
@@ -2517,7 +2517,7 @@ def write_effect_attributes_fixture(folder):
     remove_antimagic = motion(4, 7, number(0))
 
     start_battle = next_node(2, payload=b"\1")
-    ready = next_message("魔法無効化中は魔法を防ぎ、魔法的物理は通りました。", start_battle)
+    ready = next_message("魔法無効中は魔法を防ぎ、魔法的物理は通りました。", start_battle)
     party = effect(4, [unbind, remove_antimagic], ready, scope=2)
     party = effect(2, [bind], check(10, True, party, scope=2), scope=2)
     for attribute in (3, 1):
@@ -2571,7 +2571,7 @@ def check_effect_attributes_fixture(folder):
         dict(command="click", id=0), CHOOSE, CHOOSE, CHOOSE,
     )
     assert opening["phase"] == "message"
-    assert magic["message"] == "魔法無効化中は魔法を防ぎ、魔法的物理は通りました。", magic
+    assert magic["message"] == "魔法無効中は魔法を防ぎ、魔法的物理は通りました。", magic
     assert elements["message"] == "番兵は炎の中毒を防ぎ、冷気の暴露は受けました。", elements
     assert elements["battle"]["enemies"][0]["face_up_turns"] == 6
     assert weakness["message"] == "冷気に弱い番兵だけが倒れました。", weakness

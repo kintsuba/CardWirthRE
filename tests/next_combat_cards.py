@@ -19,7 +19,7 @@ TITLE = "NEXT戦闘とカード"
 CLASSIC_TITLE = "クラシック戦闘・再検証"
 COMPANION_TITLE = "NEXT同行キャスト"
 HEAL = "仲間の傷薬"
-ATTACK = "一斉攻撃の札"
+ATTACK = "一斉攻撃のカード"
 BEAST = "灯火の精"
 ENEMY_ITEM = "番人の小石"
 
@@ -126,9 +126,9 @@ def write_fixture(folder):
     (folder / "Item1.wid").write_bytes(card(folder, 3, 1, HEAL, 2, life_motion(0, 0, 2)))
     (folder / "Item2.wid").write_bytes(card(
         folder, 3, 2, ATTACK, 3, life_motion(1, 500), all_targets=True,
-        events=[next_message("攻撃札の使用時イベントです。")], keycodes=["訓練攻撃"],
+        events=[next_message("攻撃カードの使用時イベントです。")], keycodes=["訓練攻撃"],
     ))
-    pending = next_message("全員が負傷しています。傷薬で仲間一人を治し、一斉攻撃の札を戦闘で使ってください。")
+    pending = next_message("全員が負傷しています。傷薬で仲間一人を治し、一斉攻撃のカードを戦闘で使ってください。")
     pending = effect(2, life_motion(1, 8), pending)
     for item_id in (2, 1):
         pending = next_node(27, children=[pending], payload=bytes([item_id, 1, 2]))
@@ -180,7 +180,7 @@ def verify_fixture(summary):
                for enemy in combat["battle"]["enemies"]), combat
     assert len(results) == len(replies) - 1, [r["error"] for r in replies if "error" in r]
     assert [result["message"] for result in results[6:-1]] == [
-        "攻撃札の使用時イベントです。", "戦闘が攻撃のキーコードに反応しました。",
+        "攻撃カードの使用時イベントです。", "戦闘が攻撃のキーコードに反応しました。",
         "番人が攻撃のキーコードに反応しました。", "番人の死亡時イベントです。",
         "番人の死亡時イベントです。", "カードの訓練に勝利しました。",
     ], results
@@ -313,7 +313,7 @@ def write_classic_fixture(folder, *, check_packages=False):
             + number(1) + number(17) + bytes(20)
             + number(6) * 6 + bytes(20) + b"\1" + number(40) + bytes(64))
     (folder / "Mate1.wid").write_bytes(body)
-    potion = (b"\3" + image + field(HEAL) + number(40001) + field("仲間一人の生命点を回復します。")
+    potion = (b"\3" + image + field(HEAL) + number(40001) + field("仲間一人の生命力を回復します。")
               + number(0) + number(1) + bytes([0, 0, 2, 4, 2])
               + number(0) + b"\0" + number(1) + life_motion(0, 0, 2)
               + bytes(12) + no_sound * 2 + field("") * 5 + b"\0" + field(folder.name) + field("令和版CardWirth")
@@ -392,7 +392,7 @@ def verify_classic_fixture(summary):
 
 
 def verify_classic_item_grant(folder):
-    write_summary(folder, 40000, "道具の配布先と手札上限を確認します。")
+    write_summary(folder, 40000, "アイテムの配布先と手札上限を確認します。")
     item_name = "渡された傷薬"
     (folder / "Item1.wid").write_bytes(
         classic_combat_card(3, item_name, 2, life_motion(0, 0, 2))
@@ -415,7 +415,7 @@ def verify_classic_item_grant(folder):
     to_selected = give(0, 2, hide)
     select = node(12, "", [node(0, "○", [to_selected])], b"\0\0")
     write_classic_area(folder, select)
-    failed = classic_message("敵の道具を確認できませんでした。")
+    failed = classic_message("敵のアイテムを確認できませんでした。")
     succeeded = classic_message("戦闘中にも配布しました。")
     selected_item = number(1) * 2 + b"\0"
     after_removal = classic_boolean(20, selected_item, failed, succeeded)
@@ -506,7 +506,7 @@ def write_classic_branch_fixture(folder):
 
     enemy = classic_cast("番人", 1, sleeping=True)
     (folder / "Mate1.wid").write_bytes(enemy[:1] + image + enemy[5:])
-    attack = classic_combat_card(3, "試験の札", 3, life_motion(1, 50, 0))
+    attack = classic_combat_card(3, "試験のカード", 3, life_motion(1, 50, 0))
     (folder / "Item1.wid").write_bytes(attack[:1] + image + attack[5:])
     # A false CheckStep filters the first branch with the same label.
     fail = node(72, "○", [classic_message("判定に失敗しました。")],
@@ -546,7 +546,7 @@ def verify_classic_branch_fixture(summary):
     repeated = engine_requests(*requests[:6], dict(command="click", id=3))[-1]
     assert repeated["message"] == flags["message"], repeated
     assert battle["message"] == "戦闘でもステップは2です。", battle
-    hand = next(i for i, card in enumerate(ready["battle_hands"][0]) if card["name"] == "試験の札")
+    hand = next(i for i, card in enumerate(ready["battle_hands"][0]) if card["name"] == "試験のカード")
     order = dict(command="set_battle_action", member_slot=0, hand_index=hand, enemy_id=0)
     *_, won, moved, destination, returned = engine_requests(
         *requests, order, dict(command="start_battle_round"), CHOOSE, CHOOSE,
@@ -575,7 +575,7 @@ def write_classic_condition_fixture(folder):
     wake = bytes([3, 8, 4, 0, 0, 0, 0, 5]) + number(0)
 
     def status_check(scope, expected, child):
-        failed = classic_effect(2, [wake], classic_message("睡眠の判定に失敗しました。"))
+        failed = classic_effect(2, [wake], classic_message("眠りの判定に失敗しました。"))
         yes, no = (child, failed) if expected else (failed, child)
         return classic_boolean(47, bytes([9, scope]), yes, no)
 
@@ -658,15 +658,15 @@ def write_classic_search_fixture(folder):
     item = classic_combat_card(3, "通行証", 1, life_motion(0, 0, 2), keycode="通行許可")
     (folder / "Item1.wid").write_bytes(item[:1] + image + item[5:])
     failed_keycode = classic_message("キーコードの判定に失敗しました。")
-    found = classic_message("道具のキーコード「通行許可」が見つかりました。")
+    found = classic_message("アイテムのキーコード「通行許可」が見つかりました。")
     items_only = classic_boolean(71, b"\2\2" + field("通行許可"), found, failed_keycode)
     skills_only = classic_boolean(71, b"\2\1" + field("通行許可"), failed_keycode, items_only)
     issue_pass = node(27, "", [skills_only], number(1) * 2 + b"\3")
 
-    item = classic_combat_card(3, "見回りの札", 1, life_motion(0, 0, 2), card_id=2)
+    item = classic_combat_card(3, "見回りのカード", 1, life_motion(0, 0, 2), card_id=2)
     (folder / "Item2.wid").write_bytes(item[:1] + image + item[5:])
-    failed_item = classic_message("道具の所持・喪失の判定に失敗しました。")
-    done = classic_message("荷物袋と手札を調べ、見回りの札をすべて取り除きました。")
+    failed_item = classic_message("アイテムの所持・喪失の判定に失敗しました。")
+    done = classic_message("荷物袋と手札を調べ、見回りのカードをすべて取り除きました。")
 
     def item_payload(quantity, scope):
         return number(2) + number(quantity) + bytes([scope])
@@ -683,7 +683,7 @@ def write_classic_search_fixture(folder):
     write_classic_area(folder, classic_message("選択と所持分岐を確認します。"), [
         classic_combat_menu("道案内人を選ぶ", join, 115, image),
         classic_combat_menu("キーコード確認", issue_pass, 235, image),
-        classic_combat_menu("道具を確かめる", distribute, 355, image),
+        classic_combat_menu("アイテムを確かめる", distribute, 355, image),
         classic_combat_menu("宿へ戻る", node(3, "", [], b"\0"), 475, image),
     ])
     return summary
@@ -694,11 +694,11 @@ def verify_classic_search_fixture(summary):
     *_, selected = engine_requests(start, CHOOSE, dict(command="click", id=0))
     assert selected["message"] == "眠っているレベル2の道案内人を選びました。", selected
     *_, found = engine_requests(start, CHOOSE, dict(command="click", id=1))
-    assert found["message"] == "道具のキーコード「通行許可」が見つかりました。", found
+    assert found["message"] == "アイテムのキーコード「通行許可」が見つかりました。", found
     click = dict(command="click", id=2)
     *_, first, _, repeated = engine_requests(start, CHOOSE, click, CHOOSE, click)
     for result in (first, repeated):
-        assert result["message"] == "荷物袋と手札を調べ、見回りの札をすべて取り除きました。", result
+        assert result["message"] == "荷物袋と手札を調べ、見回りのカードをすべて取り除きました。", result
         assert not result["backpack"] and not any(member.get("items") for member in result["members"]), result
 
 
@@ -1185,7 +1185,7 @@ def verify_classic_vanish_target(folder):
     (folder / "Mate2.wid").write_bytes(
         classic_cast("残る的", 2, hp=1000, max_hp=1000, sleeping=True),
     )
-    blade = classic_combat_card(3, "消去の札", 3, vanish)
+    blade = classic_combat_card(3, "消去のカード", 3, vanish)
     (folder / "Item1.wid").write_bytes(blade)
     death = classic_event(1, classic_message("消えた敵の死亡イベント"))
     (folder / "Battle1.wid").write_bytes(
@@ -1199,7 +1199,7 @@ def verify_classic_vanish_target(folder):
     begin = dict(click, id=3)
     _, battle = engine_requests(start, begin)
     hand = next(index for index, card in enumerate(battle["battle_hands"][0])
-                if card["name"] == "消去の札")
+                if card["name"] == "消去のカード")
     order = dict(command="set_battle_action", member_slot=0, hand_index=hand, enemy_id=0)
     _, _, _, death_message, after = engine_requests(
         start, begin, order, dict(command="start_battle_round"), CHOOSE,
@@ -1225,9 +1225,9 @@ def verify_classic_vanished_card_owner(folder):
     write_summary(folder, 40000, "カードの使用者が消去されたときの使用回数を確認します。")
     vanish = b"\x06" + bytes(7)
     for index, (name, rarity, motion) in enumerate([
-        ("消去するプレミア札", 2, vanish),
-        ("残るプレミア札", 2, life_motion(0, 1)),
-        ("レア札", 1, life_motion(0, 1)),
+        ("消去するプレミアカード", 2, vanish),
+        ("残るプレミアカード", 2, life_motion(0, 1)),
+        ("レアカード", 1, life_motion(0, 1)),
     ], 1):
         card = classic_combat_card(3, name, 1, motion, rarity=rarity)
         offset = 5 + len(field(name))
@@ -1244,7 +1244,7 @@ def verify_classic_vanished_card_owner(folder):
     assert all("result" in reply for reply in (initial, after, other)), (initial, after, other)
     assert "error" in refused, refused
     assert after["result"]["skill_members"][0]["vanished"]
-    assert [card["name"] for card in after["result"]["backpack"]] == ["残るプレミア札"]
+    assert [card["name"] for card in after["result"]["backpack"]] == ["残るプレミアカード"]
     assert other["result"]["item_used"]["member_slot"] == 1
 
 
@@ -1559,7 +1559,7 @@ if __name__ == "__main__":
             verify_classic_event_end(Path(folder) / "クラシック戦闘判定と敗北")
             verify_event_end_fixture(write_event_end_fixture(Path(folder) / "NEXT技能喪失と戦闘判定"))
             verify_classic_vanish_target(Path(folder) / "クラシック対象消去")
-            verify_classic_vanished_card_owner(Path(folder) / "対象消去と使用中の道具")
+            verify_classic_vanished_card_owner(Path(folder) / "対象消去と使用中のアイテム")
             verify_classic_companion_vanish(Path(folder) / "同行者の対象消去")
             verify_checkpoint(Path(folder) / "NEXT中断再開")
     print("Classic and NEXT combat cards, battle events, summons and escape passed")

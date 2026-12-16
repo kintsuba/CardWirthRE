@@ -28,7 +28,7 @@
         <Set type="Variant" variant="結果">
           <Expression>IF(VAR("三分の一") = 0.3333333333333333333333333333, "28桁", "未計算") ~ NEWLINE ~ AT(LMID(LLEFT(VAR("一覧"), 2), 2), 1) ~ LRIGHT(VAR("一覧"), 1)</Expression>
         </Set>
-        <Talk type="Message"><Text>@旧値@ / @十進値@ / @一覧@ / @結果@ / @札情報@</Text></Talk>
+        <Talk type="Message"><Text>@旧値@ / @十進値@ / @一覧@ / @結果@ / @カード情報@</Text></Talk>
       </ContentsLine></Contents></Event></Events>
     </MenuCard>
     <MenuCard>
@@ -44,21 +44,21 @@
       </ContentsLine></Contents></Event></Events>
     </MenuCard>
     <MenuCard>
-      <Property><Name>参照札を受け取る</Name></Property>
+      <Property><Name>参照用カードを受け取る</Name></Property>
       <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
         <Get type="Item" id="1" number="2" targets="Backpack"/>
       </Contents></Event></Events>
     </MenuCard>
     <MenuCard>
-      <Property><Name>荷物袋の札を参照</Name></Property>
+      <Property><Name>荷物袋のカードを参照</Name></Property>
       <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
         <Branch type="KeyCode" keyCode="観測" targetkc="Backpack" effectCardType="Item" selectcard="True">
           <Contents>
             <ContentsLine>
               <Start name="○"/>
-              <Set type="Variant" variant="札情報"><Expression>SELECTEDCARD()</Expression></Set>
+              <Set type="Variant" variant="カード情報"><Expression>SELECTEDCARD()</Expression></Set>
               <Set type="Variant" variant="参照結果">
-                <Expression>CARDNAME(VAR("札情報")) ~ " / " ~ CARDTYPE(VAR("札情報")) ~ " / " ~ CARDRARITY(VAR("札情報")) ~ " / " ~ CARDPRICE(VAR("札情報")) ~ " / " ~ CARDLEVEL(VAR("札情報")) ~ " / " ~ CARDCOUNT(VAR("札情報")) ~ " / " ~ KEYCODETEXT(VAR("札情報"), 1) ~ " / " ~ KEYCODETEXT(VAR("札情報"), 99) ~ " / " ~ FINDKEYCODE(VAR("札情報"), "観**[測]") ~ " / " ~ FINDKEYCODE(VAR("札情報"), "観測*", 2) ~ " / " ~ FINDKEYCODE(VAR("札情報"), "観*", 9)</Expression>
+                <Expression>CARDNAME(VAR("カード情報")) ~ " / " ~ CARDTYPE(VAR("カード情報")) ~ " / " ~ CARDRARITY(VAR("カード情報")) ~ " / " ~ CARDPRICE(VAR("カード情報")) ~ " / " ~ CARDLEVEL(VAR("カード情報")) ~ " / " ~ CARDCOUNT(VAR("カード情報")) ~ " / " ~ KEYCODETEXT(VAR("カード情報"), 1) ~ " / " ~ KEYCODETEXT(VAR("カード情報"), 99) ~ " / " ~ FINDKEYCODE(VAR("カード情報"), "観**[測]") ~ " / " ~ FINDKEYCODE(VAR("カード情報"), "観測*", 2) ~ " / " ~ FINDKEYCODE(VAR("カード情報"), "観*", 9)</Expression>
               </Set>
               <Talk type="Message"><Text>@参照結果@</Text></Talk>
             </ContentsLine>
@@ -67,7 +67,7 @@
               <Set type="Variant" variant="参照結果">
                 <Expression>CARDNAME(SELECTEDCARD()) ~ " / " ~ CARDTYPE(SELECTEDCARD()) ~ " / " ~ CARDCOUNT(SELECTEDCARD())</Expression>
               </Set>
-              <Talk type="Message"><Text>札なし @参照結果@</Text></Talk>
+              <Talk type="Message"><Text>カードなし @参照結果@</Text></Talk>
             </ContentsLine>
           </Contents>
         </Branch>

@@ -18,7 +18,7 @@ from dialogue import field, message, node, number
 
 NAME = "旅の手当て"
 SKILL = {"kind": "skill", "id": 1, "name": NAME, "quantity": 1}
-ITEM = {"id": 1, "name": "検証用の道具", "quantity": 2}
+ITEM = {"id": 1, "name": "検証用のアイテム", "quantity": 2}
 CLICK = {"command": "click", "id": 0}
 
 
@@ -314,7 +314,7 @@ def check_shared_keycodes(directory):
     keycode = "解錠"
     next_item = (
         bytes([128, 7, 3]) + number(0) + next_text(item_name) + compact(1)
-        + next_text("検証用の道具。") + bytes(15) + b"\1" + next_text(keycode)
+        + next_text("検証用のアイテム。") + bytes(15) + b"\1" + next_text(keycode)
         + bytes(2) + next_text(folder.name) + next_text("令和版CardWirth") + bytes(8)
     )
     item_file = folder / "Item1.wid"
@@ -357,7 +357,7 @@ def check_shared_keycodes(directory):
 
     # IDs differ across formats. Two NEXT copies and one matching classic copy count together.
     same_name_header = b"\3" + number(0) + field(item_name) + number(40009)
-    for description, message_text in [("検証用の道具。", "found"), ("別の道具。", "missing")]:
+    for description, message_text in [("検証用のアイテム。", "found"), ("別のアイテム。", "missing")]:
         classic_copy = {"kind": "classic_item", "id": 9, "name": item_name, "quantity": 1,
                         "origin": str(folder), "classic_wid": list(same_name_header + field(description))}
         saved["party"]["backpack"] = [stored_item, classic_copy]
@@ -369,7 +369,7 @@ def check_shared_keycodes(directory):
 
     unrelated = classic_copy
     matching = dict(classic_copy, id=10, quantity=2, classic_wid=list(
-        b"\3" + number(0) + field(item_name) + number(40010) + field("検証用の道具。")
+        b"\3" + number(0) + field(item_name) + number(40010) + field("検証用のアイテム。")
     ))
     for count, remaining in [(1, [("next_item", 1), ("classic_item", 2)]),
                              (3, [("classic_item", 1)]), (0, []), (5, [])]:

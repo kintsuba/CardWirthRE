@@ -15,8 +15,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [冒険の保存・再開](#冒険の保存再開) | NEXTの冒険を保存し、後から再開する |
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
-| 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と持ち札を取得する |
-| 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と持ち札の間で移す |
+| 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と所有カードを取得する |
+| 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と所有カードの間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
@@ -205,7 +205,7 @@ WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `
 
 `id` には直前の応答に入っていた値を使います。配列中の順番や表示ラベルからIDを算出すると、非表示カードや選択肢の出入りがある場合に違う項目を選ぶ可能性があります。
 
-エリアの `cards` は表示順です。WSN では札名に `spchars="true"` が指定されていれば、現在のステップとフラグの表示名を `label` に展開します。各要素の `label` と `description` は札の名前と説明です。`image_path` が空文字列でない場合は、シナリオフォルダーからの相対パスです。Classic の埋め込み画像は `image` にバイト値（0〜255）の配列として入り、その札の `image_path` は空文字列です。BMP の場合、`image` の先頭2要素は `66` と `77` です。外部画像や画像のない札では `image` を省略します。
+エリアの `cards` は表示順です。WSN ではカード名に `spchars="true"` が指定されていれば、現在のステップとフラグの表示名を `label` に展開します。各要素の `label` と `description` はカードの名前と説明です。`image_path` が空文字列でない場合は、シナリオフォルダーからの相対パスです。Classic の埋め込み画像は `image` にバイト値（0〜255）の配列として入り、そのカードの `image_path` は空文字列です。BMP の場合、`image` の先頭2要素は `66` と `77` です。外部画像や画像のないカードでは `image` を省略します。
 
 WSN の背景 `PCCell` は既存の `kind: "party_portrait"` とゼロ始まりの `member_slot` で返します。無効な番号は `null` です。
 
@@ -245,7 +245,7 @@ WSN の文字セルの `text` にはコモン変数（`@名前@`）、フラグ�
 
 WSNの会話でシナリオ内の画像を表示する場合、`portrait` に相対パスを、`portrait_image` に画像のバイト値（0〜255）の配列を返します。画像がないときは `portrait_image` を省略します。冒険者の台詞には `speaker_slot` が入ります。WSN の会話で画像指定が `??Random` で終わる場合も、行動可能な冒険者を優先して話者を選びます。話者を選べたときは `portrait` が空になり、`spans` の `#I` は話者名に展開されます。
 
-WSN の会話で札を選択しているとき、`spans` の `#c` はその札の名前に展開されます。
+WSN の会話でカードを選択しているとき、`spans` の `#c` はそのカードの名前に展開されます。
 
 Classic と WSN の会話では、`message` と `spans` の `#m` および `#M` を選択中のキャラクター名に展開します。選択中のキャラクターがいないときは、その箇所が空になり、会話の表示だけでメンバが選ばれることはありません。
 
@@ -293,15 +293,15 @@ REIWA 独自拡張として、作者は WSN の `<Talk type="Message" monospace=
 
 Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は戦闘の行動を入力できる場面です。戦闘中のイベントで別の `phase` が返ったら、その場面の `choices` などに従います。戦闘が継続中ならイベント中も `battle` が入ります。
 
-- `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクション札の対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。負傷段階 `injury` は常に `healthy`、`injured`、`heavy`、`unconscious` のいずれかです。暴露中の例は `{"id":0,"name":"番兵","injury":"injured","face_up_turns":3,"hp":12,"max_hp":16,"level":1}` です。暴露中に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
+- `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクションカードの対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。負傷段階 `injury` は常に `healthy`、`injured`、`heavy`、`unconscious` のいずれかです。暴露中の例は `{"id":0,"name":"番兵","injury":"injured","face_up_turns":3,"hp":12,"max_hp":16,"level":1}` です。暴露中に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
 - `skill_members` と `battle_hands`、 `battle_orders` の添字は、いずれも0始まりの隊列位置です。 `skill_members` には味方の `name`、 `hp`、 `max_hp`、 `active` が入ります。消滅した冒険者は `vanished: true` です。行動できない冒険者の手札は空です。
 - `battle.enemies[]` と `skill_members[]` に状態があるとき、`status_effects` に公開用の識別子を配列で返します。省略時は空として扱います。例として、暴露されていない敵にも `{"id":0,"name":"番兵","injury":"injured","status_effects":["sleep","poison","defense_down"]}` のように状態の種類を表示できます。強度や残りターン、HP はこの配列に含めません。
   - 中毒は `poison`、麻痺と石化は排他的に `paralysis` または `petrified`。精神状態は `sleep`、`confuse`、`overheat`、`brave`、`panic` のいずれかです。
-  - 呪縛・沈黙・暴露・魔法無効化は `bind`、`silence`、`face_up`、`antimagic` です。行動力・回避力・抵抗力・防御力の一時的な上昇と低下は `action`、`avoidance`、`resistance`、`defense` に `_up` または `_down` を付けます。
-- `battle_hands` の札は `name` と `kind`（`action`、`skill`、`item`）を持ちます。 `action` の `id` はアクション札の種類、技能・道具の `slot` は装備位置です。選択にはそのどちらでもなく、現在の手札内の位置を使います。道具の `remaining_uses`、技能に対応する `skill_members[member_slot].skills[slot].remaining_uses` は残り回数です。技能の手札には上限を取得できれば `max_uses` が付きます（例 `{"kind":"skill","slot":0,"name":"旅の手当て","target":"none","max_uses":5}`）。リサイクル道具には `recycle: true` が付きます。
+  - 呪縛・沈黙・暴露・魔法無効は `bind`、`silence`、`face_up`、`antimagic` です。行動力・回避力・抵抗力・防御力の一時的な上昇と低下は `action`、`avoidance`、`resistance`、`defense` に `_up` または `_down` を付けます。
+- `battle_hands` のカードは `name` と `kind`（`action`、`skill`、`item`）を持ちます。 `action` の `id` はアクションカードの種類、技能カード・アイテムカードの `slot` は装備位置です。選択にはそのどちらでもなく、現在の手札内の位置を使います。アイテムの `remaining_uses`、技能に対応する `skill_members[member_slot].skills[slot].remaining_uses` は残り回数です。手札の技能カードには上限を取得できれば `max_uses` が付きます（例 `{"kind":"skill","slot":0,"name":"旅の手当て","target":"none","max_uses":5}`）。リサイクル可能なアイテムカードには `recycle: true` が付きます。
 - `battle_orders` は各人の現在の選択です。自動選択も含まれます。未選択は `null` で、選択済みなら `hand_index` と、対象に応じて `enemy_id` または `target_member_slot` が入ります。
 
-`set_battle_action` は `member_slot` と `hand_index` で選択を更新します。札の `target` が `enemy` なら `enemy_id`、 `ally` なら `target_member_slot`、 `either` ならどちらか一方を渡します。 `none` の場合は対象キーを省略します。 `target` がない札は選択できません。技能・道具の対象には、消滅・反転していない気絶者を指定できます。無効な対象、位置、場面ではエラーを返し、前の入力待ちが維持されます。
+`set_battle_action` は `member_slot` と `hand_index` で選択を更新します。カードの `target` が `enemy` なら `enemy_id`、 `ally` なら `target_member_slot`、 `either` ならどちらか一方を渡します。 `none` の場合は対象キーを省略します。 `target` がないカードは選択できません。技能カード・アイテムカードの対象には、消滅・反転していない気絶者を指定できます。無効な対象、位置、場面ではエラーを返し、前の入力待ちが維持されます。
 
 `start_battle_round` は現在の選択でラウンドを進めます。次の入力待ちでは `battle_round` と手札・選択を読み直します。 `can_escape: true` なら `escape_battle` を送れます。WSN では、戦闘の `RunAway`（省略時は `True`）とシナリオの `PartyEnvironment/RunAway` の両方が逃走を許可する場合に `true` になります。禁止中の要求は `battle escape is disabled` を返し、入力待ちを維持します。
 
@@ -311,11 +311,11 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 {"version":1,"command":"escape_battle"}
 ```
 
-進行に応じて `battle_actions` に実行した札の `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` では宿に成果を書き込みません。
+進行に応じて `battle_actions` に実行したカードの `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` では宿に成果を書き込みません。
 
 ### 冒険中のキャンプ
 
-操作待ちのエリアで利用できます。NEXTでは同じプロセスに `open_camp` と `close_camp` を送り、応答の `camp_open` に従います。キャンプ中にエリア札の `click` を送るとエラーになります。`restrictions.camp` が `true` のときはキャンプを開けません。Classicのキャンプ表示の切り替えはクライアントが管理します。
+操作待ちのエリアで利用できます。NEXTでは同じプロセスに `open_camp` と `close_camp` を送り、応答の `camp_open` に従います。キャンプ中にエリアのメニューカードの `click` を送るとエラーになります。`restrictions.camp` が `true` のときはキャンプを開けません。Classicのキャンプ表示の切り替えはクライアントが管理します。
 
 ```json
 {"version":1,"command":"open_camp"}
@@ -559,7 +559,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### inn_dismiss_adventurer
 
-現在の隊列位置を0始まりの `member_slot` で指定し、`revision` を添えて渡します。対象の冒険者は所持札、レベル、クーポンを持ったまま待機リストに戻ります。待機リストは登録ID順です。宿帳登録を経由せず作成した冒険者にはIDが付き、`profile` は `null` になります。空の隊列、範囲外の位置、中断中の冒険、更新済みのリビジョンはエラーになります。
+現在の隊列位置を0始まりの `member_slot` で指定し、`revision` を添えて渡します。対象の冒険者は所有カード、レベル、クーポンを持ったまま待機リストに戻ります。待機リストは登録ID順です。宿帳登録を経由せず作成した冒険者にはIDが付き、`profile` は `null` になります。空の隊列、範囲外の位置、中断中の冒険、更新済みのリビジョンはエラーになります。
 
 送信
 
@@ -679,11 +679,11 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### inn_inventory
 
-宿の共有荷物袋と隊列の持ち札を取得します。`pockets` は `inn_get` の `members` と同じ隊列順の配列です。`kind` は `skill`、`item`、`beast` のいずれかです。`index` は共有荷物袋では全カードを通じた位置、持ち札ではその種類の中での位置で、いずれも0始まりです。`quantity` は同じ山の枚数、`remaining_uses` の `null` は回数表示なしを表します。絵がある場合は `image` にバイト配列が入ります。`movable` が `false` のカードは移動できません。中断中は一覧を取得できますが、移動できません。
+宿の共有荷物袋と隊列の所有カードを取得します。`pockets` は `inn_get` の `members` と同じ隊列順の配列です。`kind` は `skill`、`item`、`beast` のいずれかです。`index` は共有荷物袋では全カードを通じた位置、所有カードではその種類の中での位置で、いずれも0始まりです。`quantity` は同じ山の枚数、`remaining_uses` の `null` は回数表示なしを表します。絵がある場合は `image` にバイト配列が入ります。`movable` が `false` のカードは移動できません。中断中は一覧を取得できますが、移動できません。
 
-隊列の名前と持ち札を対応させて表示するときは、`inn_get` とこの応答の `revision` が一致していることを確認してください。
+隊列の名前と所有カードを対応させて表示するときは、`inn_get` とこの応答の `revision` が一致していることを確認してください。
 
-ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`、`rare`、`premium` で返します。判明しないときは `null` です。リサイクル可能な道具と召喚獣には `recycle: true` が付きます。持ち札の技能は上限が判明すれば `max_uses` を返します。技能に限り `skill_level` を返し、レベルを読み取れないときは `null` です。古いエンジンはこれらの項目を返さない場合があります。`adventure_inventory` も同じ項目を返します。
+ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`、`rare`、`premium` で返します。判明しないときは `null` です。リサイクル可能なアイテムと召喚獣には `recycle: true` が付きます。所有カードのうち技能カードは上限が判明すれば `max_uses` を返します。技能に限り `skill_level` を返し、レベルを読み取れないときは `null` です。古いエンジンはこれらの項目を返さない場合があります。`adventure_inventory` も同じ項目を返します。
 
 カード要素の例です。
 
@@ -705,7 +705,7 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 
 ### inn_move_cards
 
-`inn_inventory` で取得した `revision` と、その時点のカード番号を使います。すべて同じ移動元を指定し、同じ元カードを複数回指定しません。荷物袋の道具スタックは枚数を指定できます。それ以外の個別カードは1枚ずつ指定します。
+`inn_inventory` で取得した `revision` と、その時点のカード番号を使います。すべて同じ移動元を指定し、同じ元カードを複数回指定しません。荷物袋のアイテムカードの山は枚数を指定できます。それ以外の個別カードは1枚ずつ指定します。
 
 ```json
 {"version":1,"command":"inn_move_cards","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","moves":[{"member_slot":0,"kind":"item","card_index":0,"quantity":2},{"member_slot":1,"kind":"skill","card_index":1,"quantity":1}]}
@@ -715,13 +715,13 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 
 ### inn_move_card
 
-`source` に `backpack` を指定すると共有荷物袋から `member_slot` の隊列メンバーへ渡します。`member` を指定すると同じメンバーの持ち札から共有荷物袋へ戻します。同じカードが複数枚ある場合も1回の要求で1枚だけ移します。`card_index` と `revision` は直前の一覧から取得してください。
+`source` に `backpack` を指定すると共有荷物袋から `member_slot` の隊列メンバーへ渡します。`member` を指定すると同じメンバーの所有カードから共有荷物袋へ戻します。同じカードが複数枚ある場合も1回の要求で1枚だけ移します。`card_index` と `revision` は直前の一覧から取得してください。
 
 ```json
 {"version":1,"command":"inn_move_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","member_slot":0,"kind":"item","card_index":0}
 ```
 
-成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。習得した技能は持ち主に固定され、NEXTの一時召喚獣は宿で持ち札にできません。
+成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。習得した技能は持ち主に固定され、NEXTの一時召喚獣は宿で冒険者に渡せません。
 
 
 ## 通信例を再現する

@@ -442,8 +442,8 @@ def check_keycode_branches(root):
         with ZipFile(path, "w") as archive:
             archive.writestr("Summary.xml", SUMMARY.replace('dataVersion="2"', f'dataVersion="{0 if legacy else 5}"'))
             archive.writestr("Area/01.xml", area)
-            archive.writestr("ItemCard/01.xml", card("Item", 1, "付札", r"壱\n弐\n参\n肆\n伍\nX", uses=1))
-            archive.writestr("ItemCard/02.xml", card("Item", 2, "無札"))
+            archive.writestr("ItemCard/01.xml", card("Item", 1, "キーコード付き", r"壱\n弐\n参\n肆\n伍\nX", uses=1))
+            archive.writestr("ItemCard/02.xml", card("Item", 2, "キーコードなし"))
             archive.writestr("SkillCard/01.xml", card("Skill", 1, "技能", "X"))
             archive.writestr("BeastCard/01.xml", card("Beast", 1, "召喚獣", "X", "<Attachment>True</Attachment>"))
             if battle:
@@ -459,27 +459,27 @@ def check_keycode_branches(root):
     picked = 'targetkc="SelectedCard"'
     selected_name = talk("○ #c", "○")
     has_not = ' condition="HasNot" selectcard="True"'
-    keep_selected = branch(f'{picked} keyCode="付札"', talk("○ #m #c", "○"), name="×")
+    keep_selected = branch(f'{picked} keyCode="キーコード付き"', talk("○ #m #c", "○"), name="×")
     find_missing = branch('targetkc="PartyAndBackpack" keyCode="未登録" selectcard="True"',
                           no=keep_selected, name="○")
     cases = [
         (select("１", grant("Item", 1) + grant("Item", 2)
-                + branch(selected + ' selectcard="True"', find_missing)), "○ 甲子 付札"),
+                + branch(selected + ' selectcard="True"', find_missing)), "○ 甲子 キーコード付き"),
         (select("１", both + branch(selected + has_not,
-            branch(f'{picked} keyCode="無札" effectCardType="Item"', selected_name, name="○"))), "○ 無札"),
+            branch(f'{picked} keyCode="キーコードなし" effectCardType="Item"', selected_name, name="○"))), "○ キーコードなし"),
         (select("１", both + branch(selected + ' invert="True"')), "×"),
         (select("１", branch(selected + has_not)), "×"),
         (select("１", branch(selected + ' invert="True"')), "○"),
         (select("１", grant("Item", 1) + select("２",
             branch('targetkc="Random" keyCode="X" invert="True"', talk("○ #m", "○")))), "○ 乙子"),
         (select("１", grant("Item", 1) + grant("Item", 2, "Backpack") + select("２",
-            branch('targetkc="PartyAndBackpack" keyCode="X" selectcard="True"', talk("○ #m #c", "○")))), "○ 甲子 付札"),
+            branch('targetkc="PartyAndBackpack" keyCode="X" selectcard="True"', talk("○ #m #c", "○")))), "○ 甲子 キーコード付き"),
         (select("２", grant("Item", 2, "Backpack") +
-            branch('targetkc="PartyAndBackpack" keyCode="X"' + has_not, talk("○ #m #c", "○"))), "○ 乙子 無札"),
+            branch('targetkc="PartyAndBackpack" keyCode="X"' + has_not, talk("○ #m #c", "○"))), "○ 乙子 キーコードなし"),
         (select("１", grant("Beast", 1) + grant("Item", 1) + grant("Skill", 1) +
             branch(selected + ' selectcard="True"', selected_name)), "○ 技能"),
         (select("１", grant("Beast", 1) + grant("Item", 1) + grant("Skill", 1) +
-            branch(selected + ' effectCardType="All" skill="False" selectcard="True"', selected_name)), "○ 付札"),
+            branch(selected + ' effectCardType="All" skill="False" selectcard="True"', selected_name)), "○ キーコード付き"),
         (select("１", grant("Beast", 1) + grant("Item", 1) + grant("Skill", 1) +
             branch(selected + ' effectCardType="Skill" skill="False" beast="True" selectcard="True"', selected_name)), "○ 召喚獣"),
     ]
@@ -488,7 +488,7 @@ def check_keycode_branches(root):
         assert "".join(span["text"] for span in result["spans"]) == expected, (content, result)
 
     # Keep the sixth-code search, the automatic card-name keycode, and ignition independent.
-    for key, ignitions in (("X", ["X"]), ("付札", ["付札"]), ("無関係", [])):
+    for key, ignitions in (("X", ["X"]), ("キーコード付き", ["キーコード付き"]), ("無関係", [])):
         extra_events = event(talk("発火 " + key), key=key)
         search = branch(f'targetkc="Selected" keyCode="{key}" effectCardType="Item"')
         results = run(select("１", grant("Item", 1) + search), (
@@ -513,7 +513,7 @@ def check_keycode_branches(root):
         dict(command="start_battle_round"),
     ), battle=battle)
     assert results[-1]["message"] == "○ #c", results
-    assert results[-1]["spans"] == [{"text": "○ 付札", "color": "white"}], results
+    assert results[-1]["spans"] == [{"text": "○ キーコード付き", "color": "white"}], results
 
     battle = battle.replace(event(select("１", used), number="6"), event(select("１", hand), number="6"))
     results = run(select("１", grant("Item", 1) + '<Start type="Battle" id="1"/>'), (
@@ -548,10 +548,10 @@ defaultvalue="準備中"><Name>info</Name></Variant></Variants>""")
 </ContentsLine><End name="×" complete="False"/>
 </Contents></Branch>
 </Contents></Event></Events></Area>"""
-    card = """<ItemCard><Property><Id>1</Id><Name>札内変数</Name><Target>None</Target>
+    card = """<ItemCard><Property><Id>1</Id><Name>カード内変数</Name><Target>None</Target>
 <UseLimit max="2">2</UseLimit></Property>
 <Variants><Variant defaulttype="Number" defaultvalue="99"><Name>進度</Name></Variant></Variants>
-<Events><Event><Contents><ContentsLine><Redisplay/><Talk type="Message"><Text>札内 @進度@</Text></Talk>
+<Events><Event><Contents><ContentsLine><Redisplay/><Talk type="Message"><Text>カード内 @進度@</Text></Talk>
 </ContentsLine></Contents></Event></Events></ItemCard>"""
     path = root / "background-variables.wsn"
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
@@ -575,7 +575,7 @@ defaultvalue="準備中"><Name>info</Name></Variant></Variants>""")
     ]
     expected = [f"リサ / {updated}", f"リサ / {updated}", f"リサ / {fixed}", f"ロアン / {updated}"]
     assert [cell["text"] for cell in advanced["result"]["background_layers"]] == expected
-    assert used["result"]["message"] == "札内 99", used
+    assert used["result"]["message"] == "カード内 99", used
     assert [cell["text"] for cell in used["result"]["background_layers"]] == expected
 
 
@@ -630,7 +630,7 @@ def check_expression_compatibility(root):
     assert first[3]["message"] == "十進分岐は真。1.2345679 / 1.23 / -0 / 99 / 1 / 0 / 未設定", first[3]
     assert first[5]["message"] == "検証宿 / 観測隊 / 50 / 1 / リサ / 1 / 3 / 2 / 1 /  / 0 / -1 / -1", first[5]
     assert first[5]["choices"] == [dict(id=0, label="所持金を確認")]
-    assert first[7]["message"] == "札なし  / 0 / -1", first[7]
+    assert first[7]["message"] == "カードなし  / 0 / -1", first[7]
     assert first[10]["message"] == "観測薬 / 2 / 1 / 72 / -1 / 4 / 観測 /  / 1 / 2 / 0", first[10]
     assert first[13]["message"] == "観測薬 / 4", first[13]
     assert first[-1]["phase"] == "suspended"
@@ -698,7 +698,7 @@ def check_dialogue_monospace():
 def check_battle(root):
     # Use the normal card API to hit the enemy, then reopen the inn in a new engine.
     strike = """<ItemCard><Property>
-<Id>1</Id><Name>試練の札</Name><Target>Enemy</Target><EffectType>None</EffectType>
+<Id>1</Id><Name>試練のカード</Name><Target>Enemy</Target><EffectType>None</EffectType>
 <ResistType>Unfail</ResistType><UseLimit max="1">1</UseLimit></Property>
 <Motions><Motion type="Damage" element="All" damagetype="Normal" value="200"/></Motions></ItemCard>"""
     reward = """<ItemCard><Property><Id>2</Id><Name>討伐の証</Name><Premium>Rare</Premium>
@@ -829,7 +829,7 @@ def check_battle(root):
     enemy, = first_round["battle"]["enemies"]
     assert enemy["name"] == "番兵" and enemy["image"] == list(INNER_ART)
     assert (enemy["x"], enemy["y"], enemy["targetable"]) == (20, 30, True)
-    assert first_round["battle_hands"][0][1]["name"] == "試練の札"
+    assert first_round["battle_hands"][0][1]["name"] == "試練のカード"
     assert round_end["result"]["message"] == "番兵が討伐の証を持っている。"
     assert round_end["result"]["speaker_enemy_id"] == 0
     layers = round_end["result"]["background_layers"]
@@ -918,7 +918,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     fail = remove + '<Get type="Cast" id="99"/>'
     # Find a different card and member in the failed area event before changing inventory.
     fail_area = select("１", '<Get type="Item" id="3" targets="Selected"/>'
-                       '<Branch type="KeyCode" targetkc="Selected" keyCode="失敗札" selectcard="True">'
+                       '<Branch type="KeyCode" targetkc="Selected" keyCode="失敗用カード" selectcard="True">'
                        f'<Contents><ContentsLine><Start name="○"/>{fail}</ContentsLine>'
                        '</Contents></Branch>')
     setup = ('<Get type="Item" id="1" targets="Backpack"/><Get type="Cast" id="2"/>'
@@ -943,7 +943,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
 {menu("失敗", fail_area)}
 {menu("失敗する戦闘", '<Start type="Battle" id="2"/>')}
 {menu("中断の準備", select("１", marker))}
-{menu("札と同行者を外す", remove)}
+{menu("カードと同行者を外す", remove)}
 {menu("未対応命令の戦闘", '<Start type="Battle" id="3"/>')}
 </MenuCards></Area>"""
     with ZipFile(path, "w") as archive:
@@ -956,8 +956,8 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
             "Battle/03.xml": battle(3, '<Start type="Unimplemented"/>'),
             "CastCard/01.xml": cast(1, "番兵"), "CastCard/02.xml": cast(2, "案内役"),
             "CastCard/99.xml": cast(99, "不正な同行者").replace("<Level>1", "<Level>invalid"),
-            "ItemCard/01.xml": item(1, "目印"), "ItemCard/02.xml": item(2, "比較札", probe),
-            "ItemCard/03.xml": item(3, "失敗札", fail),
+            "ItemCard/01.xml": item(1, "目印"), "ItemCard/02.xml": item(2, "比較用カード", probe),
+            "ItemCard/03.xml": item(3, "失敗用カード", fail),
         }.items():
             archive.writestr(file, xml)
     inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7, party=dict(
@@ -1002,7 +1002,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     for route, views, entry, updated, card in (
         ("area", (area_entry, area_true, area_false), "2 / 最初 / 閉 / ", "3 / 到着 / 開", "目印"),
         ("battle", (battle_entry, battle_true, battle_false), "3 / 到着 / 開 / 乙子", "4 / 戦闘 / 閉", "目印"),
-        ("item", (card_entry, card_true, card_false), "4 / 戦闘 / 閉 / 乙子", "5 / 使用 / 開", "比較札"),
+        ("item", (card_entry, card_true, card_false), "4 / 戦闘 / 閉 / 乙子", "5 / 使用 / 開", "比較用カード"),
     ):
         actual = [shown(view) for view in views]
         assert actual == [
@@ -1304,29 +1304,29 @@ def write_member_branch_fixture(path, *, battle=False):
                 '<EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>'
                 f'<Events>{event(menu, 5)}</Events></Battle>')
             menu = f'<Start type="Battle" id="{index}"/>'
-        menus.append(f'<MenuCard><Property><Name>{label}</Name><ImagePath>Material/札.bmp</ImagePath>'
+        menus.append(f'<MenuCard><Property><Name>{label}</Name><ImagePath>Material/カード.bmp</ImagePath>'
                      f'</Property><Events>{event(menu)}</Events></MenuCard>')
 
     entries["Summary.xml"] = """<Summary dataVersion="2"><Property><Name>WSN 分岐後の選択メンバ</Name>
-<Author>検証用</Author><Description>冒険者3人で入り、分岐の札と条件を選びます。角括弧内に分岐直後と
+<Author>検証用</Author><Description>冒険者3人で入り、分岐のカードと条件を選びます。角括弧内に分岐直後と
 「選択中」への称号付与後の名前が出ます。能力判定では出目により分岐先が変わります。
-条件ごとに開始し直すと、前回の称号、状態、所持カードが判定に影響しません。</Description>
+条件ごとに開始し直すと、前回の称号、状態、所有カードが判定に影響しません。</Description>
 <Level min="1" max="20"/><StartAreaId>7</StartAreaId></Property></Summary>"""
     entries["Area/01.xml"] = ('<Area><Property><Id>7</Id><Name>選択メンバの確認</Name></Property>'
                               f'<MenuCards>{"".join(menus)}</MenuCards></Area>')
     for cast_id, name in ((1, "番兵"), (2, "案内役")):
         entries[f"CastCard/{cast_id:02}.xml"] = f"""<CastCard><Property><Id>{cast_id}</Id><Name>{name}</Name>
-<ImagePath>Material/札.bmp</ImagePath><Level>1</Level><Life max="30">30</Life>
+<ImagePath>Material/カード.bmp</ImagePath><Level>1</Level><Life max="30">30</Life>
 <Status><Bind duration="10"/></Status></Property></CastCard>"""
     for kind, label in MEMBER_BRANCHES[-3:]:
         entries[f"{kind}Card/01.xml"] = f"""<{kind}Card><Property><Id>1</Id><Name>確認用{label}</Name>
-<ImagePath>Material/札.bmp</ImagePath><Target>None</Target><Level>1</Level>
+<ImagePath>Material/カード.bmp</ImagePath><Target>None</Target><Level>1</Level>
 <UseLimit max="10">10</UseLimit><Attachment>True</Attachment>
 </Property><Motions><Motion type="NoEffect"/></Motions></{kind}Card>"""
     with ZipFile(file, "w", ZIP_DEFLATED) as archive:
         for name, content in entries.items():
             archive.writestr(name, content)
-        archive.writestr("Material/札.bmp", ART)
+        archive.writestr("Material/カード.bmp", ART)
     return file
 
 
@@ -1656,15 +1656,15 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
         strike = effect("CardTarget", key, lethal=lethal,
                         resist="Avoid" if mode == "failure" else "Unfail",
                         motion='<Motion type="Bind" duration="3"/>' if mode == "retargeted" else None)
-        contents = message("札のイベントを開始")
+        contents = message("カードのイベントを開始")
         if ignite:
-            contents += strike + message("札のイベントを再開")
+            contents += strike + message("カードのイベントを再開")
         motion = '<Motion type="NoEffect"/>' if ignite else (
             f'<Motion type="Damage" damagetype="{"Max" if lethal else "Normal"}" value="0"/>'
         )
         card_keys = "" if ignite else f"<KeyCodes>{key}</KeyCodes>"
         resist = "Avoid" if not ignite and mode == "failure" else "Unfail"
-        item = f"""<ItemCard><Property><Id>1</Id><Name>発火試験札</Name>
+        item = f"""<ItemCard><Property><Id>1</Id><Name>発火試験カード</Name>
 <Target allrange="{'True' if multi else 'False'}">Enemy</Target>
 <EffectType>None</EffectType><ResistType>{resist}</ResistType><SuccessRate>-5</SuccessRate>
 <UseLimit max="1">1</UseLimit>{card_keys}</Property><Motions>{motion}</Motions>
@@ -1696,9 +1696,9 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
             "removed": [],
             "retargeted": ["変更先の成功イベント"],
         }[mode]
-        continuation = ["札のイベントを再開"] if ignite and mode != "multi-break" else []
+        continuation = ["カードのイベントを再開"] if ignite and mode != "multi-break" else []
         expected = [
-            "札のイベントを開始", "戦闘の事前イベント",
+            "カードのイベントを開始", "戦闘の事前イベント",
             "変更先の事前イベント" if mode == "retargeted" else "対象の事前イベント",
             *expected_outcome, *continuation,
         ]
@@ -2039,13 +2039,13 @@ def check_wsn_compatibility_commands(root):
         archive.writestr("Summary.xml", SUMMARY.replace("</Steps>",
             '<Step default="0"><Name>予備</Name><Value>未設定</Value><Value>代入済み</Value></Step></Steps>'))
         archive.writestr("Area/01.xml", area)
-        archive.writestr("SkillCard/01.xml", '<SkillCard><Property><Id>1</Id><Name>荷物袋試験札</Name>'
+        archive.writestr("SkillCard/01.xml", '<SkillCard><Property><Id>1</Id><Name>荷物袋試験カード</Name>'
                          '<Target>None</Target><Level>1</Level><UseLimit max="1">1</UseLimit>'
                          '</Property></SkillCard>')
     reply, _, inventory = engine_requests(dict(command="start", path=str(path)),
                                           dict(command="choose", id=0), dict(command="adventure_inventory"))
     assert reply["result"]["message"] == "終了印あり。代入済み", reply
-    assert json.dumps(inventory, ensure_ascii=False).count("荷物袋試験札") == 2, inventory
+    assert json.dumps(inventory, ensure_ascii=False).count("荷物袋試験カード") == 2, inventory
     [portrait] = reply["result"]["background_layers"]
     assert portrait["kind"] == "party_portrait" and portrait["member_slot"] == 1
     assert portrait["foreground"] is True and (portrait["x"], portrait["y"]) == (3, 4)
@@ -2143,10 +2143,10 @@ def local_variables_fixture(path, policy, author="検証係", complete=True, kin
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
 <Set type="Variant" variant="入場"><Expression>VAR("入場") + 1</Expression></Set>
 </Contents></Event></Events><MenuCards>
-{menu("札を受け取る", grant)}{menu("場面の変数", report)}{menu("場面の変数を変える", set_global)}
+{menu("カードを受け取る", grant)}{menu("場面の変数", report)}{menu("場面の変数を変える", set_global)}
 {menu("帰宿", f'<End complete="{str(complete)}"/>')}
 </MenuCards></Area>"""
-    local = (variables(policy, 0, "False", "札")
+    local = (variables(policy, 0, "False", "カード")
              + '<Variant defaulttype="String" defaultvalue="未参照" initialize="EventExit"><Name>参照した型</Name></Variant>'
              + "</Variants>")
     if policy == "Default":
@@ -2163,7 +2163,7 @@ def local_variables_fixture(path, policy, author="検証係", complete=True, kin
 <Talk type="Message"><Text>別作品 / @共通@ / $段階$ / %状態% / @参照した型@ / @共有@</Text></Talk>
 </ContentsLine>
 </Contents></Branch></ContentsLine>"""
-    card = f"""<{kind}><Property><Id>1</Id><Name>観測札</Name><Target>None</Target>
+    card = f"""<{kind}><Property><Id>1</Id><Name>観測用カード</Name><Target>None</Target>
 <Level>1</Level><UseLimit max="10">10</UseLimit></Property>{local}
 <Events><Event><Contents>{check}</Contents></Event></Events></{kind}>"""
     with ZipFile(path, "w") as archive:
@@ -2179,9 +2179,9 @@ def check_local_variables(root):
     equip = dict(command="equip_item", member_slot=0, backpack_index=0)
     unequip = dict(command="unequip_item", member_slot=0, item_index=0)
     inventory = dict(command="adventure_inventory")
-    initial = "同じ作品 / 0 / 札0 / 札偽 / 0 / "
-    value_a = "同じ作品 / 2 / 札2 / 札真 / 文字列 / "
-    value_b = "同じ作品 / 5 / 札5 / 札偽 / TRUE / "
+    initial = "同じ作品 / 0 / カード0 / カード偽 / 0 / "
+    value_a = "同じ作品 / 2 / カード2 / カード真 / 文字列 / "
+    value_b = "同じ作品 / 5 / カード5 / カード偽 / TRUE / "
 
     def results(*requests):
         replies = engine_requests(*requests)
@@ -2224,8 +2224,8 @@ def check_local_variables(root):
             foreign = root / "local-foreign.wsn"
             local_variables_fixture(foreign, "None", author="別の作者")
             other = results(dict(start, path=str(foreign)), use(0), choose(0), equip, use(1), choose(0), click(1))
-            assert other[1]["message"] == "別作品 / 2 / 札2 / 札真 / 文字列 / @共有@"
-            assert other[4]["message"] == "別作品 / 5 / 札5 / 札偽 / TRUE / @共有@"
+            assert other[1]["message"] == "別作品 / 2 / カード2 / カード真 / 文字列 / @共有@"
+            assert other[4]["message"] == "別作品 / 5 / カード5 / カード偽 / TRUE / @共有@"
             assert other[-1]["message"] == "9 / 場面9 / 場面真 / 0 / 9 / 1"
 
     old_inn = root / "local-old-inn.json"
@@ -2233,7 +2233,7 @@ def check_local_variables(root):
     local_variables_fixture(old_path, "None")
     with ZipFile(old_path) as archive:
         xml = archive.read("ItemCard/01.xml").decode()
-    old_card = dict(id=1, name="観測札", quantity=1, origin=str(old_path), wsn=dict(xml=xml, image=[]))
+    old_card = dict(id=1, name="観測用カード", quantity=1, origin=str(old_path), wsn=dict(xml=xml, image=[]))
     old_inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7,
         party=dict(money=0, backpack=[], members=[dict(name="試験者", coupons={}, items=[old_card])]))),
         encoding="utf-8")
@@ -2253,7 +2253,7 @@ def check_local_beasts(root):
     path = root / "local-beasts.wsn"
     inn = root / "local-beasts.json"
     area = """<Area><Property><Id>7</Id><Name>訓練場</Name></Property><MenuCards>
-<MenuCard><Property><Name>札を受け取る</Name></Property>
+<MenuCard><Property><Name>カードを受け取る</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
 <Get type="Beast" id="1" targets="Selected" number="2"/>
 </Contents></Event></Events></MenuCard>

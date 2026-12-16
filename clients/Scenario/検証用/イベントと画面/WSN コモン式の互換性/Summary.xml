@@ -2,7 +2,7 @@
   <Property>
     <Name>WSN コモン式の互換性</Name>
     <Author>検証係</Author>
-    <Description>計算とリストの札で結果を表示します。参照札を使うか荷物袋を検索すると、札の情報が表示されます。</Description>
+    <Description>計算とリストのカードで結果を表示します。参照用カードを使うか荷物袋を検索すると、カードの情報が表示されます。</Description>
     <StartAreaId>1</StartAreaId>
   </Property>
   <Variants>
@@ -21,7 +21,7 @@
     <Variant defaulttype="String" defaultvalue="未設定"><Name>失敗</Name></Variant>
     <Variant defaulttype="String" defaultvalue=""><Name>参照結果</Name></Variant>
     <Variant defaulttype="Structure" initialize="None">
-      <Name>札情報</Name><StructureName>CARDINFO</StructureName>
+      <Name>カード情報</Name><StructureName>CARDINFO</StructureName>
       <Member name="CASTINDEX" type="Number" value="0"/>
       <Member name="CARDINDEX" type="Number" value="0"/>
     </Variant>

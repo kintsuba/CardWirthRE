@@ -23,7 +23,7 @@ def print_battle(result):
     suffix = f" 第{round_number}ラウンド" if round_number else ""
     print(f"戦闘「{battle['name']}」{suffix}")
     for enemy in battle["enemies"]:
-        status = (f"  Lv{enemy['level']} 生命点 {enemy['hp']}/{enemy['max_hp']}"
+        status = (f"  Lv{enemy['level']} 生命力 {enemy['hp']}/{enemy['max_hp']}"
                   if "face_up_turns" in enemy else "")
         print(f"  {enemy['name']}{status}")
 
@@ -50,7 +50,7 @@ def battle_choices(result):
             action = f"{card} → {name_of_target}" if name_of_target else card
         else:
             action = "行動なし"
-        print(f"  {name} 生命点 {member['hp']}/{member['max_hp']}  {action}")
+        print(f"  {name} 生命力 {member['hp']}/{member['max_hp']}  {action}")
         cards = [(item_label(card), index) for index, card in enumerate(hand)
                  if card.get("target") == "none" or targets.get(card.get("target"))]
         if cards:
@@ -283,7 +283,7 @@ def play(engine, request):
                             name, items = entry
                             previous = shown_member_items[slot] if slot < len(shown_member_items) else None
                             if items != (previous[1] if previous else []):
-                                print(f"{name}の道具 {'、'.join(items) or 'なし'}")
+                                print(f"{name}のアイテム {'、'.join(items) or 'なし'}")
                         shown_member_items = member_items
                 if result["finished"]:
                     if result.get("inn_saved"):

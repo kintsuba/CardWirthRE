@@ -471,7 +471,7 @@ fn give(
     let remaining = match (kind, card) {
         ("skill", BackpackCard::NextSkill(skill)) => {
             if member.equipped_card_count() >= member.pocket_capacity() {
-                return Err("技能の持ち札がいっぱいです。".into());
+                return Err("技能カードの所持欄がいっぱいです。".into());
             }
             member.skills.push(skill.clone());
             0
@@ -535,7 +535,7 @@ fn give(
 
 fn check_item_space(member: &Member) -> Result<(), String> {
     if member.items.len() >= member.pocket_capacity() {
-        return Err("アイテムの持ち札がいっぱいです。".into());
+        return Err("アイテムカードの所持欄がいっぱいです。".into());
     }
     Ok(())
 }
@@ -546,7 +546,7 @@ fn check_beast_space(member: &Member, capacity: usize) -> Result<(), String> {
         + member.wsn_attachments.len()
         >= capacity
     {
-        return Err("召喚獣の持ち札がいっぱいです。".into());
+        return Err("召喚獣カードの所持欄がいっぱいです。".into());
     }
     Ok(())
 }

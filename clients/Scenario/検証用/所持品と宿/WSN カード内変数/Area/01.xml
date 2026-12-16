@@ -2,7 +2,7 @@
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
 <Set type="Variant" variant="入場"><Expression>VAR("入場") + 1</Expression></Set>
 </Contents></Event></Events><MenuCards>
-<MenuCard><Property><Name>札を受け取る</Name></Property>
+<MenuCard><Property><Name>カードを受け取る</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><Get type="Item" id="1" number="2" targets="Selected"/></Contents></Event></Events>
 </MenuCard><MenuCard><Property><Name>場面の変数</Name></Property>
 <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><Talk type="Message"><Text>@共通@ / $段階$ / %状態% / @型@ / @共有@ / @入場@</Text></Talk></Contents></Event></Events>
