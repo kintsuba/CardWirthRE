@@ -424,7 +424,9 @@ mod fighter_enhancements {
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<HashMap<Selected, [i32; 3]>, D::Error> {
-        Ok(Vec::<(Selected, [i32; 3])>::deserialize(deserializer)?.into_iter().collect())
+        Ok(Vec::<(Selected, [i32; 3])>::deserialize(deserializer)?
+            .into_iter()
+            .collect())
     }
 }
 
@@ -451,11 +453,25 @@ impl BattleRound {
                 })
             })
             && self.dead_enemies.iter().all(|&id| id < enemies)
-            && self.companions.iter().chain(&self.recruited_this_round).copied().all(&companion_exists)
-            && self.enhancements.keys().chain(&self.cancelled).copied().all(fighter)
-            && self.queue.as_ref().is_none_or(|queue| queue.iter().all(|action| {
-                fighter(action.actor) && action.target.is_none_or(fighter) && action.card.valid_checkpoint()
-            }))
+            && self
+                .companions
+                .iter()
+                .chain(&self.recruited_this_round)
+                .copied()
+                .all(&companion_exists)
+            && self
+                .enhancements
+                .keys()
+                .chain(&self.cancelled)
+                .copied()
+                .all(fighter)
+            && self.queue.as_ref().is_none_or(|queue| {
+                queue.iter().all(|action| {
+                    fighter(action.actor)
+                        && action.target.is_none_or(fighter)
+                        && action.card.valid_checkpoint()
+                })
+            })
     }
 
     pub(super) fn clear_result_context(&mut self) {
@@ -1957,9 +1973,19 @@ pub(super) struct BattleDeck {
 
 impl BattleDeck {
     pub(super) fn valid_checkpoint(&self) -> bool {
-        self.hand.iter().chain(&self.talon).all(BattleCard::valid_checkpoint)
-            && self.next_cards.iter().all(|card| !matches!(card, NextDraw::Action(id) if !(-1..=7).contains(id)))
-            && self.used.as_ref().and_then(|card| card.source.as_ref()).is_none_or(BattleCard::valid_checkpoint)
+        self.hand
+            .iter()
+            .chain(&self.talon)
+            .all(BattleCard::valid_checkpoint)
+            && self
+                .next_cards
+                .iter()
+                .all(|card| !matches!(card, NextDraw::Action(id) if !(-1..=7).contains(id)))
+            && self
+                .used
+                .as_ref()
+                .and_then(|card| card.source.as_ref())
+                .is_none_or(BattleCard::valid_checkpoint)
     }
 
     fn remove_pocket_card(&mut self, index: usize, item: bool) -> Vec<usize> {

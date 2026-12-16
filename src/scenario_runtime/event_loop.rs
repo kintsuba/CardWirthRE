@@ -943,6 +943,9 @@ impl EventState {
                         let target_frame = Frame {
                             depth: frame.depth + usize::from(returns),
                             scenario_ignition: wsn || frame.scenario_ignition,
+                            checkpoint_source: Some(next_checkpoint::FrameSource::ClassicPackage(
+                                *id,
+                            )),
                             ..Frame::entry(event_actions::event_roots(&package))
                         };
                         if returns {

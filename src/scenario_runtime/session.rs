@@ -100,7 +100,9 @@ pub fn open_next(
     );
     state.party_beasts = party_beasts;
     state.visual_playback = visual_playback.then(Vec::new);
-    let next_source = inn.as_ref().and_then(|_| next_checkpoint::source_revision(summary).ok());
+    let next_source = inn
+        .as_ref()
+        .and_then(|_| next_checkpoint::source_revision(summary).ok());
     let mut session = Session {
         state,
         next_source,
@@ -376,7 +378,15 @@ impl Session {
                 }
                 Outcome::Message(choices, view) => {
                     let input = PendingInput::Message(choices);
-                    break (Some(Pending { input, frames, checkpoint_view: None }), view, false);
+                    break (
+                        Some(Pending {
+                            input,
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 Outcome::MemberSelection(candidates, node) => {
                     let mut choices = Vec::new();
@@ -397,14 +407,30 @@ impl Session {
                         "sounds": state.sounds,
                     });
                     let input = PendingInput::MemberSelection(candidates, node);
-                    break (Some(Pending { input, frames, checkpoint_view: None }), view, false);
+                    break (
+                        Some(Pending {
+                            input,
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 Outcome::SkillLearning(learning) => {
                     let mut view = learning.view(&state.status, |slot| self.member_name(slot));
                     view["bgm"] = json!(state.bgm);
                     view["sounds"] = json!(state.sounds);
                     let input = PendingInput::SkillLearning(learning);
-                    break (Some(Pending { input, frames, checkpoint_view: None }), view, false);
+                    break (
+                        Some(Pending {
+                            input,
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 outcome @ (Outcome::Complete | Outcome::Defeat) => {
                     let forced_defeat = matches!(outcome, Outcome::Defeat);
@@ -465,7 +491,11 @@ impl Session {
                                 if let Some(roots) = event {
                                     let mut frame = Frame::entry(roots);
                                     if !state.classic {
-                                        frame.checkpoint_source = next_checkpoint::FrameSource::battle_event(&battle, &frame.roots);
+                                        frame.checkpoint_source =
+                                            next_checkpoint::FrameSource::battle_event(
+                                                &battle,
+                                                &frame.roots,
+                                            );
                                     }
                                     frames = vec![frame];
                                     continue;
@@ -557,7 +587,14 @@ impl Session {
         if !finished {
             view["restrictions"] = state.restrictions.view();
             if !state.classic && self.inn.is_some() {
-                view["can_save"] = json!(Self::can_save_next(&state, &area, pending.as_ref(), finished, true, self.next_source.is_some()));
+                view["can_save"] = json!(Self::can_save_next(
+                    &state,
+                    &area,
+                    pending.as_ref(),
+                    finished,
+                    true,
+                    self.next_source.is_some()
+                ));
             }
         }
         view["party_visible"] = json!(state.party_visible);
@@ -681,7 +718,7 @@ impl Session {
         // Audio effects in the response have already been delivered to the client.
         state.bgm.clear();
         state.sounds.clear();
-        if !state.classic && self.next_source.is_some() {
+        if state.classic || self.next_source.is_some() {
             if let Some(pending) = &mut pending {
                 pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
             }

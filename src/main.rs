@@ -575,6 +575,7 @@ fn finish_area_action_with_budget(
     }
     if result["phase"] != "area" {
         session.battle = Some(battle);
+        result["can_save"] = json!(wsn_checkpoint::can_save(session));
         return Ok(result);
     }
     let mut state = battle.into_area_state();

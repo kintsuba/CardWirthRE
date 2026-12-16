@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from coupon_roundtrip import write_classic_area, write_summary
-from dialogue import field, message, node, number
+from dialogue import classic_cast, field, message, node, number
 from engine_test_client import engine_requests
 from inn_management import inn_requests
 
@@ -106,9 +106,66 @@ def main(root, fixture, fmt, use_edit):
         assert not work["has_checkpoint"] and work["money"] == 4019, work
 
 
+def classic_battle_fixture(root):
+    write_summary(root, 40000, "Classic battle checkpoint")
+    write_classic_area(root, node(2, "", [], number(1)))
+    intro = message("", "Battle opening")
+    event = number(1) + node(0, "", [intro]) + number(1) + number(5) + field("")
+    enemy = number(1) + number(0) + field("") + number(100) + number(100) + number(100) + bytes(1)
+    (root / "Battle1.wid").write_bytes(bytes([1]) + number(0) + field("Battle") + number(40001)
+        + number(1) + event + bytes(1) + number(1) + enemy + field(""))
+    (root / "Mate1.wid").write_bytes(classic_cast("Enemy", 1))
+    return root / "Summary.wsm"
+
+
+def wsn_battle_fixture(root):
+    summary, _ = wsn(root)
+    (root / "Battle").mkdir()
+    (root / "CastCard").mkdir()
+    (root / "Area" / "Area1.xml").write_text("""<Area><Property><Id>1</Id></Property>
+        <Events><Event><Ignitions><Number>1</Number></Ignitions>
+        <Contents><Start type="Battle" id="1"/></Contents></Event></Events></Area>""", encoding="utf8")
+    (root / "Battle" / "Battle1.xml").write_text("""<Battle><Property><Id>1</Id><Name>Battle</Name></Property>
+        <EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>
+        <Events><Event><Ignitions><Number>5</Number></Ignitions><Contents>
+        <Talk type="Message"><Text>Battle opening</Text></Talk>
+        </Contents></Event></Events></Battle>""", encoding="utf8")
+    (root / "CastCard" / "Cast1.xml").write_text("""<CastCard><Property><Id>1</Id>
+        <Name>Enemy</Name><Level>1</Level><Life max="12">12</Life>
+        <Status><Bind duration="10"/></Status></Property></CastCard>""", encoding="utf8")
+    return summary
+
+
+def check_battle(root, fixture, fmt):
+    path = root / f"{fmt}-battle-inn.json"
+    summary = fixture(root / f"{fmt}-battle")
+    inn = inn_requests(path)
+    state = result(inn("inn_create", name="Verifier", initial_shared_money=4000))
+    result(inn("inn_add_member", revision=state["revision"], name="Leader", level=3))
+    start = cmd("start", path=str(summary), inn_path=str(path))
+    resume = cmd("resume", inn_path=str(path))
+    suspend = cmd("suspend")
+    opening, stopped = send(start, suspend)
+    assert opening["message"] == "Battle opening" and opening["can_save"], opening
+    assert stopped["phase"] == "suspended"
+    restored, ready, ordered, stopped = send(
+        resume, choose(opening), cmd("set_battle_action", member_slot=0, hand_index=0), suspend
+    )
+    assert restored["message"] == opening["message"] and restored["choices"] == opening["choices"]
+    assert ready["phase"] == "battle" and ordered["can_save"], ordered
+    assert stopped["phase"] == "suspended"
+    restored_order, turn = send(resume, cmd("start_battle_round"))
+    for key in ("battle", "battle_hands", "battle_round", "battle_plans"):
+        assert restored_order.get(key) == ordered.get(key), (key, restored_order, ordered)
+    assert restored_order["scenario_format"] == fmt and restored_order["can_save"]
+    assert turn["phase"] in ("battle", "area", "message", "battle_defeat"), turn
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         root = Path(directory)
         main(root, classic, "Classic", False)
         main(root, wsn, "WSN", True)
+        check_battle(root, classic_battle_fixture, "Classic")
+        check_battle(root, wsn_battle_fixture, "WSN")
     print("Classic and WSN dialogue suspend/resume passed")

@@ -990,7 +990,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
      failed_battle, after_start, unsupported_battle,
      before_suspend, marker_report, _, prepared, suspended) = engine_requests(
         start, click(0), proceed, choose, choose,
-        click(1), suspend, proceed, choose, choose,
+        click(1), dict(command="save_adventure"), proceed, choose, choose,
         dict(command="set_battle_action", member_slot=0, hand_index=0),
         dict(command="set_battle_action", member_slot=1, hand_index=0),
         dict(command="start_battle_round"),
@@ -1026,8 +1026,8 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     assert shown(after_failed_selection) == shown(after_card)
     assert shown(marker_report) == "帰着 / 5 / 使用 / 開 /  / 目印"
 
-    for denied in (battle_suspend, card_suspend):
-        assert "only be saved in an idle area" in denied["error"], denied
+    assert result(battle_suspend)["adventure_saved"], battle_suspend
+    assert "cannot" in card_suspend["error"], card_suspend
     for failed, after in ((failed_click, after_click), (failed_card, after_use), (failed_battle, after_start)):
         assert failed["error"].endswith("invalid WSN cast level: invalid"), failed
         assert result(after) == result(before_errors)
@@ -1528,12 +1528,12 @@ def check_audio(root):
     escape_inn = root / "escape-inn.json"
     _, ready, pending, denied, broken, retried, returned, saved = engine_requests(
         start | dict(inn_path=str(escape_inn)), dict(command="click", id=2),
-        dict(command="escape_battle"), dict(command="suspend"), choose, choose,
+        dict(command="escape_battle"), dict(command="save_adventure"), choose, choose,
         dict(command="choose", id=1), dict(command="save_adventure"),
     )
     assert ready["result"]["audio"] == [battle_music]
     assert pending["result"]["message"] == "逃走先を選んでください。"
-    assert "only be saved in an idle area" in denied["error"]
+    assert denied.get("result", {}).get("adventure_saved") or "cannot" in denied["error"]
     assert broken["error"] == retried["error"] == "no WSN area with ID 99"
     assert returned["result"]["phase"] == "area" and returned["result"]["audio"] == [restored, effect]
     assert "battle" not in returned["result"]

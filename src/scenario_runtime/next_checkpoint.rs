@@ -259,7 +259,7 @@ impl SavedBattle {
     }
 
     fn restore(self, state: &mut EventState) -> Result<(), String> {
-        let (battle, _) = Battle::load(&state.directory, self.id)?;
+        let battle = load_saved_battle(state, self.id)?;
         if !self.round.valid_checkpoint(
             &self.party_decks,
             state.status.len(),
@@ -279,7 +279,7 @@ impl SavedBattle {
                 {
                     return Err("invalid NEXT enemy in checkpoint".into());
                 }
-                Ok((index, saved.restore_state(None)?))
+                Ok((index, saved.restore_state(state.wsn_files.as_deref())?))
             })
             .collect::<Result<_, String>>()?;
         state.battle_decks = self.party_decks;
@@ -298,6 +298,7 @@ pub(super) enum FrameSource {
     Battle(u32, usize),
     Enemy(u32, usize, usize),
     Package(u32),
+    ClassicPackage(i32),
 }
 
 impl FrameSource {
@@ -364,6 +365,19 @@ impl FrameSource {
                 let wid = find_wid(&state.directory, id, Header::Package)?;
                 return Ok((package(&wid)?, Some(Rc::from(wid.path.as_path()))));
             }
+            Self::ClassicPackage(id) if state.classic => {
+                let event = match state.wsn_files.as_deref() {
+                    Some(files) => crate::wsn::read_package(files, id)?,
+                    None => state.classic_packages.load(
+                        &state.directory,
+                        id,
+                        &mut event::ClassicPackageWork::default(),
+                    )?,
+                }
+                .ok_or("missing Classic or WSN checkpoint event package")?;
+                return Ok((event_actions::event_roots(&event), None));
+            }
+            Self::ClassicPackage(_) => return Err("unexpected Classic event package".into()),
         }
         .ok_or("missing NEXT checkpoint event source")?;
         Ok((roots, None))
@@ -377,7 +391,17 @@ fn matching_battle(state: &EventState, id: u32) -> Result<Rc<Battle>, String> {
     if state.battle_round.result_battle_id != Some(id) {
         return Err("NEXT checkpoint battle event does not match the session".into());
     }
-    Ok(Battle::load(&state.directory, id)?.0)
+    load_saved_battle(state, id)
+}
+
+fn load_saved_battle(state: &EventState, id: u32) -> Result<Rc<Battle>, String> {
+    if !state.classic {
+        return Ok(Battle::load(&state.directory, id)?.0);
+    }
+    Ok(Rc::new(match state.wsn_files.as_deref() {
+        Some(files) => wsn_content::read_battle(files, id)?,
+        None => classic_binary::read_battle(&state.directory, id)?,
+    }))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1041,5 +1065,138 @@ impl WsnFighters {
             .map(|companion| companion.restore(directory, path, true))
             .collect::<Result<_, _>>()?;
         Ok(())
+    }
+}
+
+/// The dialogue belongs to the battle runtime; the inn and area snapshot
+/// beside this record carry the shared party and scene data.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct AreaBattlePause {
+    battle: Option<SavedBattle>,
+    pending: Option<SavedPending>,
+    aftermath: Option<BattleRound>,
+    music: String,
+    selection: Option<Selected>,
+    scenario_ignition: bool,
+}
+
+impl Session {
+    pub(crate) fn can_suspend_area_battle(&self) -> bool {
+        self.state.classic
+            && !self.finished
+            && !self.state.restrictions.save()
+            && self.state.card_activation.is_none()
+            && self.state.effect_targets.is_none()
+            && self
+                .state
+                .inn_state
+                .party
+                .members
+                .as_ref()
+                .is_some_and(|members| members.len() == self.state.status.len())
+            && (self.state.battle.is_some()
+                || (self.pending.is_some() && self.state.battle_round.result_battle_id.is_some()))
+            && self.pending.as_ref().is_none_or(|pending| {
+                SavedPending::capture(&self.state, &self.area, pending).is_ok()
+            })
+    }
+}
+
+impl AreaBattlePause {
+    pub(crate) fn capture(session: &Session) -> Result<Self, String> {
+        if !session.can_suspend_area_battle() {
+            return Err("the current battle interaction cannot be suspended safely".into());
+        }
+        let state = &session.state;
+        Ok(Self {
+            battle: state
+                .battle
+                .as_deref()
+                .map(|battle| SavedBattle::capture(state, battle))
+                .transpose()?,
+            pending: session
+                .pending
+                .as_ref()
+                .map(|pending| SavedPending::capture(state, &session.area, pending))
+                .transpose()?,
+            aftermath: state.battle.is_none().then(|| state.battle_round.clone()),
+            music: state.music.clone(),
+            selection: state.selected,
+            scenario_ignition: state.scenario_ignition,
+        })
+    }
+
+    pub(crate) fn restore(
+        self,
+        path: &Path,
+        title: &str,
+        area_state: AreaState,
+    ) -> Result<(Session, Value), String> {
+        // Creating an area card session only loads resources. Entering a battle
+        // would execute its opening event and deal fresh hands; never do so.
+        let mut session = Session::area_card_session(
+            path,
+            title,
+            &area_state.scene,
+            &self.music,
+            area_state.inn_state,
+            area_state.status,
+        )?;
+        let state = &mut session.state;
+        if let Some(battle) = self.battle {
+            battle.restore(state)?;
+        }
+        if let Some(aftermath) = self.aftermath {
+            if state.battle.is_some()
+                || aftermath.result_battle_id.is_none()
+                || self.pending.is_none()
+            {
+                return Err("invalid battle aftermath in checkpoint".into());
+            }
+            state.battle_round = aftermath;
+        } else if state.battle.is_none() {
+            return Err("missing suspended battle".into());
+        }
+        state.selected = match self.selection {
+            Some(Selected::Party(slot)) if usize::from(slot) < state.status.len() => self.selection,
+            Some(Selected::Enemy(slot))
+                if state
+                    .battle
+                    .as_ref()
+                    .is_some_and(|battle| slot < battle.enemies.len()) =>
+            {
+                self.selection
+            }
+            Some(Selected::Companion(id)) if state.classic_companions.get(id).is_some() => {
+                self.selection
+            }
+            None => None,
+            _ => return Err("invalid battle selection in checkpoint".into()),
+        };
+        state.scenario_ignition = self.scenario_ignition;
+        session.pending = self
+            .pending
+            .map(|pending| pending.restore(state, &session.area))
+            .transpose()?;
+        let mut view = if let Some(pending) = &session.pending {
+            pending
+                .checkpoint_view
+                .clone()
+                .ok_or("missing battle interaction view")?
+        } else {
+            session.advance(session.state.clone(), Vec::new())?
+        };
+        let state = &session.state;
+        if state.wsn_files.is_some() {
+            view["audio"] = json!(state
+                .wsn_music
+                .tracks()
+                .map(|track| crate::wsn_audio::Audio::bgm(track.clone()))
+                .collect::<Vec<_>>());
+        } else if !self.music.is_empty() {
+            view["bgm"] = json!([self.music]);
+        }
+        view["can_save"] = json!(session.can_suspend_area_battle());
+        Ok((session, view))
     }
 }

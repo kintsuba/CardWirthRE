@@ -121,9 +121,12 @@ impl Session {
 
     pub(crate) fn into_area_state(self) -> AreaState {
         debug_assert!(self.state.classic && !self.finished && self.pending.is_none());
-        // The scene carries scenario variables, fighters, backgrounds and WSN
-        // audio channels. Legacy BGM is delivered via the transition response.
-        let state = self.state;
+        self.area_snapshot()
+    }
+
+    pub(crate) fn area_snapshot(&self) -> AreaState {
+        // A paused battle can be snapshotted without advancing it.
+        let state = self.state.clone();
         AreaState {
             scene: event::Scene {
                 area_id: self.area.id as i32,

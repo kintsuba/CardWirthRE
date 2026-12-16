@@ -73,7 +73,7 @@ pub(crate) use inventory::{
     validate_classic_item_uses, validate_item_uses,
 };
 pub(crate) use next_binary::{number, read_beast, read_item, read_skill, text};
-pub(crate) use next_checkpoint::{resume_next, WsnFighters};
+pub(crate) use next_checkpoint::{resume_next, AreaBattlePause, WsnFighters};
 pub use session::open_next;
 pub(crate) use wsn_content::load_wsn_item;
 pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponScope};
