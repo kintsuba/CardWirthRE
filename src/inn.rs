@@ -265,6 +265,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "supports_inn_snapshots": true,
         "supports_inn_snapshot_slots": true,
         "supports_inn_edit_sessions": true,
+        "supports_revisioned_discard": true,
         "supports_shared_storage": true,
         "max_money": MAX_PARTY_MONEY,
         "has_checkpoint": has_checkpoint,
@@ -611,7 +612,13 @@ impl Inn {
         self.checkpoint.as_ref()
     }
 
-    pub(crate) fn discard_checkpoint(self) -> Result<(), String> {
+    pub(crate) fn discard_checkpoint(self, expected: Option<&str>) -> Result<(), String> {
+        if let Some(expected) = expected {
+            let original = self.original.as_ref().ok_or("inn does not exist")?;
+            if revision(original) != expected {
+                return Err("inn was changed by another session".into());
+            }
+        }
         if self.checkpoint.is_none() {
             return Err("no saved NEXT adventure".into());
         }

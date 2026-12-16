@@ -1019,7 +1019,16 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             );
             let (inn, _) = inn::Inn::open(path, None)?;
             if command == "discard_adventure" {
-                inn.discard_checkpoint()?;
+                let expected = req
+                    .get("revision")
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .filter(|revision| !revision.is_empty())
+                            .ok_or("revision must be a nonempty string")
+                    })
+                    .transpose()?;
+                inn.discard_checkpoint(expected)?;
                 return Ok(json!({"adventure_discarded": true}));
             }
             if inn.checkpoint().is_some_and(wsn_checkpoint::is_wsn) {

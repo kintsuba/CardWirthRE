@@ -24,7 +24,7 @@ def check_management(directory):
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
                          supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True,
-                         supports_inn_edit_sessions=True,
+                         supports_inn_edit_sessions=True, supports_revisioned_discard=True,
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
     original = path.read_bytes()
@@ -875,6 +875,16 @@ def check_edit_adventures(directory):
         _, stopped = engine_requests(dict(start, edit_id=ids[1]), suspend)
         assert stopped["result"]["phase"] == "suspended"
         checkpoint = request("inn_edit_status", edit_id=ids[1])["result"]
+        assert checkpoint["supports_revisioned_discard"]
+        for stale in (previous.hex(), None):
+            assert "error" in request("discard_adventure", edit_id=ids[1], revision=stale)
+            assert request("inn_edit_status", edit_id=ids[1])["result"] == checkpoint
+            assert path.read_bytes() == previous
+        assert request("discard_adventure", edit_id=ids[1],
+                       revision=checkpoint["revision"])["result"]["adventure_discarded"]
+        assert path.read_bytes() == previous
+        checkpoint = request("inn_edit_status", edit_id=ids[1])["result"]
+        assert not checkpoint["has_checkpoint"]
         assert request("inn_edit_discard", edit_id=ids[1],
                        revision=checkpoint["revision"])["result"]["closed"]
         assert path.read_bytes() == previous

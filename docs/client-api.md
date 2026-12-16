@@ -347,6 +347,12 @@ NEXTとWSNの操作待ちのエリアで応答の `can_save` が `true` の場�
 
 `resume` は指定した宿に中断データがあれば新たにセッションを開きます。応答にはエリアの状態と、素材の基準になる `scenario_path`（NEXTでは `Summary.wsm`、WSNでは `.wsn` または `Summary.xml` の絶対パス）が含まれます。NEXTのキャンプ中に保存していれば `camp_open` は `true` です。中断データや元のシナリオを読み取れない場合はエラーです。
 
+確認した中断を安全に破棄するには、確認前に同じ宿の `inn_get` で取得した `revision` を `discard_adventure` に渡します（手動編集モードでは同じ `edit_id` と作業側の `revision` を指定）。その間に中断が更新されていれば別セッションによる変更として拒否します。破棄に成功すると出発前の宿を保持し、その中断だけを取り除きます。対応エンジンは宿管理応答に `supports_revisioned_discard: true` を含めます。`revision` を省略した従来の要求も使えます。
+
+```json
+{"version":1,"command":"discard_adventure","inn_path":"inn.json","revision":"0123456789abcdef"}
+```
+
 WSNの中断・再開では、カードごとのフラグ、ステップ、コモン変数と使用回数、プレイ中のシナリオ変数を保存時点から引き継ぎます。シナリオを終了して帰宿すると、カード内変数は各定義の `initialize` に従って保存または初期化されます。
 
 ## 宿と編成

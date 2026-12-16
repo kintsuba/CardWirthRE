@@ -1481,7 +1481,18 @@ def verify_checkpoint(folder):
     baseline = snapshot
     _, suspended = engine_requests(start, suspend)
     assert suspended["phase"] == "suspended"
+    info = dict(command="inn_get", inn_path=str(inn))
+    old_revision = engine_replies(info)[0]["result"]["revision"]
+    # A different connection replaces the checkpoint after the UI began
+    # confirming the prior version. The prior revision must not erase it.
+    _, _, suspended = engine_requests(resume, dict(command="open_camp"), suspend)
+    assert suspended["phase"] == "suspended"
     before_discard = inn.read_bytes()
+    current = engine_replies(info)[0]["result"]
+    assert current["revision"] != old_revision and current["supports_revisioned_discard"]
+    discard_old = dict(command="discard_adventure", inn_path=str(inn), revision=old_revision)
+    assert "changed by another session" in engine_replies(discard_old)[0]["error"]
+    assert inn.read_bytes() == before_discard
     checkpoint = json.loads(before_discard)["next_checkpoint"]
     assert checkpoint["inn_state"]["party"]["money"] == 19
     summary.rename(folder / "Summary.moved")
