@@ -23,9 +23,11 @@ def check_management(directory):
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
-                         supports_dismiss_adventurer=True, supports_shared_storage=True, max_money=9_999_999,
+                         supports_dismiss_adventurer=True, supports_dissolve_party=True,
+                         supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
     original = path.read_bytes()
+    assert "party is empty" in request("inn_dissolve_party", revision=empty["revision"])["error"]
     assert "error" in request("inn_create", name="別の宿")
     assert path.read_bytes() == original
 
@@ -67,6 +69,7 @@ def check_management(directory):
     for command, fields in (("inn_add_member", dict(name="追加")),
                             ("inn_reorder", dict(order=order)),
                             ("inn_dismiss_adventurer", dict(member_slot=0)),
+                            ("inn_dissolve_party", {}),
                             ("inn_move_storage_cards", dict(source="backpack", moves=[])),
                             ("inn_set_party_money", dict(money=0))):
         assert "saved NEXT adventure" in request(command, revision=checkpoint["revision"],
@@ -211,6 +214,11 @@ def check_adventurer_registration(directory):
     assert "six members" in request("inn_enlist_adventurer", adventurer_id=2,
                                     revision=reloaded["revision"])["error"]
     assert path.read_bytes() == before
+    dissolved = request("inn_dissolve_party", revision=reloaded["revision"])["result"]
+    assert not dissolved["members"] and len(dissolved["adventurers"]) == 7
+    assert dissolved["adventurers"][0] == adventurer
+    assert dissolved["adventurers"][1] == populated["adventurers"][1]
+    assert json.loads(path.read_bytes())["adventurers"][0] == saved_member
 
 
 def check_inventory(directory):
@@ -312,6 +320,48 @@ def check_inventory(directory):
     assert updated["pockets"][1] == []
     assert request("inn_inventory")["result"] == updated
 
+    # Dissolve in one write, even with a mix of previously registered and legacy
+    # party members, personal cards, and a populated shared storage.
+    stock = updated["backpack"][0]
+    assert stock["kind"] == "item" and updated["pockets"][0]
+    request("inn_move_storage_cards", source="backpack", revision=updated["revision"],
+            moves=[dict(card_index=0, kind="item", quantity=1)])["result"]
+    saved = json.loads(path.read_bytes())
+    saved["shared_money"] = 9_999_996
+    saved["party"]["money"] = 100
+    normal = json.dumps(saved).encode("utf-8")
+    exhausted = dict(saved, last_adventurer_id=(1 << 64) - 1)
+    path.write_text(json.dumps(exhausted), encoding="utf-8")
+    before = path.read_bytes()
+    state = request("inn_get")["result"]
+    assert "exhausted its adventurer IDs" in request("inn_dissolve_party",
+                                                      revision=state["revision"])["error"]
+    assert path.read_bytes() == before
+
+    path.write_bytes(normal)
+    state = request("inn_get")["result"]
+    before = request("inn_inventory")["result"]
+    assert "changed by another session" in request("inn_dissolve_party",
+                                                  revision=updated["revision"])["error"]
+    assert path.read_bytes() == normal
+    result = request("inn_dissolve_party", revision=state["revision"])["result"]
+    assert result["members"] == [] and result["money"] == 0
+    assert result["shared_money"] == 9_999_999
+    assert [adventurer["id"] for adventurer in result["adventurers"]] == [1, 2]
+    assert [adventurer["name"] for adventurer in result["adventurers"]] == ["ロアン", "リサ"]
+    assert request("inn_get")["result"] == result
+    after = request("inn_inventory")["result"]
+    assert after["backpack"] == before["backpack"] and after["storage"] == before["storage"]
+    assert not after["has_party"] and not after["pockets"]
+    saved_dissolved = json.loads(path.read_bytes())
+    assert "members" not in saved_dissolved["party"] or saved_dissolved["party"]["members"] is None
+    assert saved_dissolved["adventurers"][1]["items"] == saved["party"]["members"][0]["items"]
+
+    reformed = request("inn_enlist_adventurer", adventurer_id=2,
+                       revision=result["revision"])["result"]
+    assert reformed["money"] == 4000
+    assert request("inn_inventory")["result"]["pockets"] == [before["pockets"][0]]
+
 
 
 def check_storage(path, view, directory):
@@ -370,16 +420,18 @@ def check_storage(path, view, directory):
     folder = directory / "保管札と冒険"
     write_summary(folder, 70000, "保管札が持ち込み対象にならないことを確認します。")
     write_next_area(folder, next_message("宿へ戻ります。", next_node(3, payload=b"\0")))
-    opened, blocked_move, blocked_money, returned = engine_requests(
+    opened, blocked_move, blocked_money, blocked_dissolve, returned = engine_requests(
         dict(command="start", path=str(folder / "Summary.wsm"), inn_path=str(path)),
         dict(command="inn_move_storage_cards", inn_path=str(path), revision=moved["revision"],
              source="storage", moves=[dict(card_index=0, kind="item", quantity=1)]),
         dict(command="inn_set_party_money", inn_path=str(path), revision=moved["revision"], money=0),
+        dict(command="inn_dissolve_party", inn_path=str(path), revision=moved["revision"]),
         CHOOSE,
     )
     assert opened["result"]["message"] == "宿へ戻ります。"
     assert "during an active adventure" in blocked_move["error"]
     assert "during an active adventure" in blocked_money["error"]
+    assert "during an active adventure" in blocked_dissolve["error"]
     assert returned["result"]["inn_saved"]
     assert json.loads(path.read_bytes())["storage"] == stored["storage"]
 

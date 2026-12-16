@@ -192,22 +192,15 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             if slot >= members.len() {
                 return Err("member_slot is outside the party".into());
             }
-            let mut member = members.remove(slot);
-            if member.registration.is_none() {
-                let id = state
-                    .last_adventurer_id
-                    .checked_add(1)
-                    .ok_or("inn has exhausted its adventurer IDs")?;
-                member.registration = Some(Registration { id, profile: None });
-                state.last_adventurer_id = id;
-            }
+            let member = members.remove(slot);
             if members.is_empty() {
                 state.party.members = None;
             }
-            state.adventurers.push(member);
-            state
-                .adventurers
-                .sort_by_key(|member| member.registration.as_ref().map(|entry| entry.id));
+            state.return_adventurers_to_inn(std::iter::once(member))?;
+        }
+        "inn_dissolve_party" => {
+            let members = state.party.members.take().ok_or("party is empty")?;
+            state.return_adventurers_to_inn(members)?;
         }
         "inn_reorder" => {
             let members = state.party.members.as_mut().ok_or("party is empty")?;
@@ -260,6 +253,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "members": member_views(state.party.members.as_deref().unwrap_or_default()),
         "adventurers": member_views(&state.adventurers),
         "supports_dismiss_adventurer": true,
+        "supports_dissolve_party": true,
         "supports_shared_storage": true,
         "max_money": MAX_PARTY_MONEY,
         "has_checkpoint": has_checkpoint,
@@ -374,6 +368,26 @@ impl InnState {
             .members
             .as_ref()
             .is_some_and(|members| !members.is_empty())
+    }
+
+    fn return_adventurers_to_inn(
+        &mut self,
+        members: impl IntoIterator<Item = Member>,
+    ) -> Result<(), String> {
+        for mut member in members {
+            if member.registration.is_none() {
+                let id = self
+                    .last_adventurer_id
+                    .checked_add(1)
+                    .ok_or("inn has exhausted its adventurer IDs")?;
+                member.registration = Some(Registration { id, profile: None });
+                self.last_adventurer_id = id;
+            }
+            self.adventurers.push(member);
+        }
+        self.adventurers
+            .sort_by_key(|member| member.registration.as_ref().map(|entry| entry.id));
+        Ok(())
     }
 
     fn update_funds_on_formation_change(&mut self, had_party: bool) {

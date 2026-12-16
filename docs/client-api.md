@@ -23,6 +23,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
 | 宿 | [`inn_dismiss_adventurer`](#inn_dismiss_adventurer) | 隊列の冒険者を宿の待機リストへ戻す |
+| 宿 | [`inn_dissolve_party`](#inn_dissolve_party) | パーティ全員を待機に戻す |
 | 宿 | [`inn_reorder`](#inn_reorder) | 隊列を並べ替える |
 | 宿 | [`inn_duplicate`](#inn_duplicate) | 宿を複製する |
 | 宿 | [`inn_delete`](#inn_delete) | 宿を削除する |
@@ -675,6 +676,16 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
   }
 }
 ```
+
+### inn_dissolve_party
+
+パーティを解散し、全員を一度の更新で宿帳の待機リストに戻します。登録済みの冒険者はID・プロフィール・持ち札を保持し、未登録の冒険者には新しいIDを割り当てます。パーティ所持金は宿の共有資金へ戻し、上限を超える分だけ切り捨てます。荷物袋と宿のカード置場は移動・消去しません。
+
+```json
+{"version":1,"command":"inn_dissolve_party","inn_path":"inn.json","revision":"5c7ff9dfc988b7f7"}
+```
+
+成功時は更新後の `inn_get` と同じ形式です。対応エンジンの宿管理応答には `supports_dissolve_party: true` が含まれます。編成が空、古いリビジョン、中断データがある、または同じ接続でその宿を使って冒険中の場合は更新しません。
 
 ## 荷物袋
 
