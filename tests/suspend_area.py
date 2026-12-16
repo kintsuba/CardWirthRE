@@ -147,12 +147,15 @@ def check_battle(root, fixture, fmt):
     suspend = cmd("suspend")
     opening, stopped = send(start, suspend)
     assert opening["message"] == "Battle opening" and opening["can_save"], opening
+    assert opening["auto_advance_choice"] == 0
     assert stopped["phase"] == "suspended"
     restored, ready, ordered, stopped = send(
         resume, choose(opening), cmd("set_battle_action", member_slot=0, hand_index=0), suspend
     )
     assert restored["message"] == opening["message"] and restored["choices"] == opening["choices"]
+    assert restored["auto_advance_choice"] == 0
     assert ready["phase"] == "battle" and ordered["can_save"], ordered
+    assert "auto_advance_choice" not in ready and "auto_advance_choice" not in ordered
     assert stopped["phase"] == "suspended"
     restored_order, turn = send(resume, cmd("start_battle_round"))
     for key in ("battle", "battle_hands", "battle_round", "battle_orders"):

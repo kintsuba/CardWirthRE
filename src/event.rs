@@ -7,7 +7,7 @@ use std::sync::Arc;
 use encoding_rs::SHIFT_JIS;
 use serde::{Deserialize, Serialize};
 
-use crate::event_commands::{self, InnRecord, InnRecordCommand, MessageChoice};
+use crate::event_commands::{self, InnRecord, InnRecordCommand, MessageChoices};
 use crate::inn::InnState;
 use crate::scenario::{ClassicStep, Flag};
 use crate::scenario_runtime::{self, BackgroundCell};
@@ -1157,9 +1157,9 @@ impl Conversation {
         &self,
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
-    ) -> Result<Vec<MessageChoice<'_, usize>>, String> {
+    ) -> Result<MessageChoices<'_, usize>, String> {
         let Some(id) = self.current else {
-            return Ok(Vec::new());
+            return Ok(MessageChoices::default());
         };
         event_commands::message_choices(
             self.tree.nodes[id]
@@ -1217,6 +1217,7 @@ impl Conversation {
         }
         let (_, _, next) = self
             .choices(scene, (inn_state, status))?
+            .entries
             .into_iter()
             .find(|(id, _, _)| *id == choice)
             .ok_or("invalid choice")?;

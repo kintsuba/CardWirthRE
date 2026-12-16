@@ -1012,6 +1012,8 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
             f"真 / {updated} / 甲子 / 乙子 / {card}",
             f"偽 / {updated} /  / {card}",
         ], (route, actual)
+        assert "auto_advance_choice" not in result(views[0]), route
+        assert result(views[1])["auto_advance_choice"] == 0, route
         assert result(views[0])["choices"] == [{"id": 1, "label": "進む"}], route
         assert result(views[0])["selection_columns"] == 2, route
         assert result(views[0])["spans"][0] == {"color": "red", "text": "入口"}, route

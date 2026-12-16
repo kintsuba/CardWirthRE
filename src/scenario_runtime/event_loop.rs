@@ -1134,10 +1134,11 @@ impl EventState {
                 .map(|child| (child, child.name.as_str())),
             |child| self.check(&child.action),
         )?;
-        if text.is_empty() && replies.len() <= 1 {
+        if text.is_empty() && replies.entries.len() <= 1 {
             return Ok(None);
         }
         let choices: Vec<_> = replies
+            .entries
             .iter()
             .map(|(id, label, _)| json!({"id": id, "label": label}))
             .collect();
@@ -1151,6 +1152,9 @@ impl EventState {
             "bgm": self.bgm,
             "sounds": self.sounds,
         });
+        if let Some(choice) = replies.auto_advance {
+            view["auto_advance_choice"] = json!(choice);
+        }
         layout.add_to(&mut view);
         match portrait {
             Portrait::Image(path) => {
@@ -1168,6 +1172,7 @@ impl EventState {
         }
         Ok(Some(Outcome::Message(
             replies
+                .entries
                 .into_iter()
                 .map(|(id, _, next)| Choice {
                     id,

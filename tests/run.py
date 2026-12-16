@@ -22,6 +22,7 @@ SUITES = (
     "wsn_scenario",
     "background_inheritance",
     "suspend_area",
+    "keyboard_progress",
 )
 
 

@@ -1547,6 +1547,7 @@ def verify_interaction_checkpoint(folder):
         assert after[key] == before[key], key
     assert len(ready["members"][0]["items"]) == 2, ready
     assert entered["phase"] == "battle" and entered["can_save"], entered
+    assert "auto_advance_choice" not in entered
 
     order = dict(command="set_battle_action", member_slot=0, hand_index=2)
     # Resume the original prompt again, set an action from the actual hand
@@ -1560,6 +1561,7 @@ def verify_interaction_checkpoint(folder):
     for key in ("battle_hands", "battle_orders", "battle", "members", "skill_members"):
         assert restored.get(key) == selected.get(key), (key, restored.get(key), selected.get(key))
     assert usage["message"] == "攻撃札の使用時イベントです。", usage
+    assert usage["auto_advance_choice"] == 0
 
     # A card event can itself wait for UI input while a battle is resolving.
     # Continue both the card's effect and the remaining battle event sequence
@@ -1568,6 +1570,7 @@ def verify_interaction_checkpoint(folder):
     assert during_use["can_save"] and paused["phase"] == "suspended", during_use
     restored_use, during_keycode, paused_again = engine_requests(resume, CHOOSE, suspend)
     assert restored_use["message"] == during_use["message"]
+    assert restored_use["auto_advance_choice"] == 0
     assert during_keycode["message"] == "戦闘が攻撃のキーコードに反応しました。"
     assert paused_again["phase"] == "suspended"
     restored_keycode, *continuations = engine_requests(resume, *([CHOOSE] * 5))

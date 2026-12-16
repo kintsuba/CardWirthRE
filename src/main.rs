@@ -784,8 +784,9 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
             json!({"title":title,"finished":cards.is_empty() && !has_skill,"phase":"area","cards":cards,"bgm":conversation.bgm}),
         );
     };
-    let choices: Vec<_> = conversation
-        .choices(&session.scene, (&session.inn_state, &session.status))?
+    let replies = conversation.choices(&session.scene, (&session.inn_state, &session.status))?;
+    let choices: Vec<_> = replies
+        .entries
         .into_iter()
         .map(|(id, label, _)| json!({"id":id,"label":label}))
         .collect();
@@ -824,6 +825,9 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         "spans":message_spans(&message, format, Some(selected_name), speaker_name, session.inn_state.name.as_deref(),
             session.scene.wsn_selected_card.as_ref().map(|card| card.name.as_str())),
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
+    if let Some(choice) = replies.auto_advance {
+        result["auto_advance_choice"] = json!(choice);
+    }
     if wsn_path.is_some() {
         result["selection_columns"] = json!(conversation.selection_columns());
         conversation.message_layout().add_to(&mut result);
