@@ -24,7 +24,7 @@ def check_management(directory):
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
                          supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True,
-                         supports_inn_edit_sessions=True, supports_revisioned_discard=True,
+                         supports_inn_edit_sessions=True, supports_revisioned_discard=True, supports_inn_album=True,
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
     original = path.read_bytes()

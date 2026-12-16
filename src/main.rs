@@ -442,6 +442,7 @@ fn advance_area_with_budget(
         for status in &mut session.status {
             status.cancel_pending_vanish();
         }
+        session.inn_state.record_permanent_losses(&session.status);
         scenario_runtime::save_party_beasts(
             &mut session.inn_state.party,
             &session.scene.party_beasts,
@@ -512,7 +513,10 @@ fn finish_area_action_with_budget(
 ) -> Result<Value, String> {
     let mut result = next_view(&session.title, result, &battle);
     if result["finished"] == true {
-        let (mut inn_state, status) = battle.into_finished_area_party();
+        let (mut inn_state, status) = battle.into_finished_area_party(!matches!(
+            result["phase"].as_str(),
+            Some("battle_defeat" | "game_over")
+        ));
         if !matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
@@ -963,6 +967,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some(
             command @ ("inn_get"
             | "inn_inventory"
+            | "inn_album"
             | "inn_snapshot_list"
             | "inn_snapshot_status"
             | "inn_save_snapshot"

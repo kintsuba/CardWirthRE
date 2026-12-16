@@ -1165,8 +1165,18 @@ def verify_classic_vanish_target(folder):
     def saved_members():
         return [member["name"] for member in json.loads(save.read_text(encoding="utf-8"))["party"]["members"]]
     assert saved_members() == ["隊長", "三人目"]
+    album = engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
+    assert [(entry["name"], entry["level"]) for entry in album] == [("消える人", 2)], album
+    assert "＿死亡" in album[0]["coupons"]
     _, reopened = engine_requests(dict(command="start", path=start["path"], inn_path=str(save)), click)
     assert [choice["label"] for choice in reopened["choices"][:2]] == ["隊長", "三人目"], reopened
+
+    suppressed = json.loads(initial_save)
+    suppressed["party"]["members"][1]["coupons"]["＿消滅予約"] = 0
+    save.write_text(json.dumps(suppressed), encoding="utf-8")
+    _, _, _, returned = engine_requests(saved_start, click, choose_second, end_click)
+    assert returned["inn_saved"] and saved_members() == ["隊長", "三人目"]
+    assert not engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
 
     save.write_bytes(initial_save)
     (folder / "mode.ini").write_text(
@@ -1174,6 +1184,7 @@ def verify_classic_vanish_target(folder):
     )
     _, _, returned = engine_requests(saved_start, dict(click, id=2), choose_second)
     assert returned["inn_saved"] and saved_members() == names
+    assert not engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
     _, _, _, returned = engine_requests(saved_start, click, choose_second, end_click)
     assert returned["inn_saved"] and saved_members() == ["隊長", "三人目"]
     previous_save = save.read_bytes()

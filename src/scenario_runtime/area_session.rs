@@ -101,8 +101,16 @@ impl Session {
         })
     }
 
-    pub(crate) fn into_finished_area_party(mut self) -> (InnState, Vec<MemberStatus>) {
+    pub(crate) fn into_finished_area_party(
+        mut self,
+        committed: bool,
+    ) -> (InnState, Vec<MemberStatus>) {
         debug_assert!(self.finished);
+        if committed {
+            self.state
+                .inn_state
+                .record_permanent_losses(&self.state.status);
+        }
         let party = &mut self.state.inn_state.party;
         save_party_beasts(party, &self.state.party_beasts);
         party.remove_vanished_members(&self.state.status);

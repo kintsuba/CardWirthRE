@@ -1737,6 +1737,8 @@ def check_attachment_and_vanish_fixture(folder):
     assert vanished["skill_members"][0]["vanished"] and returned["inn_saved"]
     members = json.loads(save.read_text(encoding="utf-8"))["party"]["members"]
     assert [member["name"] for member in members] == ["ソラ"]
+    album = engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
+    assert [entry["name"] for entry in album] == ["ナギ"], album
 
 
 def write_pocket_rewards_fixture(folder):

@@ -20,7 +20,8 @@ use adventurer::{make_adventurer, Profile};
 
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
-const VERSION: u32 = 8;
+const STORAGE_WRITE_VERSION: u32 = 8;
+const VERSION: u32 = 9;
 const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -58,6 +59,9 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     }
     if command == "inn_inventory" {
         return Ok(inventory_view(&state, original, has_checkpoint));
+    }
+    if command == "inn_album" {
+        return Ok(json!({"entries": state.album, "revision": revision(original)}));
     }
     if command == "inn_get" {
         return Ok(management_view(&state, original, has_checkpoint));
@@ -263,6 +267,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,
         "supports_inn_snapshots": true,
+        "supports_inn_album": true,
         "supports_inn_snapshot_slots": true,
         "supports_inn_edit_sessions": true,
         "supports_revisioned_discard": true,
@@ -340,6 +345,8 @@ struct Save<T, C, A> {
     last_adventurer_id: u64,
     #[serde(default)]
     adventurers: A,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    album: Vec<AlbumEntry>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -358,6 +365,18 @@ pub(crate) struct InnState {
     last_adventurer_id: u64,
     #[serde(default)]
     adventurers: Vec<Member>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    album: Vec<AlbumEntry>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AlbumEntry {
+    name: String,
+    level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<Profile>,
+    coupons: BTreeMap<String, i32>,
 }
 
 impl InnState {
@@ -372,7 +391,41 @@ impl InnState {
             wsn_scenario_variables: Default::default(),
             last_adventurer_id: 0,
             adventurers: Vec::new(),
+            album: Vec::new(),
         }
+    }
+
+    pub(crate) fn record_permanent_losses(&mut self, status: &[crate::skill::MemberStatus]) {
+        let Some(members) = &self.party.members else {
+            return;
+        };
+        self.album
+            .extend(members.iter().zip(status).enumerate().filter_map(
+                |(slot, (member, status))| {
+                    if !status.vanished
+                        || status.vanish_pending
+                        || member.coupons.contains_key("＿消滅予約")
+                    {
+                        return None;
+                    }
+                    let mut coupons = member.coupons.clone();
+                    coupons.retain(|name, _| !name.starts_with(['：', '；']));
+                    coupons.insert("＿死亡".into(), 0);
+                    coupons.insert("旅の中、帰らぬ人となる…".into(), 0);
+                    Some(AlbumEntry {
+                        name: member
+                            .name
+                            .clone()
+                            .unwrap_or_else(|| format!("冒険者 {}", slot + 1)),
+                        level: member.level,
+                        profile: member
+                            .registration
+                            .as_ref()
+                            .and_then(|entry| entry.profile.clone()),
+                        coupons,
+                    })
+                },
+            ));
     }
 
     fn has_party(&self) -> bool {
@@ -593,6 +646,7 @@ impl Inn {
             wsn_scenario_variables: save.wsn_scenario_variables,
             last_adventurer_id: save.last_adventurer_id,
             adventurers: save.adventurers,
+            album: save.album,
         };
         state
             .validate_adventurers()
@@ -639,10 +693,12 @@ impl Inn {
     ) -> Result<Vec<u8>, String> {
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
-            version: if state.storage.is_empty() {
+            version: if !state.album.is_empty() {
+                VERSION
+            } else if state.storage.is_empty() {
                 LEGACY_WRITE_VERSION
             } else {
-                VERSION
+                STORAGE_WRITE_VERSION
             },
             party: &state.party,
             shared_money: state.shared_money,
@@ -654,6 +710,7 @@ impl Inn {
             next_checkpoint,
             last_adventurer_id: state.last_adventurer_id,
             adventurers: &state.adventurers,
+            album: state.album.clone(),
         })
         .map_err(|error| error.to_string())?;
         bytes.push(b'\n');

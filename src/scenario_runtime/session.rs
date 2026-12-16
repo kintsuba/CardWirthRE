@@ -552,6 +552,7 @@ impl Session {
             {
                 save_party_beasts(&mut state.inn_state.party, &state.party_beasts);
                 crate::wsn_variables::reset_party_cards(&mut state.inn_state.party)?;
+                state.inn_state.record_permanent_losses(&state.status);
                 state.inn_state.party.remove_vanished_members(&state.status);
             }
         }
