@@ -591,13 +591,31 @@ impl Background {
                 bool_value(cell.attribute("mask").unwrap_or("False"), "background mask")?,
             ),
             "PCCell" => {
-                let member = number(text(cell, "PCNumber"), "WSN background party member")?;
+                let member = match text(cell, "PCNumber").trim() {
+                    "" => 0,
+                    value => number(value, "WSN background party member")?,
+                };
                 let number = u8::try_from(member)
                     .ok()
                     .filter(|n| (1..=6).contains(n))
                     .unwrap_or(0);
+                let read_bool = |value: &str, label| match value {
+                    "1" => Ok(true),
+                    "0" => Ok(false),
+                    value => bool_value(value, label),
+                };
+                let expand =
+                    read_bool(cell.attribute("expand").unwrap_or("False"), "PCCell expand")?;
+                let smoothing = match cell.attribute("smoothing").unwrap_or("Default") {
+                    value if value.eq_ignore_ascii_case("Default") => None,
+                    value => Some(read_bool(value, "PCCell smoothing")?),
+                };
                 (
-                    CellContent::Ready(BackgroundContent::PartyPortrait(number)),
+                    CellContent::Ready(BackgroundContent::WsnPartyPortrait {
+                        number,
+                        expand,
+                        smoothing,
+                    }),
                     false,
                 )
             }

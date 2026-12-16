@@ -2013,6 +2013,51 @@ def check_random_portrait(root):
     assert "speaker_slot" not in plain["result"]
 
 
+def check_wsn_party_portrait_cells(root):
+    path = root / "party-portrait-cells.wsn"
+
+    def portrait(left, number=None, options="", layer=0):
+        pc_number = f"<PCNumber>{number}</PCNumber>" if number is not None else ""
+        return (f"<PCCell {options}>{pc_number}<Location left='{left}' top='10'/>"
+                f"<Size width='74' height='94'/><Layer>{layer}</Layer></PCCell>")
+
+    def color(left):
+        return (f"<ColorCell><Location left='{left}' top='10'/>"
+                "<Size width='74' height='94'/></ColorCell>")
+
+    cells = "".join((
+        color(0), portrait(1, 2), color(2),
+        portrait(3, 1, 'expand="1" smoothing="False"'),
+        portrait(4, 6, 'expand="True" smoothing="Default"'),
+        portrait(5, 7), portrait(6),
+        portrait(7, 3, 'smoothing="1"', layer=201),
+    ))
+    area = f"""<Area><Property><Id>7</Id></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Change type="BgImage"><BgImages>{cells}</BgImages></Change>
+<Talk type="Message"><Text>PCCell の表示を確認</Text></Talk>
+<Talk type="Message"><Text>表示を維持</Text></Talk>
+</ContentsLine></Contents></Event></Events></Area>"""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY.replace('dataVersion="2"', 'dataVersion="5"'))
+        archive.writestr("Area/01.xml", area)
+
+    arrival, continued = engine_requests(dict(command="start", path=str(path)),
+                                         dict(command="choose", id=0))
+    assert arrival["result"]["message"] == "PCCell の表示を確認", arrival
+    assert continued["result"]["message"] == "表示を維持", continued
+    layers = arrival["result"]["background_layers"]
+    assert layers == continued["result"]["background_layers"]
+    assert [layer["kind"] for layer in layers] == ["color", "party_portrait", "color"] + ["party_portrait"] * 5
+    assert [layer["x"] for layer in layers] == list(range(8))
+    portraits = [layer for layer in layers if layer["kind"] == "party_portrait"]
+    assert [layer["member_slot"] for layer in portraits] == [1, 0, 5, None, None, 2]
+    assert [layer["expand"] for layer in portraits] == [False, True, True, False, False, False]
+    assert [layer.get("smoothing") for layer in portraits] == [None, False, None, None, None, True]
+    assert [layer["foreground"] for layer in portraits] == [False] * 5 + [True]
+    assert all(not {"image_path", "image_bytes"} & layer.keys() for layer in portraits)
+
+
 def check_wsn_compatibility_commands(root):
     path = root / "compatibility-commands.wsn"
     area = """<Area><Property><Id>7</Id><Name>港</Name></Property>
@@ -2372,4 +2417,5 @@ if __name__ == "__main__":
             check_local_beasts(Path(directory))
             check_random_portrait(Path(directory))
             check_wsn_compatibility_commands(Path(directory))
+            check_wsn_party_portrait_cells(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

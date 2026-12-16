@@ -208,6 +208,7 @@ WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `
 エリアの `cards` は表示順です。WSN では札名に `spchars="true"` が指定されていれば、現在のステップとフラグの表示名を `label` に展開します。各要素の `label` と `description` は札の名前と説明です。`image_path` が空文字列でない場合は、シナリオフォルダーからの相対パスです。Classic の埋め込み画像は `image` にバイト値（0〜255）の配列として入り、その札の `image_path` は空文字列です。BMP の場合、`image` の先頭2要素は `66` と `77` です。外部画像や画像のない札では `image` を省略します。
 
 WSN の背景 `PCCell` は既存の `kind: "party_portrait"` とゼロ始まりの `member_slot` で返します。無効な番号は `null` です。
+WSN では `expand` も返します。`false`（既定）は画像を元の大きさでセルの左上から描画し、セル外を切ります。`true` は画像をまず 74×94 の透明な領域に配置してから、指定のセル寸法へ拡大縮小します。`smoothing` はシナリオが補間を明示したときの真偽値で、省略時はクライアントの既定値を使用します。補間指定は `expand: true` の拡大縮小にだけ適用されます。`member_slot` の冒険者に画像がない場合は何も描画しません。宿内の画像パスや画像データは返しません。NEXT の同種の背景応答には `expand` と `smoothing` は追加しません。
 
 `background_layers` は描画順のレイヤー、`party_visible` は冒険者カードの表示状態です。`bgm` と `sounds` はその入力に対して発生した音声指定です。ひとつの応答で受け取った音声指定は一度再生し、画面の再描画時は再生済みの指定を使い回さないようにします。
 
