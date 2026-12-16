@@ -155,8 +155,9 @@ def check_battle(root, fixture, fmt):
     assert ready["phase"] == "battle" and ordered["can_save"], ordered
     assert stopped["phase"] == "suspended"
     restored_order, turn = send(resume, cmd("start_battle_round"))
-    for key in ("battle", "battle_hands", "battle_round", "battle_plans"):
+    for key in ("battle", "battle_hands", "battle_round", "battle_orders"):
         assert restored_order.get(key) == ordered.get(key), (key, restored_order, ordered)
+    assert restored_order["battle_orders"][0]["hand_index"] == 0
     assert restored_order["scenario_format"] == fmt and restored_order["can_save"]
     assert turn["phase"] in ("battle", "area", "message", "battle_defeat"), turn
 
