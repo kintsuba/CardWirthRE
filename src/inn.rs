@@ -19,6 +19,7 @@ use adventurer::{make_adventurer, Profile};
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
 const VERSION: u32 = 8;
+const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
@@ -34,6 +35,13 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             return Err("inn already exists".into());
         }
         state.name = Some(request_name(request)?);
+        if let Some(money) = request.get("initial_shared_money") {
+            state.shared_money = money
+                .as_u64()
+                .filter(|&amount| amount <= u64::from(MAX_PARTY_MONEY))
+                .ok_or("initial_shared_money is outside the allowed balance range")?
+                as u32;
+        }
         let bytes = inn.write(&state, None)?;
         return Ok(management_view(&state, &bytes, false));
     }
@@ -122,6 +130,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         let bytes = inn.write(&state, None)?;
         return Ok(inventory_view(&state, &bytes, false));
     }
+    let had_party = state.has_party();
     match command {
         "inn_add_member" => {
             let members = state.party.members.get_or_insert_with(Vec::new);
@@ -223,6 +232,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         }
         _ => unreachable!(),
     }
+    state.update_funds_on_formation_change(had_party);
     let bytes = inn.write(&state, None)?;
     Ok(management_view(&state, &bytes, false))
 }
@@ -364,6 +374,26 @@ impl InnState {
             .members
             .as_ref()
             .is_some_and(|members| !members.is_empty())
+    }
+
+    fn update_funds_on_formation_change(&mut self, had_party: bool) {
+        match (had_party, self.has_party()) {
+            (false, true) => {
+                // An older inn may already have a party balance but no members.
+                let allowance = FORMATION_ALLOWANCE
+                    .min(self.shared_money)
+                    .min(MAX_PARTY_MONEY - self.party.money);
+                self.shared_money -= allowance;
+                self.party.money += allowance;
+            }
+            (true, false) => {
+                self.shared_money = self
+                    .shared_money
+                    .saturating_add(std::mem::take(&mut self.party.money))
+                    .min(MAX_PARTY_MONEY);
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn validate_adventurers(&self) -> Result<(), String> {

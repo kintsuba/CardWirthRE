@@ -422,10 +422,67 @@ def check_storage(path, view, directory):
     path.write_bytes(original)
 
 
+def check_formation_funds(directory):
+    path = directory / "編成資金の宿.json"
+    request = inn_requests(path)
+    for invalid in (-1, 10_000_000, "4000", 4000.5, None):
+        assert "initial_shared_money" in request("inn_create", name="資金の宿",
+                                                 initial_shared_money=invalid)["error"]
+        assert not path.exists()
+
+    def funds(state, party, shared):
+        assert (state["money"], state["shared_money"]) == (party, shared), state
+        assert request("inn_get")["result"] == state
+
+    first = request("inn_create", name="資金の宿", initial_shared_money=4000)["result"]
+    funds(first, 0, 4000)
+    state = request("inn_add_member", name="ナナ", revision=first["revision"])["result"]
+    funds(state, 4000, 0)
+    # Leave money in the safe so we can show further members do not fund again.
+    state = request("inn_set_party_money", money=2200, revision=state["revision"])["result"]
+    state = request("inn_add_member", name="キイ", revision=state["revision"])["result"]
+    funds(state, 2200, 1800)
+    state = request("inn_dismiss_adventurer", member_slot=0, revision=state["revision"])["result"]
+    funds(state, 2200, 1800)
+    state = request("inn_dismiss_adventurer", member_slot=0, revision=state["revision"])["result"]
+    funds(state, 0, 4000)
+    state = request("inn_enlist_adventurer", adventurer_id=1, revision=state["revision"])["result"]
+    funds(state, 4000, 0)
+
+    state = request("inn_dismiss_adventurer", member_slot=0, revision=state["revision"])["result"]
+    save = json.loads(path.read_bytes())
+    save["shared_money"] = 550
+    path.write_text(json.dumps(save), encoding="utf-8")
+    state = request("inn_get")["result"]
+    state = request("inn_enlist_adventurer", adventurer_id=1, revision=state["revision"])["result"]
+    funds(state, 550, 0)
+
+    # Actual scenario earnings can make the sum larger than either balance cap.
+    save = json.loads(path.read_bytes())
+    save["shared_money"] = 9_999_990
+    path.write_text(json.dumps(save), encoding="utf-8")
+    state = request("inn_get")["result"]
+    state = request("inn_dismiss_adventurer", member_slot=0, revision=state["revision"])["result"]
+    funds(state, 0, 9_999_999)
+    state = request("inn_enlist_adventurer", adventurer_id=1, revision=state["revision"])["result"]
+    funds(state, 4000, 9_995_999)
+
+    # Do not overwrite the funds a pre-feature party might already have.
+    state = request("inn_dismiss_adventurer", member_slot=0, revision=state["revision"])["result"]
+    save = json.loads(path.read_bytes())
+    save["party"]["money"] = 9_999_998
+    save["shared_money"] = 100
+    path.write_text(json.dumps(save), encoding="utf-8")
+    state = request("inn_get")["result"]
+    state = request("inn_enlist_adventurer", adventurer_id=1, revision=state["revision"])["result"]
+    funds(state, 9_999_999, 99)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         check_management(Path(folder))
         check_existing_inn(Path(folder))
         check_adventurer_registration(Path(folder))
         check_inventory(Path(folder))
+        check_formation_funds(Path(folder))
     print("Inn creation, registration, enlistment, reordering, restart, and concurrent writes passed")
