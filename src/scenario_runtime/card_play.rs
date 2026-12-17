@@ -960,6 +960,7 @@ impl EventState {
                     level,
                     aptitude,
                 )?;
+                self.record_effect_visual(card.effect.visual, target, &result);
                 let outcome = result.display_outcome();
                 let AppliedEffect {
                     changed: success,
@@ -1412,6 +1413,7 @@ pub(super) struct CardEffect {
     pub(super) effect_sound: Option<EffectSound>,
     pub(super) keycodes: Vec<String>,
     pub(super) self_heal: Option<u32>,
+    pub(super) visual: Option<event_effect::EffectVisual>,
 }
 
 impl CardEffect {

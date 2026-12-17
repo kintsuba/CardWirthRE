@@ -322,7 +322,9 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 進行に応じて `battle_actions` に実行した札の `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` が表示された時点では宿に書き込みません。物理的な全滅で保存済みのパーティがあると、終端応答に `can_accept_defeat: true` が入ります。確認後に同じ接続へ `{"version":1,"command":"accept_defeat"}` を送ると、アルバムに対象の冒険者を記録し、パーティと所持金・持ち物を失います。金庫・待機中の冒険者・手動セーブ枠には移しません。成功応答は `{"finished":true,"phase":"defeat_accepted","inn_saved":true}` です。同じ接続で開始・再開した宿だけを対象とし、他の書き込みがあれば拒否します。手動編集モードでは作業中の宿にのみ保存します。結果を受け入れず接続を閉じた場合、従来どおり宿は変わりません。
 
-戦闘や探索中のカード使用結果（`battle_actions[]`、`item_used`、`skill_used`）では、通常の効果処理を行った `targets[]` に任意の `outcome` が入ります。`applied` は適用あり、`avoided` は回避扱い、`resisted` は抵抗（軽減されたダメージを含む）、`no_effect` はそれ以外の効果なしです。回避扱いの無効は理由を区別せず `avoided` として通知します。状態変化にはHPの増減がないことがあります。効果を適用する前に対象から外れたカードは報告されません。古いエンジンではこの値がありません。視覚効果（反転など）の作者指定と、イベント命令で直接発動した効果はここには含みません。
+戦闘や探索中のカード使用結果（`battle_actions[]`、`item_used`、`skill_used`）では、通常の効果処理を行った `targets[]` に任意の `outcome` が入ります。`applied` は適用あり、`avoided` は回避扱い、`resisted` は抵抗（軽減されたダメージを含む）、`no_effect` はそれ以外の効果なしです。回避扱いの無効は理由を区別せず `avoided` として通知します。状態変化にはHPの増減がないことがあります。効果を適用する前に対象から外れたカードは報告されません。古いエンジンではこの値がありません。視覚効果の作者指定は、次の再生用通知に含まれます。
+
+開始時に `visual_playback: true` を指定すると、`visual_events[]` に `{"kind":"card_effect","style":"reverse","outcome":"applied","target":{"side":"party","id":0}}` のような通知が入ります。対象の `id` はパーティなら枠番号、敵なら配置番号、同行キャストならキャストIDです。作者が指定した `reverse`（反転）、`horizontal`（横揺れ）、`vertical`（縦揺れ）のみを通知し、演出なし・未対応値・回避した場合の通知はありません。状態変化がなくても、抵抗や効果なしのときに演出することがあります。開始時のオプションを保存済みの冒険から引き継ぎますが、再生済みの通知は保存・再送しません。この通知にはシーンのスナップショットを含まないため、クライアントは表示中の対象札で再生します。
 
 ### 冒険中のキャンプ
 

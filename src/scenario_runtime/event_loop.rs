@@ -427,8 +427,9 @@ impl EventState {
                     sound,
                     check,
                     attribute,
+                    visual,
                 } => {
-                    if self.apply_character_effect(*target, motions, *check, *attribute)? {
+                    if self.apply_character_effect(*target, motions, *check, *attribute, *visual)? {
                         if let Some(sound) = sound {
                             self.play_effect_sound(sound);
                         }

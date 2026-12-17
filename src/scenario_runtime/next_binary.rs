@@ -626,7 +626,7 @@ pub(super) fn read_card_effect(
         .try_into()
         .unwrap();
     let success_rate = signed_number(input, "NEXT card success rate")?;
-    byte(input, "NEXT card visual")?;
+    let visual = event_effect::EffectVisual::from_binary(byte(input, "NEXT card visual")?);
     let motions = read_motions(input, embedded_depth)?;
     let mut self_heal = match (options, motions.as_slice()) {
         // Non-spell, single target (user), untyped effect, guaranteed success.
@@ -670,6 +670,7 @@ pub(super) fn read_card_effect(
         effect_sound,
         keycodes,
         self_heal,
+        visual,
     })
 }
 
@@ -1079,7 +1080,7 @@ fn read_effect(input: &mut &[u8], embedded_depth: u8) -> Result<Action, String> 
     let options = take(input, 3, "NEXT effect options")?;
     let success_rate = signed_number(input, "NEXT effect success rate")?;
     let sound = read_effect_sound(input)?;
-    byte(input, "NEXT effect visual")?;
+    let visual = event_effect::EffectVisual::from_binary(byte(input, "NEXT effect visual")?);
     let motions = read_motions(input, embedded_depth)?;
     if matches!(options, [0..=3, 0..=4, 0..=2]) && !motions.is_empty() {
         if let Some(motions) = motions.into_iter().collect() {
@@ -1095,6 +1096,7 @@ fn read_effect(input: &mut &[u8], embedded_depth: u8) -> Result<Action, String> 
                 sound,
                 check,
                 attribute: EffectAttribute::ALL[options[1] as usize],
+                visual,
             });
         }
     }

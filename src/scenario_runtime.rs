@@ -207,6 +207,7 @@ enum Action {
         sound: Option<EffectSound>,
         check: Option<EffectCheck>,
         attribute: EffectAttribute,
+        visual: Option<event_effect::EffectVisual>,
     },
     EventEffect(EventEffect),
     ChangeArea(u32),

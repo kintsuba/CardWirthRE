@@ -37,14 +37,14 @@ def life_motion(action, value, mode=1):
     return bytes([0, 8, 4, 0, 0, 0, 0, action, mode]) + number(value)
 
 
-def effect(scope, motion, *children):
-    return next_node(11, children=children, payload=bytes([0, scope, 4, 2, 0, 0, 0, 1]) + motion)
+def effect(scope, motion, *children, visual=0):
+    return next_node(11, children=children, payload=bytes([0, scope, 4, 2, 0, 0, visual, 1]) + motion)
 
 
-def card(folder, kind, card_id, name, target, motion, *, uses=1, all_targets=False, events=(), keycodes=()):
+def card(folder, kind, card_id, name, target, motion, *, uses=1, all_targets=False, events=(), keycodes=(), visual=0):
     body = (bytes([128, 7, kind]) + number(0) + next_text(name) + compact(card_id)
             + next_text("TEXT\r\n戦闘カードの確認用です。")
-            + bytes([0, 2, 0, all_targets, target, 4, 2, 0, 0, 1]) + motion + bytes(5)
+            + bytes([0, 2, 0, all_targets, target, 4, 2, 0, visual, 1]) + motion + bytes(5)
             + compact(len(keycodes)) + b"".join(map(next_text, keycodes))
             + bytes(2) + next_text(folder.name) + next_text("令和版CardWirth")
             + compact(len(events)) + b"".join(map(tree, events)))
@@ -123,13 +123,13 @@ def verify_companion_fixture(summary):
 
 def write_fixture(folder):
     write_summary(folder, 70000, "仲間への回復、全体攻撃、使用時・死亡時イベント、召喚獣、逃走を確認します。")
-    (folder / "Item1.wid").write_bytes(card(folder, 3, 1, HEAL, 2, life_motion(0, 0, 2)))
+    (folder / "Item1.wid").write_bytes(card(folder, 3, 1, HEAL, 2, life_motion(0, 0, 2), visual=1))
     (folder / "Item2.wid").write_bytes(card(
-        folder, 3, 2, ATTACK, 3, life_motion(1, 500), all_targets=True,
+        folder, 3, 2, ATTACK, 3, life_motion(1, 500), all_targets=True, visual=2,
         events=[next_message("攻撃札の使用時イベントです。")], keycodes=["訓練攻撃"],
     ))
     pending = next_message("全員が負傷しています。傷薬で仲間一人を治し、一斉攻撃の札を戦闘で使ってください。")
-    pending = effect(2, life_motion(1, 8), pending)
+    pending = effect(2, life_motion(1, 8), pending, visual=3)
     for item_id in (2, 1):
         pending = next_node(27, children=[pending], payload=bytes([item_id, 1, 2]))
     write_next_area(folder, pending, [
@@ -159,7 +159,7 @@ def write_fixture(folder):
 
 
 def verify_fixture(summary):
-    start = dict(command="start", path=str(summary), party_size=2, member_levels=[2, 2],
+    start = dict(command="start", path=str(summary), visual_playback=True, party_size=2, member_levels=[2, 2],
                  member_names=["先頭", "二人目"])
     use = dict(command="use_item", member_slot=0, item_index=0)
     enter = dict(command="click", id=0)
@@ -172,6 +172,17 @@ def verify_fixture(summary):
     assert "invalid card target" in replies[2]["error"], replies
     results = [reply["result"] for reply in replies if "result" in reply]
     ready, healed, combat = results[1:4]
+    def visuals(view):
+        return [event for event in view.get("visual_events", []) if event["kind"] == "card_effect"]
+
+    assert visuals(results[0]) == [
+        dict(kind="card_effect", style="vertical", outcome="applied", target=dict(side="party", id=id))
+        for id in (0, 1)
+    ], results[0]
+    assert visuals(healed) == [
+        dict(kind="card_effect", style="reverse", outcome="applied", target=dict(side="party", id=1))
+    ], healed
+    assert not visuals(ready) and not visuals(combat)
     assert ready["members"][0]["items"][0]["target"] == "ally", ready
     assert healed["skill_members"][0]["hp"] == ready["skill_members"][0]["hp"], healed
     assert healed["skill_members"][1]["hp"] == healed["skill_members"][1]["max_hp"], healed
@@ -199,6 +210,13 @@ def verify_fixture(summary):
     ]
     assert all(entry["outcome"] == "applied" and entry["damage"] > 0
                for entry in attack["targets"]), attack
+    assert [event for result in results[6:] for event in visuals(result)] == [
+        dict(kind="card_effect", style="horizontal", outcome="applied", target=dict(side="enemy", id=id))
+        for id in (0, 1)
+    ], results[6:]
+    assert [len(visuals(result)) for result in results[6:11]] == [0, 0, 0, 1, 1], results[6:11]
+    no_playback, = engine_requests(dict(start, visual_playback=False))
+    assert "visual_events" not in no_playback, no_playback
 
     *_, after_round, escape, arrival, area = engine_requests(
         start, CHOOSE, dict(enter, id=1), CHOOSE, exchange_first, exchange_second,

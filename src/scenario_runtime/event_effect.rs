@@ -1,6 +1,43 @@
 //! Effect events used by Classic and WSN scenarios.
 
 use super::companions::Companion;
+
+#[derive(Clone, Copy)]
+pub(super) enum EffectVisual {
+    Reverse,
+    Horizontal,
+    Vertical,
+}
+
+impl EffectVisual {
+    // Classic and NEXT share this encoding (CWXEditor cwl.d, toCardVisual).
+    pub(super) fn from_binary(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::Reverse),
+            2 => Some(Self::Horizontal),
+            3 => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_wsn(value: &str) -> Option<Self> {
+        match value {
+            "Reverse" => Some(Self::Reverse),
+            "Horizontal" => Some(Self::Horizontal),
+            "Vertical" => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Reverse => "reverse",
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+}
+
 use super::*;
 use std::collections::{HashSet, VecDeque};
 
@@ -172,6 +209,7 @@ enum Scope {
 #[derive(Clone)]
 pub(crate) struct EventEffect {
     scope: Scope,
+    visual: Option<EffectVisual>,
     motions: Vec<AttributedMotion>,
     sound: Option<String>,
     check: Option<EffectCheck>,
@@ -243,6 +281,7 @@ pub(crate) fn read_classic_effect(
         scope,
         motions,
         sound,
+        visual: EffectVisual::from_binary(visual),
         check,
         attribute,
         coupon: String::new(),
@@ -303,6 +342,7 @@ pub(crate) fn read_wsn_effect(
     Ok(Some(EventEffect {
         scope,
         motions,
+        visual: EffectVisual::from_wsn(effect.attribute("visual").unwrap_or_default()),
         sound: effect
             .attribute("sound")
             .filter(|sound| !sound.is_empty())
@@ -825,6 +865,7 @@ impl EventState {
             0,
             6,
         )?;
+        self.record_effect_visual(effect.visual, target, &result);
         if let Some(sound) = effect.sound.as_ref().filter(|_| result.plays_event_sound()) {
             self.play_sound(sound);
         }
@@ -1291,12 +1332,32 @@ pub(super) fn condition_motion(action: u8, amount: i32) -> CharacterMotion {
 }
 
 impl EventState {
+    pub(super) fn record_effect_visual(
+        &mut self,
+        visual: Option<EffectVisual>,
+        target: Selected,
+        result: &TargetEffect,
+    ) {
+        if !result.plays_event_sound() {
+            return;
+        }
+        if let (Some(playback), Some(visual)) = (&mut self.visual_playback, visual) {
+            playback.push(json!({
+                "kind": "card_effect",
+                "style": visual.as_str(),
+                "outcome": result.display_outcome(),
+                "target": battle_round::fighter_view(target),
+            }));
+        }
+    }
+
     pub(super) fn apply_character_effect(
         &mut self,
         target: EffectTarget,
         motions: &[AttributedMotion],
         check: Option<EffectCheck>,
         attribute: EffectAttribute,
+        visual: Option<EffectVisual>,
     ) -> Result<bool, String> {
         let selected_enemy = if let Some(Selected::Enemy(index)) = self.selected {
             let battle = self.battle.clone().ok_or("no NEXT battle")?;
@@ -1346,7 +1407,8 @@ impl EventState {
                 }
                 play_sound = true;
             }
-            self.apply_target_effect(fighter, motions, check, attribute, 0, 6)?;
+            let result = self.apply_target_effect(fighter, motions, check, attribute, 0, 6)?;
+            self.record_effect_visual(visual, fighter, &result);
             if let Selected::Party(slot) = fighter {
                 if self.status[usize::from(slot)].vanished {
                     self.recover_vanished_card_owner(slot, false)?;

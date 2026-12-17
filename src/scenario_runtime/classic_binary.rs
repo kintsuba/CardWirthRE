@@ -459,7 +459,7 @@ pub(super) fn read_card_with_budget(
         unreachable!()
     };
     let success_rate = read_i32(input, "classic card success rate")?;
-    byte(input, "classic card visual")?;
+    let visual = event_effect::EffectVisual::from_binary(byte(input, "classic card visual")?);
     let count = unsigned(input, "classic motion count")?;
     let motions = read_motion_records(input, count, embedded_depth, Some(budget), version < 4)?
         .into_iter()
@@ -551,6 +551,7 @@ pub(super) fn read_card_with_budget(
         effect_sound: effect_sound.map(EffectSound::Path),
         keycodes,
         self_heal: None,
+        visual,
     };
     Ok(CombatCard {
         description,
