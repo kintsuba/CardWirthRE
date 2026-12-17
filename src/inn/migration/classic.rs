@@ -1,5 +1,6 @@
 //! Classic inn formats 10 and 11. See Reboot cw/binary/{environment,party,adventurer,album}.py.
 use super::*;
+mod next;
 use crate::event::{decode, read_field, read_i32, take, SourceProfile};
 use crate::scenario_runtime::{read_inn_member, read_inn_party};
 use std::sync::Arc;
@@ -106,6 +107,7 @@ fn album(mut data: &[u8]) -> Result<AlbumEntry, String> {
 struct Records<'a> {
     root: &'a Path,
     files: BTreeMap<String, &'a [u8]>,
+    next: bool,
     kinds: BTreeMap<String, u8>,
 }
 
@@ -133,6 +135,14 @@ impl<'a> Records<'a> {
                 .ok_or_else(|| format!("{key} の登録がありません。"))?;
             // Each reference has its own use count, even when sharing the same WID.
             let convert = || -> Result<BackpackCard, String> {
+                if self.next {
+                    let mut rest = data;
+                    let card = next::card(&mut rest, kind, 1, self.root, Some(uses))?;
+                    if !rest.is_empty() {
+                        return Err("カードに未対応のデータがあります。".into());
+                    }
+                    return Ok(card);
+                }
                 let mut bytes = data.to_vec();
                 let offset = match kind {
                     3 => 24,
@@ -181,7 +191,8 @@ fn register(m: &mut Member, state: &mut InnState, report: &mut Report) {
         id: state.last_adventurer_id,
         profile: None,
     });
-    report.cards += m.items.len() + m.skills.len() + m.classic_attachments.len();
+    report.cards +=
+        m.items.len() + m.skills.len() + m.classic_attachments.len() + m.next_attachments.len();
 }
 
 pub(super) fn read(
@@ -189,13 +200,35 @@ pub(super) fn read(
     report: &mut Report,
     root: &Path,
 ) -> Result<(u32, InnState), String> {
+    let mut expanded = Files::new();
+    let mut budget = LIMIT;
+    let next = files.iter().any(|(k, b)| {
+        k.eq_ignore_ascii_case("Environment.wyd") && b.get(4..19) == Some(b"DATAVERSION_13\0")
+    });
+    if next {
+        for (key, b) in files {
+            if !key.contains('/') && b.starts_with(b"WDP\0") {
+                let plain = crate::scenario_runtime::unpack_wid(b.clone())?;
+                budget = budget
+                    .checked_sub(plain.len() as u64)
+                    .ok_or("展開上限を超えました。")?;
+                expanded.insert(key.clone(), plain);
+            }
+        }
+    }
     let mut records = Records {
+        next,
         root,
         files: BTreeMap::new(),
         kinds: BTreeMap::new(),
     };
     for (key, bytes) in files {
-        if !key.contains('/') && records.files.insert(key.to_lowercase(), bytes).is_some() {
+        if !key.contains('/')
+            && records
+                .files
+                .insert(key.to_lowercase(), expanded.get(key).unwrap_or(bytes))
+                .is_some()
+        {
             return Err("同名の記録があります。".into());
         }
     }
@@ -204,43 +237,9 @@ pub(super) fn read(
         "DATAVERSION_10" => 10,
         "DATAVERSION_11" => 11,
         "DATAVERSION_8" => return Err("Classic 1.20の宿は未対応です。".into()),
-        "DATAVERSION_13" => return Err("NEXTの宿は未対応です。".into()),
+        "DATAVERSION_13" => 13,
         _ => return Err("未対応の宿データです。".into()),
     };
-    take(&mut env, 29 + usize::from(version == 11), "宿の設定")?;
-    let mut state = InnState::new(0);
-    state.name = Some(
-        root.file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("宿名がありません。")?
-            .into(),
-    );
-    state.completion_stamps = list(&mut env)?;
-    string(&mut env)?;
-    state.gossips = list(&mut env)?;
-    let mut storage = vec![];
-    for _ in 0..count(&mut env)? {
-        storage.push((string(&mut env)?, count(&mut env)?));
-        take(&mut env, 1, "カード置場")?;
-    }
-    for _ in 0..count(&mut env)? {
-        take(&mut env, 2, "カード見出し")?;
-        string(&mut env)?;
-        string(&mut env)?;
-        let kind = match take(&mut env, 1, "カード種別")?[0] {
-            1 => 5,
-            2 => 3,
-            3 => 6,
-            _ => 0,
-        };
-        let stem = string(&mut env)?.to_lowercase();
-        if records.kinds.insert(stem, kind).is_some() {
-            return Err("カードの登録が重複しています。".into());
-        }
-        count(&mut env)?;
-    }
-    state.shared_money = count(&mut env)?;
-    let selected = string(&mut env)?.to_lowercase();
     let parts: Vec<_> = files
         .keys()
         .filter(|key| !key.contains('/'))
@@ -265,12 +264,77 @@ pub(super) fn read(
             "wpt" => {
                 records.get(&format!("{stem}.wpl"))?;
             }
+            "wch" | "wcp" | "wrm" if next => {
+                return Err("NEXTの待機冒険者・アルバムは未対応です。".into())
+            }
             "wch" => {
                 records.get(&format!("{stem}.wcp"))?;
             }
             "whs" => return Err("旧形式の記録が混在しています。".into()),
             _ => (),
         }
+    }
+    take(
+        &mut env,
+        if next {
+            19
+        } else {
+            29 + usize::from(version == 11)
+        },
+        "宿の設定",
+    )?;
+    let mut state = InnState::new(0);
+    state.name = Some(
+        root.file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("宿名がありません。")?
+            .into(),
+    );
+    if next {
+        if take(&mut env, 6, "NEXT宿記録")? != [0; 6] {
+            return Err("NEXTの済印・ゴシップ・カード置場を含む宿は未対応です。".into());
+        }
+    } else {
+        state.completion_stamps = list(&mut env)?;
+        string(&mut env)?;
+        state.gossips = list(&mut env)?;
+    }
+    let mut storage = vec![];
+    if !next {
+        for _ in 0..count(&mut env)? {
+            storage.push((string(&mut env)?, count(&mut env)?));
+            take(&mut env, 1, "カード置場")?;
+        }
+    }
+    for _ in 0..if next {
+        crate::scenario_runtime::number(&mut env, "カード登録数")?
+    } else {
+        count(&mut env)?
+    } {
+        take(&mut env, 2, "カード見出し")?;
+        string(&mut env)?;
+        string(&mut env)?;
+        let kind = match take(&mut env, 1, "カード種別")?[0] {
+            1 => 5,
+            2 => 3,
+            3 => 6,
+            _ => 0,
+        };
+        let stem = string(&mut env)?.to_lowercase();
+        if records.kinds.insert(stem, kind).is_some() {
+            return Err("カードの登録が重複しています。".into());
+        }
+        count(&mut env)?;
+    }
+    state.shared_money = count(&mut env)?;
+    let selected = if next {
+        crate::scenario_runtime::text(&mut env, "選択中のパーティ")?
+    } else {
+        string(&mut env)?
+    }
+    .to_lowercase();
+    if next && !env.is_empty() {
+        return Err("未対応のNEXT宿設定です。".into());
     }
     state.storage = records.stock(storage, report, "カード置場")?;
     for (stem, ext) in parts {
@@ -293,7 +357,12 @@ pub(super) fn read(
             }
             "wrm" => state.album.push(album(data)?),
             "wpt" => {
-                let mut p = read_inn_party(data, Some(root)).map_err(|e| format!("{key}: {e}"))?;
+                let mut p = if next {
+                    next::party(data, root, records.get(&format!("{stem}.wpl"))?)
+                } else {
+                    read_inn_party(data, Some(root))
+                }
+                .map_err(|e| format!("{key}: {e}"))?;
                 for m in &mut p.members {
                     register(m, &mut state, report);
                 }

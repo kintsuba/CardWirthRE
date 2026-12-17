@@ -1,0 +1,56 @@
+"""NEXT 1.60-15 inn records, without distributed assets."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from dialogue import field, number
+from engine_test_client import engine_requests
+from next_combat_cards import cast, next_text, card, life_motion
+
+
+def run(root):
+    src = root / "試験宿"
+    src.mkdir()
+    env = field("DATAVERSION_13") + bytes(19 + 6)
+    header = bytes(2) + field("宿") + bytes(4) + field("アン\r\n") + field("隊")
+    (src / "隊.wpl").write_bytes(header + number(1000) + b"\0")
+    item = card(src, 3, 1, "薬", 1, life_motion(0, 2), uses=3)
+    member = bytearray(cast("アン", 0, False, [item]))
+    member[2] = 0
+    member[-1] = 2
+    member += (field("称号") + number(1)) * 2
+    stock = bytes(2) + field("薬") + field("説明") + b"\2" + field("薬") + number(1)
+    (src / "薬.wid").write_bytes(item)
+    settings = src / "Environment.wyd"
+    settings.write_bytes(env + b"\1" + stock + number(3000) + next_text("隊"))
+    party = src / "隊.wpt"
+    body = (number(71) + member + b"\0" + next_text("隊") + number(1)
+            + field("薬") + number(2) + b"\1" + number(1000) + bytes(9))
+    party.write_bytes(body)
+    inspect = dict(command="inspect_inn_import", source_path=str(src))
+    preview, = engine_requests(inspect)
+    assert "result" in preview, preview
+    view = preview["result"]
+    assert view["format"] == "NEXT" and view["version"] == 13
+    assert view["cards"] == 2 and not view["warnings"], view
+    dest = root / "new.json"
+    create = dict(inspect, command="import_inn", inn_path=str(dest), revision=view["revision"])
+    result, inventory = engine_requests(create, dict(command="inn_inventory", inn_path=str(dest)))
+    assert "result" in result, result
+    data = json.loads(dest.read_bytes())
+    assert data["shared_money"] == 3000 and data["party"]["money"] == 1000
+    profile = data["party"]["members"][0]["source_profile"]
+    assert profile["original_coupons"] == [["称号", 1]] * 2
+    assert inventory["result"]["backpack"][0]["remaining_uses"] == 2, inventory
+    for bad in (body[:-1], body[:-13] + number(123) + bytes(9), body + b"\1"):
+        party.write_bytes(bad)
+        assert "error" in engine_requests(inspect)[0]
+    party.write_bytes(body)
+    (src / "隊.wpl").write_bytes(header + number(1000) + b"\1")
+    assert "冒険" in engine_requests(inspect)[0]["error"]
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder:
+        run(Path(folder))
+    print("NEXT inn migration passed")

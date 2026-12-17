@@ -228,7 +228,7 @@ pub(super) struct Wid {
     pub(super) offset: usize,
 }
 
-fn unpack_wid(mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+pub(crate) fn unpack_wid(mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if !bytes.starts_with(b"WDP\0") {
         return Ok(bytes);
     }
@@ -1339,7 +1339,7 @@ pub(crate) fn number(input: &mut &[u8], label: &str) -> Result<u32, String> {
     Err(format!("invalid NEXT compact integer for {label}"))
 }
 
-pub(super) fn signed_number(input: &mut &[u8], label: &str) -> Result<i32, String> {
+pub(crate) fn signed_number(input: &mut &[u8], label: &str) -> Result<i32, String> {
     let bits = number(input, label)?;
     Ok(((bits >> 1) as i32) ^ -((bits & 1) as i32))
 }

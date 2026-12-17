@@ -33,7 +33,7 @@ pub(crate) fn validate_import_item(item: &crate::event::BackpackItem) -> Result<
     card_play::read_stored_item(item).map(|_| ())
 }
 mod classic_binary;
-pub(crate) use classic_binary::{read_inn_member, read_inn_party};
+pub(crate) use classic_binary::{read_inn_member, read_inn_party, InnParty};
 mod companions;
 mod event_actions;
 mod event_branches;
@@ -42,6 +42,9 @@ mod event_effect;
 mod event_loop;
 pub(crate) mod inventory;
 mod next_binary;
+pub(crate) fn skip_owned_next_card(input: &mut &[u8], kind: u8, level: u8) -> Result<(), String> {
+    read_next_cast_card(input, kind, level).map(|_| ())
+}
 mod next_checkpoint;
 mod scene_view;
 mod session;
@@ -77,7 +80,9 @@ pub(crate) use inventory::{
     commit_pending_vanish, item_view, load_party_beasts, recover_vanished_items, save_party_beasts,
     validate_classic_item_uses, validate_item_uses,
 };
-pub(crate) use next_binary::{number, read_beast, read_item, read_skill, text};
+pub(crate) use next_binary::{
+    number, read_beast, read_item, read_skill, signed_number, text, unpack_wid,
+};
 pub(crate) use next_checkpoint::{resume_next, AreaBattlePause, WsnFighters};
 pub use session::open_next;
 pub(crate) use wsn_content::load_wsn_item;
@@ -132,7 +137,7 @@ use inventory::{store_shared_card, teach_skill};
 use next_binary::{
     byte, find_wid, find_wid_optional, package, read_beast_header, read_beast_record,
     read_beast_with_keycodes, read_cast_image, read_cast_status, read_item_header,
-    read_motion_records, read_next_cast_card, read_next_cast_state, signed_number, Header, Wid,
+    read_motion_records, read_next_cast_card, read_next_cast_state, Header, Wid,
 };
 use next_checkpoint::CardSource;
 use scene_view::CoordinateTransform;

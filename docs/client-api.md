@@ -750,14 +750,14 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### inspect_inn_import と import_inn
 
-Py-Reboot（Environment.xml の dataVersion が1）とClassic（Environment.wyd の DATAVERSION_10・11）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。元の宿と出力先には書き込みません。
+Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認したパーティ・共有資金・所有カード・荷物袋に試験対応します。待機冒険者、アルバム、済印、ゴシップ、カード置場など未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。
 
 ```json
 {"version":1,"command":"inspect_inn_import","source_path":"C:/Py/Yado/風の宿"}
 {"version":1,"result":{"format":"CardWirthPy","version":1,"name":"風の宿","revision":"…","adventurers":4,"parties":1,"album":1,"cards":9,"skipped_cards":1,"warnings":[{"target":"SkillCard/例.xml 例","reason":"カードを除外します。…"}]}}
 ```
 
-Classicの場合、format は Classic、version は10または11です。adventurers は待機と全パーティを合わせた人数、cards は取り込めるカード枚数です。warnings の全項目を提示し、警告がある場合は利用者が同意したときだけ allow_partial を true にします。出力先は元の宿の外にある既存フォルダー内の新しい .json ファイルです。
+Classicの場合、format は Classic、version は10または11です。NEXTの場合は format が NEXT、version が13です。adventurers は待機と全パーティを合わせた人数、cards は取り込めるカード枚数です。warnings の全項目を提示し、警告がある場合は利用者が同意したときだけ allow_partial を true にします。出力先は元の宿の外にある既存フォルダー内の新しい .json ファイルです。
 
 ```json
 {"version":1,"command":"import_inn","source_path":"C:/Py/Yado/風の宿","inn_path":"C:/Inns/new.json","revision":"…","allow_partial":true}

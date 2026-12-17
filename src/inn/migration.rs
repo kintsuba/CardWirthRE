@@ -109,7 +109,7 @@ pub(crate) fn handle(command: &str, req: &Value) -> Result<Value, String> {
         .canonicalize()
         .map_err(|e| e.to_string())?;
     if !root.join("Environment.xml").is_file() && !root.join("Environment.wyd").is_file() {
-        return Err("Py-RebootまたはClassicの宿フォルダーを選択してください。".into());
+        return Err("Py-Reboot、ClassicまたはNEXTの宿フォルダーを選択してください。".into());
     }
     let mut files = Files::new();
     let mut remaining = LIMIT;
@@ -126,7 +126,11 @@ pub(crate) fn handle(command: &str, req: &Value) -> Result<Value, String> {
         ("CardWirthPy", 1, py::read(&files, &mut report, &root)?)
     } else {
         let (version, state) = classic::read(&files, &mut report, &root)?;
-        ("Classic", version, state)
+        (
+            if version == 13 { "NEXT" } else { "Classic" },
+            version,
+            state,
+        )
     };
     state.import_archive = report.archive;
     let mut hash = Sha256::new();
