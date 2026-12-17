@@ -24,7 +24,7 @@ def check_management(directory):
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
                          supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True,
-                         supports_inn_edit_sessions=True, supports_revisioned_discard=True, supports_inn_album=True,
+                         supports_inn_edit_sessions=True, supports_revisioned_discard=True, supports_inn_album=True, waiting_parties=[],
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
     original = path.read_bytes()
@@ -55,6 +55,17 @@ def check_management(directory):
                                                    revision=state["revision"])["error"]
     assert request("inn_get")["result"] == reordered
 
+    legacy = json.loads(path.read_bytes())
+    legacy.update(version=9, album=[dict(name="旅人", level=2, coupons={"＿死亡": 0})])
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    state = request("inn_get")["result"]
+    parked = request("inn_park_party", revision=state["revision"])["result"]
+    other = request("inn_add_member", name="留守番", revision=parked["revision"])["result"]
+    current = request("inn_switch_party", party_index=0, revision=other["revision"])["result"]
+    assert current["members"] == reordered["members"]
+    assert current["waiting_parties"][0]["members"] == ["留守番"]
+    assert json.loads(path.read_bytes())["album"] == legacy["album"]
+
     folder = directory / "編成確認"
     write_summary(folder, 70000, "宿の隊列から冒険を開始します。")
     write_next_area(folder, next_node(0))
@@ -66,11 +77,14 @@ def check_management(directory):
     assert suspended["result"]["phase"] == "suspended"
     checkpoint = request("inn_get")["result"]
     assert checkpoint["has_checkpoint"]
+    assert checkpoint["waiting_parties"] == current["waiting_parties"]
     original = path.read_bytes()
     for command, fields in (("inn_add_member", dict(name="追加")),
                             ("inn_reorder", dict(order=order)),
                             ("inn_dismiss_adventurer", dict(member_slot=0)),
                             ("inn_dissolve_party", {}),
+                            ("inn_park_party", {}),
+                            ("inn_switch_party", dict(party_index=0)),
                             ("inn_move_storage_cards", dict(source="backpack", moves=[])),
                             ("inn_set_party_money", dict(money=0))):
         assert "saved NEXT adventure" in request(command, revision=checkpoint["revision"],
@@ -79,6 +93,8 @@ def check_management(directory):
                                            revision=checkpoint["revision"])["error"]
     assert request("inn_snapshot_status")["result"]["exists"] is False
     assert path.read_bytes() == original
+    resumed = engine_requests(dict(command="resume", inn_path=str(path)))[0]["result"]
+    assert [member["name"] for member in resumed["members"]] == names[::-1]
 
 
 def check_existing_inn(directory):
@@ -371,7 +387,7 @@ def check_inventory(directory):
     assert [adventurer["name"] for adventurer in result["adventurers"]] == ["ロアン", "リサ"]
     assert request("inn_get")["result"] == result
     after = request("inn_inventory")["result"]
-    assert after["backpack"] == before["backpack"] and after["storage"] == before["storage"]
+    assert not after["backpack"] and after["storage"] == before["storage"] + [dict(c, index=i) for i, c in enumerate(before["backpack"], len(before["storage"]))]
     assert not after["has_party"] and not after["pockets"]
     saved_dissolved = json.loads(path.read_bytes())
     assert "members" not in saved_dissolved["party"] or saved_dissolved["party"]["members"] is None
@@ -418,6 +434,29 @@ def check_storage(path, view, directory):
     assert request("inn_inventory")["result"] == moved
     assert "changed by another session" in move(view, "storage", (0, "item", 1))["error"]
 
+    # Preserve each party independently, including cards and money.
+    parked = request("inn_park_party", revision=moved["revision"])["result"]
+    assert not parked["members"] and not parked["money"]
+    assert len(parked["waiting_parties"]) == 1
+    assert json.loads(path.read_bytes())["version"] == 10
+    assert "error" in request("inn_park_party", revision=parked["revision"])
+    assert "error" in request("inn_switch_party", party_index=1, revision=parked["revision"])
+    second = request("inn_add_member", name="リリ", revision=parked["revision"])["result"]
+    taken = move(second, "storage", (0, "item", 1))["result"]
+    assert "error" in request("inn_switch_party", party_index=0, revision=second["revision"])
+    first = request("inn_switch_party", party_index=0, revision=taken["revision"])["result"]
+    assert first["waiting_parties"][0]["members"] == ["リリ"]
+    assert first["money"] == moved["money"] and first["shared_money"] == second["shared_money"]
+    assert request("inn_inventory")["result"]["backpack"] == moved["backpack"]
+    other = request("inn_switch_party", party_index=0, revision=first["revision"])["result"]
+    assert request("inn_inventory")["result"]["backpack"] == taken["backpack"]
+    dissolved = request("inn_dissolve_party", revision=other["revision"])["result"]
+    assert request("inn_inventory")["result"]["storage"] == taken["storage"] + [dict(taken["backpack"][0], index=len(taken["storage"]))]
+    again = request("inn_switch_party", party_index=0, revision=dissolved["revision"])["result"]
+    assert again["members"] == first["members"] and not again["waiting_parties"]
+    path.write_bytes(json.dumps(stored).encode())
+    moved = request("inn_inventory")["result"]
+
     # Duplicating an inn keeps the storage; neither copy changes the source.
     backup_path = directory / "保管札の複製.json"
     copy = request("inn_duplicate", revision=moved["revision"], destination=str(backup_path),
@@ -459,7 +498,7 @@ def check_storage(path, view, directory):
     for _ in range(2):
         state = request("inn_dismiss_adventurer", revision=state["revision"], member_slot=0)["result"]
     no_party = request("inn_inventory")["result"]
-    assert no_party["has_party"] is False and no_party["storage"] == moved["storage"]
+    assert no_party["has_party"] is False and no_party["storage"] == moved["storage"] + [dict(c, index=i) for i, c in enumerate(moved["backpack"], len(moved["storage"]))]
     before = path.read_bytes()
     assert "requires a party" in move(no_party, "storage", (0, "item", 1))["error"]
     assert "requires a party" in request("inn_set_party_money", money=0,
@@ -467,9 +506,9 @@ def check_storage(path, view, directory):
     assert path.read_bytes() == before
     state = request("inn_enlist_adventurer", revision=no_party["revision"], adventurer_id=1)["result"]
     restored = move(state, "storage", (0, "item", 2), (1, "skill", 1), (2, "beast", 1))["result"]
-    assert not restored["storage"]
+    assert restored["storage"] == moved["backpack"]
     data = json.loads(path.read_bytes())
-    assert data["version"] == 7 and "storage" not in data
+    assert data["version"] == 8 and data["storage"] == stored["party"]["backpack"]
     assert data["party"]["backpack"][-3:] == stored["storage"]
     assert request("inn_inventory")["result"] == restored
 

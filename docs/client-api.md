@@ -29,6 +29,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
 | 宿 | [`inn_dismiss_adventurer`](#inn_dismiss_adventurer) | 隊列の冒険者を宿の待機リストへ戻す |
+| 宿 | [`inn_park_party` / `inn_switch_party`](#inn_park_party) | パーティを待機させる・切り替える |
 | 宿 | [`inn_dissolve_party`](#inn_dissolve_party) | パーティ全員を待機に戻す |
 | 宿 | [`inn_reorder`](#inn_reorder) | 隊列を並べ替える |
 | 宿 | [`inn_duplicate`](#inn_duplicate) | 宿を複製する |
@@ -710,9 +711,22 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 }
 ```
 
+### inn_park_party
+
+### inn_switch_party
+
+`inn_get` と編成操作の応答に `waiting_parties` があれば切り替えに対応しています。各要素は `{"name":null,"money":500,"members":["ナナ","キイ"]}` の形式で、名前のないメンバーは null です。待機中の組がなければ空配列です。
+
+```json
+{"version":1,"command":"inn_park_party","inn_path":"inn.json","revision":"5c7ff9dfc988b7f7"}
+{"version":1,"command":"inn_switch_party","inn_path":"inn.json","revision":"0123456789abcdef","party_index":0}
+```
+
+前者は現在の組を待機させ、未編成に戻します。後者は直前の応答の待機一覧から0始まりの位置で選びます。どちらも現在の組は隊列・名前・所持金・荷物袋ごと一覧末尾に移り、共有資金の振り分けは行いません。応答は inn_get と同じです。手動編集中は edit_id を付けます。冒険中・中断中・古い revision・空の組の待機・不正な位置・未編成のまま資金や荷物が残る状態での切り替えはエラーです。
+
 ### inn_dissolve_party
 
-パーティを解散し、全員を一度の更新で宿帳の待機リストに戻します。登録済みの冒険者はID・プロフィール・持ち札を保持し、未登録の冒険者には新しいIDを割り当てます。パーティ所持金は宿の共有資金へ戻し、上限を超える分だけ切り捨てます。荷物袋と宿のカード置場は移動・消去しません。
+パーティを解散し、全員を一度の更新で宿帳の待機リストに戻します。登録済みの冒険者はID・プロフィール・持ち札を保持し、未登録の冒険者には新しいIDを割り当てます。パーティ所持金は宿の共有資金へ戻し、上限を超える分だけ切り捨てます。荷物袋のカードは順序と残数を保って宿のカード置場の末尾に移し、パーティ名を解除します。最後の1人を待機に戻すときも同様です。
 
 ```json
 {"version":1,"command":"inn_dissolve_party","inn_path":"inn.json","revision":"5c7ff9dfc988b7f7"}

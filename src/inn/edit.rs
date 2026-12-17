@@ -78,6 +78,8 @@ pub(crate) fn route(command: &str, request: &Value) -> Result<PathBuf, String> {
             | "inn_register_adventurer"
             | "inn_dismiss_adventurer"
             | "inn_dissolve_party"
+            | "inn_switch_party"
+            | "inn_park_party"
             | "inn_enlist_adventurer"
             | "start"
             | "resume"

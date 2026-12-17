@@ -1035,6 +1035,8 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             | "inn_register_adventurer"
             | "inn_dismiss_adventurer"
             | "inn_dissolve_party"
+            | "inn_switch_party"
+            | "inn_park_party"
             | "inn_enlist_adventurer"),
         ) => {
             if matches!(
@@ -1044,6 +1046,8 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     | "inn_move_storage_cards"
                     | "inn_set_party_money"
                     | "inn_dissolve_party"
+                    | "inn_switch_party"
+                    | "inn_park_party"
                     | "inn_save_snapshot"
             ) {
                 if let Some(path) = req["inn_path"].as_str().map(Path::new) {
@@ -1054,6 +1058,9 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                             }
                             "inn_save_snapshot" => {
                                 "cannot save an inn snapshot during an active adventure"
+                            }
+                            "inn_switch_party" | "inn_park_party" => {
+                                "cannot switch party during an active adventure"
                             }
                             "inn_dissolve_party" => {
                                 "cannot dissolve party during an active adventure"

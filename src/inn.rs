@@ -21,7 +21,7 @@ use adventurer::{make_adventurer, Profile};
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
 const STORAGE_WRITE_VERSION: u32 = 8;
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -137,6 +137,29 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         validate_party(&state.party)?;
         let bytes = inn.write(&state, None)?;
         return Ok(inventory_view(&state, &bytes, false));
+    }
+    if matches!(command, "inn_park_party" | "inn_switch_party") {
+        let next = if command == "inn_park_party" {
+            if !state.has_party() {
+                return Err("party is empty".into());
+            }
+            Party::new(0)
+        } else {
+            let index = request["party_index"]
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|&i| i < state.waiting_parties.len())
+                .ok_or("invalid waiting party index")?;
+            state.waiting_parties.remove(index)
+        };
+        let previous = std::mem::replace(&mut state.party, next);
+        if previous.members.is_some() {
+            state.waiting_parties.push(previous);
+        } else if previous.money != 0 || !previous.backpack.is_empty() {
+            return Err("empty party still has belongings".into());
+        }
+        let bytes = inn.write(&state, None)?;
+        return Ok(management_view(&state, &bytes, false));
     }
     let had_party = state.has_party();
     match command {
@@ -262,6 +285,11 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "adventurers": member_views(&state.adventurers),
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,
+        "waiting_parties": state.waiting_parties.iter().map(|party| json!({
+            "name": party.name,
+            "money": party.money,
+            "members": party.members.iter().flatten().map(|m| &m.name).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         "supports_inn_snapshots": true,
         "supports_inn_album": true,
         "supports_inn_snapshot_slots": true,
@@ -323,6 +351,8 @@ struct Save<T, C, A> {
     format: String,
     version: u32,
     party: T,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    waiting_parties: Vec<Party>,
     #[serde(default, skip_serializing_if = "is_zero")]
     shared_money: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -348,6 +378,8 @@ struct Save<T, C, A> {
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct InnState {
     pub party: Party,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    waiting_parties: Vec<Party>,
     #[serde(default, skip_serializing_if = "is_zero")]
     shared_money: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -381,6 +413,7 @@ impl InnState {
             party: Party::new(money),
             shared_money: 0,
             storage: Vec::new(),
+            waiting_parties: Vec::new(),
             name: None,
             gossips: BTreeSet::new(),
             completion_stamps: BTreeSet::new(),
@@ -480,6 +513,8 @@ impl InnState {
                 self.party.money += allowance;
             }
             (true, false) => {
+                self.storage.append(&mut self.party.backpack);
+                self.party.name = None;
                 self.shared_money = self
                     .shared_money
                     .saturating_add(std::mem::take(&mut self.party.money))
@@ -500,7 +535,17 @@ impl InnState {
             return Err("inn has an invalid waiting adventurer".into());
         }
         validate_members(&self.adventurers)?;
-        for member in self.adventurers.iter().chain(party) {
+        for waiting in &self.waiting_parties {
+            if waiting.members.is_none() {
+                return Err("waiting party is empty".into());
+            }
+            validate_party(waiting)?;
+        }
+        let waiting = self
+            .waiting_parties
+            .iter()
+            .flat_map(|p| p.members.iter().flatten());
+        for member in self.adventurers.iter().chain(party).chain(waiting) {
             if let Some(entry) = &member.registration {
                 if entry.id == 0
                     || entry.id > self.last_adventurer_id
@@ -654,6 +699,7 @@ impl Inn {
             party,
             shared_money: save.shared_money,
             storage: save.storage,
+            waiting_parties: save.waiting_parties,
             name: save.name,
             gossips: save.gossips,
             completion_stamps: save.completion_stamps,
@@ -711,8 +757,10 @@ impl Inn {
     ) -> Result<Vec<u8>, String> {
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
-            version: if !state.album.is_empty() {
+            version: if !state.waiting_parties.is_empty() {
                 VERSION
+            } else if !state.album.is_empty() {
+                9
             } else if state.storage.is_empty() {
                 LEGACY_WRITE_VERSION
             } else {
@@ -721,6 +769,7 @@ impl Inn {
             party: &state.party,
             shared_money: state.shared_money,
             storage: state.storage.clone(),
+            waiting_parties: state.waiting_parties.clone(),
             gossips: state.gossips.clone(),
             completion_stamps: state.completion_stamps.clone(),
             wsn_scenario_variables: state.wsn_scenario_variables.clone(),
