@@ -124,6 +124,7 @@ impl SavedCaptures {
             epoch: self.epoch,
             // Capability remains negotiated by the resuming client.
             playback: false,
+            blend_capture: false,
         })
     }
 }

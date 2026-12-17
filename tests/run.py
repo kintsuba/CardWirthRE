@@ -26,6 +26,7 @@ SUITES = (
     "effect_booster_retouch",
     "eb_timeline",
     "eb_motion",
+    "eb_blend",
     "jpdc",
     "jpdc_checkpoint",
     "suspend_area",

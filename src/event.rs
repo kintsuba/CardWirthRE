@@ -1214,10 +1214,20 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
-        let capture = self
+        let mut capture = self
             .pending_capture
             .clone()
             .ok_or("no pending JPDC capture")?;
+        if capture.plan.awaits_backdrop() {
+            capture.plan.acknowledge_backdrop(
+                frame,
+                directory,
+                scene.wsn_files.as_deref(),
+                &scene.captures,
+            )?;
+            self.pending_capture = Some(capture);
+            return Ok(());
+        }
         let (id, w, h, rgba) = frame;
         capture
             .plan
@@ -1298,13 +1308,12 @@ impl Conversation {
             None
         };
         let playback = if scene.captures.playback {
-            crate::effect_booster::playback(
+            crate::jpdc::Plan::read_playback(
                 directory,
                 scene.wsn_files.as_deref(),
-                paths.iter().copied(),
+                &paths,
                 &scene.captures,
             )?
-            .map(crate::jpdc::Plan::playback)
         } else {
             None
         };

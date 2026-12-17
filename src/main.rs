@@ -121,6 +121,7 @@ fn open_event(
     yield_waits: bool,
     capture_stage: bool,
     effect_booster_playback: bool,
+    effect_booster_blend_capture: bool,
 ) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
@@ -134,6 +135,7 @@ fn open_event(
     scene.yield_waits = yield_waits;
     scene.capture_stage = capture_stage;
     scene.captures.playback = effect_booster_playback;
+    scene.captures.blend_capture = effect_booster_blend_capture;
     if let Some(mut files) = wsn_files {
         files.canonicalize_path()?;
         scene.wsn_variables = wsn::read_variables(&files)?;
@@ -1201,10 +1203,12 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 opened.scene.yield_waits = req["yield_waits"] == true;
                 opened.scene.capture_stage = req["capture_stage"] == true;
                 opened.scene.captures.playback = req["effect_booster_playback"] == true;
+                opened.scene.captures.blend_capture = req["effect_booster_blend_capture"] == true;
                 if let Some(battle) = &mut opened.battle {
                     battle.set_yield_waits(opened.scene.yield_waits);
                     battle.set_capture_stage(opened.scene.capture_stage);
                     battle.set_effect_booster_playback(opened.scene.captures.playback);
+                    battle.set_effect_booster_blend_capture(opened.scene.captures.blend_capture);
                 }
                 *session = Some(Session::Area(opened));
                 return Ok(result);
@@ -1213,6 +1217,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             opened.set_yield_waits(req["yield_waits"] == true);
             opened.set_capture_stage(req["capture_stage"] == true);
             opened.set_effect_booster_playback(req["effect_booster_playback"] == true);
+            opened.set_effect_booster_blend_capture(req["effect_booster_blend_capture"] == true);
             result["scenario_path"] = json!(opened.summary_path());
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
@@ -1370,6 +1375,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     command == "start" && req["yield_waits"] == true,
                     command == "start" && req["capture_stage"] == true,
                     command == "start" && req["effect_booster_playback"] == true,
+                    command == "start" && req["effect_booster_blend_capture"] == true,
                 )?;
                 let result = next_view(&summary.title, result, &opened);
                 if command == "start" {
@@ -1423,6 +1429,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 command == "start" && req["yield_waits"] == true,
                 command == "start" && req["capture_stage"] == true,
                 command == "start" && req["effect_booster_playback"] == true,
+                command == "start" && req["effect_booster_blend_capture"] == true,
             )?;
             let mut result = advance_area(&mut opened)?;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {

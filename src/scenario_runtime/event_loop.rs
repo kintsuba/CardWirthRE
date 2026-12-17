@@ -115,13 +115,12 @@ impl EventState {
             None
         };
         let playback = if self.captures.playback {
-            crate::effect_booster::playback(
+            crate::jpdc::Plan::read_playback(
                 &self.directory,
                 self.wsn_files.as_deref(),
-                paths.iter().copied(),
+                &paths,
                 &self.captures,
             )?
-            .map(crate::jpdc::Plan::playback)
         } else {
             None
         };

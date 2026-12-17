@@ -24,6 +24,7 @@ pub(crate) struct Captures {
     images: HashMap<String, Rc<Image>>,
     epoch: u32,
     pub(crate) playback: bool,
+    pub(crate) blend_capture: bool,
 }
 
 impl Captures {
@@ -63,6 +64,12 @@ pub(crate) struct Plan {
     id: u64,
     copies: Vec<Copy>,
     playback: Option<crate::eb_timeline::Plan>,
+    backdrop_paths: Option<Rc<Vec<String>>>,
+}
+
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Plan {
@@ -129,12 +136,34 @@ impl Plan {
         if copies.is_empty() {
             return Ok(None);
         }
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Ok(Some(Self {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: next_id(),
             copies,
             playback: None,
+            backdrop_paths: None,
         }))
+    }
+
+    pub(crate) fn read_playback(
+        root: &Path,
+        wsn: Option<&crate::wsn::Files>,
+        paths: &[&str],
+        captures: &Captures,
+    ) -> Result<Option<Self>> {
+        if captures.blend_capture && effect_booster::needs_backdrop(root, wsn, paths, captures)? {
+            return Ok(Some(Self {
+                id: next_id(),
+                copies: Vec::new(),
+                playback: None,
+                backdrop_paths: Some(Rc::new(
+                    paths.iter().map(|path| (*path).to_owned()).collect(),
+                )),
+            }));
+        }
+        Ok(
+            effect_booster::playback(root, wsn, paths.iter().copied(), captures, None)?
+                .map(Self::playback),
+        )
     }
 
     pub(crate) fn playback(plan: crate::eb_timeline::Plan) -> Self {
@@ -142,7 +171,51 @@ impl Plan {
             id: 0,
             copies: Vec::new(),
             playback: Some(plan),
+            backdrop_paths: None,
         }
+    }
+
+    pub(crate) fn awaits_backdrop(&self) -> bool {
+        self.backdrop_paths.is_some()
+    }
+
+    pub(crate) fn acknowledge_backdrop(
+        &mut self,
+        (id, w, h, encoded): (u64, u64, u64, &str),
+        root: &Path,
+        wsn: Option<&crate::wsn::Files>,
+        captures: &Captures,
+    ) -> Result<()> {
+        let paths = self
+            .backdrop_paths
+            .as_ref()
+            .ok_or("no pending EffectBooster backdrop")?;
+        if id != self.id {
+            return Err("stale or unknown EffectBooster backdrop ID".into());
+        }
+        if w != u64::from(WIDTH) || h != u64::from(HEIGHT) {
+            return Err("invalid logical stage dimensions for EffectBooster backdrop".into());
+        }
+        let rgba = decode_frame(encoded)?;
+        if rgba.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+            return Err("EffectBooster backdrop must be opaque logical stage RGBA".into());
+        }
+        let image = Image {
+            w: WIDTH,
+            h: HEIGHT,
+            rgba,
+        };
+        let playback = effect_booster::playback(
+            root,
+            wsn,
+            paths.iter().map(String::as_str),
+            captures,
+            Some(image),
+        )?
+        .ok_or("EffectBooster backdrop no longer has a playback plan")?;
+        self.playback = Some(playback);
+        self.backdrop_paths = None;
+        Ok(())
     }
 
     pub(crate) fn is_playback(&self) -> bool {
@@ -157,12 +230,22 @@ impl Plan {
     }
 
     pub(crate) fn needs_client(&self) -> bool {
-        self.playback.is_some() || self.copies.iter().any(|copy| copy.mode != 3)
+        self.playback.is_some()
+            || self.awaits_backdrop()
+            || self.copies.iter().any(|copy| copy.mode != 3)
     }
 
     pub(crate) fn view(&self) -> Value {
         if let Some(playback) = &self.playback {
             return playback.view();
+        }
+        if self.awaits_backdrop() {
+            return json!({
+                "phase": "capture_stage", "finished": false, "can_save": false,
+                "capture_kind": "effect_booster_backdrop", "capture_id": self.id,
+                "capture_mode": 1, "capture_paths": [],
+                "effect_booster_clear_overlay": true,
+            });
         }
         json!({
             "phase": "capture_stage", "finished": false, "can_save": false, "capture_id": self.id,

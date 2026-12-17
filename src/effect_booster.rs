@@ -17,9 +17,10 @@ pub(crate) fn playback<'a>(
     wsn: Option<&crate::wsn::Files>,
     paths: impl IntoIterator<Item = &'a str>,
     captures: &crate::jpdc::Captures,
+    backdrop: Option<Image>,
 ) -> Result<Option<crate::eb_timeline::Plan>> {
     let mut renderer = Renderer::new(root, wsn, captures)?;
-    renderer.timeline = Some(crate::eb_timeline::Builder::new());
+    renderer.timeline = Some(crate::eb_timeline::Builder::new(backdrop));
     for path in paths.into_iter().filter(|name| extension(name) == "jpy1") {
         let path = relative("", path, 0)?;
         if renderer.has_animation(&path, false, 0)? {
@@ -32,6 +33,21 @@ pub(crate) fn playback<'a>(
         .timeline
         .take()
         .and_then(crate::eb_timeline::Builder::finish))
+}
+
+pub(crate) fn needs_backdrop(
+    root: &Path,
+    wsn: Option<&crate::wsn::Files>,
+    paths: &[&str],
+    captures: &crate::jpdc::Captures,
+) -> Result<bool> {
+    let mut renderer = Renderer::new(root, wsn, captures)?;
+    for path in paths.iter().filter(|name| extension(name) == "jpy1") {
+        if renderer.has_timing(&relative("", path, 0)?, false, 0, true)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn render(
@@ -236,6 +252,10 @@ impl<'a> Renderer<'a> {
     }
 
     fn has_animation(&mut self, name: &str, skin: bool, depth: u8) -> Result<bool> {
+        self.has_timing(name, skin, depth, false)
+    }
+
+    fn has_timing(&mut self, name: &str, skin: bool, depth: u8, blend_only: bool) -> Result<bool> {
         if depth > 6 {
             return Ok(false);
         }
@@ -258,7 +278,12 @@ impl<'a> Renderer<'a> {
             Err(reason) => return Err(reason),
         };
         if sections.iter().any(|(_, sec)| {
-            int(sec, "animation", 0) != 0 || sec.get("filename").is_some_and(|name| is_wave(name))
+            let animation = int(sec, "animation", 0);
+            if blend_only {
+                matches!(animation, 1..=3) && matches!(int(sec, "paintmode", 0), 1 | 2)
+            } else {
+                animation != 0 || sec.get("filename").is_some_and(|name| is_wave(name))
+            }
         }) {
             return Ok(true);
         }
@@ -269,7 +294,7 @@ impl<'a> Renderer<'a> {
         for (_, sec) in &sections {
             if let Some(path) = sec.get("filename").filter(|p| extension(p) == "jpy1") {
                 let (path, skin) = part_path(name, path, int(sec, "dirtype", 1), dirdepth, skin)?;
-                if self.has_animation(&path, skin, depth + 1)? {
+                if self.has_timing(&path, skin, depth + 1, blend_only)? {
                     return Ok(true);
                 }
             }
@@ -282,8 +307,11 @@ impl<'a> Renderer<'a> {
         if animation == 0 || self.timeline.is_none() {
             return Ok(());
         }
+        let paint = int(sec, "paintmode", 0);
         if !matches!(animation, 1..=4)
-            || (animation != 4 && matches!(int(sec, "paintmode", 0), 1 | 2))
+            || (animation != 4
+                && matches!(paint, 1 | 2)
+                && !self.timeline.as_ref().unwrap().has_backdrop())
         {
             return Err("unsupported EffectBooster timeline operation (mode or blend)".into());
         }
@@ -317,6 +345,7 @@ impl<'a> Renderer<'a> {
                 default,
                 clip,
                 speed: int(sec, "animespeed", 0).clamp(0, 255) as u8,
+                paint,
             })
     }
 

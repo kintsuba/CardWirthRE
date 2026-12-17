@@ -65,6 +65,7 @@ impl Plan {
 }
 
 pub(crate) struct Builder {
+    backdrop: Option<Image>,
     permanent: Image,
     transient: Option<Image>,
     frames: Vec<Frame>,
@@ -75,13 +76,14 @@ pub(crate) struct Builder {
 }
 
 impl Builder {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(backdrop: Option<Image>) -> Self {
         Self {
-            permanent: Image {
+            permanent: backdrop.clone().unwrap_or_else(|| Image {
                 w: WIDTH,
                 h: HEIGHT,
                 rgba: vec![0; (WIDTH * HEIGHT * 4) as usize],
-            },
+            }),
+            backdrop,
             transient: None,
             frames: Vec::new(),
             last_position: [0, 0],
@@ -89,6 +91,10 @@ impl Builder {
             audio_bytes: 0,
             remaining_draw_pixels: DRAW_PIXEL_LIMIT,
         }
+    }
+
+    pub(crate) fn has_backdrop(&self) -> bool {
+        self.backdrop.is_some()
     }
 
     pub(crate) fn finish(self) -> Option<Plan> {
@@ -102,7 +108,9 @@ impl Builder {
         // Positions are recipe-local; the temporal canvas itself belongs to the background change.
         self.last_position = [0, 0];
         if let Some(transient) = self.transient.take() {
-            self.permanent = transient;
+            if self.backdrop.is_none() {
+                self.permanent = transient;
+            }
         }
     }
 
@@ -126,6 +134,7 @@ impl Builder {
             default,
             clip,
             speed,
+            paint,
         } = command;
         if animation == 4 {
             return if wait != 0 { self.record(wait) } else { Ok(()) };
@@ -140,7 +149,7 @@ impl Builder {
         }
         let clip = clip.unwrap_or([0, 0, WIDTH as i32, HEIGHT as i32]);
         if speed == 0 {
-            self.draw(animation, image, goal, clip)?;
+            self.draw(animation, image, goal, clip, paint)?;
             return self.record(wait);
         }
         let mut current = self.last_position;
@@ -152,17 +161,17 @@ impl Builder {
             }
             current = motion_step(current, goal, speed);
             if !(1..8).contains(&wait) {
-                self.draw(animation, image, current, clip)?;
+                self.draw(animation, image, current, clip, paint)?;
                 self.record(wait)?;
             } else if subframes >= 8 {
-                self.draw(animation, image, current, clip)?;
+                self.draw(animation, image, current, clip, paint)?;
                 self.record(wait * 8)?;
                 subframes %= 8;
             } else {
                 // Reboot accumulates intermediate positions for animation=1, but
                 // modes 2/3 only replace their transient layer on published frames.
                 if animation == 1 {
-                    self.draw(animation, image, current, clip)?;
+                    self.draw(animation, image, current, clip, paint)?;
                 }
                 subframes += 1;
             }
@@ -181,6 +190,7 @@ impl Builder {
         image: Option<&Image>,
         [x, y]: [i32; 2],
         clip: [i32; 4],
+        paint: i32,
     ) -> Result<()> {
         self.transient = None;
         let Some((clipped, cx, cy)) = image.and_then(|image| clip_image(image, x, y, clip)) else {
@@ -191,10 +201,10 @@ impl Builder {
             .checked_sub(clipped.w * clipped.h)
             .ok_or("EffectBooster temporary drawing pixel budget exceeded")?;
         if animation == 1 {
-            self.permanent.blit(&clipped, cx, cy, 0);
+            self.permanent.blit(&clipped, cx, cy, paint);
         } else {
             let mut transient = self.permanent.clone();
-            transient.blit(&clipped, cx, cy, 0);
+            transient.blit(&clipped, cx, cy, paint);
             self.transient = Some(transient);
         }
         Ok(())
@@ -202,6 +212,30 @@ impl Builder {
 
     fn record(&mut self, wait: i32) -> Result<()> {
         let canvas = self.transient.as_ref().unwrap_or(&self.permanent);
+        // Publish only the resulting changed pixels on top of the unchanged client scene.
+        // Sending the entire captured stage in every frame would duplicate unrelated pixels.
+        let delta;
+        let canvas = if let Some(backdrop) = &self.backdrop {
+            delta = Image {
+                w: WIDTH,
+                h: HEIGHT,
+                rgba: canvas
+                    .rgba
+                    .chunks_exact(4)
+                    .zip(backdrop.rgba.chunks_exact(4))
+                    .flat_map(|(pixel, prior)| {
+                        if pixel == prior {
+                            [0; 4]
+                        } else {
+                            [pixel[0], pixel[1], pixel[2], pixel[3]]
+                        }
+                    })
+                    .collect(),
+            };
+            &delta
+        } else {
+            canvas
+        };
         let mut bounds = [WIDTH as i32, HEIGHT as i32, -1, -1];
         for (i, _) in canvas
             .rgba
@@ -258,6 +292,7 @@ pub(crate) struct Draw<'a> {
     pub(crate) default: [i32; 2],
     pub(crate) clip: Option<[i32; 4]>,
     pub(crate) speed: u8,
+    pub(crate) paint: i32,
 }
 
 fn motion_step(start: [i32; 2], goal: [i32; 2], speed: u8) -> [i32; 2] {

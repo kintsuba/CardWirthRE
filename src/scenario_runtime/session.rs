@@ -14,6 +14,7 @@ pub fn open_next(
     yield_waits: bool,
     capture_stage: bool,
     effect_booster_playback: bool,
+    effect_booster_blend_capture: bool,
 ) -> Result<(Session, Value), String> {
     let party = &mut inn_state.party;
     let saved_size = party.members.as_ref().map(|members| members.len() as u8);
@@ -106,6 +107,7 @@ pub fn open_next(
     state.yield_waits = yield_waits;
     state.capture_stage = capture_stage;
     state.captures.playback = effect_booster_playback;
+    state.captures.blend_capture = effect_booster_blend_capture;
     let next_source = inn
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
@@ -273,6 +275,10 @@ impl Session {
         self.state.captures.playback = enabled;
     }
 
+    pub(crate) fn set_effect_booster_blend_capture(&mut self, enabled: bool) {
+        self.state.captures.blend_capture = enabled;
+    }
+
     pub(crate) fn captures(&self) -> &crate::jpdc::Captures {
         &self.state.captures
     }
@@ -281,10 +287,27 @@ impl Session {
         &mut self,
         frame: (u64, u64, u64, &str),
     ) -> Result<Value, String> {
-        let pending = self.pending.as_ref().ok_or("no pending JPDC capture")?;
-        let PendingInput::Capture(capture, work) = &pending.input else {
+        let mut pending = self.pending.clone().ok_or("no pending JPDC capture")?;
+        let PendingInput::Capture(capture, work) = &mut pending.input else {
             return Err("no pending JPDC capture".into());
         };
+        if capture.plan.awaits_backdrop() {
+            capture.plan.acknowledge_backdrop(
+                frame,
+                &self.state.directory,
+                self.state.wsn_files.as_deref(),
+                &self.state.captures,
+            )?;
+            let mut view = pending
+                .checkpoint_view
+                .clone()
+                .ok_or("no EffectBooster stage snapshot")?;
+            view.as_object_mut()
+                .unwrap()
+                .extend(capture.plan.view().as_object().unwrap().clone());
+            self.pending = Some(pending);
+            return Ok(view);
+        }
         let mut state = self.state.clone();
         let (id, w, h, pixels) = frame;
         capture
@@ -294,7 +317,7 @@ impl Session {
         if capture.redisplay {
             state.redisplay_classic()?;
         }
-        self.advance_with_work(state, pending.frames.clone(), work.clone())
+        self.advance_with_work(state, pending.frames, work.clone())
     }
 
     pub(crate) fn acknowledge_effect_booster(
@@ -859,7 +882,7 @@ impl Session {
             }
         }
         if let Some(pending) = &mut pending {
-            if matches!(&pending.input, PendingInput::Capture(capture, _) if capture.plan.is_playback())
+            if matches!(&pending.input, PendingInput::Capture(capture, _) if capture.plan.is_playback() || capture.plan.awaits_backdrop())
             {
                 let mut snapshot = view.clone();
                 let object = snapshot.as_object_mut().unwrap();
@@ -874,6 +897,10 @@ impl Session {
                     "effect_booster_overlay",
                     "effect_booster_sound",
                     "effect_booster_clear_overlay",
+                    "capture_kind",
+                    "capture_id",
+                    "capture_mode",
+                    "capture_paths",
                 ] {
                     object.remove(key);
                 }
