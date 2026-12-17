@@ -26,6 +26,7 @@ struct Frame {
 pub(crate) struct Plan {
     frames: Rc<Vec<Frame>>,
     index: usize,
+    use_backdrop: bool,
 }
 
 impl Plan {
@@ -44,6 +45,9 @@ impl Plan {
         }
         if let Some(wav) = &frame.wav_b64 {
             view["effect_booster_sound"] = json!({"wav_b64":wav});
+        }
+        if self.use_backdrop {
+            view["effect_booster_backdrop"] = true.into();
         }
         view
     }
@@ -101,6 +105,7 @@ impl Builder {
         (!self.frames.is_empty()).then(|| Plan {
             frames: Rc::new(self.frames),
             index: 0,
+            use_backdrop: self.backdrop.is_some(),
         })
     }
 

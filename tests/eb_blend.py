@@ -93,23 +93,29 @@ wait=40
         assert "error" in c.send("ack_capture", **capture_request(capture, pixels))
         assert "capture_kind" not in frame and "effect_booster_epoch" not in frame
         assert frame["effect_booster_wait_ms"] == 10
+        assert frame["effect_booster_backdrop"] is True
         assert overlay_pixels(frame) == [[(192, 48, 80, 255)]]
         dark = ack(c, frame)
+        assert dark["effect_booster_backdrop"] is True
         assert dark["effect_booster_wait_ms"] == 20
         assert overlay_pixels(dark) == [[(128, 48, 32, 255), (128, 96, 32, 255)]]
         wav = ack(c, dark)
+        assert wav["effect_booster_backdrop"] is True
         assert data_cue(wav) == waveform() and "effect_booster_overlay" not in wav
         assert "error" in c.send("ack_effect_booster_frame", effect_booster_frame_id=dark["effect_booster_frame_id"])
         add = ack(c, wav)
+        assert add["effect_booster_backdrop"] is True
         assert add["effect_booster_wait_ms"] == 30
         assert overlay_pixels(add) == [[(255, 144, 128, 255), (255, 192, 160, 255)]]
         restore = ack(c, add)
+        assert restore["effect_booster_backdrop"] is True
         pixels = overlay_pixels(restore)
         assert pixels[0][0] == (192, 48, 80, 255) and pixels[0][1] == (0, 0, 0, 0)
         assert pixels[-1][-1] == (1, 2, 3, 255)
         final = ack(c, restore)
         assert final["message"] == "After" and final["money"] == 12
         assert final["effect_booster_clear_overlay"]
+        assert "effect_booster_backdrop" not in final
         assert "error" in c.send("ack_effect_booster_frame", effect_booster_frame_id=wav["effect_booster_frame_id"])
     assert snapshot(folder) == before
 
@@ -129,6 +135,7 @@ def authored_thunder(root, thunder):
         images = 0
         cues = []
         while frame.get("phase") == "effect_booster_playback":
+            assert frame["effect_booster_backdrop"] is True
             if "effect_booster_sound" in frame:
                 assert data_cue(frame) == sound and frame["effect_booster_wait_ms"] == 0
                 cues.append(images)

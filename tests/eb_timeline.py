@@ -89,6 +89,7 @@ wait=-1
         client.result("start", **req, effect_booster_playback=True)
         frame = client.result("choose", id=0)
         assert frame["phase"] == "effect_booster_playback" and frame["can_save"] is False
+        assert "effect_booster_backdrop" not in frame
         assert frame["money"] == 7 and frame["effect_booster_wait_ms"] == 25
         assert frame["effect_booster_wait_requires_click"] is False
         assert not any(layer.get("image_path") == "nested.jpy1" for layer in frame["background_layers"])
