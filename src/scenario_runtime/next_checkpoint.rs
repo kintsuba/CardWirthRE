@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const VERSION: u32 = 2;
+const CAPTURE_VERSION: u32 = 3;
 
 // Keep scenario card records, so resuming uses the same bounded binary
 // parsers as normal play and does not deserialize an executable event tree.
@@ -669,6 +670,8 @@ pub(super) fn checkpoint_view(view: &Value) -> Value {
             "movements",
             "inn_saved",
             "can_accept_defeat",
+            "effect_booster_epoch",
+            "effect_booster_aliases",
         ] {
             fields.remove(key);
         }
@@ -773,6 +776,8 @@ struct Checkpoint {
     activation: Option<card_play::SavedActivation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_card: Option<WsnSelectedCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    captures: Option<crate::jpdc::SavedCaptures>,
 }
 
 impl Session {
@@ -789,7 +794,6 @@ impl Session {
             && !finished
             && !state.classic
             && !state.restrictions.save()
-            && !state.captures.used()
             && state
                 .card_activation
                 .as_ref()
@@ -833,8 +837,13 @@ impl Session {
             .inn
             .as_mut()
             .ok_or("saving an adventure requires inn_path")?;
+        let captures = state.captures.checkpoint(&state.summary)?;
         let checkpoint = Checkpoint {
-            version: VERSION,
+            version: if captures.is_some() {
+                CAPTURE_VERSION
+            } else {
+                VERSION
+            },
             summary: state
                 .summary
                 .canonicalize()
@@ -908,6 +917,7 @@ impl Session {
                 .map(|card| card_play::SavedActivation::capture(state, card))
                 .transpose()?,
             selected_card: state.wsn_selected_card.clone(),
+            captures,
         };
         inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
     }
@@ -921,7 +931,8 @@ pub(crate) fn resume_next(
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved NEXT adventure")?;
-    if !matches!(value["version"].as_u64(), Some(1 | 2)) {
+    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION))
+    {
         return Err("unsupported NEXT checkpoint version".into());
     }
     let mut checkpoint: Checkpoint = serde_json::from_value(value.clone())
@@ -929,8 +940,11 @@ pub(crate) fn resume_next(
     if !checkpoint.summary.is_absolute() {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
     }
+    if (checkpoint.version == CAPTURE_VERSION) != checkpoint.captures.is_some() {
+        return Err("invalid JPDC NEXT checkpoint version".into());
+    }
     let next_source = source_revision(&checkpoint.summary)?;
-    if checkpoint.version == VERSION && checkpoint.source_revision != Some(next_source) {
+    if checkpoint.version >= VERSION && checkpoint.source_revision != Some(next_source) {
         return Err("NEXT scenario records have changed since the adventure was suspended".into());
     }
     let summary = scenario::inspect(&checkpoint.summary)?;
@@ -1025,6 +1039,9 @@ pub(crate) fn resume_next(
         state.battle_round = aftermath;
     }
     state.visual_playback = (checkpoint.visual_playback || enable_visual_playback).then(Vec::new);
+    if let Some(captures) = checkpoint.captures.take() {
+        state.captures = captures.restore(&checkpoint.summary)?;
+    }
     state.selected = match checkpoint.selected {
         Some(Selected::Party(slot)) if usize::from(slot) < party_size => checkpoint.selected,
         Some(Selected::Enemy(index))
@@ -1075,6 +1092,7 @@ pub(crate) fn resume_next(
             .clone()
             .ok_or("missing NEXT interaction view")?;
         view["can_save"] = json!(!session.state.restrictions.save());
+        session.state.captures.write_epoch(&mut view);
         if !checkpoint.music.is_empty() {
             view["bgm"] = json!([checkpoint.music]);
         }
@@ -1155,7 +1173,6 @@ impl Session {
         self.state.classic
             && !self.finished
             && !self.state.restrictions.save()
-            && !self.state.captures.used()
             && self.state.card_activation.as_ref().is_none_or(|card| {
                 self.pending.is_some()
                     && card_play::SavedActivation::capture(&self.state, card).is_ok()

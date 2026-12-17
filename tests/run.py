@@ -27,6 +27,7 @@ SUITES = (
     "eb_timeline",
     "eb_motion",
     "jpdc",
+    "jpdc_checkpoint",
     "suspend_area",
     "script_wait",
     "keyboard_progress",

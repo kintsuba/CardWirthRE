@@ -1,4 +1,4 @@
-//! Cooperative logical-stage captures. Pixels and aliases live only in memory.
+//! Cooperative logical-stage captures using virtual scenario materials.
 use crate::effect_booster::{self, Image};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -14,6 +14,10 @@ const BYTE_LIMIT: usize = 8 * 1024 * 1024;
 const BATCH_LIMIT: usize = 24;
 
 type Result<T> = std::result::Result<T, String>;
+
+#[path = "jpdc_checkpoint.rs"]
+mod checkpoint;
+pub(crate) use checkpoint::SavedCaptures;
 
 #[derive(Clone, Default)]
 pub(crate) struct Captures {

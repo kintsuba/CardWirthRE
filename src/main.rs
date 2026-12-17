@@ -1184,6 +1184,18 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 return Ok(json!({"adventure_discarded": true}));
             }
             let enable_visual_playback = req["visual_playback"] == true;
+            // Older clients must not silently show bundled placeholder pixels
+            // instead of captures from a newer checkpoint.
+            if let Some(saved) = inn.checkpoint().and_then(|value| value.get("captures")) {
+                if !saved.is_null() && req["capture_stage"] != true {
+                    return Err("this JPDC checkpoint requires capture_stage capability".into());
+                }
+                if saved["playback"] == true && req["effect_booster_playback"] != true {
+                    return Err(
+                        "this JPDC checkpoint requires effect_booster_playback capability".into(),
+                    );
+                }
+            }
             if inn.checkpoint().is_some_and(wsn_checkpoint::is_area) {
                 let (mut opened, result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
                 opened.scene.yield_waits = req["yield_waits"] == true;

@@ -94,8 +94,7 @@ def run_fixture(folder, old):
         after = client.result("ack_capture", capture_id=id, **ack)
         assert after["message"] == "After capture" and after["money"] == 7
         assert after["effect_booster_aliases"] == ["material/origin.bmp", "material/pc1.bmp"]
-        assert after["effect_booster_epoch"] == 1 and after.get("can_save", False) is False
-        assert "error" in client.send("suspend") and "error" in client.send("save_adventure")
+        assert after["effect_booster_epoch"] == 1 and after["can_save"] is True
         assert "error" in client.send("ack_capture", capture_id=id, **ack)
         blue, green, white = (0, 0, 255, 255), (0, 247, 0, 255), (255, 255, 255, 255)
         expected = [[blue, blue, white, white], [blue, green, white, white], [white] * 4, [white] * 4]
