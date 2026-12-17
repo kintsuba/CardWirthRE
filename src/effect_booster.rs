@@ -20,6 +20,11 @@ pub(crate) fn playback<'a>(
     backdrop: Option<Image>,
 ) -> Result<Option<crate::eb_timeline::Plan>> {
     let mut renderer = Renderer::new(root, wsn, captures)?;
+    if backdrop.is_some() {
+        // A complete logical-stage recipe can legitimately combine several
+        // full-size retouches with a second timed layer (still bounded).
+        renderer.pixel_budget = 16 * 1024 * 1024;
+    }
     renderer.timeline = Some(crate::eb_timeline::Builder::new(backdrop));
     for path in paths.into_iter().filter(|name| extension(name) == "jpy1") {
         let path = relative("", path, 0)?;
@@ -114,7 +119,12 @@ pub(crate) fn read_capture_recipe(
     let empty = crate::jpdc::Captures::default();
     let mut loader = Renderer::new(root, wsn, &empty)?;
     let bytes = loader.read(path, false, MAX_SCRIPT)?;
-    let config = if bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
+    // Authored default.jpdc files also use the legacy bare "init" sentinel.
+    let bare_init = bytes
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|part| !part.is_empty())
+        .eq([b"init".as_slice()]);
+    let config = if bytes.iter().all(|byte| byte.is_ascii_whitespace()) || bare_init {
         Vec::new()
     } else {
         parse(&bytes)?
@@ -140,13 +150,14 @@ pub(crate) fn capture_sources<'a>(
     root: &Path,
     wsn: Option<&crate::wsn::Files>,
     paths: impl IntoIterator<Item = &'a str>,
-) -> Result<Vec<(String, u8)>> {
+    allow_initial: bool,
+) -> Result<Vec<(String, u8, bool)>> {
     let empty = crate::jpdc::Captures::default();
     let mut loader = Renderer::new(root, wsn, &empty)?;
     let mut out = Vec::new();
-    for path in paths {
+    for (index, path) in paths.into_iter().enumerate() {
         let path = relative("", path, 0)?;
-        loader.find_captures(&path, 2, false, 0, &mut out)?;
+        loader.find_captures(&path, 2, false, 0, &mut out, allow_initial && index == 0)?;
     }
     Ok(out)
 }
@@ -158,7 +169,8 @@ impl<'a> Renderer<'a> {
         mode: u8,
         temporal: bool,
         depth: u8,
-        out: &mut Vec<(String, u8)>,
+        out: &mut Vec<(String, u8, bool)>,
+        initial: bool,
     ) -> Result<()> {
         if depth > 6 {
             return Err("excessive nested JPDC capture search".into());
@@ -166,12 +178,12 @@ impl<'a> Renderer<'a> {
         self.step()?;
         match extension(path).as_str() {
             "jpdc" => {
-                if temporal {
+                if temporal && !initial {
                     return Err(
                         "JPDC in an animated JPY1 needs ordered EffectBooster playback".into(),
                     );
                 }
-                out.push((path.to_owned(), mode));
+                out.push((path.to_owned(), mode, temporal));
             }
             "jpy1" => {
                 if !self.active.insert((false, path.to_lowercase())) {
@@ -201,7 +213,16 @@ impl<'a> Renderer<'a> {
                         .iter()
                         .any(|(_, sec)| int(sec, "animation", 0) != 0 || int(sec, "wait", 0) != 0);
                 // [init] loads before JPY1 initializes the named-part default.
+                let mut pristine = initial && depth == 0;
                 for (section, sec) in &sections {
+                    // Only the first named part of the first EB cell can read the
+                    // original stage in an animated recipe. No previous part may
+                    // have drawn, waited, made a capture, or started a nested script.
+                    let can_use_initial = pristine && section != "init";
+                    pristine &= section == "init"
+                        && int(sec, "animation", 0) == 0
+                        && int(sec, "wait", 0) == 0
+                        && !sec.contains_key("filename");
                     let Some(file) = sec.get("filename") else {
                         continue;
                     };
@@ -214,13 +235,14 @@ impl<'a> Renderer<'a> {
                         6 => 1,
                         _ => continue,
                     };
-                    let path = relative(path, file, up)?;
+                    let part = relative(path, file, up)?;
                     self.find_captures(
-                        &path,
+                        &part,
                         if section == "init" { 2 } else { 1 },
                         dynamic,
                         depth + 1,
                         out,
+                        can_use_initial && extension(file) == "jpdc",
                     )?;
                 }
                 self.active.remove(&(false, path.to_lowercase()));
@@ -636,12 +658,20 @@ impl<'a> Renderer<'a> {
                 }
             }
         }
+        let savecache = cache_index(int(sec, "savecache", 0));
+        let mut deferred_key = None;
         if !base {
             let (noise, point) = (int(sec, "noise", 0), int(sec, "noisepoint", 0));
             crate::eb_retouch::apply_noise(&mut image.rgba, image.w, image.h, noise, point)?;
             if colorkey && permits_key(colormap, filter, noise, point, mode) {
                 let [x, y, _, _] = list(sec, "clip", [0; 4])?;
-                image.key_at(x, y);
+                if savecache.is_some() {
+                    // Store real per-pixel alpha, not this part's optional
+                    // color key, so a later transparent=0 can clear the key.
+                    deferred_key = Some(image.key_color(x, y));
+                } else {
+                    image.key_at(x, y);
+                }
             }
         }
         let turn = int(sec, "turn", 0);
@@ -699,9 +729,12 @@ impl<'a> Renderer<'a> {
                 pix[3] = (u16::from(pix[3]) * alpha / 255) as u8;
             }
         }
-        if let Some(index) = cache_index(int(sec, "savecache", 0)) {
+        if let Some(index) = savecache {
             self.charge(image.w, image.h)?;
             self.cache[index] = Some(image.clone());
+        }
+        if let Some(rgb) = deferred_key {
+            image.key_rgb(rgb);
         }
         Ok(Some(image))
     }
@@ -909,12 +942,17 @@ impl Image {
         self.key_at(0, 0)
     }
     fn key_at(&mut self, x: i32, y: i32) {
+        self.key_rgb(self.key_color(x, y));
+    }
+    fn key_color(&self, x: i32, y: i32) -> [u8; 3] {
         let index = if (0..self.w as i32).contains(&x) && (0..self.h as i32).contains(&y) {
             ((y as u32 * self.w + x as u32) * 4) as usize
         } else {
             0
         };
-        let rgb: [u8; 3] = self.rgba[index..index + 3].try_into().unwrap();
+        self.rgba[index..index + 3].try_into().unwrap()
+    }
+    fn key_rgb(&mut self, rgb: [u8; 3]) {
         for p in self.rgba.chunks_exact_mut(4) {
             if p[..3] == rgb {
                 p[3] = 0;

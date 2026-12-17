@@ -296,12 +296,14 @@ impl Session {
                 frame,
                 &self.state.directory,
                 self.state.wsn_files.as_deref(),
-                &self.state.captures,
+                &mut self.state.captures,
             )?;
             let mut view = pending
                 .checkpoint_view
                 .clone()
                 .ok_or("no EffectBooster stage snapshot")?;
+            self.state.captures.write_epoch(&mut view);
+            pending.checkpoint_view = Some(view.clone());
             view.as_object_mut()
                 .unwrap()
                 .extend(capture.plan.view().as_object().unwrap().clone());

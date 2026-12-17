@@ -1223,7 +1223,7 @@ impl Conversation {
                 frame,
                 directory,
                 scene.wsn_files.as_deref(),
-                &scene.captures,
+                &mut scene.captures,
             )?;
             self.pending_capture = Some(capture);
             return Ok(());
@@ -1297,12 +1297,13 @@ impl Conversation {
                 })
             })
             .collect::<Vec<_>>();
-        let capture = if scene.capture_stage {
+        let mut capture = if scene.capture_stage {
             crate::jpdc::Plan::read(
                 directory,
                 scene.wsn_files.as_deref(),
                 paths.iter().copied(),
                 scene.compatibility.jpdc_before_1_30,
+                scene.captures.playback && scene.captures.blend_capture,
             )?
         } else {
             None
@@ -1313,6 +1314,14 @@ impl Conversation {
                 scene.wsn_files.as_deref(),
                 &paths,
                 &scene.captures,
+                if capture
+                    .as_ref()
+                    .is_some_and(crate::jpdc::Plan::is_initial_timeline_capture)
+                {
+                    capture.take()
+                } else {
+                    None
+                },
             )?
         } else {
             None

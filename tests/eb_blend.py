@@ -191,9 +191,88 @@ wait=10
         assert ack(c, frame)["message"] == "After"
 
 
+def authored_boss(root, source):
+    from effect_booster import png_pixels
+
+    boss = "大ボス撃破演出.jpy1"
+    before = snapshot(source)
+    summary = setup(root, boss)
+    for name in (boss, "default.jpdc"):
+        shutil.copyfile(source / name, root / name)
+    shutil.copytree(source / "thunder", root / "thunder")
+    area = root / "Area/Area1.xml"
+    scene = area.read_text(encoding="utf8")
+    scene = scene.replace("</BgImages>", '<BgImage mask="False"><ImagePath>thunder/thunder.jpy1'
+                          '</ImagePath><Location left="0" top="0"/><Size width="632" height="420"/>'
+                          '</BgImage></BgImages>')
+    area.write_text(scene, encoding="utf8")
+    with Client() as c:
+        c.result("start", path=str(summary), member_levels=[2], capture_stage=True,
+                 effect_booster_playback=True, effect_booster_blend_capture=True)
+        capture = c.result("choose", id=0)
+        assert capture["capture_kind"] == "effect_booster_backdrop"
+        frame = c.result("ack_capture", **capture_request(capture, stage((160,96,112,255))))
+        assert "error" in c.send("ack_capture", **capture_request(capture, stage((1,1,1,255))))
+        image = png_pixels(c.send("effect_booster_image", path="default.jpdc"))
+        assert image[0][0] == (160,96,112,255)
+        visuals = 0
+        sounds = []
+        while frame.get("phase") == "effect_booster_playback":
+            assert frame["effect_booster_epoch"] == 1 and frame["effect_booster_backdrop"]
+            if "effect_booster_sound" in frame:
+                assert data_cue(frame) == (source / "thunder/thunder.wav").read_bytes()
+                sounds.append(visuals)
+            else:
+                assert frame["effect_booster_wait_ms"] == 33
+                assert frame.get("effect_booster_overlay", {}).get("width", 0) > 0, visuals
+                visuals += 1
+            frame = ack(c, frame)
+        assert visuals == 19 and sounds == [6,10,13,15,17] and frame["message"] == "After"
+        assert "result" in c.send("effect_booster_image", path=boss)
+    assert snapshot(source) == before
+    print("Authored boss + thunder: initial JPDC snapshot, 19 frames, 5 ordered original WAV cues, final background rerenders.")
+
+    # Unsupported later capture must remain an error rather than reusing stale stage pixels.
+    bad = (root / boss).read_bytes().replace(b"[1]\r\n", b"[earlier]\r\nanimation=4\r\nwait=1\r\n\r\n[1]\r\n")
+    if bad == (root / boss).read_bytes():
+        bad = (root / boss).read_bytes().replace(b"[1]\n", b"[earlier]\nanimation=4\nwait=1\n\n[1]\n")
+    (root / boss).write_bytes(bad)
+    with Client() as c:
+        c.result("start", path=str(summary), member_levels=[2], capture_stage=True,
+                 effect_booster_playback=True, effect_booster_blend_capture=True)
+        assert "JPDC in an animated JPY1" in c.send("choose", id=0)["error"]
+
+
+def verify_initial_capture(root):
+    summary = setup(root)
+    recipe = root / "effect.jpy1"
+    authored = (b"[init]\n[first]\nfilename=default.jpdc\nsavecache=1\n"
+                b"[second]\nloadcache=1\ntransparent=0\nvisible=0\nanimation=3\nwait=33\nnoise=1\nnoisepoint=30\n")
+    (root / "default.jpdc").write_bytes(b"init")
+    recipe.write_bytes(authored)
+    req = dict(path=str(summary), member_levels=[2], capture_stage=True,
+               effect_booster_playback=True, effect_booster_blend_capture=True)
+    with Client() as c:
+        c.result("start", **req)
+        view = c.result("choose", id=0)
+        assert view["capture_kind"] == "effect_booster_backdrop"
+        view = c.result("ack_capture", **capture_request(view, stage((120,99,65,255))))
+        assert view["effect_booster_backdrop"] and view["effect_booster_epoch"] == 1
+        # Unlike the first part, this one clears color key. The uniform image
+        # then becomes visible and the additive brightness can be measured.
+        assert view["effect_booster_wait_ms"] == 33
+        assert overlay_pixels(view)[0][0] == (150,129,95,255)
+        assert ack(c, view)["message"] == "After"
+    recipe.write_bytes(authored.replace(b"[first]", b"[earlier]\nanimation=4\nwait=1\n[first]"))
+    with Client() as c:
+        c.result("start", **req)
+        assert "JPDC in an animated JPY1" in c.send("choose", id=0)["error"]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--thunder-directory", type=Path)
+    parser.add_argument("--boss-directory", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
@@ -202,8 +281,15 @@ if __name__ == "__main__":
         verify(synthetic)
         verify_binary(root / "classic", False)
         verify_binary(root / "next", True)
+        initial = root / "initial"
+        initial.mkdir()
+        verify_initial_capture(initial)
         if args.thunder_directory:
             authored = root / "thunder"
             authored.mkdir()
             authored_thunder(authored, args.thunder_directory)
+        if args.boss_directory:
+            boss = root / "boss"
+            boss.mkdir()
+            authored_boss(boss, args.boss_directory)
     print("EffectBooster MIN/ADD, clipping, restoration, and one-shot captured backdrop passed.")

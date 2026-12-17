@@ -104,12 +104,13 @@ impl EventState {
                 })
             })
             .collect::<Vec<_>>();
-        let capture = if self.capture_stage {
+        let mut capture = if self.capture_stage {
             crate::jpdc::Plan::read(
                 &self.directory,
                 self.wsn_files.as_deref(),
                 paths.iter().copied(),
                 self.classic_compatibility.jpdc_before_1_30,
+                self.captures.playback && self.captures.blend_capture,
             )?
         } else {
             None
@@ -120,6 +121,14 @@ impl EventState {
                 self.wsn_files.as_deref(),
                 &paths,
                 &self.captures,
+                if capture
+                    .as_ref()
+                    .is_some_and(crate::jpdc::Plan::is_initial_timeline_capture)
+                {
+                    capture.take()
+                } else {
+                    None
+                },
             )?
         } else {
             None

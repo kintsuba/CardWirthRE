@@ -57,6 +57,7 @@ struct Copy {
     mode: u8,
     origin: (u32, u32),
     size: (u32, u32),
+    initial_timeline: bool,
 }
 
 #[derive(Clone)]
@@ -78,10 +79,13 @@ impl Plan {
         wsn: Option<&crate::wsn::Files>,
         paths: impl IntoIterator<Item = &'a str>,
         old_mode: bool,
+        allow_initial: bool,
     ) -> Result<Option<Self>> {
         let mut bytes = 0usize;
         let mut copies = Vec::new();
-        for (path, default_mode) in effect_booster::capture_sources(root, wsn, paths)? {
+        for (path, default_mode, initial_timeline) in
+            effect_booster::capture_sources(root, wsn, paths, allow_initial)?
+        {
             if copies.len() >= BATCH_LIMIT {
                 return Err("too many JPDC recipes in one background change".into());
             }
@@ -131,6 +135,7 @@ impl Plan {
                 mode,
                 origin,
                 size,
+                initial_timeline,
             });
         }
         if copies.is_empty() {
@@ -149,7 +154,23 @@ impl Plan {
         wsn: Option<&crate::wsn::Files>,
         paths: &[&str],
         captures: &Captures,
+        initial_capture: Option<Self>,
     ) -> Result<Option<Self>> {
+        if let Some(plan) = initial_capture {
+            if !captures.blend_capture
+                || plan.copies.len() != 1
+                || !plan.copies[0].initial_timeline
+                || plan.copies[0].mode != 1
+            {
+                return Err("unsupported mixed JPDC and animated JPY1 capture".into());
+            }
+            return Ok(Some(Self {
+                backdrop_paths: Some(Rc::new(
+                    paths.iter().map(|path| (*path).to_owned()).collect(),
+                )),
+                ..plan
+            }));
+        }
         if captures.blend_capture && effect_booster::needs_backdrop(root, wsn, paths, captures)? {
             return Ok(Some(Self {
                 id: next_id(),
@@ -179,12 +200,16 @@ impl Plan {
         self.backdrop_paths.is_some()
     }
 
+    pub(crate) fn is_initial_timeline_capture(&self) -> bool {
+        self.copies.iter().any(|copy| copy.initial_timeline)
+    }
+
     pub(crate) fn acknowledge_backdrop(
         &mut self,
         (id, w, h, encoded): (u64, u64, u64, &str),
         root: &Path,
         wsn: Option<&crate::wsn::Files>,
-        captures: &Captures,
+        captures: &mut Captures,
     ) -> Result<()> {
         let paths = self
             .backdrop_paths
@@ -205,16 +230,21 @@ impl Plan {
             h: HEIGHT,
             rgba,
         };
+        let mut staged = captures.clone();
+        if !self.copies.is_empty() {
+            self.install(Some(&image.rgba), &mut staged)?;
+        }
         let playback = effect_booster::playback(
             root,
             wsn,
             paths.iter().map(String::as_str),
-            captures,
+            &staged,
             Some(image),
         )?
         .ok_or("EffectBooster backdrop no longer has a playback plan")?;
         self.playback = Some(playback);
         self.backdrop_paths = None;
+        *captures = staged;
         Ok(())
     }
 
