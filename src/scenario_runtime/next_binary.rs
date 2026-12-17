@@ -438,7 +438,26 @@ fn tree_at_depth(input: &mut &[u8], embedded_depth: u8) -> Result<Roots, String>
     let count = count
         .checked_sub(0x0700_0000)
         .ok_or("unsupported NEXT event root version")?;
-    (0..count).map(|_| node(input, embedded_depth)).collect()
+    read_roots(input, embedded_depth, count, MAX_EVENT_TREE_NODES)
+}
+
+// WID encodes an ordinary sequential event as nested single-child nodes.
+// Bound total structural work instead of rejecting a long sequence as recursion.
+const MAX_EVENT_TREE_NODES: usize = 16_384;
+const EVENT_TREE_BUDGET_ERROR: &str = "NEXT event tree exceeds supported node count";
+
+fn read_roots(
+    input: &mut &[u8],
+    embedded_depth: u8,
+    count: u32,
+    mut remaining_nodes: usize,
+) -> Result<Roots, String> {
+    if count as usize > remaining_nodes {
+        return Err(EVENT_TREE_BUDGET_ERROR.into());
+    }
+    (0..count)
+        .map(|_| node(input, embedded_depth, &mut remaining_nodes))
+        .collect()
 }
 
 pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
@@ -675,7 +694,11 @@ pub(super) fn read_card_effect(
 }
 
 // CWXEditor core/cwx/cwl.d readContent: node properties follow the children.
-fn node(input: &mut &[u8], embedded_depth: u8) -> Result<Rc<Node>, String> {
+fn node(
+    input: &mut &[u8],
+    embedded_depth: u8,
+    remaining_nodes: &mut usize,
+) -> Result<Rc<Node>, String> {
     struct PendingNode {
         opcode: u8,
         name: String,
@@ -701,9 +724,9 @@ fn node(input: &mut &[u8], embedded_depth: u8) -> Result<Rc<Node>, String> {
             continue;
         }
 
-        if pending.len() >= 128 {
-            return Err("NEXT content tree exceeds supported depth".into());
-        }
+        *remaining_nodes = remaining_nodes
+            .checked_sub(1)
+            .ok_or(EVENT_TREE_BUDGET_ERROR)?;
         let opcode = byte(input, "NEXT content opcode")?;
         let name = decode(read_field(input, "NEXT content name")?)?;
         let count = u32::from_le_bytes(take(input, 4, "NEXT child count")?.try_into().unwrap());
@@ -1525,23 +1548,34 @@ mod tests {
     }
 
     #[test]
-    fn reads_deep_content_without_exceeding_the_depth_limit() {
+    fn parses_long_next_event_chain_and_bounds_all_roots() {
         let header = |children: u32| {
             let mut bytes = vec![0];
             bytes.extend(0_u32.to_le_bytes());
             bytes.extend((70_000 + children).to_le_bytes());
             bytes
         };
-        let mut bytes = header(1).repeat(127);
+        // A long opening sequence and its short sibling root share one input budget.
+        let mut bytes = header(1).repeat(511);
+        bytes.extend(header(0));
         bytes.extend(header(0));
         let mut input = bytes.as_slice();
-        node(&mut input, 0).unwrap();
+        let roots = read_roots(&mut input, 0, 2, MAX_EVENT_TREE_NODES).unwrap();
         assert!(input.is_empty());
-
-        let too_deep = [header(1), bytes].concat();
+        let mut count = 1;
+        let mut node = &roots[0];
+        while let [child] = node.children.as_slice() {
+            count += 1;
+            node = child;
+        }
+        assert_eq!(count, 512);
+        assert!(roots[1].children.is_empty());
+        drop(roots);
         assert_eq!(
-            node(&mut too_deep.as_slice(), 0).err().as_deref(),
-            Some("NEXT content tree exceeds supported depth")
+            read_roots(&mut bytes.as_slice(), 0, 2, 512)
+                .err()
+                .as_deref(),
+            Some(EVENT_TREE_BUDGET_ERROR)
         );
     }
 
