@@ -9,6 +9,9 @@ const MAX_FILE: usize = 4 * 1024 * 1024;
 const MAX_PNG: usize = 2 * 1024 * 1024;
 const MAX_SIDE: u32 = 2048;
 const MAX_PIXELS: u32 = 1024 * 1024;
+// A resized temporary layer is clipped to the stage before it is published.
+// Keep a separate cap for in-memory zooms, not for decoded or saved images.
+const MAX_ZOOM_PIXELS: u32 = 2 * MAX_PIXELS;
 type Result<T> = std::result::Result<T, String>;
 type Section = HashMap<String, String>;
 
@@ -483,9 +486,13 @@ impl<'a> Renderer<'a> {
     }
 
     fn charge(&mut self, w: u32, h: u32) -> Result<()> {
+        self.charge_pixels(dimensions(w, h)?)
+    }
+
+    fn charge_pixels(&mut self, pixels: u32) -> Result<()> {
         self.pixel_budget = self
             .pixel_budget
-            .checked_sub(dimensions(w, h)?)
+            .checked_sub(pixels)
             .ok_or("EffectBooster pixel work limit exceeded")?;
         Ok(())
     }
@@ -653,6 +660,24 @@ impl<'a> Renderer<'a> {
                     continue;
                 }
                 self.step()?;
+                // A completed stage raster does not replay temporary-only
+                // zoom frames. Keep cache writes and nested recipes, which can
+                // still affect the final image or consume JPDC occurrences.
+                if self.timeline.is_none()
+                    && self.captures.playback
+                    && int(sec, "visible", 1) == 0
+                    && matches!(int(sec, "animation", 0), 1..=3)
+                    && cache_index(int(sec, "savecache", 0)).is_none()
+                    && sec.get("filename").is_none_or(|name| {
+                        name.is_empty()
+                            || matches!(
+                                extension(name).as_str(),
+                                "bmp" | "gif" | "png" | "jpg" | "jpeg"
+                            )
+                    })
+                {
+                    continue;
+                }
                 let part = self.part(name, skin, sec, false, dirdepth, depth)?;
                 self.record_animation(sec, part.as_ref(), false)?;
                 if let Some(part) = part {
@@ -859,7 +884,15 @@ impl<'a> Renderer<'a> {
             if int(sec, "smooth", 0) != 0 {
                 return Err("unsupported EffectBooster smooth scaling".into());
             }
-            self.charge(w, h)?;
+            if !base
+                && matches!(int(sec, "animation", 0), 1..=3)
+                && int(sec, "visible", 1) == 0
+                && savecache.is_none()
+            {
+                self.charge_pixels(temporary_dimensions(w, h)?)?;
+            } else {
+                self.charge(w, h)?;
+            }
             image = image.map(w, h, |x, y| (x * image.w / w, y * image.h / h));
         }
         if !base {
@@ -1065,9 +1098,29 @@ fn parse(bytes: &[u8], legacy_duplicates: Option<bool>) -> Result<Vec<(String, S
     Ok(sections)
 }
 
+fn temporary_dimensions(w: u32, h: u32) -> Result<u32> {
+    match w.checked_mul(h) {
+        Some(pixels)
+            if w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE && pixels <= MAX_ZOOM_PIXELS =>
+        {
+            Ok(pixels)
+        }
+        _ => Err("EffectBooster temporary resize dimensions exceed limit".into()),
+    }
+}
+
 #[cfg(test)]
 mod jpy_section_tests {
     use super::*;
+
+    #[test]
+    fn transient_zoom_has_a_separate_bounded_pixel_limit() {
+        assert!(dimensions(1264, 840).is_err());
+        assert_eq!(temporary_dimensions(1264, 840).unwrap(), 1264 * 840);
+        assert!(temporary_dimensions(5106, 3360).is_err());
+        assert!(temporary_dimensions(2048, 2048).is_err());
+        assert!(temporary_dimensions(u32::MAX, 2).is_err());
+    }
 
     #[test]
     fn repeated_jpy_parts_keep_occurrences_and_use_the_era_specific_body() {
