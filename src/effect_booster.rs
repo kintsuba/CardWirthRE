@@ -62,6 +62,11 @@ fn playback_impl<'a>(
             renderer.image(&path, false, false, 0)?;
         }
     }
+    if let Some(plan) = renderer.ordered {
+        if renderer.ordered_index != plan.ordered_len() {
+            return Err("ordered JPDC sequence was not fully reached".into());
+        }
+    }
     Ok((
         renderer
             .timeline
@@ -121,6 +126,7 @@ struct Renderer<'a> {
     cache: [Option<Image>; 8],
     timeline: Option<crate::eb_timeline::Builder>,
     ordered: Option<&'a crate::jpdc::Plan>,
+    ordered_index: usize,
     ordered_images: Option<crate::jpdc::Captures>,
 }
 
@@ -257,20 +263,23 @@ impl<'a> Renderer<'a> {
                 // [init] loads before JPY1 initializes the named-part default.
                 let mut pristine = initial && depth == 0;
                 let mut safe_prefix = pristine;
-                let mut accumulated = false;
+                let mut animated_canvas = false;
                 for (section, sec) in &sections {
                     // Only the first named part of the first EB cell can read the
                     // original stage in an animated recipe. No previous part may
                     // have drawn, waited, made a capture, or started a nested script.
                     let can_use_initial = pristine && section != "init";
-                    let can_use_ordered = safe_prefix && accumulated && section != "init";
+                    let can_use_ordered = safe_prefix && !pristine && section != "init";
+                    let default_mode = if section == "init" || animated_canvas {
+                        2
+                    } else {
+                        1
+                    };
                     let animation = int(sec, "animation", 0);
-                    accumulated |= animation == 1;
-                    safe_prefix &= matches!(animation, 0 | 1)
+                    animated_canvas |= matches!(animation, 1..=3);
+                    safe_prefix &= matches!(animation, 0..=3)
                         && (section != "init" || animation == 0 && !sec.contains_key("filename"))
-                        && sec
-                            .get("filename")
-                            .is_none_or(|p| !matches!(extension(p).as_str(), "jpdc" | "jpy1"));
+                        && sec.get("filename").is_none_or(|p| extension(p) != "jpy1");
                     pristine &= section == "init"
                         && int(sec, "animation", 0) == 0
                         && int(sec, "wait", 0) == 0
@@ -290,11 +299,7 @@ impl<'a> Renderer<'a> {
                     let part = relative(path, file, up)?;
                     self.find_captures(
                         &part,
-                        if section == "init" || can_use_ordered {
-                            2
-                        } else {
-                            1
-                        },
+                        default_mode,
                         dynamic,
                         depth + 1,
                         out,
@@ -328,6 +333,7 @@ impl<'a> Renderer<'a> {
             cache: std::array::from_fn(|_| None),
             timeline: None,
             ordered: None,
+            ordered_index: 0,
             ordered_images: None,
         })
     }
@@ -527,21 +533,17 @@ impl<'a> Renderer<'a> {
     fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
         let ext = extension(name);
         if !skin {
-            if self
-                .ordered
-                .is_some_and(|plan| plan.matches_ordered_path(name))
-            {
-                let mut images = self.captures.clone();
-                let stage = self
+            if let Some(plan) = self.ordered.filter(|_| ext == "jpdc") {
+                let images = self
+                    .ordered_images
+                    .get_or_insert_with(|| self.captures.clone());
+                let timeline = self
                     .timeline
                     .as_ref()
-                    .ok_or("missing ordered JPDC timeline")?
-                    .accumulated_pixels();
-                self.ordered
-                    .take()
-                    .unwrap()
-                    .install(Some(stage), &mut images)?;
-                self.ordered_images = Some(images);
+                    .ok_or("missing ordered JPDC timeline")?;
+                let (stage, temporal) = timeline.capture_pixels()?;
+                plan.install_ordered(self.ordered_index, name, stage, temporal, images)?;
+                self.ordered_index += 1;
             }
             if let Some(mut image) = self
                 .ordered_images

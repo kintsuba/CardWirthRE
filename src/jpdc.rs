@@ -96,10 +96,12 @@ impl Plan {
                 .iter()
                 .find(|copy: &&Copy| copy.path.eq_ignore_ascii_case(&path))
             {
-                if initial_timeline || copy.initial_timeline {
+                if initial_timeline != copy.initial_timeline {
                     return Err("repeated JPDC capture in an ordered background change".into());
                 }
-                continue;
+                if !initial_timeline {
+                    continue;
+                }
             }
             let recipe = effect_booster::read_capture_recipe(root, wsn, &path)?;
             let origin = (recipe.clip[0].max(0) as u32, recipe.clip[1].max(0) as u32);
@@ -166,11 +168,7 @@ impl Plan {
         initial_capture: Option<Self>,
     ) -> Result<Option<Self>> {
         if let Some(plan) = initial_capture {
-            if !captures.blend_capture
-                || plan.copies.len() != 1
-                || !plan.copies[0].initial_timeline
-                || plan.copies[0].mode != if plan.copies[0].ordered { 2 } else { 1 }
-            {
+            if !captures.blend_capture || !plan.copies.iter().all(|copy| copy.initial_timeline) {
                 return Err("unsupported mixed JPDC and animated JPY1 capture".into());
             }
             return Ok(Some(Self {
@@ -222,10 +220,29 @@ impl Plan {
         self.best_effort = true;
     }
 
-    pub(crate) fn matches_ordered_path(&self, path: &str) -> bool {
-        self.copies
-            .first()
-            .is_some_and(|copy| copy.ordered && copy.path.eq_ignore_ascii_case(path))
+    pub(crate) fn ordered_len(&self) -> usize {
+        self.copies.len()
+    }
+
+    pub(crate) fn install_ordered(
+        &self,
+        index: usize,
+        path: &str,
+        stage: &[u8],
+        temporal: &[u8],
+        assets: &mut Captures,
+    ) -> Result<()> {
+        let copy = self
+            .copies
+            .get(index)
+            .filter(|copy| copy.path.eq_ignore_ascii_case(path))
+            .ok_or("unexpected JPDC recipe in ordered playback")?;
+        let buffer = match copy.mode {
+            1 => Some(stage),
+            2 => Some(temporal),
+            _ => None,
+        };
+        Self::install_copies(std::slice::from_ref(copy), buffer, assets, index == 0)
     }
 
     pub(crate) fn commit_ordered_images(&mut self, captures: &mut Captures) {
@@ -263,7 +280,9 @@ impl Plan {
         let mut staged = captures.clone();
         let mut ordered_images = None;
         let try_playback = || {
-            if self.copies.first().is_some_and(|copy| copy.ordered) {
+            if !self.copies.is_empty()
+                && (self.copies.len() != 1 || self.copies[0].ordered || self.copies[0].mode != 1)
+            {
                 let (playback, captured) = effect_booster::ordered_capture_playback(
                     root,
                     wsn,
@@ -362,8 +381,17 @@ impl Plan {
     }
 
     pub(crate) fn install(&self, buffer: Option<&[u8]>, assets: &mut Captures) -> Result<()> {
+        Self::install_copies(&self.copies, buffer, assets, true)
+    }
+
+    fn install_copies(
+        copies: &[Copy],
+        buffer: Option<&[u8]>,
+        assets: &mut Captures,
+        bump_epoch: bool,
+    ) -> Result<()> {
         let mut images = assets.images.clone();
-        for copy in &self.copies {
+        for copy in copies {
             let (w, h) = copy.size;
             let mut rgba = vec![255; (w * h * 4) as usize];
             if copy.mode != 3 {
@@ -392,10 +420,12 @@ impl Plan {
             return Err("adventure JPDC virtual material limit exceeded".into());
         }
         assets.images = images;
-        assets.epoch = assets
-            .epoch
-            .checked_add(1)
-            .ok_or("JPDC capture epoch exceeded")?;
+        if bump_epoch {
+            assets.epoch = assets
+                .epoch
+                .checked_add(1)
+                .ok_or("JPDC capture epoch exceeded")?;
+        }
         Ok(())
     }
 }

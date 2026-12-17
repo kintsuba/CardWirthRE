@@ -101,8 +101,15 @@ impl Builder {
         self.backdrop.is_some()
     }
 
-    pub(crate) fn accumulated_pixels(&self) -> &[u8] {
-        &self.permanent.rgba
+    pub(crate) fn capture_pixels(&self) -> Result<(&[u8], &[u8])> {
+        let backdrop = self
+            .backdrop
+            .as_ref()
+            .ok_or("missing JPDC logical backdrop")?;
+        Ok((
+            &backdrop.rgba,
+            &self.transient.as_ref().unwrap_or(&self.permanent).rgba,
+        ))
     }
 
     pub(crate) fn finish(self) -> Option<Plan> {

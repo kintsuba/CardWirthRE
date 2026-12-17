@@ -29,6 +29,7 @@ SUITES = (
     "eb_blend",
     "jpdc",
     "jpdc_checkpoint",
+    "jpdc_ordered_many",
     "suspend_area",
     "script_wait",
     "keyboard_progress",
