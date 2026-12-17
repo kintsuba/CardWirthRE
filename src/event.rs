@@ -213,6 +213,8 @@ pub(crate) struct Scene {
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
     pub(crate) party_visible: bool,
+    pub(crate) visual_playback: bool,
+    pub(crate) visual_events: Vec<serde_json::Value>,
     pub(crate) companions: scenario_runtime::Companions,
     pub(crate) party_beasts: scenario_runtime::PartyBeasts,
     pub(crate) info_cards: Vec<scenario_runtime::InfoCard>,
@@ -310,6 +312,8 @@ impl Scene {
             steps: Ok(HashMap::new()),
             backgrounds: Vec::new(),
             party_visible: true,
+            visual_playback: false,
+            visual_events: Vec::new(),
             companions: scenario_runtime::Companions::default(),
             party_beasts: scenario_runtime::PartyBeasts::new(),
             info_cards: Vec::new(),
@@ -1808,6 +1812,7 @@ impl Conversation {
                         &mut scene.party_beasts,
                         &mut self.sounds,
                         scene.compatibility,
+                        scene.visual_playback.then_some(&mut scene.visual_events),
                     )?;
                     if scene.wsn_files.is_some() {
                         self.audio.extend(

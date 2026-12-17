@@ -55,6 +55,8 @@ struct Checkpoint {
     selection: Option<Selected>,
     background: Vec<Rc<BackgroundCell>>,
     party_visible: bool,
+    #[serde(default)]
+    visual_playback: bool,
     info_cards: Vec<InfoCard>,
     fighters: WsnFighters,
     flags: HashMap<String, Flag>,
@@ -173,6 +175,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         selection,
         background: scene.backgrounds.clone(),
         party_visible: scene.party_visible,
+        visual_playback: scene.visual_playback,
         info_cards: scene.info_cards.clone(),
         fighters: WsnFighters::capture(scene)?,
         flags: scene.flags.clone()?,
@@ -282,6 +285,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
     scene.wsn_selected_card = saved.selected_card;
     scene.backgrounds = saved.background;
     scene.party_visible = saved.party_visible;
+    scene.visual_playback = saved.visual_playback;
     scene.info_cards = saved.info_cards;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     saved

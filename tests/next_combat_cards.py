@@ -210,11 +210,14 @@ def verify_fixture(summary):
     ]
     assert all(entry["outcome"] == "applied" and entry["damage"] > 0
                for entry in attack["targets"]), attack
-    assert [event for result in results[6:] for event in visuals(result)] == [
+    def enemy_visuals(result):
+        return [event for event in visuals(result) if event["target"]["side"] == "enemy"]
+
+    assert [event for result in results[6:] for event in enemy_visuals(result)] == [
         dict(kind="card_effect", style="horizontal", outcome="applied", target=dict(side="enemy", id=id))
         for id in (0, 1)
     ], results[6:]
-    assert [len(visuals(result)) for result in results[6:11]] == [0, 0, 0, 1, 1], results[6:11]
+    assert [len(enemy_visuals(result)) for result in results[6:11]] == [0, 0, 0, 1, 1], results[6:11]
     no_playback, = engine_requests(dict(start, visual_playback=False))
     assert "visual_events" not in no_playback, no_playback
 
@@ -225,6 +228,10 @@ def verify_fixture(summary):
     )
     logged = [action["card"]["name"] for action in after_round["battle_actions"]]
     assert logged.count(BEAST) == 2 and logged.count(ENEMY_ITEM) == 1, logged
+    assert sorted(
+        event["target"]["id"] for event in visuals(after_round)
+        if event["style"] == "reverse" and event["target"]["side"] == "party"
+    ) == [0, 1], after_round
     assert escape["message"] == "逃走イベントです。", escape
     assert arrival["message"] == "逃走イベントで訓練場を出ました。", arrival
     assert area["phase"] == "area" and "battle" not in area, area
@@ -270,6 +277,22 @@ def classic_combat_menu(name, action, x, image):
     return (b"\0" + image + field(name) + number(40000) + field("")
             + number(1) + classic_event(1, action) + field("") + number(100)
             + number(x) + number(140) + field(""))
+
+
+def verify_classic_effect_visual(folder):
+    write_summary(folder, 40000, "Classic card visual regression.")
+    damage = bytes([0, 8, 5, 0, 0, 0, 0, 1, 1]) + number(2)
+    action = classic_effect(2, [damage], classic_message("Classic effect follows."),
+                            visual=1)
+    write_classic_area(folder, action, [])
+    first, area = engine_requests(dict(command="start", path=str(folder / "Summary.wsm"),
+                                       member_levels=[2], visual_playback=True), CHOOSE)
+    assert first["message"] == "Classic effect follows.", first
+    assert first["visual_events"] == [
+        dict(kind="card_effect", style="reverse", outcome="applied",
+             target=dict(side="party", id=0))
+    ], first
+    assert not area["visual_events"], area
 
 
 def write_classic_fixture(folder, *, check_packages=False):
@@ -1797,6 +1820,7 @@ if __name__ == "__main__":
             verify_fixture(write_fixture(Path(folder) / TITLE))
             verify_companion_fixture(write_companion_fixture(Path(folder) / COMPANION_TITLE))
             verify_classic_fixture(write_classic_fixture(Path(folder) / CLASSIC_TITLE, check_packages=True))
+            verify_classic_effect_visual(Path(folder) / "Classic Effect")
             verify_classic_item_grant(Path(folder) / "クラシック道具配布")
             verify_classic_information_cards(Path(folder) / "クラシック情報カード")
             verify_classic_branch_fixture(write_classic_branch_fixture(Path(folder) / "クラシック分岐"))

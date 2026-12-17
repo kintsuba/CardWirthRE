@@ -424,6 +424,7 @@ impl EventEffect {
         party_beasts: &mut PartyBeasts,
         sounds: &mut Vec<String>,
         compatibility: event::ClassicCompatibility,
+        mut visual_events: Option<&mut Vec<Value>>,
     ) -> Result<Vec<u8>, String> {
         let mut vanished = Vec::new();
         for slot in self.party_targets(selected, status, members.as_deref()) {
@@ -454,6 +455,13 @@ impl EventEffect {
             if profile.blocks_effect(self.attribute, status) {
                 if !self.check.is_some_and(|check| !check.resistance) {
                     sounds.extend(self.sound.iter().cloned());
+                    if let (Some(events), Some(visual)) = (&mut visual_events, self.visual) {
+                        events.push(effect_visual_view(
+                            visual,
+                            Selected::Party(slot),
+                            "no_effect",
+                        ));
+                    }
                 }
                 continue;
             }
@@ -463,13 +471,17 @@ impl EventEffect {
                 EffectOutcome::Applied => false,
             };
             sounds.extend(self.sound.iter().cloned());
+            let mut changed = false;
             for motion in &self.motions {
                 if !can_apply_motion(&motion.motion, status) {
                     continue;
                 }
                 match motion.against(profile, resisted, 0, 6) {
                     Some(CharacterMotion::Summon(cards)) => {
-                        add_summons(party_beasts.entry(slot).or_default(), cards, status, true);
+                        let beasts = party_beasts.entry(slot).or_default();
+                        let before = beasts.len();
+                        add_summons(beasts, cards, status, true);
+                        changed |= before != beasts.len();
                     }
                     Some(CharacterMotion::VanishTarget) => {
                         status.vanish(compatibility.cancel_before_redisposition);
@@ -477,11 +489,12 @@ impl EventEffect {
                             *selected = None;
                         }
                         vanished.push(slot);
+                        changed = true;
                         break;
                     }
                     Some(CharacterMotion::DismissSummons) => {
                         if let Some(beasts) = party_beasts.get_mut(&slot) {
-                            dismiss_summons(beasts);
+                            changed |= dismiss_summons(beasts);
                         }
                     }
                     Some(
@@ -493,6 +506,7 @@ impl EventEffect {
                                 member,
                                 matches!(motion, CharacterMotion::RestoreSkills),
                             )?;
+                            changed = true;
                         }
                     }
                     Some(
@@ -502,17 +516,28 @@ impl EventEffect {
                     )
                     | None => {}
                     Some(motion) => {
-                        motion.apply_status(
+                        let (applied, _) = motion.apply_status(
                             status,
                             profile.defense(status, &bonuses),
                             resisted,
                             compatibility,
                         );
+                        changed |= applied;
                         if let Some(beasts) = party_beasts.get_mut(&slot) {
                             dismiss_unconscious_summons(beasts, status);
                         }
                     }
                 }
+            }
+            if let (Some(events), Some(visual)) = (&mut visual_events, self.visual) {
+                let outcome = if resisted {
+                    "resisted"
+                } else if changed {
+                    "applied"
+                } else {
+                    "no_effect"
+                };
+                events.push(effect_visual_view(visual, Selected::Party(slot), outcome));
             }
         }
         Ok(vanished)
@@ -1331,6 +1356,15 @@ pub(super) fn condition_motion(action: u8, amount: i32) -> CharacterMotion {
     })
 }
 
+fn effect_visual_view(visual: EffectVisual, target: Selected, outcome: &'static str) -> Value {
+    json!({
+        "kind": "card_effect",
+        "style": visual.as_str(),
+        "outcome": outcome,
+        "target": battle_round::fighter_view(target),
+    })
+}
+
 impl EventState {
     pub(super) fn record_effect_visual(
         &mut self,
@@ -1338,16 +1372,19 @@ impl EventState {
         target: Selected,
         result: &TargetEffect,
     ) {
-        if !result.plays_event_sound() {
-            return;
+        if let Some(visual) = visual.filter(|_| result.plays_event_sound()) {
+            self.record_card_effect(visual, target, result.display_outcome());
         }
-        if let (Some(playback), Some(visual)) = (&mut self.visual_playback, visual) {
-            playback.push(json!({
-                "kind": "card_effect",
-                "style": visual.as_str(),
-                "outcome": result.display_outcome(),
-                "target": battle_round::fighter_view(target),
-            }));
+    }
+
+    pub(super) fn record_card_effect(
+        &mut self,
+        visual: EffectVisual,
+        target: Selected,
+        outcome: &'static str,
+    ) {
+        if let Some(playback) = &mut self.visual_playback {
+            playback.push(effect_visual_view(visual, target, outcome));
         }
     }
 

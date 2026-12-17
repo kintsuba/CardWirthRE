@@ -1693,6 +1693,7 @@ impl EventState {
         }
         if matches!(card, BattleCard::Action(0)) {
             deck.discard_hand = true;
+            self.record_card_effect(event_effect::EffectVisual::Reverse, action.actor, "applied");
         }
         if let (BattleCard::Action(id @ 1..=4), Some(target)) = (card, action.target) {
             log["target"] = fighter_view(target);
@@ -1731,6 +1732,16 @@ impl EventState {
                         defender.defense(status, &bonuses),
                         false,
                     ));
+                }
+                if !immune && !defended {
+                    // The default action cards specify horizontal for the three
+                    // attacks, and vertical for the fourth action (feint).
+                    let visual = if *id == 4 {
+                        event_effect::EffectVisual::Vertical
+                    } else {
+                        event_effect::EffectVisual::Horizontal
+                    };
+                    self.record_card_effect(visual, target, "applied");
                 }
             } else {
                 log["effect"] = json!("target_inactive");

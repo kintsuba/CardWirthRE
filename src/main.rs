@@ -84,7 +84,9 @@ struct AreaSession {
 
 impl AreaSession {
     fn apply_runtime_state(&mut self, state: scenario_runtime::AreaState) {
+        let visual_events = std::mem::take(&mut self.scene.visual_events);
         self.scene = state.scene;
+        self.scene.visual_events = visual_events;
         self.inn_state = state.inn_state;
         self.status = state.status;
         self.conversation.set_selection(state.selected);
@@ -107,6 +109,7 @@ fn open_event(
     wsn_files: Option<wsn::Files>,
     mut inn_state: inn::InnState,
     inn: Option<inn::Inn>,
+    visual_playback: bool,
 ) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
@@ -116,6 +119,7 @@ fn open_event(
         .canonicalize()
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     let mut scene = event::Scene::new(summary.flags);
+    scene.visual_playback = visual_playback;
     if let Some(mut files) = wsn_files {
         files.canonicalize_path()?;
         scene.wsn_variables = wsn::read_variables(&files)?;
@@ -383,6 +387,13 @@ fn advance_area_with_budget(
                     .flatten()
                     .filter_map(Value::as_u64),
             );
+            session.scene.visual_events.extend(
+                result["visual_events"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
             session.apply_runtime_state(runtime.into_area_state());
             session.resume_effect()?;
             if session.conversation.area_change.is_some() {
@@ -477,6 +488,9 @@ fn advance_area_with_budget(
         scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
     let mut result = view(session)?;
+    if session.scene.visual_playback {
+        result["visual_events"] = json!(std::mem::take(&mut session.scene.visual_events));
+    }
     session.conversation.audio.clear();
     prepend_classic_signals(&mut result, "audio", &Value::Array(audio));
     if !waits.is_empty() {
@@ -545,6 +559,11 @@ fn finish_area_action_with_budget(
     area_budget: &mut usize,
 ) -> Result<Value, String> {
     let mut result = next_view(&session.title, result, &battle);
+    prepend_classic_signals(
+        &mut result,
+        "visual_events",
+        &json!(std::mem::take(&mut session.scene.visual_events)),
+    );
     if result["finished"] == true {
         if session
             .inn
@@ -622,6 +641,7 @@ fn finish_area_action_with_budget(
         }
     }
     prepend_classic_signals(&mut next, "waits_ms", &result["waits_ms"]);
+    prepend_classic_signals(&mut next, "visual_events", &result["visual_events"]);
     Ok(next)
 }
 
@@ -1290,7 +1310,14 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     );
                 }
             }
-            let mut opened = open_event(path, summary, wsn_files, inn_state, inn)?;
+            let mut opened = open_event(
+                path,
+                summary,
+                wsn_files,
+                inn_state,
+                inn,
+                req["visual_playback"].as_bool().unwrap_or(false),
+            )?;
             let mut result = advance_area(&mut opened)?;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {
                 Format::Wsn.label()
