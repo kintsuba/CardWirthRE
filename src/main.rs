@@ -7,6 +7,7 @@ mod jptx;
 mod scenario;
 mod scenario_import;
 mod scenario_runtime;
+mod script_wait;
 mod skill;
 mod wsn;
 mod wsn_audio;
@@ -81,6 +82,7 @@ struct AreaSession {
     battle: Option<scenario_runtime::Session>,
     terminal: bool,
     wiped_inn: Option<Result<inn::InnState, String>>,
+    wait_area_budget: usize,
     music: String,
 }
 
@@ -112,6 +114,7 @@ fn open_event(
     mut inn_state: inn::InnState,
     inn: Option<inn::Inn>,
     visual_playback: bool,
+    yield_waits: bool,
 ) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
@@ -122,6 +125,7 @@ fn open_event(
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     let mut scene = event::Scene::new(summary.flags);
     scene.visual_playback = visual_playback;
+    scene.yield_waits = yield_waits;
     if let Some(mut files) = wsn_files {
         files.canonicalize_path()?;
         scene.wsn_variables = wsn::read_variables(&files)?;
@@ -162,6 +166,7 @@ fn open_event(
         battle: None,
         terminal: false,
         wiped_inn: None,
+        wait_area_budget: 64,
         music: String::new(),
     })
 }
@@ -490,6 +495,9 @@ fn advance_area_with_budget(
         scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
     let mut result = view(session)?;
+    if result["phase"] == "wait" {
+        session.wait_area_budget = *area_budget;
+    }
     if session.scene.visual_playback {
         result["visual_events"] = json!(std::mem::take(&mut session.scene.visual_events));
     }
@@ -598,6 +606,12 @@ fn finish_area_action_with_budget(
         return Ok(result);
     }
     if result["phase"] != "area" {
+        if result["phase"] == "wait" {
+            session.wait_area_budget = *area_budget;
+            if result["battle"].is_null() {
+                result["scene_cards"] = json!(visible_cards_view(session)?);
+            }
+        }
         session.battle = Some(battle);
         result["can_save"] = json!(wsn_checkpoint::can_save(session));
         return Ok(result);
@@ -731,9 +745,34 @@ fn area_card_action(
     finish_area_action(session, zone, result, true)
 }
 
+fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
+    Ok(visible_cards(session)?
+            .into_iter()
+            .map(|(id, card)| {
+                let label = if card.expand_variables {
+                    session.scene.expand_wsn_text(&card.name).into()
+                } else {
+                    std::borrow::Cow::Borrowed(card.name.as_str())
+                };
+                let mut view = json!({"id":id,"label":label,"description":card.description,"image_path":card.image_path});
+                if !card.image.is_empty() {
+                    view["image"] = json!(card.image);
+                }
+                view
+            })
+            .collect())
+}
+
 fn area_view(session: &AreaSession) -> Result<Value, String> {
     let title = &session.title;
     let conversation = &session.conversation;
+    if let Some(wait) = conversation.pending_wait() {
+        let mut view = wait.view();
+        view["title"] = json!(title);
+        view["bgm"] = json!(conversation.bgm);
+        view["scene_cards"] = json!(visible_cards_view(session)?);
+        return Ok(view);
+    }
     if conversation.game_over {
         return Ok(json!({
             "title": title, "phase": "game_over", "finished": true,
@@ -776,21 +815,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         if conversation.ends_scenario() {
             return Ok(json!({"title":title,"finished":true,"bgm":conversation.bgm}));
         }
-        let cards: Vec<_> = visible_cards(session)?
-            .into_iter()
-            .map(|(id, card)| {
-                let label = if card.expand_variables {
-                    session.scene.expand_wsn_text(&card.name).into()
-                } else {
-                    std::borrow::Cow::Borrowed(card.name.as_str())
-                };
-                let mut view = json!({"id":id,"label":label,"description":card.description,"image_path":card.image_path});
-                if !card.image.is_empty() {
-                    view["image"] = json!(card.image);
-                }
-                view
-            })
-            .collect();
+        let cards = visible_cards_view(session)?;
         let has_skill = session
             .inn_state
             .party
@@ -1126,12 +1151,16 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             }
             let enable_visual_playback = req["visual_playback"] == true;
             if inn.checkpoint().is_some_and(wsn_checkpoint::is_area) {
-                let (opened, result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
+                let (mut opened, result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
+                opened.scene.yield_waits = req["yield_waits"] == true;
+                if let Some(battle) = &mut opened.battle {
+                    battle.set_yield_waits(opened.scene.yield_waits);
+                }
                 *session = Some(Session::Area(opened));
                 return Ok(result);
             }
-            let (opened, title, mut result) =
-                scenario_runtime::resume_next(inn, enable_visual_playback)?;
+            let (mut opened, title, mut result) = scenario_runtime::resume_next(inn, enable_visual_playback)?;
+            opened.set_yield_waits(req["yield_waits"] == true);
             result["scenario_path"] = json!(opened.summary_path());
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
@@ -1286,6 +1315,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     member_levels,
                     (inn, inn_state),
                     req["visual_playback"].as_bool().unwrap_or(false),
+                    command == "start" && req["yield_waits"] == true,
                 )?;
                 let result = next_view(&summary.title, result, &opened);
                 if command == "start" {
@@ -1336,6 +1366,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 inn_state,
                 inn,
                 req["visual_playback"].as_bool().unwrap_or(false),
+                command == "start" && req["yield_waits"] == true,
             )?;
             let mut result = advance_area(&mut opened)?;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {
@@ -1477,6 +1508,39 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             result["bgm"] = json!([]);
             result["sounds"] = json!([]);
             Ok(result)
+        }
+        Some("ack_wait") => {
+            let wait_id = req["wait_id"].as_u64().ok_or("invalid wait ID")?;
+            match session.as_mut().ok_or("no active session")? {
+                Session::Next { title, session } => {
+                    let result = session.acknowledge_wait(wait_id)?;
+                    Ok(next_view(title, result, session))
+                }
+                Session::Area(session) => {
+                    let mut area_budget = session.wait_area_budget;
+                    if let Some(mut battle) = session.battle.clone() {
+                        let result = battle.acknowledge_wait(wait_id)?;
+                        return finish_area_action_with_budget(
+                            session,
+                            battle,
+                            result,
+                            true,
+                            &mut area_budget,
+                        );
+                    }
+                    let mut updated = session.clone();
+                    updated.conversation.acknowledge_wait(
+                        wait_id,
+                        &mut updated.inn_state,
+                        &mut updated.status,
+                        &updated.directory,
+                        &mut updated.scene,
+                    )?;
+                    let result = advance_area_with_budget(&mut updated, &mut area_budget)?;
+                    *session = updated;
+                    Ok(result)
+                }
+            }
         }
         Some(command @ ("choose" | "click")) => {
             let session = session.as_mut().ok_or("no active session")?;

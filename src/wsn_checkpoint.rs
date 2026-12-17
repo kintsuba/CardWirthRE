@@ -354,6 +354,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         battle: None,
         terminal: false,
         wiped_inn: None,
+        wait_area_budget: 64,
         music: saved.music,
     };
     let mut result = if let Some((battle, result)) = runtime {

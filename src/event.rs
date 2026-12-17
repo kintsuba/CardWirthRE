@@ -25,6 +25,11 @@ pub struct Conversation {
     member_selection: Option<Vec<u8>>,
     skill_learning: Option<scenario_runtime::SkillLearning>,
     pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>)>,
+    pending_wait: Option<(
+        crate::script_wait::ScriptWait,
+        Option<usize>,
+        crate::script_wait::Work,
+    )>,
     pub bgm: Vec<String>,
     pub sounds: Vec<String>,
     pub(crate) audio: Vec<crate::wsn_audio::Audio>,
@@ -89,6 +94,7 @@ impl Conversation {
             && !self.ends_scenario()
             && self.area_change.is_none()
             && self.pending_effect.is_none()
+            && self.pending_wait.is_none()
             && self.current.is_none_or(|_| {
                 self.awaits_choice()
                     && self.tree.source.is_some()
@@ -214,6 +220,7 @@ pub(crate) struct Scene {
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
     pub(crate) party_visible: bool,
     pub(crate) visual_playback: bool,
+    pub(crate) yield_waits: bool,
     pub(crate) visual_events: Vec<serde_json::Value>,
     pub(crate) companions: scenario_runtime::Companions,
     pub(crate) party_beasts: scenario_runtime::PartyBeasts,
@@ -313,6 +320,7 @@ impl Scene {
             backgrounds: Vec::new(),
             party_visible: true,
             visual_playback: false,
+            yield_waits: false,
             visual_events: Vec::new(),
             companions: scenario_runtime::Companions::default(),
             party_beasts: scenario_runtime::PartyBeasts::new(),
@@ -1154,7 +1162,10 @@ impl Conversation {
     }
 
     pub(crate) fn awaits_choice(&self) -> bool {
-        self.member_selection.is_some() || self.skill_learning.is_some() || self.message().is_some()
+        self.pending_wait.is_some()
+            || self.member_selection.is_some()
+            || self.skill_learning.is_some()
+            || self.message().is_some()
     }
 
     pub(crate) fn choices(
@@ -1174,6 +1185,25 @@ impl Conversation {
         )
     }
 
+    pub(crate) fn pending_wait(&self) -> Option<crate::script_wait::ScriptWait> {
+        self.pending_wait.as_ref().map(|entry| entry.0)
+    }
+
+    pub(crate) fn acknowledge_wait(
+        &mut self,
+        id: u64,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        let (wait, next, work) = self.pending_wait.clone().ok_or("no pending wait")?;
+        if wait.id != id {
+            return Err("stale or unknown wait ID".into());
+        }
+        self.seek_with_work(next, inn_state, status, directory, scene, work)
+    }
+
     pub fn choose(
         &mut self,
         choice: usize,
@@ -1182,6 +1212,9 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
+        if self.pending_wait.is_some() {
+            return Err("scenario is waiting for acknowledgement".into());
+        }
         if let Some(learning) = &mut self.skill_learning {
             let members = inn_state
                 .party
@@ -1230,12 +1263,32 @@ impl Conversation {
 
     fn seek(
         &mut self,
-        mut next: Option<usize>,
+        next: Option<usize>,
         inn_state: &mut InnState,
         status: &mut [MemberStatus],
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
+        self.seek_with_work(
+            next,
+            inn_state,
+            status,
+            directory,
+            scene,
+            Default::default(),
+        )
+    }
+
+    fn seek_with_work(
+        &mut self,
+        mut next: Option<usize>,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+        mut work: crate::script_wait::Work,
+    ) -> Result<(), String> {
+        self.pending_wait = None;
         self.bgm.clear();
         self.sounds.clear();
         self.audio.clear();
@@ -1246,9 +1299,6 @@ impl Conversation {
         self.member_selection = None;
         self.skill_learning = None;
         let wsn = scene.wsn_files.is_some();
-        let mut visited = 0;
-        let mut packages = ClassicPackageWork::default();
-
         loop {
             let Some(id) = next else {
                 let Some(return_to) = self.returns.pop() else {
@@ -1259,12 +1309,12 @@ impl Conversation {
                 next = Some(return_to.next);
                 continue;
             };
-            visited += 1;
-            if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
+            work.actions += 1;
+            if wsn && work.actions > crate::wsn::EVENT_ACTION_LIMIT {
                 return Err("WSN event exceeds supported action count".into());
             }
             if !wsn {
-                check_classic_work(visited)?;
+                check_classic_work(work.actions)?;
             }
             let tree = Arc::clone(&self.tree);
             let node = &tree.nodes[id];
@@ -1335,7 +1385,15 @@ impl Conversation {
                     &mut self.sounds,
                     &mut self.audio,
                 ),
-                Kind::Wait(tenths) => self.waits_ms.push(classic_wait_ms(*tenths)),
+                Kind::Wait(tenths) => {
+                    let millis = classic_wait_ms(*tenths);
+                    if scene.yield_waits && millis > 0 {
+                        self.pending_wait =
+                            Some((crate::script_wait::ScriptWait::new(millis), next, work));
+                        return Ok(());
+                    }
+                    self.waits_ms.push(millis);
+                }
                 Kind::ElapseTime => {
                     inn_state
                         .party
@@ -1649,7 +1707,9 @@ impl Conversation {
                 Kind::Package { id, call } => {
                     let package = match &scene.wsn_files {
                         Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => scene.classic_packages.load(directory, *id, &mut packages)?,
+                        None => scene
+                            .classic_packages
+                            .load(directory, *id, &mut work.packages)?,
                     };
                     if let Some(package) = package {
                         // Reboot gives package links a continuation inside an active call.
@@ -2737,6 +2797,7 @@ fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
         member_selection: None,
         skill_learning: None,
         pending_effect: None,
+        pending_wait: None,
         bgm: Vec::new(),
         sounds: Vec::new(),
         audio: Vec::new(),
@@ -2768,7 +2829,7 @@ struct ClassicPackageStore {
     nodes: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ClassicPackageWork {
     loads: usize,
     bytes: usize,

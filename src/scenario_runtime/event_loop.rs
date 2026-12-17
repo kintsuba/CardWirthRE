@@ -58,12 +58,14 @@ pub(super) enum PendingInput {
     Message(Vec<Choice>),
     SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
+    Wait(crate::script_wait::ScriptWait, crate::script_wait::Work),
 }
 
 pub(super) enum Outcome {
     Message(Vec<Choice>, Value),
     SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
+    Wait(crate::script_wait::ScriptWait),
     AreaChange(u32),
     ClassicAreaChange(i32),
     BattleStart(u32),
@@ -74,14 +76,23 @@ pub(super) enum Outcome {
 }
 
 impl EventState {
-    pub(super) fn walk(&mut self, frames: &mut Vec<Frame>, area: &Area) -> Result<Outcome, String> {
+    pub(super) fn walk(
+        &mut self,
+        frames: &mut Vec<Frame>,
+        area: &Area,
+        continuing: &mut crate::script_wait::Work,
+    ) -> Result<Outcome, String> {
         let wsn = self.wsn_files.is_some()
             || self
                 .card_activation
                 .as_ref()
                 .is_some_and(|card| card.wsn_scope.is_some());
-        let mut visited = 0;
-        let mut packages = event::ClassicPackageWork::default();
+        let mut legacy_work = crate::script_wait::Work::default();
+        let work = if self.yield_waits {
+            continuing
+        } else {
+            &mut legacy_work
+        };
         while let Some((frame, callers)) = frames.split_last_mut() {
             self.scenario_ignition = frame.scenario_ignition;
             let has_caller = !callers.is_empty();
@@ -125,12 +136,14 @@ impl EventState {
                 frames.pop();
                 continue;
             };
-            visited += 1;
-            if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
+            work.actions += 1;
+            if wsn && work.actions > crate::wsn::EVENT_ACTION_LIMIT {
                 return Err("WSN event exceeds supported action count".into());
             }
             if self.classic && !wsn {
-                event::check_classic_work(visited)?;
+                event::check_classic_work(work.actions)?;
+            } else if self.yield_waits && !wsn && work.actions > crate::wsn::EVENT_ACTION_LIMIT {
+                return Err("NEXT event exceeds supported action count".into());
             }
             frame.next = Some(Continuation::Children(node.clone()));
             match &node.action {
@@ -156,6 +169,9 @@ impl EventState {
                 Action::Wait(value) => {
                     // NEXT v7 uses tenths of a second or negative milliseconds.
                     let millis = u64::from(value.unsigned_abs()) * if *value < 0 { 1 } else { 100 };
+                    if self.yield_waits && millis > 0 {
+                        return Ok(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
+                    }
                     self.waits_ms.push(millis);
                     if self.visual_playback.is_some() {
                         self.record_visual_event(
@@ -164,7 +180,13 @@ impl EventState {
                         )?;
                     }
                 }
-                Action::ClassicWait(value) => self.waits_ms.push(event::classic_wait_ms(*value)),
+                Action::ClassicWait(value) => {
+                    let millis = event::classic_wait_ms(*value);
+                    if self.yield_waits && millis > 0 {
+                        return Ok(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
+                    }
+                    self.waits_ms.push(millis);
+                }
                 Action::ElapseTime => {
                     self.elapse_party_time();
                     if !self.status.is_empty() && self.party_defeated() {
@@ -935,9 +957,10 @@ impl EventState {
                     let package = match &self.wsn_files {
                         Some(_) if self.foreign_card() => None,
                         Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => self
-                            .classic_packages
-                            .load(&self.directory, *id, &mut packages)?,
+                        None => {
+                            self.classic_packages
+                                .load(&self.directory, *id, &mut work.packages)?
+                        }
                     };
                     if let Some(package) = package {
                         let returns = (*call || has_caller) && !node.children.is_empty();

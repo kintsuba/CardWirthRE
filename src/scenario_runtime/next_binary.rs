@@ -1586,6 +1586,7 @@ mod tests {
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
             visual_playback: None,
+            yield_waits: false,
             waits_ms: Vec::new(),
             backgrounds: Vec::new(),
             moved_menu_cards: HashMap::new(),
@@ -1603,8 +1604,13 @@ mod tests {
             backgrounds: Vec::new(),
             events: Vec::new(),
         };
-        let Outcome::Message(_, message) =
-            preview.walk(&mut vec![Frame::entry(nodes)], &area).unwrap()
+        let Outcome::Message(_, message) = preview
+            .walk(
+                &mut vec![Frame::entry(nodes)],
+                &area,
+                &mut Default::default(),
+            )
+            .unwrap()
         else {
             panic!("expected an opening message");
         };

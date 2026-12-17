@@ -11,6 +11,7 @@ pub fn open_next(
     member_levels: Option<Vec<u8>>,
     (inn, mut inn_state): (Option<Inn>, InnState),
     visual_playback: bool,
+    yield_waits: bool,
 ) -> Result<(Session, Value), String> {
     let party = &mut inn_state.party;
     let saved_size = party.members.as_ref().map(|members| members.len() as u8);
@@ -100,6 +101,7 @@ pub fn open_next(
     );
     state.party_beasts = party_beasts;
     state.visual_playback = visual_playback.then(Vec::new);
+    state.yield_waits = yield_waits;
     let next_source = inn
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
@@ -255,11 +257,27 @@ impl Session {
         self.advance(state, vec![Frame::entry(card.click.clone())])
     }
 
+    pub(crate) fn set_yield_waits(&mut self, enabled: bool) {
+        self.state.yield_waits = enabled;
+    }
+
+    pub(crate) fn acknowledge_wait(&mut self, id: u64) -> Result<Value, String> {
+        let pending = self.pending.as_ref().ok_or("no pending wait")?;
+        let PendingInput::Wait(wait, work) = &pending.input else {
+            return Err("no pending wait".into());
+        };
+        if wait.id != id {
+            return Err("stale or unknown wait ID".into());
+        }
+        self.advance_with_work(self.state.clone(), pending.frames.clone(), work.clone())
+    }
+
     pub fn choose(&mut self, id: usize) -> Result<Value, String> {
         let pending = self.pending.as_ref().ok_or("no pending choice")?;
         let mut state = self.state.clone();
         let mut frames = pending.frames.clone();
         match &pending.input {
+            PendingInput::Wait(..) => return Err("scenario is waiting for acknowledgement".into()),
             PendingInput::Message(choices) => {
                 let choice = choices
                     .iter()
@@ -309,13 +327,21 @@ impl Session {
 
     pub(super) fn advance(
         &mut self,
+        state: EventState,
+        frames: Vec<Frame>,
+    ) -> Result<Value, String> {
+        self.advance_with_work(state, frames, Default::default())
+    }
+
+    fn advance_with_work(
+        &mut self,
         mut state: EventState,
         mut frames: Vec<Frame>,
+        mut work: crate::script_wait::Work,
     ) -> Result<Value, String> {
         let mut area = self.area.clone();
-        let mut scene_changes = 0;
         let (mut pending, mut view, finished) = loop {
-            match state.walk(&mut frames, &area).map_err(|error| {
+            match state.walk(&mut frames, &area, &mut work).map_err(|error| {
                 let path = frames
                     .last()
                     .and_then(|frame| frame.package_path.as_deref())
@@ -369,12 +395,29 @@ impl Session {
                     } else {
                         Battle::load(&state.directory, id)?
                     };
-                    scene_changes += 1;
-                    if scene_changes > 64 {
+                    work.scene_changes += 1;
+                    if work.scene_changes > 64 {
                         return Err("too many event scene changes".into());
                     }
                     state.enter_battle(battle);
                     frames = vec![Frame::entry(opening)];
+                }
+                Outcome::Wait(wait) => {
+                    let mut view = wait.view();
+                    view["bgm"] = json!(state.bgm);
+                    view["sounds"] = json!(state.sounds);
+                    if state.battle.is_none() && !state.classic {
+                        view["scene_cards"] = json!(state.area_cards_view(&area)?);
+                    }
+                    break (
+                        Some(Pending {
+                            input: PendingInput::Wait(wait, work),
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 Outcome::Message(choices, view) => {
                     let input = PendingInput::Message(choices);
@@ -562,8 +605,8 @@ impl Session {
                     );
                 }
             }
-            scene_changes += 1;
-            if scene_changes > 64 {
+            work.scene_changes += 1;
+            if work.scene_changes > 64 {
                 return Err(at(&area.path, "NEXT scene changes exceed supported depth"));
             }
         };
@@ -720,7 +763,9 @@ impl Session {
         state.sounds.clear();
         if state.classic || self.next_source.is_some() {
             if let Some(pending) = &mut pending {
-                pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
+                if !matches!(pending.input, PendingInput::Wait(..)) {
+                    pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
+                }
             }
         }
         self.state = state;
@@ -820,6 +865,7 @@ impl EventState {
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
             visual_playback: None,
+            yield_waits: false,
             waits_ms: Vec::new(),
             backgrounds,
             moved_menu_cards: HashMap::new(),

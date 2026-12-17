@@ -24,6 +24,7 @@ SUITES = (
     "effect_booster",
     "effect_booster_jptx",
     "suspend_area",
+    "script_wait",
     "keyboard_progress",
     "scenario_import",
 )
