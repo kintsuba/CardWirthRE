@@ -17,27 +17,19 @@ pub(crate) fn render(
     wsn: Option<&crate::wsn::Files>,
     path: &str,
     mask: bool,
+    captures: &crate::jpdc::Captures,
 ) -> Result<(u32, u32, Vec<u8>)> {
     let path = relative("", path, 0)?;
-    if !matches!(extension(&path).as_str(), "jpy1" | "jptx") {
+    if !matches!(extension(&path).as_str(), "jpy1" | "jptx" | "jpdc")
+        && captures.get(&path).is_none()
+    {
         return Err("unsupported EffectBooster image format".into());
     }
-    let mut renderer = Renderer {
-        root: summary
-            .parent()
-            .ok_or("missing scenario directory")?
-            .canonicalize()
-            .map_err(|e| e.to_string())?,
+    let mut renderer = Renderer::new(
+        summary.parent().ok_or("missing scenario directory")?,
         wsn,
-        skin: std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|p| p.join("ClassicTable"))),
-        file_budget: 12 * 1024 * 1024,
-        pixel_budget: 8 * 1024 * 1024,
-        steps: 128,
-        active: HashSet::new(),
-        cache: std::array::from_fn(|_| None),
-    };
+        captures,
+    )?;
     let image = renderer.image(&path, false, mask, 0)?;
     let png = image.png()?;
     Ok((image.w, image.h, png))
@@ -46,6 +38,7 @@ pub(crate) fn render(
 struct Renderer<'a> {
     root: PathBuf,
     wsn: Option<&'a crate::wsn::Files>,
+    captures: &'a crate::jpdc::Captures,
     skin: Option<PathBuf>,
     file_budget: usize,
     pixel_budget: u32,
@@ -55,10 +48,10 @@ struct Renderer<'a> {
 }
 
 #[derive(Clone)]
-struct Image {
-    w: u32,
-    h: u32,
-    rgba: Vec<u8>,
+pub(crate) struct Image {
+    pub(crate) w: u32,
+    pub(crate) h: u32,
+    pub(crate) rgba: Vec<u8>,
 }
 
 fn dimensions(w: u32, h: u32) -> Result<u32> {
@@ -68,7 +61,156 @@ fn dimensions(w: u32, h: u32) -> Result<u32> {
     Ok(w * h)
 }
 
-impl Renderer<'_> {
+pub(crate) struct JpdcRecipe {
+    pub(crate) clip: [i32; 4],
+    pub(crate) alias: Option<String>,
+    pub(crate) mode: i32,
+}
+
+pub(crate) fn read_capture_recipe(
+    root: &Path,
+    wsn: Option<&crate::wsn::Files>,
+    path: &str,
+) -> Result<JpdcRecipe> {
+    let empty = crate::jpdc::Captures::default();
+    let mut loader = Renderer::new(root, wsn, &empty)?;
+    let bytes = loader.read(path, false, MAX_SCRIPT)?;
+    let config = if bytes.iter().all(|byte| byte.is_ascii_whitespace()) {
+        Vec::new()
+    } else {
+        parse(&bytes)?
+    };
+    let empty = Section::new();
+    let init = config
+        .iter()
+        .find(|(name, _)| name == "jpdc:init")
+        .map_or(&empty, |(_, sec)| sec);
+    Ok(JpdcRecipe {
+        clip: list(init, "clip", [0, 0, 632, 420])?,
+        alias: init
+            .get("savefilename")
+            .filter(|name| !name.is_empty())
+            .cloned(),
+        mode: int(init, "copymode", 0),
+    })
+}
+
+/// Discover nested capture sources in a static composition before executing its cell.
+/// Dynamic recipes need the separate, ordered EffectBooster timeline.
+pub(crate) fn capture_sources<'a>(
+    root: &Path,
+    wsn: Option<&crate::wsn::Files>,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<(String, u8)>> {
+    let empty = crate::jpdc::Captures::default();
+    let mut loader = Renderer::new(root, wsn, &empty)?;
+    let mut out = Vec::new();
+    for path in paths {
+        let path = relative("", path, 0)?;
+        loader.find_captures(&path, 2, false, 0, &mut out)?;
+    }
+    Ok(out)
+}
+
+impl<'a> Renderer<'a> {
+    fn find_captures(
+        &mut self,
+        path: &str,
+        mode: u8,
+        temporal: bool,
+        depth: u8,
+        out: &mut Vec<(String, u8)>,
+    ) -> Result<()> {
+        if depth > 6 {
+            return Err("excessive nested JPDC capture search".into());
+        }
+        self.step()?;
+        match extension(path).as_str() {
+            "jpdc" => {
+                if temporal {
+                    return Err(
+                        "JPDC in an animated JPY1 needs ordered EffectBooster playback".into(),
+                    );
+                }
+                out.push((path.to_owned(), mode));
+            }
+            "jpy1" => {
+                if !self.active.insert((false, path.to_lowercase())) {
+                    // The regular raster request already reports cyclic recipes.
+                    return Ok(());
+                }
+                let sections = match self
+                    .read(path, false, MAX_SCRIPT)
+                    .and_then(|bytes| parse(&bytes))
+                {
+                    Ok(sections) => sections,
+                    Err(reason)
+                        if reason == "missing EffectBooster resource"
+                            || reason == "missing EffectBooster sections" =>
+                    {
+                        Vec::new()
+                    }
+                    Err(reason) => return Err(reason),
+                };
+                let init = sections
+                    .iter()
+                    .find(|(name, _)| name == "init")
+                    .map(|(_, sec)| sec);
+                let dirdepth = init.map_or(0, |sec| int(sec, "dirdepth", 0).clamp(0, 32) as usize);
+                let dynamic = temporal
+                    || sections
+                        .iter()
+                        .any(|(_, sec)| int(sec, "animation", 0) != 0 || int(sec, "wait", 0) != 0);
+                // [init] loads before JPY1 initializes the named-part default.
+                for (section, sec) in &sections {
+                    let Some(file) = sec.get("filename") else {
+                        continue;
+                    };
+                    if !matches!(extension(file).as_str(), "jpdc" | "jpy1") {
+                        continue;
+                    }
+                    let up = match int(sec, "dirtype", 1) {
+                        1 => 0,
+                        4 => dirdepth,
+                        6 => 1,
+                        _ => continue,
+                    };
+                    let path = relative(path, file, up)?;
+                    self.find_captures(
+                        &path,
+                        if section == "init" { 2 } else { 1 },
+                        dynamic,
+                        depth + 1,
+                        out,
+                    )?;
+                }
+                self.active.remove(&(false, path.to_lowercase()));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn new(
+        root: &Path,
+        wsn: Option<&'a crate::wsn::Files>,
+        captures: &'a crate::jpdc::Captures,
+    ) -> Result<Self> {
+        Ok(Self {
+            root: root.canonicalize().map_err(|e| e.to_string())?,
+            wsn,
+            captures,
+            skin: std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|p| p.join("ClassicTable"))),
+            file_budget: 12 * 1024 * 1024,
+            pixel_budget: 8 * 1024 * 1024,
+            steps: 128,
+            active: HashSet::new(),
+            cache: std::array::from_fn(|_| None),
+        })
+    }
+
     fn charge(&mut self, w: u32, h: u32) -> Result<()> {
         self.pixel_budget = self
             .pixel_budget
@@ -151,6 +293,19 @@ impl Renderer<'_> {
 
     fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
         let ext = extension(name);
+        if !skin {
+            if let Some(captured) = self.captures.get(name) {
+                self.charge(captured.w, captured.h)?;
+                let mut image = self.captures.get(name).unwrap().clone();
+                if mask {
+                    image.key();
+                }
+                return Ok(image);
+            }
+        }
+        if ext == "jpdc" {
+            return Err("JPDC image has not captured the logical stage".into());
+        }
         if ext == "jpy1" {
             let sections = parse(&self.read(name, skin, MAX_SCRIPT)?)?;
             let init = sections
@@ -353,7 +508,7 @@ fn cache_index(n: i32) -> Option<usize> {
     (1..=8).contains(&n).then(|| (n - 1) as usize)
 }
 
-fn relative(parent: &str, name: &str, up: usize) -> Result<String> {
+pub(crate) fn relative(parent: &str, name: &str, up: usize) -> Result<String> {
     let s = name.replace('\\', "/");
     if s.is_empty() || s.starts_with('/') || s.contains([':', '\0']) || s.len() > 1024 {
         return Err("invalid EffectBooster resource path".into());
@@ -384,7 +539,7 @@ fn relative(parent: &str, name: &str, up: usize) -> Result<String> {
     Ok(dirs.join("/"))
 }
 
-fn extension(path: &str) -> String {
+pub(crate) fn extension(path: &str) -> String {
     Path::new(path)
         .extension()
         .and_then(|e| e.to_str())

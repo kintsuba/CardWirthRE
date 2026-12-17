@@ -485,8 +485,11 @@ struct SavedPending {
 
 impl SavedPending {
     fn capture(state: &EventState, area: &Area, pending: &Pending) -> Result<Self, String> {
-        if matches!(pending.input, PendingInput::Wait(..)) {
-            return Err("cannot suspend during a scripted wait".into());
+        if matches!(
+            pending.input,
+            PendingInput::Wait(..) | PendingInput::Capture(..)
+        ) {
+            return Err("cannot suspend during an active presentation boundary".into());
         }
         let frames = pending
             .frames
@@ -536,7 +539,9 @@ impl SavedPending {
                 index_node(&last.roots, node).ok_or("missing NEXT member selection node")?,
             ),
             PendingInput::SkillLearning(learning) => SavedInput::Skill(learning.clone()),
-            PendingInput::Wait(..) => unreachable!("waits are not checkpointed"),
+            PendingInput::Wait(..) | PendingInput::Capture(..) => {
+                unreachable!("presentation boundaries are not checkpointed")
+            }
         };
         Ok(Self {
             frames,
@@ -633,7 +638,9 @@ impl SavedPending {
             PendingInput::Message(_) => "message",
             PendingInput::MemberSelection(..) => "member_selection",
             PendingInput::SkillLearning(_) => "skill_learning",
-            PendingInput::Wait(..) => unreachable!("waits are not checkpointed"),
+            PendingInput::Wait(..) | PendingInput::Capture(..) => {
+                unreachable!("presentation boundaries are not checkpointed")
+            }
         };
         if self.view["phase"] != expected {
             return Err("invalid NEXT interaction display phase".into());
@@ -782,16 +789,19 @@ impl Session {
             && !finished
             && !state.classic
             && !state.restrictions.save()
+            && !state.captures.used()
             && state
                 .card_activation
                 .as_ref()
                 .is_none_or(|card| card.next_source.is_some() && pending.is_some())
             && if let Some(pending) = pending {
-                !matches!(pending.input, PendingInput::Wait(..))
-                    && pending.frames.iter().all(|frame| {
-                        FrameSource::capture(area, state, frame).is_some()
-                            && !matches!(frame.next, Some(Continuation::Effect(_)))
-                    })
+                !matches!(
+                    pending.input,
+                    PendingInput::Wait(..) | PendingInput::Capture(..)
+                ) && pending.frames.iter().all(|frame| {
+                    FrameSource::capture(area, state, frame).is_some()
+                        && !matches!(frame.next, Some(Continuation::Effect(_)))
+                })
             } else {
                 state
                     .battle
@@ -1145,6 +1155,7 @@ impl Session {
         self.state.classic
             && !self.finished
             && !self.state.restrictions.save()
+            && !self.state.captures.used()
             && self.state.card_activation.as_ref().is_none_or(|card| {
                 self.pending.is_some()
                     && card_play::SavedActivation::capture(&self.state, card).is_ok()

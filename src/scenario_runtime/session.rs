@@ -12,6 +12,7 @@ pub fn open_next(
     (inn, mut inn_state): (Option<Inn>, InnState),
     visual_playback: bool,
     yield_waits: bool,
+    capture_stage: bool,
 ) -> Result<(Session, Value), String> {
     let party = &mut inn_state.party;
     let saved_size = party.members.as_ref().map(|members| members.len() as u8);
@@ -102,6 +103,7 @@ pub fn open_next(
     state.party_beasts = party_beasts;
     state.visual_playback = visual_playback.then(Vec::new);
     state.yield_waits = yield_waits;
+    state.capture_stage = capture_stage;
     let next_source = inn
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
@@ -261,6 +263,34 @@ impl Session {
         self.state.yield_waits = enabled;
     }
 
+    pub(crate) fn set_capture_stage(&mut self, enabled: bool) {
+        self.state.capture_stage = enabled;
+    }
+
+    pub(crate) fn captures(&self) -> &crate::jpdc::Captures {
+        &self.state.captures
+    }
+
+    pub(crate) fn acknowledge_capture(
+        &mut self,
+        frame: (u64, u64, u64, &str),
+    ) -> Result<Value, String> {
+        let pending = self.pending.as_ref().ok_or("no pending JPDC capture")?;
+        let PendingInput::Capture(capture, work) = &pending.input else {
+            return Err("no pending JPDC capture".into());
+        };
+        let mut state = self.state.clone();
+        let (id, w, h, pixels) = frame;
+        capture
+            .plan
+            .acknowledge(id, w, h, pixels, &mut state.captures)?;
+        state.backgrounds = capture.backgrounds.clone();
+        if capture.redisplay {
+            state.redisplay_classic()?;
+        }
+        self.advance_with_work(state, pending.frames.clone(), work.clone())
+    }
+
     pub(crate) fn acknowledge_wait(&mut self, id: u64) -> Result<Value, String> {
         let pending = self.pending.as_ref().ok_or("no pending wait")?;
         let PendingInput::Wait(wait, work) = &pending.input else {
@@ -277,7 +307,9 @@ impl Session {
         let mut state = self.state.clone();
         let mut frames = pending.frames.clone();
         match &pending.input {
-            PendingInput::Wait(..) => return Err("scenario is waiting for acknowledgement".into()),
+            PendingInput::Wait(..) | PendingInput::Capture(..) => {
+                return Err("scenario is waiting for acknowledgement".into())
+            }
             PendingInput::Message(choices) => {
                 let choice = choices
                     .iter()
@@ -401,6 +433,23 @@ impl Session {
                     }
                     state.enter_battle(battle);
                     frames = vec![Frame::entry(opening)];
+                }
+                Outcome::Capture(capture) => {
+                    let mut view = capture.plan.view();
+                    view["bgm"] = json!(state.bgm);
+                    view["sounds"] = json!(state.sounds);
+                    if state.battle.is_none() && !state.classic {
+                        view["scene_cards"] = json!(state.area_cards_view(&area)?);
+                    }
+                    break (
+                        Some(Pending {
+                            input: PendingInput::Capture(capture, work),
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 Outcome::Wait(wait) => {
                     let mut view = wait.view();
@@ -641,6 +690,7 @@ impl Session {
             }
         }
         view["party_visible"] = json!(state.party_visible);
+        state.captures.write_epoch(&mut view);
         state.write_background_view(&mut view);
         if let Some(battle) = state.battle.clone().filter(|_| !finished) {
             view["battle"] = state
@@ -763,7 +813,10 @@ impl Session {
         state.sounds.clear();
         if state.classic || self.next_source.is_some() {
             if let Some(pending) = &mut pending {
-                if !matches!(pending.input, PendingInput::Wait(..)) {
+                if !matches!(
+                    pending.input,
+                    PendingInput::Wait(..) | PendingInput::Capture(..)
+                ) {
                     pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
                 }
             }
@@ -866,6 +919,8 @@ impl EventState {
             movements: Vec::new(),
             visual_playback: None,
             yield_waits: false,
+            capture_stage: false,
+            captures: Default::default(),
             waits_ms: Vec::new(),
             backgrounds,
             moved_menu_cards: HashMap::new(),

@@ -23,6 +23,7 @@ SUITES = (
     "background_inheritance",
     "effect_booster",
     "effect_booster_jptx",
+    "jpdc",
     "suspend_area",
     "script_wait",
     "keyboard_progress",

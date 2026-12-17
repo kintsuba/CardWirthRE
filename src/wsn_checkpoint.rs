@@ -91,6 +91,7 @@ pub(crate) fn is_area(value: &Value) -> bool {
 
 pub(crate) fn can_save(session: &AreaSession) -> bool {
     !session.terminal
+        && !session.scene.captures.used()
         && session.inn.is_some()
         && if let Some(battle) = &session.battle {
             session.conversation.pending_effect().is_none() && battle.can_suspend_area_battle()

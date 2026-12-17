@@ -1587,6 +1587,8 @@ mod tests {
             movements: Vec::new(),
             visual_playback: None,
             yield_waits: false,
+            capture_stage: false,
+            captures: Default::default(),
             waits_ms: Vec::new(),
             backgrounds: Vec::new(),
             moved_menu_cards: HashMap::new(),

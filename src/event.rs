@@ -25,6 +25,7 @@ pub struct Conversation {
     member_selection: Option<Vec<u8>>,
     skill_learning: Option<scenario_runtime::SkillLearning>,
     pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>)>,
+    pending_capture: Option<Box<PendingCapture>>,
     pending_wait: Option<(
         crate::script_wait::ScriptWait,
         Option<usize>,
@@ -37,6 +38,14 @@ pub struct Conversation {
     completion: Option<bool>,
     pub(crate) game_over: bool,
     pub(crate) area_change: Option<i32>,
+}
+
+#[derive(Clone)]
+struct PendingCapture {
+    plan: crate::jpdc::Plan,
+    backgrounds: Vec<Rc<BackgroundCell>>,
+    next: Option<usize>,
+    work: crate::script_wait::Work,
 }
 
 #[derive(Clone)]
@@ -95,6 +104,7 @@ impl Conversation {
             && self.area_change.is_none()
             && self.pending_effect.is_none()
             && self.pending_wait.is_none()
+            && self.pending_capture.is_none()
             && self.current.is_none_or(|_| {
                 self.awaits_choice()
                     && self.tree.source.is_some()
@@ -221,6 +231,8 @@ pub(crate) struct Scene {
     pub(crate) party_visible: bool,
     pub(crate) visual_playback: bool,
     pub(crate) yield_waits: bool,
+    pub(crate) capture_stage: bool,
+    pub(crate) captures: crate::jpdc::Captures,
     pub(crate) visual_events: Vec<serde_json::Value>,
     pub(crate) companions: scenario_runtime::Companions,
     pub(crate) party_beasts: scenario_runtime::PartyBeasts,
@@ -233,6 +245,7 @@ pub(crate) struct ClassicCompatibility {
     pub(crate) cancel_before_redisposition: bool,
     pub(crate) keep_companions: bool,
     pub(crate) engine_1_20_or_earlier: bool,
+    pub(crate) jpdc_before_1_30: bool,
 }
 
 impl ClassicCompatibility {
@@ -258,6 +271,7 @@ impl ClassicCompatibility {
                         if let Ok(version) = value.parse::<f32>() {
                             rules.keep_companions = version <= 1.50;
                             rules.engine_1_20_or_earlier = version <= 1.20;
+                            rules.jpdc_before_1_30 = version < 1.30;
                         }
                     } else if key
                         .trim()
@@ -321,6 +335,8 @@ impl Scene {
             party_visible: true,
             visual_playback: false,
             yield_waits: false,
+            capture_stage: false,
+            captures: Default::default(),
             visual_events: Vec::new(),
             companions: scenario_runtime::Companions::default(),
             party_beasts: scenario_runtime::PartyBeasts::new(),
@@ -1163,6 +1179,7 @@ impl Conversation {
 
     pub(crate) fn awaits_choice(&self) -> bool {
         self.pending_wait.is_some()
+            || self.pending_capture.is_some()
             || self.member_selection.is_some()
             || self.skill_learning.is_some()
             || self.message().is_some()
@@ -1183,6 +1200,83 @@ impl Conversation {
                 .map(|&child| (child, self.tree.nodes[child].name.as_str())),
             |child| self.check(child, scene, party),
         )
+    }
+
+    pub(crate) fn pending_capture(&self) -> Option<&crate::jpdc::Plan> {
+        self.pending_capture.as_ref().map(|capture| &capture.plan)
+    }
+
+    pub(crate) fn acknowledge_capture(
+        &mut self,
+        frame: (u64, u64, u64, &str),
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        let capture = self
+            .pending_capture
+            .clone()
+            .ok_or("no pending JPDC capture")?;
+        let (id, w, h, rgba) = frame;
+        capture
+            .plan
+            .acknowledge(id, w, h, rgba, &mut scene.captures)?;
+        scene.backgrounds = capture.backgrounds;
+        scene.redisplay(inn_state, status, self.selected_slot());
+        self.seek_with_work(
+            capture.next,
+            inn_state,
+            status,
+            directory,
+            scene,
+            capture.work,
+        )
+    }
+
+    fn defer_jpdc_background(
+        &mut self,
+        directory: &Path,
+        scene: &mut Scene,
+        cells: &[Rc<BackgroundCell>],
+        next: Option<usize>,
+        work: &crate::script_wait::Work,
+    ) -> Result<bool, String> {
+        if !scene.capture_stage {
+            return Ok(false);
+        }
+        let paths = cells.iter().filter_map(|cell| {
+            cell.capture_recipe_path(|name| {
+                scene
+                    .flags
+                    .as_ref()
+                    .ok()
+                    .and_then(|flags| flags.get(name))
+                    .is_none_or(|flag| flag.value)
+            })
+        });
+        let Some(plan) = crate::jpdc::Plan::read(
+            directory,
+            scene.wsn_files.as_deref(),
+            paths,
+            scene.compatibility.jpdc_before_1_30,
+        )?
+        else {
+            return Ok(false);
+        };
+        if !plan.needs_client() {
+            plan.install_white(&mut scene.captures)?;
+            return Ok(false);
+        }
+        let mut backgrounds = scene.backgrounds.clone();
+        scenario_runtime::compose_background(&mut backgrounds, cells, false);
+        self.pending_capture = Some(Box::new(PendingCapture {
+            plan,
+            backgrounds,
+            next,
+            work: work.clone(),
+        }));
+        Ok(true)
     }
 
     pub(crate) fn pending_wait(&self) -> Option<crate::script_wait::ScriptWait> {
@@ -1212,7 +1306,7 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
-        if self.pending_wait.is_some() {
+        if self.pending_wait.is_some() || self.pending_capture.is_some() {
             return Err("scenario is waiting for acknowledgement".into());
         }
         if let Some(learning) = &mut self.skill_learning {
@@ -1289,6 +1383,7 @@ impl Conversation {
         mut work: crate::script_wait::Work,
     ) -> Result<(), String> {
         self.pending_wait = None;
+        self.pending_capture = None;
         self.bgm.clear();
         self.sounds.clear();
         self.audio.clear();
@@ -1720,6 +1815,9 @@ impl Conversation {
                     }
                 }
                 Kind::ChangeBackground(cells) => {
+                    if self.defer_jpdc_background(directory, scene, cells, next, &work)? {
+                        return Ok(());
+                    }
                     scenario_runtime::compose_background(&mut scene.backgrounds, cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
@@ -1729,6 +1827,9 @@ impl Conversation {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
+                    if self.defer_jpdc_background(directory, scene, &cells, next, &work)? {
+                        return Ok(());
+                    }
                     scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
@@ -2797,6 +2898,7 @@ fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
         member_selection: None,
         skill_learning: None,
         pending_effect: None,
+        pending_capture: None,
         pending_wait: None,
         bgm: Vec::new(),
         sounds: Vec::new(),

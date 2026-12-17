@@ -1,0 +1,261 @@
+//! Cooperative logical-stage captures. Pixels and aliases live only in memory.
+use crate::effect_booster::{self, Image};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(crate) const WIDTH: u32 = 632;
+pub(crate) const HEIGHT: u32 = 420;
+const FRAME_BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
+const ALIAS_LIMIT: usize = 128;
+const BYTE_LIMIT: usize = 8 * 1024 * 1024;
+const BATCH_LIMIT: usize = 24;
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Default)]
+pub(crate) struct Captures {
+    images: HashMap<String, Rc<Image>>,
+    epoch: u32,
+}
+
+impl Captures {
+    pub(crate) fn get(&self, path: &str) -> Option<&Image> {
+        self.images.get(&path.to_lowercase()).map(Rc::as_ref)
+    }
+
+    pub(crate) fn used(&self) -> bool {
+        self.epoch != 0
+    }
+
+    pub(crate) fn write_epoch(&self, view: &mut Value) {
+        if self.used() {
+            view["effect_booster_epoch"] = json!(self.epoch);
+            let mut aliases: Vec<_> = self
+                .images
+                .keys()
+                .filter(|name| effect_booster::extension(name) != "jpdc")
+                .collect();
+            aliases.sort_unstable();
+            view["effect_booster_aliases"] = json!(aliases);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Copy {
+    path: String,
+    alias: Option<String>,
+    mode: u8,
+    origin: (u32, u32),
+    size: (u32, u32),
+}
+
+#[derive(Clone)]
+pub(crate) struct Plan {
+    id: u64,
+    copies: Vec<Copy>,
+}
+
+impl Plan {
+    pub(crate) fn read<'a>(
+        root: &Path,
+        wsn: Option<&crate::wsn::Files>,
+        paths: impl IntoIterator<Item = &'a str>,
+        old_mode: bool,
+    ) -> Result<Option<Self>> {
+        let mut bytes = 0usize;
+        let mut copies = Vec::new();
+        for (path, default_mode) in effect_booster::capture_sources(root, wsn, paths)? {
+            if copies.len() >= BATCH_LIMIT {
+                return Err("too many JPDC recipes in one background change".into());
+            }
+            if copies
+                .iter()
+                .any(|copy: &Copy| copy.path.eq_ignore_ascii_case(&path))
+            {
+                continue;
+            }
+            let recipe = effect_booster::read_capture_recipe(root, wsn, &path)?;
+            let origin = (recipe.clip[0].max(0) as u32, recipe.clip[1].max(0) as u32);
+            let size = (
+                if recipe.clip[2] <= 0 {
+                    WIDTH
+                } else {
+                    recipe.clip[2] as u32
+                },
+                if recipe.clip[3] <= 0 {
+                    HEIGHT
+                } else {
+                    recipe.clip[3] as u32
+                },
+            );
+            if size.0 > WIDTH * 2 || size.1 > HEIGHT * 2 || size.0 * size.1 > WIDTH * HEIGHT {
+                return Err("JPDC crop dimensions exceed the pixel limit".into());
+            }
+            let alias = recipe
+                .alias
+                .map(|name| effect_booster::relative(&path, &name, 0))
+                .transpose()?;
+            if alias.as_ref().is_some_and(|name| {
+                !matches!(
+                    effect_booster::extension(name).as_str(),
+                    "bmp" | "png" | "gif" | "jpg" | "jpeg"
+                )
+            }) {
+                return Err("JPDC capture alias must use a raster image extension".into());
+            }
+            bytes += (size.0 * size.1 * 4) as usize * if alias.is_some() { 2 } else { 1 };
+            if bytes > BYTE_LIMIT {
+                return Err("JPDC capture batch exceeds its memory limit".into());
+            }
+            let mode = effective_mode(recipe.mode, default_mode, old_mode)?;
+            copies.push(Copy {
+                path,
+                alias,
+                mode,
+                origin,
+                size,
+            });
+        }
+        if copies.is_empty() {
+            return Ok(None);
+        }
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Ok(Some(Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            copies,
+        }))
+    }
+
+    pub(crate) fn needs_client(&self) -> bool {
+        self.copies.iter().any(|copy| copy.mode != 3)
+    }
+
+    pub(crate) fn view(&self) -> Value {
+        json!({
+            "phase": "capture_stage", "finished": false, "can_save": false, "capture_id": self.id,
+            "capture_mode": self.copies.iter().filter(|copy| copy.mode != 3).map(|copy| copy.mode).max(),
+            "capture_path": self.copies[0].path,
+            "capture_paths": self.copies.iter().map(|copy| &copy.path).collect::<Vec<_>>(),
+        })
+    }
+
+    pub(crate) fn acknowledge(
+        &self,
+        id: u64,
+        w: u64,
+        h: u64,
+        encoded: &str,
+        assets: &mut Captures,
+    ) -> Result<()> {
+        if id != self.id {
+            return Err("stale or unknown JPDC capture ID".into());
+        }
+        if !self.needs_client() || w != u64::from(WIDTH) || h != u64::from(HEIGHT) {
+            return Err("invalid logical stage dimensions for JPDC capture".into());
+        }
+        let pixels = decode_frame(encoded)?;
+        self.install(Some(&pixels), assets)
+    }
+
+    pub(crate) fn install_white(&self, assets: &mut Captures) -> Result<()> {
+        if self.needs_client() {
+            return Err("logical stage pixels required for JPDC capture".into());
+        }
+        self.install(None, assets)
+    }
+
+    fn install(&self, buffer: Option<&[u8]>, assets: &mut Captures) -> Result<()> {
+        let mut images = assets.images.clone();
+        for copy in &self.copies {
+            let (w, h) = copy.size;
+            let mut rgba = vec![255; (w * h * 4) as usize];
+            if copy.mode != 3 {
+                let frame = buffer.ok_or("missing logical stage pixels")?;
+                let (x, y) = copy.origin;
+                let rows = HEIGHT.saturating_sub(y).min(h);
+                let columns = WIDTH.saturating_sub(x).min(w);
+                if columns > 0 && rows > 0 {
+                    let stride = (columns * 4) as usize;
+                    for dy in 0..rows {
+                        let start = ((y + dy) * WIDTH + x) as usize * 4;
+                        let dest = (dy * w) as usize * 4;
+                        rgba[dest..dest + stride].copy_from_slice(&frame[start..start + stride]);
+                    }
+                }
+            }
+            let image = Rc::new(Image { w, h, rgba });
+            images.insert(copy.path.to_lowercase(), image.clone());
+            if let Some(alias) = &copy.alias {
+                images.insert(alias.to_lowercase(), image);
+            }
+        }
+        if images.len() > ALIAS_LIMIT
+            || images.values().map(|image| image.rgba.len()).sum::<usize>() > BYTE_LIMIT
+        {
+            return Err("adventure JPDC virtual material limit exceeded".into());
+        }
+        assets.images = images;
+        assets.epoch = assets
+            .epoch
+            .checked_add(1)
+            .ok_or("JPDC capture epoch exceeded")?;
+        Ok(())
+    }
+}
+
+fn effective_mode(authored: i32, default: u8, old_mode: bool) -> Result<u8> {
+    match authored {
+        0 => Ok(default),
+        1 => Ok(if old_mode { 1 } else { 2 }),
+        2 | 3 => Ok(authored as u8),
+        _ => Err("unsupported JPDC copy mode".into()),
+    }
+}
+
+fn decode_frame(text: &str) -> Result<Vec<u8>> {
+    // 632x420 RGBA has a byte count divisible by 3. The exact base64
+    // size is fixed; MIME prefixes, whitespace, padding and URL forms are refused.
+    if text.len() != FRAME_BYTES / 3 * 4 {
+        return Err("invalid logical stage payload length".into());
+    }
+    fn digit(byte: u8) -> Result<u8> {
+        match byte {
+            b'A'..=b'Z' => Ok(byte - b'A'),
+            b'a'..=b'z' => Ok(byte - b'a' + 26),
+            b'0'..=b'9' => Ok(byte - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("invalid logical stage base64".into()),
+        }
+    }
+    let mut pixels = Vec::with_capacity(FRAME_BYTES);
+    for group in text.as_bytes().chunks_exact(4) {
+        let (a, b, c, d) = (
+            digit(group[0])?,
+            digit(group[1])?,
+            digit(group[2])?,
+            digit(group[3])?,
+        );
+        pixels.extend_from_slice(&[(a << 2) | (b >> 4), (b << 4) | (c >> 2), (c << 6) | d]);
+    }
+    Ok(pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn copy_mode_defaults_and_version_override() {
+        assert_eq!(effective_mode(0, 2, false).unwrap(), 2);
+        assert_eq!(effective_mode(0, 1, false).unwrap(), 1);
+        assert_eq!(effective_mode(1, 1, false).unwrap(), 2);
+        assert_eq!(effective_mode(1, 1, true).unwrap(), 1);
+        assert_eq!(effective_mode(2, 1, true).unwrap(), 2);
+        assert_eq!(effective_mode(3, 2, true).unwrap(), 3);
+        assert!(effective_mode(4, 2, true).is_err());
+    }
+}

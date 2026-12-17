@@ -59,6 +59,14 @@ pub(super) enum PendingInput {
     SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
     Wait(crate::script_wait::ScriptWait, crate::script_wait::Work),
+    Capture(DeferredCapture, crate::script_wait::Work),
+}
+
+#[derive(Clone)]
+pub(super) struct DeferredCapture {
+    pub(super) plan: crate::jpdc::Plan,
+    pub(super) backgrounds: Vec<Rc<BackgroundCell>>,
+    pub(super) redisplay: bool,
 }
 
 pub(super) enum Outcome {
@@ -66,6 +74,7 @@ pub(super) enum Outcome {
     SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
     Wait(crate::script_wait::ScriptWait),
+    Capture(DeferredCapture),
     AreaChange(u32),
     ClassicAreaChange(i32),
     BattleStart(u32),
@@ -76,6 +85,44 @@ pub(super) enum Outcome {
 }
 
 impl EventState {
+    fn defer_background_capture(
+        &mut self,
+        cells: &[Rc<BackgroundCell>],
+        classic: bool,
+    ) -> Result<Option<DeferredCapture>, String> {
+        if !self.capture_stage {
+            return Ok(None);
+        }
+        let paths = cells.iter().filter_map(|cell| {
+            cell.capture_recipe_path(|name| {
+                self.variables
+                    .as_ref()
+                    .and_then(|v| v.flags.get(name))
+                    .is_none_or(|flag| flag.value)
+            })
+        });
+        let Some(plan) = crate::jpdc::Plan::read(
+            &self.directory,
+            self.wsn_files.as_deref(),
+            paths,
+            self.classic_compatibility.jpdc_before_1_30,
+        )?
+        else {
+            return Ok(None);
+        };
+        if !plan.needs_client() {
+            plan.install_white(&mut self.captures)?;
+            return Ok(None);
+        }
+        let mut backgrounds = self.backgrounds.clone();
+        compose_background(&mut backgrounds, cells, !classic);
+        Ok(Some(DeferredCapture {
+            plan,
+            backgrounds,
+            redisplay: classic,
+        }))
+    }
+
     pub(super) fn walk(
         &mut self,
         frames: &mut Vec<Frame>,
@@ -88,7 +135,7 @@ impl EventState {
                 .as_ref()
                 .is_some_and(|card| card.wsn_scope.is_some());
         let mut legacy_work = crate::script_wait::Work::default();
-        let work = if self.yield_waits {
+        let work = if self.yield_waits || self.capture_stage {
             continuing
         } else {
             &mut legacy_work
@@ -142,7 +189,10 @@ impl EventState {
             }
             if self.classic && !wsn {
                 event::check_classic_work(work.actions)?;
-            } else if self.yield_waits && !wsn && work.actions > crate::wsn::EVENT_ACTION_LIMIT {
+            } else if (self.yield_waits || self.capture_stage)
+                && !wsn
+                && work.actions > crate::wsn::EVENT_ACTION_LIMIT
+            {
                 return Err("NEXT event exceeds supported action count".into());
             }
             frame.next = Some(Continuation::Children(node.clone()));
@@ -299,6 +349,9 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, result)?;
                 }
                 Action::ChangeBackground(cells) => {
+                    if let Some(capture) = self.defer_background_capture(cells, false)? {
+                        return Ok(Outcome::Capture(capture));
+                    }
                     compose_background(&mut self.backgrounds, cells, true);
                 }
                 Action::ChangeWsnBackground(cells) => {
@@ -307,6 +360,9 @@ impl EventState {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
+                    if let Some(capture) = self.defer_background_capture(&cells, true)? {
+                        return Ok(Outcome::Capture(capture));
+                    }
                     compose_background(&mut self.backgrounds, &cells, false);
                     self.redisplay_classic()?;
                 }
@@ -333,6 +389,9 @@ impl EventState {
                     return Err(format!("unsupported WSN event content: {kind}"))
                 }
                 Action::ChangeClassicBackground(cells) => {
+                    if let Some(capture) = self.defer_background_capture(cells, true)? {
+                        return Ok(Outcome::Capture(capture));
+                    }
                     compose_background(&mut self.backgrounds, cells, false);
                     self.redisplay_classic()?;
                 }
