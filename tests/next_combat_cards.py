@@ -175,6 +175,9 @@ def verify_fixture(summary):
     assert ready["members"][0]["items"][0]["target"] == "ally", ready
     assert healed["skill_members"][0]["hp"] == ready["skill_members"][0]["hp"], healed
     assert healed["skill_members"][1]["hp"] == healed["skill_members"][1]["max_hp"], healed
+    recovered, = healed["item_used"]["targets"]
+    assert recovered["target"] == dict(side="party", id=1)
+    assert recovered["outcome"] == "applied" and recovered["hp_recovered"] > 0, recovered
     assert combat["battle_hands"][0][1]["name"] == ATTACK, combat
     assert all(bytes(enemy["image"]) == classic_image()[4:] and "hp" not in enemy
                for enemy in combat["battle"]["enemies"]), combat
@@ -188,8 +191,14 @@ def verify_fixture(summary):
     won = results[-2]
     assert won["battle_result"] == "victory", won
     assert not won["members"][0].get("items"), won
-    assert any(action["card"]["name"] == ATTACK and len(action["targets"]) == 2
-               for result in results for action in result.get("battle_actions", [])), results
+    attacks = [action for result in results for action in result.get("battle_actions", [])
+               if action["card"]["name"] == ATTACK]
+    attack, = attacks
+    assert [entry["target"] for entry in attack["targets"]] == [
+        dict(side="enemy", id=0), dict(side="enemy", id=1),
+    ]
+    assert all(entry["outcome"] == "applied" and entry["damage"] > 0
+               for entry in attack["targets"]), attack
 
     *_, after_round, escape, arrival, area = engine_requests(
         start, CHOOSE, dict(enter, id=1), CHOOSE, exchange_first, exchange_second,

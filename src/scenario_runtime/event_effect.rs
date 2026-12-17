@@ -825,7 +825,7 @@ impl EventState {
             0,
             6,
         )?;
-        if let (Some(_), Some(sound)) = (&result, &effect.sound) {
+        if let Some(sound) = effect.sound.as_ref().filter(|_| result.plays_event_sound()) {
             self.play_sound(sound);
         }
         if let Selected::Party(slot) = target {
@@ -834,7 +834,7 @@ impl EventState {
                 self.recover_vanished_card_owner(slot, status.vanish_pending)?;
             }
         }
-        Ok(result.is_some_and(|result| result.passed))
+        Ok(result.passed())
     }
 
     pub(super) fn vanish_fighter(&mut self, fighter: Selected) -> Result<(), String> {
@@ -888,6 +888,102 @@ pub(super) struct AppliedEffect {
     pub(super) changed: bool,
     pub(super) absorbed: u32,
     pub(super) passed: bool,
+    resisted: bool,
+}
+
+pub(super) enum TargetEffect {
+    Avoided,
+    Ineffective { plays_event_sound: bool },
+    Resolved(AppliedEffect),
+}
+
+impl TargetEffect {
+    pub(super) fn display_outcome(&self) -> &'static str {
+        match self {
+            Self::Avoided
+            | Self::Ineffective {
+                plays_event_sound: false,
+            } => "avoided",
+            Self::Ineffective { .. } => "no_effect",
+            Self::Resolved(effect) if effect.resisted => "resisted",
+            Self::Resolved(effect) if effect.changed => "applied",
+            Self::Resolved(_) => "no_effect",
+        }
+    }
+
+    pub(super) fn applied(self) -> AppliedEffect {
+        match self {
+            Self::Resolved(effect) => effect,
+            _ => AppliedEffect::default(),
+        }
+    }
+
+    fn plays_event_sound(&self) -> bool {
+        match self {
+            Self::Avoided => false,
+            Self::Ineffective { plays_event_sound } => *plays_event_sound,
+            Self::Resolved(_) => true,
+        }
+    }
+
+    fn passed(&self) -> bool {
+        matches!(self, Self::Resolved(effect) if effect.passed)
+    }
+}
+
+#[cfg(test)]
+mod display_outcome_tests {
+    use super::{AppliedEffect, TargetEffect};
+
+    #[test]
+    fn labels_follow_resolution_without_changing_sound_or_success() {
+        let cases = [
+            (TargetEffect::Avoided, "avoided", false, false),
+            (
+                TargetEffect::Ineffective {
+                    plays_event_sound: false,
+                },
+                "avoided",
+                false,
+                false,
+            ),
+            (
+                TargetEffect::Ineffective {
+                    plays_event_sound: true,
+                },
+                "no_effect",
+                true,
+                false,
+            ),
+            (
+                TargetEffect::Resolved(AppliedEffect {
+                    changed: true,
+                    passed: true,
+                    resisted: true,
+                    absorbed: 0,
+                }),
+                "resisted",
+                true,
+                true,
+            ),
+            (
+                TargetEffect::Resolved(AppliedEffect {
+                    changed: false,
+                    passed: true,
+                    resisted: false,
+                    absorbed: 0,
+                }),
+                "no_effect",
+                true,
+                true,
+            ),
+        ];
+        for (effect, outcome, sound, passed) in cases {
+            assert_eq!(effect.display_outcome(), outcome);
+            assert_eq!(effect.plays_event_sound(), sound);
+            assert_eq!(effect.passed(), passed);
+        }
+    }
 }
 
 impl EffectTarget {
@@ -1277,7 +1373,7 @@ impl EventState {
         attribute: EffectAttribute,
         caster_level: i32,
         aptitude: i32,
-    ) -> Result<Option<AppliedEffect>, String> {
+    ) -> Result<TargetEffect, String> {
         let bonuses = self.defense_cards(target)?;
         let classic = self.classic;
         let compatibility = self.classic_compatibility;
@@ -1311,10 +1407,13 @@ impl EventState {
             }
         };
         if profile.blocks_effect(attribute, status) {
-            return Ok((!check.is_some_and(|check| !check.resistance)).then(AppliedEffect::default));
+            // Preserve the same outward signal as the original avoidance branch.
+            return Ok(TargetEffect::Ineffective {
+                plays_event_sound: !check.is_some_and(|check| !check.resistance),
+            });
         }
         let resisted = match checked_effect(check, profile, status, &bonuses) {
-            EffectOutcome::Avoided => return Ok(None),
+            EffectOutcome::Avoided => return Ok(TargetEffect::Avoided),
             EffectOutcome::Resisted => true,
             EffectOutcome::Applied => false,
         };
@@ -1410,10 +1509,11 @@ impl EventState {
                         | CharacterMotion::LevelRatio { action: 1 | 2, .. }
                 )
             });
-        Ok(Some(AppliedEffect {
+        Ok(TargetEffect::Resolved(AppliedEffect {
             changed,
             absorbed,
             passed,
+            resisted,
         }))
     }
 }
