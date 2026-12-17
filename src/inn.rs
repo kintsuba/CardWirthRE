@@ -21,7 +21,7 @@ use adventurer::{make_adventurer, Profile};
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
 const STORAGE_WRITE_VERSION: u32 = 8;
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -757,8 +757,21 @@ impl Inn {
     ) -> Result<Vec<u8>, String> {
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
-            version: if !state.waiting_parties.is_empty() {
+            version: if state
+                .adventurers
+                .iter()
+                .chain(state.party.members.iter().flatten())
+                .chain(
+                    state
+                        .waiting_parties
+                        .iter()
+                        .flat_map(|p| p.members.iter().flatten()),
+                )
+                .any(|m| m.aptitudes.as_ref().is_some_and(|a| a.life.is_some()))
+            {
                 VERSION
+            } else if !state.waiting_parties.is_empty() {
+                10
             } else if !state.album.is_empty() {
                 9
             } else if state.storage.is_empty() {
@@ -925,6 +938,11 @@ fn validate_members(members: &[Member]) -> Result<(), String> {
             || member.items.len() > member.pocket_capacity()
     }) {
         return Err("inn has invalid party members".into());
+    }
+    for member in members {
+        if let Some(stats) = &member.aptitudes {
+            stats.max_life(member.level)?;
+        }
     }
     for beast in members.iter().flat_map(|member| &member.wsn_attachments) {
         crate::scenario_runtime::validate_wsn_beast(beast)?;

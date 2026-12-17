@@ -212,9 +212,7 @@ impl MemberStatus {
 
     pub(crate) fn for_member(member: &mut Member) -> Result<Self, String> {
         let status = if let Some(aptitudes) = &member.aptitudes {
-            let vitality = aptitudes.physical[4].clamp(1, 65536) as u32;
-            let mind = aptitudes.physical[5].clamp(1, 65536) as u32;
-            let max_hp = ((vitality + 8) * (u32::from(member.level) + 1) + mind) / 2;
+            let max_hp = aptitudes.max_life(member.level)?;
             Self::with_max_hp(member.level, max_hp)
         } else {
             Self::new(member.level)

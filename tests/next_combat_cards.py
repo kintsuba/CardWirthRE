@@ -1060,9 +1060,9 @@ def verify_classic_party_profiles(folder):
                 + old[9 + len(field(name)):-4] + number(4)
                 + number(uses) + bytes([not attached]))
 
-    def adventurer(name, stats, beasts):
+    def adventurer(name, stats, beasts, maximum=0):
         return (number(0) + field(name) + number(50000) + bytes(10) + number(2)
-                + field("") + bytes(7 * 4) + b"".join(map(number, stats)) + bytes(1 + 13 * 4)
+                + field("") + number(maximum) * 2 + bytes(5 * 4) + b"".join(map(number, stats)) + bytes(1 + 13 * 4)
                 + number(0) * 2 + number(len(beasts)) + b"".join(beasts)
                 + number(1) + field("確認済み") + number(5) + b"\x00")
 
@@ -1071,7 +1071,7 @@ def verify_classic_party_profiles(folder):
     raw = (b" \x00\x00\x00\x05" + adventurer("案内役", traits, [
         beast("付帯する精霊", True, 0), beast("一時召喚", False, 2),
         beast("二度きりの精霊", True, 2), beast("使い切った精霊", True, 1, recycle=True),
-    ]) + adventurer("同行者", [6] * 6 + [0] * 5, []) + bytes(3)
+    ]) + adventurer("同行者", [6] * 6 + [0] * 5, [], maximum=12) + bytes(3)
         + field("試験隊") + number(0) * 3 + b"\x00")
     source.write_bytes(raw)
     save = folder / "inn.json"
@@ -1083,7 +1083,7 @@ def verify_classic_party_profiles(folder):
     assert returned["inn_saved"] and source.read_bytes() == raw
     for result in (view, reloaded):
         first, second = result["skill_members"]
-        assert (first["max_hp"], second["max_hp"]) == (29, 24), result
+        assert (first["max_hp"], second["max_hp"]) == (29, 12), result
         assert "bind_turns" not in first and "bind_turns" not in second, result
         assert first["beasts"] == [
             dict(name="付帯する精霊", remaining_uses=None),
@@ -1094,6 +1094,7 @@ def verify_classic_party_profiles(folder):
     members = json.loads(save.read_text(encoding="utf-8"))["party"]["members"]
     assert members[0]["aptitudes"] == dict(physical=traits[:6], mental=traits[6:])
     assert members[0]["coupons"] == {"確認済み": 5}
+    assert members[1]["aptitudes"]["life"] == dict(level=2, maximum=12, coefficient=0.5)
 
     write_classic_area(folder, status_change, [
         classic_combat_menu("訓練", node(2, "", [], number(1)), 120, classic_image()),
@@ -1560,7 +1561,7 @@ def verify_interaction_checkpoint(folder):
     restored, usage = engine_requests(resume, dict(command="start_battle_round"))
     for key in ("battle_hands", "battle_orders", "battle", "members", "skill_members"):
         assert restored.get(key) == selected.get(key), (key, restored.get(key), selected.get(key))
-    assert usage["message"] == "攻撃札の使用時イベントです。", usage
+    assert usage["message"] == "攻撃カードの使用時イベントです。", usage
     assert usage["auto_advance_choice"] == 0
 
     # A card event can itself wait for UI input while a battle is resolving.

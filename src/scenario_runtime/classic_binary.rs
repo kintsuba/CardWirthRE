@@ -294,15 +294,25 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
             take(input, 4, "classic adventurer money")?;
         }
         read_field(input, "classic adventurer description")?;
+        read_i32(input, "classic adventurer health")?;
+        let maximum = unsigned(input, "classic adventurer maximum health")?;
         take(
             input,
-            7 * 4,
-            "classic adventurer health and initial enhancements",
+            5 * 4,
+            "classic adventurer conditions and enhancements",
         )?;
         let mut physical = [0; 6];
         let mut mental = [0; 5];
         for value in physical.iter_mut().chain(&mut mental) {
             *value = read_i32(input, "classic adventurer aptitude")?;
+        }
+        let mut aptitudes = event::MemberAptitudes {
+            physical,
+            mental,
+            life: None,
+        };
+        if maximum > 0 {
+            aptitudes.import_life(level, maximum, None);
         }
         take(input, 1 + 13 * 4, "classic adventurer status")?;
         for kind in [3, 5] {
@@ -337,7 +347,7 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
             coupons,
             level,
             registration: None,
-            aptitudes: Some(event::MemberAptitudes { physical, mental }),
+            aptitudes: Some(aptitudes),
             classic_attachments,
             wsn_attachments: Vec::new(),
             next_attachments: Vec::new(),

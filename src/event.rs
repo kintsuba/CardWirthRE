@@ -389,9 +389,59 @@ pub(crate) struct MemberAptitudes {
     pub(crate) physical: [i32; 6],
     // Aggressive, cheerful, brave, cautious, trickish.
     pub(crate) mental: [i32; 5],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) life: Option<LifeAdjustment>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct LifeAdjustment {
+    level: u8,
+    maximum: u32,
+    coefficient: f64,
 }
 
 impl MemberAptitudes {
+    fn base_life(&self, level: u8) -> u32 {
+        let vitality = self.physical[4].clamp(1, 65536) as u32;
+        let mind = self.physical[5].clamp(1, 65536) as u32;
+        ((vitality + 8) * (u32::from(level) + 1) + mind) / 2
+    }
+
+    pub(crate) fn import_life(&mut self, level: u8, maximum: u32, coefficient: Option<f64>) {
+        let base = self.base_life(level);
+        let coefficient = coefficient
+            .filter(|c| c.is_finite() && *c > 0.0)
+            .unwrap_or_else(|| f64::from(maximum) / f64::from(base));
+        self.life = (maximum != base || coefficient != 1.0).then_some(LifeAdjustment {
+            level,
+            maximum,
+            coefficient,
+        });
+    }
+
+    pub(crate) fn max_life(&self, level: u8) -> Result<u32, String> {
+        let base = self.base_life(level);
+        let Some(life) = &self.life else {
+            return Ok(base);
+        };
+        if life.level == 0
+            || life.maximum == 0
+            || !life.coefficient.is_finite()
+            || life.coefficient <= 0.0
+        {
+            return Err("invalid maximum life adjustment".into());
+        }
+        // Preserve the source value exactly. Never derive a new coefficient from rounded HP.
+        if level == life.level {
+            return Ok(life.maximum);
+        }
+        let adjusted = (f64::from(base) * life.coefficient).round_ties_even();
+        if adjusted > f64::from(u32::MAX) {
+            return Err("adjusted maximum life exceeds the supported range".into());
+        }
+        Ok((adjusted as u32).max(1))
+    }
+
     pub(crate) fn aptitude(&self, physical: i32, mental: i32) -> i32 {
         let base = self.physical[physical as usize].clamp(0, 65536);
         let modifier = self.mental[mental.unsigned_abs() as usize - 1].clamp(-65536, 65536);
@@ -3451,10 +3501,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn imported_maximum_life_preserves_coefficient_across_level_changes() {
+        let mut stats = MemberAptitudes {
+            physical: [6; 6],
+            mental: [0; 5],
+            life: None,
+        };
+        stats.import_life(2, 24, None);
+        assert!(stats.life.is_none());
+        stats.import_life(2, 12, None);
+        let saved = serde_json::to_vec(&stats).unwrap();
+        let mut stats: MemberAptitudes = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(stats.max_life(1).unwrap(), 8); // 8.5 rounds to even
+        assert_eq!(stats.max_life(3).unwrap(), 16); // 15.5 rounds to even
+        assert_eq!(stats.max_life(2).unwrap(), 12);
+        stats.import_life(2, 12, Some(0.49));
+        assert_eq!(stats.max_life(3).unwrap(), 15);
+        stats.import_life(2, 1, None);
+        assert_eq!(stats.max_life(1).unwrap(), 1);
+        stats.import_life(2, 48, None);
+        assert_eq!(stats.max_life(3).unwrap(), 62);
+    }
+
+    #[test]
     fn saved_member_aptitude_adds_or_subtracts_mental_trait() {
         let aptitudes = MemberAptitudes {
             physical: [1, 2, 3, 4, 9, 7],
             mental: [3, -2, 0, 0, 0],
+            life: None,
         };
         assert_eq!(aptitudes.aptitude(4, 1), 12);
         assert_eq!(aptitudes.aptitude(4, -1), 6);
