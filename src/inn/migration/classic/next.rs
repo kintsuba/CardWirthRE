@@ -53,11 +53,22 @@ pub(super) fn card(
     Ok(card)
 }
 
-fn member(d: &mut &[u8], root: &Path, personal: &mut Vec<BackpackCard>) -> Result<Member, String> {
+pub(super) fn member(
+    d: &mut &[u8],
+    root: &Path,
+    personal: &mut Vec<BackpackCard>,
+    header_portrait: &[u8],
+) -> Result<Member, String> {
     if take(d, 3, "NEXT冒険者")? != [128, 7, 0] {
         return Err("未対応のNEXT冒険者形式です。".into());
     }
-    let portrait = image(d)?;
+    let embedded = image(d)?;
+    // Standby characters store their portrait in WCH; party members embed it in WPT.
+    let portrait = if embedded.is_empty() {
+        header_portrait
+    } else {
+        embedded
+    };
     let name = text(d, "冒険者名")?;
     number(d, "ID")?;
     let traits = take(d, 2, "特性")?;
@@ -164,7 +175,7 @@ pub(super) fn party(
     }
     let mut members = vec![];
     for _ in 70..n {
-        members.push(member(&mut d, root, personal)?)
+        members.push(member(&mut d, root, personal, &[])?)
     }
     if take(&mut d, 1, "消失者")? != [0] {
         return Err("消失者の記録は未対応です。".into());

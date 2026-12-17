@@ -264,9 +264,7 @@ pub(super) fn read(
             "wpt" => {
                 records.get(&format!("{stem}.wpl"))?;
             }
-            "wch" | "wcp" | "wrm" if next => {
-                return Err("NEXTの待機冒険者・アルバムは未対応です。".into())
-            }
+            "wrm" if next => return Err("NEXTのアルバムは未対応です。".into()),
             "wch" => {
                 records.get(&format!("{stem}.wcp"))?;
             }
@@ -346,11 +344,28 @@ pub(super) fn read(
                 take(&mut h, 2, "冒険者見出し")?;
                 let name = string(&mut h)?;
                 let portrait = image(&mut h)?;
-                take(&mut data, 5, "冒険者データ")?;
-                let mut m = read_inn_member(&mut data, portrait, Some(root))
-                    .map_err(|e| format!("{key}: {e}"))?;
+                let mut personal = vec![];
+                let mut m = if next {
+                    next::member(&mut data, root, &mut personal, portrait)
+                } else {
+                    take(&mut data, 5, "冒険者データ")?;
+                    read_inn_member(&mut data, portrait, Some(root))
+                }
+                .map_err(|e| format!("{key}: {e}"))?;
                 if m.name.as_ref() != Some(&name) {
                     return Err(format!("{key} の冒険者名が一致しません。"));
+                }
+                if next && !data.is_empty() {
+                    return Err(format!("{key} に未対応の冒険者データがあります。"));
+                }
+                if !personal.is_empty() {
+                    report.cards += personal.len();
+                    report.warnings.push(json!({
+                        "kind":"merge_personal_backpack",
+                        "target":format!("{name}（待機中）"),
+                        "reason":format!("個人用バックパックのカード{}枚を宿のカード置場に移します。",personal.len())
+                    }));
+                    state.storage.extend(personal);
                 }
                 register(&mut m, &mut state, report);
                 state.adventurers.push(m);

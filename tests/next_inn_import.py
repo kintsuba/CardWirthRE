@@ -78,6 +78,37 @@ def run(root):
         party.write_bytes(bad)
         assert "error" in engine_requests(inspect)[0]
     party.write_bytes(body)
+    # A waiting member has a separate portrait and a personal backpack.
+    waiting = member.replace(next_text("アン"), next_text("メイ"), 1)
+    wcp = src / "メイ.wcp"
+    wch = src / "メイ.wch"
+    wcp.write_bytes(waiting.replace(marker, b"\1\5" + skill + marker[1:]))
+    assert "error" in engine_requests(inspect)[0]
+    wch.write_bytes(bytes(2) + field("別人") + bytes(4))
+    assert "error" in engine_requests(inspect)[0]
+    wch.write_bytes(bytes(2) + field("メイ") + number(3) + b"abc")
+    preview, = engine_requests(inspect)
+    view = preview["result"]
+    assert view["adventurers"] == 2 and view["cards"] == 4, view
+    warning, = view["warnings"]
+    assert warning["target"] == "メイ（待機中）" and "宿のカード置場" in warning["reason"]
+    dest = root / "waiting.json"
+    request = dict(create, inn_path=str(dest), revision=view["revision"])
+    assert "error" in engine_requests(request)[0] and not dest.exists()
+    result, = engine_requests(dict(request, allow_partial=True))
+    assert "result" in result, result
+    saved = json.loads(dest.read_bytes())
+    assert len(saved["party"]["backpack"]) == 1
+    stored, = saved["storage"]
+    assert bytes(stored["next_wid"]) == skill
+    standby, = saved["adventurers"]
+    assert bytes(standby["source_profile"]["portraits"][0]) == b"abc"
+    assert len(standby["items"]) == 1
+    wcp.write_bytes(waiting)
+    assert engine_requests(inspect)[0]["result"]["warnings"] == []
+    wcp.write_bytes(waiting + b"\1")
+    assert "error" in engine_requests(inspect)[0]
+    wcp.write_bytes(waiting)
     (src / "隊.wpl").write_bytes(header + number(1000) + b"\1")
     assert "冒険" in engine_requests(inspect)[0]["error"]
 
