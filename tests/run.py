@@ -16,6 +16,7 @@ SUITES = (
     "gossip_roundtrip",
     "inn_management",
     "inn_import",
+    "classic_inn_import",
     "skill_roundtrip",
     "next_opening",
     "next_combat_cards",

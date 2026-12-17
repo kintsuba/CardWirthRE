@@ -750,20 +750,22 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### inspect_inn_import と import_inn
 
-Py-Rebootの宿フォルダー（Environment.xml の dataVersion が1）を事前確認します。元の宿と出力先には書き込みません。
+Py-Reboot（Environment.xml の dataVersion が1）とClassic（Environment.wyd の DATAVERSION_10・11）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。元の宿と出力先には書き込みません。
 
 ```json
 {"version":1,"command":"inspect_inn_import","source_path":"C:/Py/Yado/風の宿"}
 {"version":1,"result":{"format":"CardWirthPy","version":1,"name":"風の宿","revision":"…","adventurers":4,"parties":1,"album":1,"cards":9,"skipped_cards":1,"warnings":[{"target":"SkillCard/例.xml 例","reason":"カードを除外します。…"}]}}
 ```
 
-adventurers は待機と全パーティを合わせた人数、cards は取り込めるカード枚数です。warnings の全項目を提示し、警告がある場合は利用者が同意したときだけ allow_partial を true にします。出力先は元の宿の外にある既存フォルダー内の新しい .json ファイルです。
+Classicの場合、format は Classic、version は10または11です。adventurers は待機と全パーティを合わせた人数、cards は取り込めるカード枚数です。warnings の全項目を提示し、警告がある場合は利用者が同意したときだけ allow_partial を true にします。出力先は元の宿の外にある既存フォルダー内の新しい .json ファイルです。
 
 ```json
 {"version":1,"command":"import_inn","source_path":"C:/Py/Yado/風の宿","inn_path":"C:/Inns/new.json","revision":"…","allow_partial":true}
 ```
 
-応答は inn_get と同じです。移行した冒険者の members と adventurers には任意の description（解説）と portrait_image（先頭の顔画像のバイト配列）があります。除外したカードなどの元XMLは import_archive に保存します。元の素材すべてを再現するバックアップではありません。
+応答は inn_get と同じです。移行した冒険者の members と adventurers には任意の description（解説）と portrait_image（先頭の顔画像のバイト配列）があります。除外したカードなどの元XML、Classicの除外した個別ファイルのデータと残数は import_archive に保存します。元の素材すべてを再現するバックアップではありません。
+
+Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ、区切りを判別できない所有カード、必要なファイルの欠落はエラーです。Classicの宿名はフォルダー名から取得します。1.20とNEXTの宿は未対応です。
 
 冒険中の .wsl、未知の版、破損した宿、重複所属、リンク、確認後の読み込み対象の変更、同意不足、出力先の重複はエラーです。XMLとMaterialの合計上限は128 MiB、5万ファイルです。Yado.dbの並び順には依存せず、各組の隊列はParty.xmlの順、宿や荷物袋のカードはファイル名順です。
 
@@ -771,7 +773,7 @@ adventurers は待機と全パーティを合わせた人数、cards は取り�
 
 保存に必要な最小の版を使います。通常は7、共有カード置場があれば8、アルバムがあれば9、待機パーティがあれば10、移行元のプロフィール・最大生命力の補正・身体特性や戦闘補正があれば11、未移行のXMLを保管する場合は12です。複数条件に当てはまる場合は最も大きい版を使います。
 
-以下は保存項目の対応表です。現時点の `classic_party_profiles_path` は検証用の部分読み込みで、Py-Rebootの宿は上記の専用コマンドで移行します。NEXT 1.60の宿ではWDPの展開まで確認しています。個々のフィールドの並びは未確認です。
+以下は保存項目の対応表です。現時点の `classic_party_profiles_path` は検証用の部分読み込みで、宿全体は上記の専用コマンドで移行します。NEXT 1.60の宿ではWDPの展開まで確認しています。個々のフィールドの並びは未確認です。
 
 | 項目 | Py-RebootのXML | Classic 1.28～1.50の冒険者 | REでの保持と制限 |
 | --- | --- | --- | --- |

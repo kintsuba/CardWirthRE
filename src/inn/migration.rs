@@ -4,6 +4,7 @@ use crate::wsn::{child, elements, text};
 use roxmltree::Node;
 use sha2::{Digest, Sha256};
 use std::io::Read;
+pub(crate) mod classic;
 mod py;
 
 const LIMIT: u64 = 128 * 1024 * 1024;
@@ -48,7 +49,14 @@ fn collect(
                 "冒険途中のパーティがあります。元のエンジンで冒険を終えて保存してください。".into(),
             );
         }
-        if !(lower.ends_with(".xml") || lower.starts_with("material/")) {
+        if !(lower.ends_with(".xml")
+            || lower.starts_with("material/")
+            || (!lower.contains('/')
+                && matches!(
+                    lower.rsplit('.').next(),
+                    Some("wyd" | "wpl" | "wpt" | "wch" | "wcp" | "wrm" | "wid" | "whs")
+                )))
+        {
             continue;
         }
         if info.len() > *remaining || files.len() >= 50000 {
@@ -100,14 +108,26 @@ pub(crate) fn handle(command: &str, req: &Value) -> Result<Value, String> {
     let root = path("source_path")?
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    if !root.join("Environment.xml").is_file() {
-        return Err("Py-Rebootの宿フォルダーを選択してください。".into());
+    if !root.join("Environment.xml").is_file() && !root.join("Environment.wyd").is_file() {
+        return Err("Py-RebootまたはClassicの宿フォルダーを選択してください。".into());
     }
     let mut files = Files::new();
     let mut remaining = LIMIT;
     collect(&root, &root, &mut files, &mut remaining, 0)?;
     let mut report = Report::default();
-    let mut state = py::read(&files, &mut report, &root)?;
+    let is_py = files.contains_key("Environment.xml");
+    let is_binary = files
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("Environment.wyd"));
+    if is_py == is_binary {
+        return Err("宿の形式を特定できません。".into());
+    }
+    let (format, version, mut state) = if is_py {
+        ("CardWirthPy", 1, py::read(&files, &mut report, &root)?)
+    } else {
+        let (version, state) = classic::read(&files, &mut report, &root)?;
+        ("Classic", version, state)
+    };
     state.import_archive = report.archive;
     let mut hash = Sha256::new();
     hash.update(root.as_os_str().as_encoded_bytes());
@@ -128,7 +148,7 @@ pub(crate) fn handle(command: &str, req: &Value) -> Result<Value, String> {
                 .map(|p| p.members.as_ref().map_or(0, Vec::len))
                 .sum::<usize>();
         return Ok(
-            json!({"format":"CardWirthPy","version":1,"name":state.name,"revision":token,
+            json!({"format":format,"version":version,"name":state.name,"revision":token,
             "adventurers":members,"parties":state.waiting_parties.len()+usize::from(state.has_party()),
             "album":state.album.len(),"cards":report.cards,"skipped_cards":report.skipped,
             "warnings":report.warnings}),

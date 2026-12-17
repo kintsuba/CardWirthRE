@@ -250,7 +250,9 @@ mod classic_cast_compatibility {
 
 pub(crate) fn import_classic_party_profiles(path: &Path, party: &mut Party) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|error| at(path, error))?;
-    let (name, imported) = read_classic_party_profiles(&bytes).map_err(|error| at(path, error))?;
+    let saved = read_inn_party(&bytes, None).map_err(|error| at(path, error))?;
+    let name = saved.name;
+    let imported = saved.members;
     if let Some(members) = &mut party.members {
         if !members
             .iter()
@@ -274,7 +276,14 @@ pub(crate) fn import_classic_party_profiles(path: &Path, party: &mut Party) -> R
     Ok(())
 }
 
-fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>), String> {
+pub(crate) struct InnParty {
+    pub name: String,
+    pub members: Vec<Member>,
+    pub money: u32,
+    pub bag: Vec<(String, u32)>,
+}
+
+pub(crate) fn read_inn_party(mut input: &[u8], origin: Option<&Path>) -> Result<InnParty, String> {
     let input = &mut input;
     let header = byte(input, "classic party size")?;
     if !(31..=36).contains(&header) {
@@ -286,111 +295,149 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
     for index in 0..count {
         let size = unsigned(input, "classic adventurer portrait length")? as usize;
         let portrait = take(input, size, "classic adventurer portrait")?;
-        let name = classic_text(input, "classic adventurer name")?;
-        let id = unsigned(input, "classic adventurer ID")?;
-        if !(40000..60000).contains(&id) || name.trim().is_empty() {
-            return Err("expected a named classic v4 or v5 adventurer".into());
-        }
-        let [flags, weaknesses] = read_traits(input)?;
-        let level = u8::try_from(unsigned(input, "classic adventurer level")?)
-            .ok()
-            .filter(|&level| level > 0)
-            .ok_or("invalid classic adventurer level")?;
-        if id < 50000 {
-            take(input, 4, "classic adventurer money")?;
-        }
-        let description = classic_text(input, "classic adventurer description")?;
-        read_i32(input, "classic adventurer health")?;
-        let maximum = unsigned(input, "classic adventurer maximum health")?;
-        take(input, 2 * 4, "classic adventurer paralysis and poison")?;
-        let innate = event::InnateTraits {
-            flags,
-            weaknesses,
-            avoidance: read_i32(input, "classic adventurer avoidance")?,
-            resistance: read_i32(input, "classic adventurer resistance")?,
-            defense: read_i32(input, "classic adventurer defense")?,
-        };
-        let mut physical = [0; 6];
-        let mut mental = [0; 5];
-        for value in physical.iter_mut().chain(&mut mental) {
-            *value = read_i32(input, "classic adventurer aptitude")?;
-        }
-        let mut aptitudes = event::MemberAptitudes {
-            physical,
-            mental,
-            life: None,
-            innate,
-        };
-        if maximum > 0 {
-            aptitudes.import_life(level, maximum, None);
-        }
-        take(input, 1 + 13 * 4, "classic adventurer status")?;
-        for kind in [3, 5] {
-            for _ in 0..unsigned(input, "classic adventurer pocket size")? {
-                read_card(input, kind, level)?;
-            }
-        }
-        let mut classic_attachments = Vec::new();
-        for _ in 0..unsigned(input, "classic adventurer beast count")? {
-            let start = *input;
-            if read_card(input, 6, level)?.attached {
-                classic_attachments.push(Rc::from(&start[..start.len() - input.len()]));
-            }
-        }
-        let mut coupons = BTreeMap::new();
-        let mut original_coupons = Vec::new();
-        for _ in 0..unsigned(input, "classic adventurer coupon count")? {
-            let name = classic_text(input, "classic adventurer coupon")?;
-            let value = read_i32(input, "classic adventurer coupon value")?;
-            original_coupons.push((name.clone(), value));
-            if !name.is_empty()
-                && !name.starts_with(['：', '；'])
-                && !SLOT_COUPONS.contains(&name.as_str())
-            {
-                coupons.insert(name, value);
-            }
-        }
+        members.push(read_inn_member(input, portrait, origin)?);
         let absent = byte(input, "classic adventurer trailer")?;
         if index + 1 == count && absent != 0 {
             return Err("classic profile import requires an intact party at the inn".into());
         }
-        members.push(Member {
-            source_profile: Some(std::sync::Arc::new(event::SourceProfile {
-                portraits: if portrait.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![portrait.to_vec()]
-                },
-                description: description
-                    .strip_prefix("TEXT\\n")
-                    .unwrap_or(&description)
-                    .to_owned(),
-                original_coupons,
-            })),
-            name: Some(name),
-            coupons,
-            level,
-            registration: None,
-            aptitudes: Some(aptitudes),
-            classic_attachments,
-            wsn_attachments: Vec::new(),
-            next_attachments: Vec::new(),
-            classic_slot_coupons: Default::default(),
-            skills: Vec::new(),
-            items: Vec::new(),
-        });
     }
     take(input, 3, "classic party trailer")?;
     let name = classic_text(input, "classic party name")?;
+    let mut bag = Vec::new();
     for _ in 0..unsigned(input, "classic party backpack size")? {
-        read_field(input, "classic party backpack card name")?;
-        take(input, 5, "classic party backpack card data")?;
+        let file = classic_text(input, "classic party backpack card name")?;
+        let uses = unsigned(input, "classic party backpack card uses")?;
+        let mine = byte(input, "classic party backpack ownership")?;
+        if origin.is_some() && mine == 0 {
+            return Err("冒険中のカードを含む宿は移行できません。".into());
+        }
+        bag.push((file, uses));
     }
-    take(input, 8, "classic party money")?;
+    let money = unsigned(input, "classic party money")?;
+    take(input, 4, "classic party money before adventure")?;
     if byte(input, "classic party adventuring flag")? != 0 {
-        return Err("classic profile import requires a party at the inn".into());
+        return Err("冒険を終えてから宿を移行してください。".into());
     }
-    Ok((name, members))
+    Ok(InnParty {
+        name,
+        members,
+        money,
+        bag,
+    })
+}
+
+pub(crate) fn read_inn_member(
+    input: &mut &[u8],
+    portrait: &[u8],
+    origin: Option<&Path>,
+) -> Result<Member, String> {
+    let name = classic_text(input, "classic adventurer name")?;
+    let id = unsigned(input, "classic adventurer ID")?;
+    if !(40000..60000).contains(&id) || name.trim().is_empty() {
+        return Err("expected a named classic v4 or v5 adventurer".into());
+    }
+    let [flags, weaknesses] = read_traits(input)?;
+    let level = u8::try_from(unsigned(input, "classic adventurer level")?)
+        .ok()
+        .filter(|&level| level > 0)
+        .ok_or("invalid classic adventurer level")?;
+    if id < 50000 {
+        take(input, 4, "classic adventurer money")?;
+    }
+    let description = classic_text(input, "classic adventurer description")?.replace("\r\n", "\n");
+    read_i32(input, "classic adventurer health")?;
+    let maximum = unsigned(input, "classic adventurer maximum health")?;
+    take(input, 2 * 4, "classic adventurer paralysis and poison")?;
+    let innate = event::InnateTraits {
+        flags,
+        weaknesses,
+        avoidance: read_i32(input, "classic adventurer avoidance")?,
+        resistance: read_i32(input, "classic adventurer resistance")?,
+        defense: read_i32(input, "classic adventurer defense")?,
+    };
+    let mut physical = [0; 6];
+    let mut mental = [0; 5];
+    for value in physical.iter_mut().chain(&mut mental) {
+        *value = read_i32(input, "classic adventurer aptitude")?;
+    }
+    let mut aptitudes = event::MemberAptitudes {
+        physical,
+        mental,
+        life: None,
+        innate,
+    };
+    if maximum > 0 {
+        aptitudes.import_life(level, maximum, None);
+    }
+    take(input, 1 + 13 * 4, "classic adventurer status")?;
+    let mut items = Vec::new();
+    let mut skills = Vec::new();
+    for kind in [3, 5] {
+        for _ in 0..unsigned(input, "classic adventurer pocket size")? {
+            let before = *input;
+            read_card(input, kind, level)?;
+            if let Some(path) = origin {
+                let data = &before[..before.len() - input.len()];
+                match crate::inn::migration::classic::owned(data, kind, path)? {
+                    event::BackpackCard::ClassicItem(item) => {
+                        items.push(event::EquippedItem::Classic(item))
+                    }
+                    event::BackpackCard::NextSkill(skill) => skills.push(skill),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+    let mut classic_attachments = Vec::new();
+    for _ in 0..unsigned(input, "classic adventurer beast count")? {
+        let start = *input;
+        if read_card(input, 6, level)?.attached {
+            classic_attachments.push(Rc::from(&start[..start.len() - input.len()]));
+        }
+    }
+    let mut coupons = BTreeMap::new();
+    if id < 50000 && origin.is_some() {
+        coupons.insert("＠レベル原点".into(), i32::from(level));
+        coupons.insert("＠ＥＰ".into(), (i32::from(level) - 1) * 10);
+    }
+    let mut original_coupons = Vec::new();
+    for _ in 0..unsigned(input, "classic adventurer coupon count")? {
+        let name = classic_text(input, "classic adventurer coupon")?;
+        let value = read_i32(input, "classic adventurer coupon value")?;
+        original_coupons.push((name.clone(), value));
+        if !name.is_empty()
+            && !name.starts_with(['：', '；'])
+            && !SLOT_COUPONS.contains(&name.as_str())
+        {
+            coupons.insert(name, value);
+        }
+    }
+    Ok(Member {
+        source_profile: Some(std::sync::Arc::new(event::SourceProfile {
+            portraits: if portrait.is_empty() {
+                Vec::new()
+            } else {
+                vec![portrait.to_vec()]
+            },
+            description: description
+                .strip_prefix("TEXT\\n")
+                .or_else(|| description.strip_prefix("TEXT\n"))
+                .unwrap_or(&description)
+                .to_owned(),
+            original_coupons,
+        })),
+        name: Some(name),
+        coupons,
+        level,
+        registration: None,
+        aptitudes: Some(aptitudes),
+        classic_attachments,
+        wsn_attachments: Vec::new(),
+        next_attachments: Vec::new(),
+        classic_slot_coupons: Default::default(),
+        skills,
+        items,
+    })
 }
 
 pub(crate) fn read_classic_beast(data: &[u8]) -> Result<CombatCard, String> {

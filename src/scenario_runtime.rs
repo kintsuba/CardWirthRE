@@ -33,6 +33,7 @@ pub(crate) fn validate_import_item(item: &crate::event::BackpackItem) -> Result<
     card_play::read_stored_item(item).map(|_| ())
 }
 mod classic_binary;
+pub(crate) use classic_binary::{read_inn_member, read_inn_party};
 mod companions;
 mod event_actions;
 mod event_branches;
