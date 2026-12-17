@@ -1,3 +1,4 @@
+use super::event_cards::{PartyRemovalReason, PocketRemoval};
 use super::*;
 
 #[derive(Clone)]
@@ -470,20 +471,13 @@ impl CardActivation {
         self.charge = Some((slot, index, item));
     }
 
-    pub(super) fn item_removed(&mut self, member: usize, index: usize) {
-        self.pocket_card_removed(member, index, true);
-    }
-
-    pub(super) fn pocket_card_removed(&mut self, member: usize, index: usize, item: bool) {
-        if let Some((slot, card_index, charged_item)) = self.charge {
-            if slot == member && charged_item == item {
-                self.charge = match card_index.cmp(&index) {
-                    std::cmp::Ordering::Equal => None,
-                    std::cmp::Ordering::Greater => Some((slot, card_index - 1, item)),
-                    std::cmp::Ordering::Less => self.charge,
-                };
-            }
-        }
+    pub(super) fn pocket_card_removed(
+        &mut self,
+        member: usize,
+        removal: PocketRemoval,
+        reason: PartyRemovalReason,
+    ) {
+        self.charge = reason.charge_after(removal, member, self.charge);
     }
 }
 

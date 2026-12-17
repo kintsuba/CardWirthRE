@@ -9,6 +9,115 @@ enum EventCardKind {
     Beast,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PocketKind {
+    Item,
+    Skill,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PocketRemoval {
+    kind: PocketKind,
+    index: usize,
+}
+
+impl PocketRemoval {
+    pub(super) fn item(index: usize) -> Self {
+        Self {
+            kind: PocketKind::Item,
+            index,
+        }
+    }
+
+    pub(super) fn skill(index: usize) -> Self {
+        Self {
+            kind: PocketKind::Skill,
+            index,
+        }
+    }
+
+    pub(super) fn rebase(self, kind: PocketKind, index: usize) -> Option<usize> {
+        if self.kind != kind || index < self.index {
+            Some(index)
+        } else if index == self.index {
+            None
+        } else {
+            Some(index - 1)
+        }
+    }
+
+    pub(super) fn update_charge(
+        self,
+        member: usize,
+        charge: Option<(usize, usize, bool)>,
+    ) -> Option<(usize, usize, bool)> {
+        let (slot, index, item) = charge?;
+        if slot != member {
+            return charge;
+        }
+        let kind = if item {
+            PocketKind::Item
+        } else {
+            PocketKind::Skill
+        };
+        self.rebase(kind, index).map(|index| (slot, index, item))
+    }
+
+    pub(super) fn remove_from_cast(self, cast: &mut CastState) {
+        match self.kind {
+            PocketKind::Item => {
+                cast.item_cards.remove(self.index);
+                cast.items.remove(self.index);
+                for (index, card) in cast.items.iter_mut().enumerate() {
+                    if let BattleCard::Item { slot, .. } = card {
+                        *slot = index as u32;
+                    }
+                }
+            }
+            PocketKind::Skill => {
+                cast.skill_cards.remove(self.index);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PartyRemovalReason {
+    Event,
+    Consumed,
+}
+
+impl PartyRemovalReason {
+    pub(super) fn charge_after(
+        self,
+        removal: PocketRemoval,
+        slot: usize,
+        charge: Option<(usize, usize, bool)>,
+    ) -> Option<(usize, usize, bool)> {
+        match self {
+            Self::Event => removal.update_charge(slot, charge),
+            // Consumption settles a charge, it is not another event deletion.
+            Self::Consumed => charge,
+        }
+    }
+}
+
+fn finish_party_pocket_removal(
+    removal: PocketRemoval,
+    reason: PartyRemovalReason,
+    slot: usize,
+    activation: &mut Option<CardActivation>,
+    round: &mut BattleRound,
+    decks: &mut [BattleDeck],
+) {
+    if let Some(activation) = activation {
+        activation.pocket_card_removed(slot, removal, reason);
+    }
+    if let Some(deck) = decks.get_mut(slot) {
+        round.remove_party_pocket_card(deck, slot, removal);
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SkillLearning {
     pub(super) card: BackpackSkill,
@@ -517,9 +626,14 @@ impl EventState {
         match uses {
             Some(1) if !definition.recycle => {
                 items.remove(index);
-                if let Some(deck) = self.battle_decks.get_mut(slot) {
-                    self.battle_round.remove_item(deck, slot, index);
-                }
+                finish_party_pocket_removal(
+                    PocketRemoval::item(index),
+                    PartyRemovalReason::Consumed,
+                    slot,
+                    &mut self.card_activation,
+                    &mut self.battle_round,
+                    &mut self.battle_decks,
+                );
             }
             Some(uses) => item.set_remaining_uses(uses.saturating_sub(1)),
             None => {}
@@ -1211,12 +1325,14 @@ impl EventState {
                 while index < member.items.len() && remaining != Some(0) {
                     if equipped_item_matches(&member.items[index], &name, &description)? {
                         member.items.remove(index);
-                        if let Some(activation) = &mut self.card_activation {
-                            activation.item_removed(slot, index);
-                        }
-                        if let Some(deck) = self.battle_decks.get_mut(slot) {
-                            self.battle_round.remove_item(deck, slot, index);
-                        }
+                        finish_party_pocket_removal(
+                            PocketRemoval::item(index),
+                            PartyRemovalReason::Event,
+                            slot,
+                            &mut self.card_activation,
+                            &mut self.battle_round,
+                            &mut self.battle_decks,
+                        );
                         remaining = remaining.map(|count| count - 1);
                     } else {
                         index += 1;
@@ -1250,7 +1366,11 @@ impl EventState {
                     Selected::Party(_) => unreachable!("adventurers have separate storage"),
                 };
                 for slot in matches.into_iter().rev() {
-                    self.battle_round.remove_cast_item(cast, target, slot);
+                    self.battle_round.remove_cast_pocket_card(
+                        cast,
+                        target,
+                        PocketRemoval::item(slot),
+                    );
                 }
                 if remaining == Some(0) {
                     break;
@@ -1818,13 +1938,14 @@ impl EventState {
             }
             for position in positions.into_iter().rev() {
                 member.skills.remove(position);
-                if let Some(card) = &mut self.card_activation {
-                    card.pocket_card_removed(index, position, false);
-                }
-                if let Some(deck) = self.battle_decks.get_mut(index) {
-                    self.battle_round
-                        .remove_party_pocket_card(deck, index, position, false);
-                }
+                finish_party_pocket_removal(
+                    PocketRemoval::skill(position),
+                    PartyRemovalReason::Event,
+                    index,
+                    &mut self.card_activation,
+                    &mut self.battle_round,
+                    &mut self.battle_decks,
+                );
             }
         }
         if matches!(scope, 4 | 5) {
@@ -1852,9 +1973,11 @@ impl EventState {
                 .collect();
             remaining -= positions.len();
             for index in positions.into_iter().rev() {
-                cast.skill_cards.remove(index);
-                self.battle_round
-                    .remove_cast_pocket_card(cast, target, index, false);
+                self.battle_round.remove_cast_pocket_card(
+                    cast,
+                    target,
+                    PocketRemoval::skill(index),
+                );
             }
             if remaining == 0 {
                 break;
@@ -1895,5 +2018,48 @@ impl EventState {
             }
         }
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+
+    #[test]
+    fn removal_rebases_only_the_charged_members_matching_pocket() {
+        let charge = Some((1, 2, true));
+        let event = PartyRemovalReason::Event;
+        assert_eq!(event.charge_after(PocketRemoval::item(2), 1, charge), None);
+        assert_eq!(
+            event.charge_after(PocketRemoval::item(0), 1, charge),
+            Some((1, 1, true))
+        );
+        assert_eq!(
+            event.charge_after(PocketRemoval::item(3), 1, charge),
+            charge
+        );
+        assert_eq!(
+            event.charge_after(PocketRemoval::skill(2), 1, charge),
+            charge
+        );
+        assert_eq!(
+            event.charge_after(PocketRemoval::item(2), 0, charge),
+            charge
+        );
+        let skill = Some((1, 2, false));
+        assert_eq!(event.charge_after(PocketRemoval::skill(2), 1, skill), None);
+        assert_eq!(
+            event.charge_after(PocketRemoval::skill(1), 1, skill),
+            Some((1, 1, false))
+        );
+        let consumed = PartyRemovalReason::Consumed;
+        assert_eq!(
+            consumed.charge_after(PocketRemoval::item(2), 1, charge),
+            charge
+        );
+        assert_eq!(
+            consumed.charge_after(PocketRemoval::item(0), 1, charge),
+            charge
+        );
     }
 }
