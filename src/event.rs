@@ -358,6 +358,8 @@ pub struct Party {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Member {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_profile: Option<Arc<SourceProfile>>,
     pub name: Option<String>,
     pub coupons: BTreeMap<String, i32>,
     #[serde(skip)]
@@ -381,6 +383,17 @@ pub struct Member {
     pub skills: Vec<BackpackSkill>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<EquippedItem>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct SourceProfile {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) portraits: Vec<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) description: String,
+    // Original order and duplicates are archival. Game checks use Member::coupons.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) original_coupons: Vec<(String, i32)>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

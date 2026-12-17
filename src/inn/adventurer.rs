@@ -111,6 +111,7 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
         name: Some(name),
         level,
         coupons,
+        source_profile: None,
         classic_slot_coupons: Default::default(),
         aptitudes: Some(MemberAptitudes {
             life: None,

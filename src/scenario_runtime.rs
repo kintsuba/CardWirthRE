@@ -906,6 +906,7 @@ mod tests {
             .contains("party slot 2"));
         preview.inn_state.party.members = Some(vec![
             Member {
+                source_profile: None,
                 classic_slot_coupons: Default::default(),
                 classic_attachments: Vec::new(),
                 wsn_attachments: Vec::new(),
@@ -919,6 +920,7 @@ mod tests {
                 items: Vec::new(),
             },
             Member {
+                source_profile: None,
                 classic_slot_coupons: Default::default(),
                 classic_attachments: Vec::new(),
                 wsn_attachments: Vec::new(),

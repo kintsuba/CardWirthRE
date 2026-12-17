@@ -51,6 +51,7 @@ pub fn open_next(
         party.members = Some(
             (0..usize::from(party_size))
                 .map(|slot| Member {
+                    source_profile: None,
                     classic_slot_coupons: Default::default(),
                     classic_attachments: Vec::new(),
                     wsn_attachments: Vec::new(),
@@ -835,6 +836,7 @@ impl EventState {
         self.inn_state.party.members.get_or_insert_with(|| {
             (0..usize::from(self.party_size))
                 .map(|slot| Member {
+                    source_profile: None,
                     classic_slot_coupons: Default::default(),
                     classic_attachments: Vec::new(),
                     wsn_attachments: Vec::new(),

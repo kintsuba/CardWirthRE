@@ -1063,10 +1063,11 @@ def verify_classic_party_profiles(folder):
     def adventurer(name, stats, beasts, maximum=0):
         flags = bytes(6) + bytes([1, 0, 0, 1]) if maximum else bytes(10)
         bonuses = [2, -3, 4] if maximum else [0] * 3
-        return (number(0) + field(name) + number(50000) + flags + number(2)
-                + field("") + number(maximum) * 2 + bytes(8) + b"".join(map(number, bonuses)) + b"".join(map(number, stats)) + bytes(1 + 13 * 4)
+        portrait = classic_image() + bytes(1)
+        return (number(len(portrait)) + portrait + field(name) + number(50000) + flags + number(2)
+                + field("TEXT\\n宿の案内役") + number(maximum) * 2 + bytes(8) + b"".join(map(number, bonuses)) + b"".join(map(number, stats)) + bytes(1 + 13 * 4)
                 + number(0) * 2 + number(len(beasts)) + b"".join(beasts)
-                + number(1) + field("確認済み") + number(5) + b"\x00")
+                + number(2) + field("確認済み") + number(1) + field("確認済み") + number(5) + b"\x00")
 
     traits = [6, 6, 6, 6, 9, 7, -3, 0, 1, 2, 3]
     source = folder / "試験隊.wpt"
@@ -1096,6 +1097,9 @@ def verify_classic_party_profiles(folder):
     members = json.loads(save.read_text(encoding="utf-8"))["party"]["members"]
     assert members[0]["aptitudes"] == dict(physical=traits[:6], mental=traits[6:])
     assert members[0]["coupons"] == {"確認済み": 5}
+    assert members[0]["source_profile"] == dict(
+        portraits=[list(classic_image() + bytes(1))], description="宿の案内役",
+        original_coupons=[["確認済み", 1], ["確認済み", 5]])
     assert members[1]["aptitudes"]["innate"] == dict(flags=64, weaknesses=2, avoidance=2, resistance=-3, defense=4)
     assert members[1]["aptitudes"]["life"] == dict(level=2, maximum=12, coefficient=0.5)
 

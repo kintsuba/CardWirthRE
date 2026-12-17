@@ -263,6 +263,7 @@ pub(crate) fn import_classic_party_profiles(path: &Path, party: &mut Party) -> R
             ));
         }
         for (member, imported) in members.iter_mut().zip(imported) {
+            member.source_profile = imported.source_profile;
             member.aptitudes = imported.aptitudes;
             member.classic_attachments = imported.classic_attachments;
         }
@@ -283,7 +284,8 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
     let mut members = Vec::new();
     let count = header - 30;
     for index in 0..count {
-        read_field(input, "classic adventurer portrait")?;
+        let size = unsigned(input, "classic adventurer portrait length")? as usize;
+        let portrait = take(input, size, "classic adventurer portrait")?;
         let name = classic_text(input, "classic adventurer name")?;
         let id = unsigned(input, "classic adventurer ID")?;
         if !(40000..60000).contains(&id) || name.trim().is_empty() {
@@ -297,7 +299,7 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
         if id < 50000 {
             take(input, 4, "classic adventurer money")?;
         }
-        read_field(input, "classic adventurer description")?;
+        let description = classic_text(input, "classic adventurer description")?;
         read_i32(input, "classic adventurer health")?;
         let maximum = unsigned(input, "classic adventurer maximum health")?;
         take(input, 2 * 4, "classic adventurer paralysis and poison")?;
@@ -336,9 +338,11 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
             }
         }
         let mut coupons = BTreeMap::new();
+        let mut original_coupons = Vec::new();
         for _ in 0..unsigned(input, "classic adventurer coupon count")? {
             let name = classic_text(input, "classic adventurer coupon")?;
             let value = read_i32(input, "classic adventurer coupon value")?;
+            original_coupons.push((name.clone(), value));
             if !name.is_empty()
                 && !name.starts_with(['：', '；'])
                 && !SLOT_COUPONS.contains(&name.as_str())
@@ -351,6 +355,18 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
             return Err("classic profile import requires an intact party at the inn".into());
         }
         members.push(Member {
+            source_profile: Some(std::sync::Arc::new(event::SourceProfile {
+                portraits: if portrait.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![portrait.to_vec()]
+                },
+                description: description
+                    .strip_prefix("TEXT\\n")
+                    .unwrap_or(&description)
+                    .to_owned(),
+                original_coupons,
+            })),
             name: Some(name),
             coupons,
             level,

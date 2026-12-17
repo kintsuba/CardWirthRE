@@ -171,6 +171,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             members.push(Member {
                 name: Some(request_name(request)?),
                 coupons: Default::default(),
+                source_profile: None,
                 classic_slot_coupons: Default::default(),
                 level: crate::event::default_member_level(),
                 registration: None,
@@ -400,6 +401,8 @@ pub(crate) struct InnState {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AlbumEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_profile: Option<std::sync::Arc<crate::event::SourceProfile>>,
     name: String,
     level: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -461,6 +464,7 @@ impl InnState {
                 coupons.insert("＿死亡".into(), 0);
                 coupons.insert("旅の中、帰らぬ人となる…".into(), 0);
                 Some(AlbumEntry {
+                    source_profile: member.source_profile.clone(),
                     name: member
                         .name
                         .clone()
@@ -768,10 +772,16 @@ impl Inn {
                         .flat_map(|p| p.members.iter().flatten()),
                 )
                 .any(|m| {
-                    m.aptitudes
-                        .as_ref()
-                        .is_some_and(|a| a.life.is_some() || !a.innate.is_default())
-                }) {
+                    m.source_profile.is_some()
+                        || m.aptitudes
+                            .as_ref()
+                            .is_some_and(|a| a.life.is_some() || !a.innate.is_default())
+                })
+                || state
+                    .album
+                    .iter()
+                    .any(|entry| entry.source_profile.is_some())
+            {
                 VERSION
             } else if !state.waiting_parties.is_empty() {
                 10

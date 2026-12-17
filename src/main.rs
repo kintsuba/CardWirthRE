@@ -1281,6 +1281,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                         levels
                             .into_iter()
                             .map(|level| event::Member {
+                                source_profile: None,
                                 classic_slot_coupons: Default::default(),
                                 classic_attachments: Vec::new(),
                                 wsn_attachments: Vec::new(),
