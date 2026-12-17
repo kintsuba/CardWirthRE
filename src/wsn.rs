@@ -137,7 +137,7 @@ impl Files {
         String::from_utf8(bytes).map_err(|err| format!("{name}: {err}"))
     }
 
-    fn read(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn read(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
         if !safe_path(name) {
             return Err(format!("invalid WSN resource path: {name}"));
         }
@@ -654,6 +654,11 @@ impl Background {
 
     fn load(&self, files: &Files) -> Result<std::rc::Rc<BackgroundCell>, String> {
         let content = match &self.content {
+            CellContent::Image(path) if crate::scenario_runtime::is_effect_booster_path(path) => {
+                // EffectBooster files are recipes, not raster bytes. The client requests
+                // the static image for visible layers through the bounded rendering API.
+                BackgroundContent::Image(path.clone())
+            }
             CellContent::Image(path) => {
                 let data = image(files, path)?;
                 if data.is_empty() {

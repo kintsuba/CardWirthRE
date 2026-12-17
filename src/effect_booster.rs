@@ -1,0 +1,780 @@
+//! Bounded static EffectBooster compositions. This renderer never writes files or runs scripts.
+use flate2::{write::ZlibEncoder, Compression};
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+const MAX_SCRIPT: usize = 128 * 1024;
+const MAX_FILE: usize = 4 * 1024 * 1024;
+const MAX_PNG: usize = 2 * 1024 * 1024;
+const MAX_SIDE: u32 = 2048;
+const MAX_PIXELS: u32 = 1024 * 1024;
+type Result<T> = std::result::Result<T, String>;
+type Section = HashMap<String, String>;
+
+pub(crate) fn render(
+    summary: &Path,
+    wsn: Option<&crate::wsn::Files>,
+    path: &str,
+    mask: bool,
+) -> Result<(u32, u32, Vec<u8>)> {
+    let path = relative("", path, 0)?;
+    if !matches!(extension(&path).as_str(), "jpy1" | "jptx") {
+        return Err("unsupported EffectBooster image format".into());
+    }
+    let mut renderer = Renderer {
+        root: summary
+            .parent()
+            .ok_or("missing scenario directory")?
+            .canonicalize()
+            .map_err(|e| e.to_string())?,
+        wsn,
+        skin: std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.join("ClassicTable"))),
+        file_budget: 12 * 1024 * 1024,
+        pixel_budget: 8 * 1024 * 1024,
+        steps: 128,
+        active: HashSet::new(),
+        cache: std::array::from_fn(|_| None),
+    };
+    let image = renderer.image(&path, false, mask, 0)?;
+    let png = image.png()?;
+    Ok((image.w, image.h, png))
+}
+
+struct Renderer<'a> {
+    root: PathBuf,
+    wsn: Option<&'a crate::wsn::Files>,
+    skin: Option<PathBuf>,
+    file_budget: usize,
+    pixel_budget: u32,
+    steps: u32,
+    active: HashSet<(bool, String)>,
+    cache: [Option<Image>; 8],
+}
+
+#[derive(Clone)]
+struct Image {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+fn dimensions(w: u32, h: u32) -> Result<u32> {
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS {
+        return Err("EffectBooster image dimensions exceed limit".into());
+    }
+    Ok(w * h)
+}
+
+impl Renderer<'_> {
+    fn charge(&mut self, w: u32, h: u32) -> Result<()> {
+        self.pixel_budget = self
+            .pixel_budget
+            .checked_sub(dimensions(w, h)?)
+            .ok_or("EffectBooster pixel work limit exceeded")?;
+        Ok(())
+    }
+
+    fn read(&mut self, name: &str, skin: bool, limit: usize) -> Result<Vec<u8>> {
+        let limit = limit.min(self.file_budget);
+        let bytes = if let Some(wsn) = self.wsn.filter(|_| !skin) {
+            wsn.read(name, limit)?
+                .ok_or("missing EffectBooster resource")?
+        } else {
+            let root = if skin {
+                self.skin.as_ref().ok_or("missing ClassicTable")?
+            } else {
+                &self.root
+            }
+            .canonicalize()
+            .map_err(|_| "missing EffectBooster resource directory")?;
+            let candidate = root.join(name);
+            let path = candidate
+                .canonicalize()
+                .or_else(|original_error| {
+                    // Bundled Classic tables can contain a lossless .png conversion of a
+                    // nominal .bmp/.gif/.jpg. Match the ordinary Classic table lookup.
+                    if skin
+                        && matches!(
+                            extension(name).as_str(),
+                            "bmp" | "gif" | "png" | "jpg" | "jpeg"
+                        )
+                        && original_error.kind() == std::io::ErrorKind::NotFound
+                    {
+                        for ext in ["png", "bmp", "gif", "jpg"] {
+                            if let Ok(path) = candidate.with_extension(ext).canonicalize() {
+                                return Ok(path);
+                            }
+                        }
+                    }
+                    Err(original_error)
+                })
+                .map_err(|_| "missing EffectBooster resource")?;
+            if !path.starts_with(&root) || !path.is_file() {
+                return Err("EffectBooster image lies outside its material directory".into());
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .map_err(|e| e.to_string())?
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            bytes
+        };
+        if bytes.len() > limit {
+            return Err("EffectBooster input byte limit exceeded".into());
+        }
+        self.file_budget -= bytes.len();
+        Ok(bytes)
+    }
+
+    fn step(&mut self) -> Result<()> {
+        self.steps = self
+            .steps
+            .checked_sub(1)
+            .ok_or("EffectBooster section limit exceeded")?;
+        Ok(())
+    }
+
+    fn image(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
+        self.step()?;
+        let key = (skin, name.to_lowercase());
+        if depth > 6 || !self.active.insert(key.clone()) {
+            return Err("cyclic or excessive nested EffectBooster image".into());
+        }
+        let result = self.image_inner(name, skin, mask, depth);
+        self.active.remove(&key);
+        result
+    }
+
+    fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
+        let ext = extension(name);
+        if ext == "jpy1" {
+            let sections = parse(&self.read(name, skin, MAX_SCRIPT)?)?;
+            let init = sections
+                .iter()
+                .find(|(name, _)| name == "init")
+                .map(|(_, sec)| sec);
+            let empty = Section::new();
+            let init = init.unwrap_or(&empty);
+            if ["flip", "mirror", "turn", "paintmode"]
+                .iter()
+                .any(|key| int(init, key, 0) != 0)
+                || init.contains_key("clip")
+            {
+                return Err("unsupported EffectBooster transform on completed background".into());
+            }
+            let dirdepth = int(init, "dirdepth", 0).clamp(0, 32) as usize;
+            let mut base = self
+                .part(name, skin, init, true, dirdepth, depth)?
+                .ok_or("empty EffectBooster background")?;
+            for (label, sec) in &sections {
+                if label == "init" {
+                    continue;
+                }
+                self.step()?;
+                if let Some(part) = self.part(name, skin, sec, false, dirdepth, depth)? {
+                    if int(sec, "visible", 1) != 0 && int(sec, "paintmode", 0) != 4 {
+                        self.charge(part.w, part.h)?;
+                        let [x, y] = list(sec, "position", [0, 0])?;
+                        base.blit(&part, x, y, int(sec, "paintmode", 0));
+                    }
+                }
+            }
+            if mask || int(init, "transparent", 0) != 0 {
+                base.key();
+            }
+            return Ok(base);
+        }
+        if ext == "jptx" {
+            let data = self.read(name, skin, MAX_SCRIPT)?;
+            let (w, h, rgba) = crate::jptx::render(&data, mask)?;
+            self.charge(w, h)?;
+            if rgba.len() != (w * h * 4) as usize {
+                return Err("invalid EffectBooster text pixels".into());
+            }
+            return Ok(Image { w, h, rgba });
+        }
+        if !matches!(ext.as_str(), "bmp" | "gif" | "png" | "jpg" | "jpeg") {
+            return Err("unsupported EffectBooster image resource".into());
+        }
+        let data = self.read(name, skin, MAX_FILE)?;
+        let mut image = native::decode(&data, |w, h| self.charge(w, h))?;
+        if mask {
+            image.key();
+        }
+        Ok(image)
+    }
+
+    fn part(
+        &mut self,
+        parent: &str,
+        in_skin: bool,
+        sec: &Section,
+        base: bool,
+        dirdepth: usize,
+        depth: u8,
+    ) -> Result<Option<Image>> {
+        for key in [
+            "animation",
+            "wait",
+            "noise",
+            "colormap",
+            "filter",
+            "mask",
+            "exchange",
+            "colorexchange",
+        ] {
+            if int(sec, key, 0) != 0 {
+                return Err(format!("unsupported static EffectBooster option: {key}"));
+            }
+        }
+        let mode = int(sec, "paintmode", 0);
+        if !matches!(mode, 0..=4) {
+            return Err("unsupported EffectBooster paint mode".into());
+        }
+        let name = sec.get("filename").filter(|n| !n.is_empty());
+        let w_key = if base { "backwidth" } else { "width" };
+        let h_key = if base { "backheight" } else { "height" };
+        let width = int(sec, w_key, -1);
+        let height = int(sec, h_key, -1);
+        if base && sec.contains_key(w_key) && width < 0 {
+            return Err("unsupported zero-output EffectBooster background".into());
+        }
+        let colorkey = int(sec, "transparent", i32::from(!base)) != 0;
+        let mut image = if let Some(name) = name {
+            let dirtype = int(sec, "dirtype", 1);
+            let (path, skin) = match dirtype {
+                1 => (relative(parent, name, 0)?, in_skin),
+                2 => (relative("", name, 0)?, true),
+                4 => (relative(parent, name, dirdepth)?, in_skin),
+                6 => (relative(parent, name, 1)?, in_skin),
+                _ => return Err("unsupported EffectBooster material directory type".into()),
+            };
+            self.image(&path, skin, false, depth + 1)?
+        } else if let Some(index) = cache_index(int(sec, "loadcache", 0)) {
+            let Some(image) = self.cache[index].as_ref() else {
+                return Ok(None);
+            };
+            let (w, h) = (image.w, image.h);
+            self.charge(w, h)?;
+            self.cache[index].as_ref().unwrap().clone()
+        } else if base || width >= 0 && height >= 0 {
+            let w = if width > 0 { width as u32 } else { 632 };
+            let h = if height > 0 { height as u32 } else { 420 };
+            self.charge(w, h)?;
+            let color = color(sec, if base { "backcolor" } else { "color" })?;
+            Image {
+                w,
+                h,
+                rgba: color.repeat((w * h) as usize),
+            }
+        } else {
+            return Ok(None);
+        };
+        if !base && colorkey {
+            image.key();
+        }
+        if int(sec, "mirror", 0) != 0 {
+            for row in image.rgba.chunks_exact_mut(image.w as usize * 4) {
+                for x in 0..image.w as usize / 2 {
+                    for c in 0..4 {
+                        row.swap(x * 4 + c, (image.w as usize - 1 - x) * 4 + c);
+                    }
+                }
+            }
+        }
+        if int(sec, "flip", 0) != 0 {
+            let row = image.w as usize * 4;
+            for y in 0..image.h as usize / 2 {
+                for x in 0..row {
+                    image
+                        .rgba
+                        .swap(y * row + x, (image.h as usize - 1 - y) * row + x);
+                }
+            }
+        }
+        let turn = int(sec, "turn", 0);
+        if matches!(turn, 1 | 2) {
+            self.charge(image.h, image.w)?;
+            image = image.map(image.h, image.w, |x, y| {
+                if turn == 1 {
+                    (y, image.h - 1 - x)
+                } else {
+                    (image.w - 1 - y, x)
+                }
+            });
+        } else if turn != 0 {
+            return Err("unsupported EffectBooster rotate option".into());
+        }
+        if sec.contains_key("clip") {
+            let [x, y, w, h] = list(sec, "clip", [0; 4])?;
+            let (left, top) = (x.max(0), y.max(0));
+            let (right, bottom) = (
+                x.saturating_add(w).min(image.w as i32),
+                y.saturating_add(h).min(image.h as i32),
+            );
+            if right <= left || bottom <= top {
+                return Ok(None);
+            }
+            let (w, h) = ((right - left) as u32, (bottom - top) as u32);
+            self.charge(w, h)?;
+            image = image.map(w, h, |xx, yy| (xx + left as u32, yy + top as u32));
+        }
+        if width == 0 || height == 0 {
+            return Ok(None);
+        }
+        let w = if width < 0 { image.w } else { width as u32 };
+        let h = if height < 0 { image.h } else { height as u32 };
+        if (w, h) != (image.w, image.h) {
+            if int(sec, "smooth", 0) != 0 {
+                return Err("unsupported EffectBooster smooth scaling".into());
+            }
+            self.charge(w, h)?;
+            image = image.map(w, h, |x, y| (x * image.w / w, y * image.h / h));
+        }
+        if mode == 3 {
+            let alpha = int(sec, "alpha", 0).clamp(0, 255) as u16;
+            for pix in image.rgba.chunks_exact_mut(4) {
+                pix[3] = (u16::from(pix[3]) * alpha / 255) as u8;
+            }
+        }
+        if let Some(index) = cache_index(int(sec, "savecache", 0)) {
+            self.charge(image.w, image.h)?;
+            self.cache[index] = Some(image.clone());
+        }
+        Ok(Some(image))
+    }
+}
+
+fn cache_index(n: i32) -> Option<usize> {
+    (1..=8).contains(&n).then(|| (n - 1) as usize)
+}
+
+fn relative(parent: &str, name: &str, up: usize) -> Result<String> {
+    let s = name.replace('\\', "/");
+    if s.is_empty() || s.starts_with('/') || s.contains([':', '\0']) || s.len() > 1024 {
+        return Err("invalid EffectBooster resource path".into());
+    }
+    let mut dirs = parent
+        .rsplit_once('/')
+        .map_or(Vec::new(), |(p, _)| p.split('/').collect());
+    for _ in 0..up {
+        dirs.pop()
+            .ok_or("EffectBooster material directory escapes scenario")?;
+    }
+    for part in s.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                dirs.pop()
+                    .ok_or("EffectBooster resource escapes scenario")?;
+            }
+            _ if part.ends_with(['.', ' ']) => {
+                return Err("invalid EffectBooster resource name".into())
+            }
+            _ => dirs.push(part),
+        }
+    }
+    if dirs.is_empty() {
+        return Err("empty EffectBooster resource path".into());
+    }
+    Ok(dirs.join("/"))
+}
+
+fn extension(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn parse(bytes: &[u8]) -> Result<Vec<(String, Section)>> {
+    let (text, _) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes);
+    let mut sections: Vec<(String, Section)> = Vec::new();
+    let mut current = None;
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        if let Some((label, _)) = line.strip_prefix('[').and_then(|s| s.split_once(']')) {
+            if sections.len() >= 96 {
+                return Err("too many EffectBooster sections".into());
+            }
+            let label = label.trim().to_ascii_lowercase();
+            if sections.iter().any(|(existing, _)| *existing == label) {
+                return Err("unsupported duplicate EffectBooster sections".into());
+            }
+            current = Some(sections.len());
+            sections.push((label, Section::new()));
+        } else if let Some((key, val)) = line.split_once(['=', ':']) {
+            if let Some(index) = current {
+                let value = val.trim();
+                let value = value
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(value);
+                sections[index]
+                    .1
+                    .entry(key.trim().to_ascii_lowercase())
+                    .or_insert_with(|| value.to_owned());
+            }
+        }
+    }
+    if sections.is_empty() {
+        return Err("missing EffectBooster sections".into());
+    }
+    Ok(sections)
+}
+
+fn number(s: &str) -> Option<i32> {
+    let s = s.trim();
+    s.strip_suffix("px").unwrap_or(s).parse().ok()
+}
+fn int(sec: &Section, key: &str, default: i32) -> i32 {
+    sec.get(key).and_then(|s| number(s)).unwrap_or(default)
+}
+fn list<const N: usize>(sec: &Section, key: &str, default: [i32; N]) -> Result<[i32; N]> {
+    match sec.get(key) {
+        None => Ok(default),
+        Some(s) => s
+            .split(',')
+            .map(number)
+            .collect::<Option<Vec<_>>>()
+            .and_then(|x| x.try_into().ok())
+            .ok_or_else(|| format!("invalid EffectBooster {key}")),
+    }
+}
+fn color(sec: &Section, key: &str) -> Result<[u8; 4]> {
+    let value = sec.get(key).map_or("black", String::as_str);
+    let rgb = match value.to_ascii_lowercase().as_str() {
+        "black" => 0,
+        "white" => 0xff_ff_ff,
+        "red" => 0xff_00_00,
+        "green" => 0x00_80_00,
+        "lime" => 0x00_ff_00,
+        "blue" => 0x00_00_ff,
+        "maroon" => 0x80_00_00,
+        "olive" => 0x80_80_00,
+        "navy" => 0x00_00_80,
+        "purple" => 0x80_00_80,
+        "teal" => 0x00_80_80,
+        "gray" => 0x80_80_80,
+        "silver" => 0xc0_c0_c0,
+        "yellow" => 0xff_ff_00,
+        "fuchsia" => 0xff_00_ff,
+        "aqua" => 0x00_ff_ff,
+        hex => u32::from_str_radix(hex.trim_start_matches(['$', '#']), 16)
+            .map_err(|_| "invalid EffectBooster color")?,
+    };
+    Ok([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255])
+}
+impl Image {
+    fn key(&mut self) {
+        let rgb = [self.rgba[0], self.rgba[1], self.rgba[2]];
+        for p in self.rgba.chunks_exact_mut(4) {
+            if p[..3] == rgb {
+                p[3] = 0;
+            }
+        }
+    }
+    fn map(&self, w: u32, h: u32, coords: impl Fn(u32, u32) -> (u32, u32)) -> Self {
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let (xx, yy) = coords(x, y);
+                let i = ((yy * self.w + xx) * 4) as usize;
+                rgba.extend_from_slice(&self.rgba[i..i + 4]);
+            }
+        }
+        Self { w, h, rgba }
+    }
+    fn blit(&mut self, part: &Self, x: i32, y: i32, mode: i32) {
+        for yy in 0..part.h {
+            let dest_y = y.saturating_add(yy as i32);
+            if !(0..self.h as i32).contains(&dest_y) {
+                continue;
+            }
+            for xx in 0..part.w {
+                let dest_x = x.saturating_add(xx as i32);
+                if !(0..self.w as i32).contains(&dest_x) {
+                    continue;
+                }
+                let src = ((yy * part.w + xx) * 4) as usize;
+                let dst = ((dest_y as u32 * self.w + dest_x as u32) * 4) as usize;
+                let p = &part.rgba[src..src + 4];
+                let d = &mut self.rgba[dst..dst + 4];
+                let sa = p[3] as u32;
+                if sa == 0 {
+                    continue;
+                }
+                let da = (d[3] as u32 * (255 - sa) + 127) / 255;
+                let alpha = sa + da;
+                for c in 0..3 {
+                    let color = match mode {
+                        1 => d[c].min(p[c]),
+                        2 => d[c].saturating_add(p[c]),
+                        _ => p[c],
+                    };
+                    d[c] = ((color as u32 * sa + d[c] as u32 * da + alpha / 2) / alpha) as u8;
+                }
+                d[3] = alpha as u8;
+            }
+        }
+    }
+    fn png(&self) -> Result<Vec<u8>> {
+        let mut zlib = ZlibEncoder::new(Vec::new(), Compression::fast());
+        for row in self.rgba.chunks_exact(self.w as usize * 4) {
+            zlib.write_all(&[0])
+                .and_then(|_| zlib.write_all(row))
+                .map_err(|e| e.to_string())?;
+        }
+        let compressed = zlib.finish().map_err(|e| e.to_string())?;
+        if compressed.len() > MAX_PNG {
+            return Err("EffectBooster PNG output exceeds limit".into());
+        }
+        fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            png.extend_from_slice(kind);
+            png.extend_from_slice(data);
+            let mut crc = u32::MAX;
+            for &b in kind.iter().chain(data) {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+                }
+            }
+            png.extend_from_slice(&(!crc).to_be_bytes());
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = [0u8; 13];
+        header[..4].copy_from_slice(&self.w.to_be_bytes());
+        header[4..8].copy_from_slice(&self.h.to_be_bytes());
+        header[8] = 8;
+        header[9] = 6;
+        chunk(&mut png, b"IHDR", &header);
+        chunk(&mut png, b"IDAT", &compressed);
+        chunk(&mut png, b"IEND", &[]);
+        Ok(png)
+    }
+}
+
+#[cfg(not(windows))]
+mod native {
+    use super::*;
+    pub(super) fn decode(
+        _data: &[u8],
+        _check: impl FnOnce(u32, u32) -> Result<()>,
+    ) -> Result<Image> {
+        Err("EffectBooster image decoding is not available on this platform".into())
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use std::ffi::c_void;
+    use std::ptr::{null_mut, NonNull};
+
+    #[repr(C)]
+    struct Startup {
+        version: u32,
+        callback: *mut c_void,
+        suppress_thread: i32,
+        suppress_codecs: i32,
+    }
+    #[repr(C)]
+    struct Rect {
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    }
+    #[repr(C)]
+    struct Bitmap {
+        width: u32,
+        height: u32,
+        stride: i32,
+        format: i32,
+        scan: *mut u8,
+        reserved: usize,
+    }
+    #[link(name = "gdiplus")]
+    extern "system" {
+        fn GdiplusStartup(token: *mut usize, input: *const Startup, output: *mut c_void) -> i32;
+        fn GdiplusShutdown(token: usize);
+        fn GdipCreateBitmapFromStream(stream: *mut c_void, image: *mut *mut c_void) -> i32;
+        fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
+        fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
+        fn GdipBitmapLockBits(
+            image: *mut c_void,
+            rect: *const Rect,
+            flags: u32,
+            format: i32,
+            bitmap: *mut Bitmap,
+        ) -> i32;
+        fn GdipBitmapUnlockBits(image: *mut c_void, bitmap: *mut Bitmap) -> i32;
+        fn GdipDisposeImage(image: *mut c_void) -> i32;
+    }
+    #[link(name = "shlwapi")]
+    extern "system" {
+        fn SHCreateMemStream(data: *const u8, length: u32) -> *mut c_void;
+    }
+    struct Runtime(usize);
+    impl Drop for Runtime {
+        fn drop(&mut self) {
+            unsafe {
+                GdiplusShutdown(self.0);
+            }
+        }
+    }
+    struct Stream(NonNull<c_void>);
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            // IStream extends IUnknown; Release is the third vtable entry.
+            unsafe {
+                type Release = unsafe extern "system" fn(*mut c_void) -> u32;
+                let raw = self.0.as_ptr();
+                let vtable = *(raw as *const *const *const c_void);
+                let release: Release = std::mem::transmute(*vtable.add(2));
+                release(raw);
+            }
+        }
+    }
+    struct Picture(NonNull<c_void>);
+    impl Drop for Picture {
+        fn drop(&mut self) {
+            unsafe {
+                GdipDisposeImage(self.0.as_ptr());
+            }
+        }
+    }
+
+    // Read the declared dimensions before handing the image to a native decoder.
+    fn raster_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+        let le16 = |i| Some(u16::from_le_bytes(data.get(i..i + 2)?.try_into().ok()?) as u32);
+        let le32 = |i| Some(u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?));
+        let be16 = |i| Some(u16::from_be_bytes(data.get(i..i + 2)?.try_into().ok()?) as u32);
+        let be32 = |i| Some(u32::from_be_bytes(data.get(i..i + 4)?.try_into().ok()?));
+        if data.starts_with(b"BM") {
+            return match le32(14)? {
+                12 => Some((le16(18)?, le16(20)?)),
+                40.. => Some((le32(18)?, (le32(22)? as i32).unsigned_abs())),
+                _ => None,
+            };
+        }
+        if data.starts_with(b"\x89PNG\r\n\x1a\n") && data.get(12..16)? == b"IHDR" {
+            return Some((be32(16)?, be32(20)?));
+        }
+        if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+            return Some((le16(6)?, le16(8)?));
+        }
+        if data.starts_with(b"\xff\xd8\xff") {
+            let mut i = 2usize;
+            for _ in 0..512 {
+                if *data.get(i)? != 0xff {
+                    break;
+                }
+                while data.get(i) == Some(&0xff) {
+                    i += 1;
+                }
+                let marker = *data.get(i)?;
+                i += 1;
+                let len = be16(i)? as usize;
+                if len < 2 || i.checked_add(len)? > data.len() {
+                    return None;
+                }
+                if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
+                    if len < 7 {
+                        return None;
+                    }
+                    return Some((be16(i + 5)?, be16(i + 3)?));
+                }
+                if matches!(marker, 0xda | 0xd9) {
+                    break;
+                }
+                i += len;
+            }
+        }
+        None
+    }
+
+    pub(super) fn decode(data: &[u8], check: impl FnOnce(u32, u32) -> Result<()>) -> Result<Image> {
+        let (declared_w, declared_h) =
+            raster_dimensions(data).ok_or("invalid EffectBooster raster header")?;
+        check(declared_w, declared_h)?;
+        let input = Startup {
+            version: 1,
+            callback: null_mut(),
+            suppress_thread: 0,
+            suppress_codecs: 1,
+        };
+        let mut token = 0;
+        // Native handles are released in reverse order, and the stream lives through the image.
+        unsafe {
+            if GdiplusStartup(&mut token, &input, null_mut()) != 0 {
+                return Err("could not start image decoder".into());
+            }
+            let _runtime = Runtime(token);
+            let stream = Stream(
+                NonNull::new(SHCreateMemStream(data.as_ptr(), data.len() as u32))
+                    .ok_or("could not open image stream")?,
+            );
+            let mut ptr = null_mut();
+            if GdipCreateBitmapFromStream(stream.0.as_ptr(), &mut ptr) != 0 {
+                return Err("invalid EffectBooster raster".into());
+            }
+            let picture = Picture(NonNull::new(ptr).ok_or("empty image decoder handle")?);
+            let (mut w, mut h) = (0, 0);
+            if GdipGetImageWidth(picture.0.as_ptr(), &mut w) != 0
+                || GdipGetImageHeight(picture.0.as_ptr(), &mut h) != 0
+            {
+                return Err("could not read image dimensions".into());
+            }
+            if (w, h) != (declared_w, declared_h) {
+                return Err("unexpected EffectBooster raster dimensions".into());
+            }
+            let rect = Rect {
+                x: 0,
+                y: 0,
+                width: w as i32,
+                height: h as i32,
+            };
+            let mut bitmap = Bitmap {
+                width: 0,
+                height: 0,
+                stride: 0,
+                format: 0,
+                scan: null_mut(),
+                reserved: 0,
+            };
+            const ARGB: i32 = 0x26200a;
+            if GdipBitmapLockBits(picture.0.as_ptr(), &rect, 1, ARGB, &mut bitmap) != 0 {
+                return Err("could not decode raster pixels".into());
+            }
+            let output = if !bitmap.scan.is_null()
+                && bitmap.width == w
+                && bitmap.height == h
+                && bitmap.stride.unsigned_abs() >= w * 4
+                && bitmap.stride.unsigned_abs() <= w * 4 + 64
+            {
+                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                for row in 0..h {
+                    let start = bitmap.scan.offset(row as isize * bitmap.stride as isize);
+                    let row = std::slice::from_raw_parts(start, w as usize * 4);
+                    for px in row.chunks_exact(4) {
+                        rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                    }
+                }
+                Ok(Image { w, h, rgba })
+            } else {
+                Err("invalid decoded raster layout".into())
+            };
+            GdipBitmapUnlockBits(picture.0.as_ptr(), &mut bitmap);
+            output
+        }
+    }
+}

@@ -1,7 +1,9 @@
 mod cards;
+mod effect_booster;
 mod event;
 mod event_commands;
 mod inn;
+mod jptx;
 mod scenario;
 mod scenario_import;
 mod scenario_runtime;
@@ -1023,6 +1025,21 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         )),
         Some(command @ ("inspect_scenario_import" | "import_scenario")) => {
             scenario_import::handle(command, &req)
+        }
+        Some("effect_booster_image") => {
+            let path = req["path"]
+                .as_str()
+                .ok_or("missing EffectBooster resource path")?;
+            let mask = req["mask"].as_bool().unwrap_or(false);
+            let (summary, files) = match session.as_ref().ok_or("no active adventure")? {
+                Session::Next { session, .. } => (session.summary_path(), None),
+                Session::Area(session) => (
+                    session.summary_path.as_path(),
+                    session.scene.wsn_files.as_deref(),
+                ),
+            };
+            let (width, height, png) = effect_booster::render(summary, files, path, mask)?;
+            Ok(json!({"width": width, "height": height, "png": png}))
         }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);

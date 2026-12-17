@@ -21,6 +21,8 @@ SUITES = (
     "scenario_catalog",
     "wsn_scenario",
     "background_inheritance",
+    "effect_booster",
+    "effect_booster_jptx",
     "suspend_area",
     "keyboard_progress",
     "scenario_import",
