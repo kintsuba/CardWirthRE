@@ -97,11 +97,17 @@ def check_fixture(folder):
 
 
 def check_real_map(summary):
-    start, map_label = engine_requests(
+    start, *_, area, map_label = engine_requests(
         dict(command="start", path=str(summary)),
+        *([dict(command="choose", id=0)] * 14),
+        dict(command="click", id=3),  # 練習用の館
+        dict(command="choose", id=0),  # 挑戦する
         dict(command="effect_booster_image", path="back/j_迷宮名_0.jptx", mask=True),
     )
     assert start["result"]["scenario_format"] == "Classic", start
+    assert area["result"]["phase"] == "area", area
+    assert any(layer.get("image_path", "").replace("\\", "/") == "back/j_迷宮名_0.jptx"
+               for layer in area["result"]["background_layers"]), area
     width, height, pixels = decode_png(map_label)
     assert (width, height) == (80, 16)
     glyphs = [
