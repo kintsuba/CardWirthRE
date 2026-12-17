@@ -122,6 +122,7 @@ struct Renderer<'a> {
     file_budget: usize,
     pixel_budget: u32,
     steps: u32,
+    legacy_section_duplicates: bool,
     active: HashSet<(bool, String)>,
     cache: [Option<Image>; 8],
     timeline: Option<crate::eb_timeline::Builder>,
@@ -166,7 +167,7 @@ pub(crate) fn read_capture_recipe(
     let config = if bytes.iter().all(|byte| byte.is_ascii_whitespace()) || bare_init {
         Vec::new()
     } else {
-        parse(&bytes)?
+        parse(&bytes, None)?
     };
     let empty = Section::new();
     let init = config
@@ -240,7 +241,7 @@ impl<'a> Renderer<'a> {
                 }
                 let sections = match self
                     .read(path, false, MAX_SCRIPT)
-                    .and_then(|bytes| parse(&bytes))
+                    .and_then(|bytes| parse(&bytes, Some(self.legacy_section_duplicates)))
                 {
                     Ok(sections) => sections,
                     Err(reason)
@@ -329,6 +330,8 @@ impl<'a> Renderer<'a> {
             file_budget: 12 * 1024 * 1024,
             pixel_budget: 8 * 1024 * 1024,
             steps: 128,
+            legacy_section_duplicates: crate::event::ClassicCompatibility::load(root)
+                .jpdc_before_1_30,
             active: HashSet::new(),
             cache: std::array::from_fn(|_| None),
             timeline: None,
@@ -349,7 +352,7 @@ impl<'a> Renderer<'a> {
         self.step()?;
         let sections = match self
             .read(name, skin, MAX_SCRIPT)
-            .and_then(|bytes| parse(&bytes))
+            .and_then(|bytes| parse(&bytes, Some(self.legacy_section_duplicates)))
         {
             Ok(sections) => sections,
             Err(reason)
@@ -563,7 +566,8 @@ impl<'a> Renderer<'a> {
             return Err("JPDC image has not captured the logical stage".into());
         }
         if ext == "jpy1" {
-            let sections = parse(&self.read(name, skin, MAX_SCRIPT)?)?;
+            let legacy = self.legacy_section_duplicates;
+            let sections = parse(&self.read(name, skin, MAX_SCRIPT)?, Some(legacy))?;
             let init = sections
                 .iter()
                 .find(|(name, _)| name == "init")
@@ -939,7 +943,9 @@ pub(crate) fn extension(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn parse(bytes: &[u8]) -> Result<Vec<(String, Section)>> {
+// Reboot executes each named occurrence, reusing the first definition (1.50)
+// or last definition (pre-1.30). This rule is needed for duplicated JPY1 parts.
+fn parse(bytes: &[u8], legacy_duplicates: Option<bool>) -> Result<Vec<(String, Section)>> {
     let (text, _) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes);
     let mut sections: Vec<(String, Section)> = Vec::new();
     let mut current = None;
@@ -952,7 +958,9 @@ fn parse(bytes: &[u8]) -> Result<Vec<(String, Section)>> {
                 return Err("too many EffectBooster sections".into());
             }
             let label = label.trim().to_ascii_lowercase();
-            if sections.iter().any(|(existing, _)| *existing == label) {
+            if legacy_duplicates.is_none()
+                && sections.iter().any(|(existing, _)| *existing == label)
+            {
                 return Err("unsupported duplicate EffectBooster sections".into());
             }
             current = Some(sections.len());
@@ -974,7 +982,48 @@ fn parse(bytes: &[u8]) -> Result<Vec<(String, Section)>> {
     if sections.is_empty() {
         return Err("missing EffectBooster sections".into());
     }
+    if let Some(legacy) = legacy_duplicates {
+        // Keep each occurrence in sequence. A duplicated body has the same
+        // values at every position, even if a different section lies between.
+        let mut definitions: HashMap<String, Section> = HashMap::new();
+        for (label, options) in &sections {
+            if legacy {
+                definitions.insert(label.clone(), options.clone());
+            } else {
+                definitions
+                    .entry(label.clone())
+                    .or_insert_with(|| options.clone());
+            }
+        }
+        for (label, options) in &mut sections {
+            *options = definitions[label].clone();
+        }
+    }
     Ok(sections)
+}
+
+#[cfg(test)]
+mod jpy_section_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_jpy_parts_keep_occurrences_and_use_the_era_specific_body() {
+        let data = b"[init]\n[a]\nwidth=11\nwidth=99\n[b]\nwidth=22\n[a]\nwidth=33\n";
+        for (old, expected) in [(false, 11), (true, 33)] {
+            let parts = parse(data, Some(old)).unwrap();
+            assert_eq!(
+                parts
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+                ["init", "a", "b", "a"]
+            );
+            assert_eq!(int(&parts[1].1, "width", 0), expected);
+            assert_eq!(int(&parts[2].1, "width", 0), 22);
+            assert_eq!(int(&parts[3].1, "width", 0), expected);
+        }
+        assert!(parse(data, None).is_err());
+    }
 }
 
 fn number(s: &str) -> Option<i32> {
