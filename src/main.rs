@@ -1,6 +1,7 @@
 mod cards;
 mod eb_retouch;
 mod eb_timeline;
+mod eb_wav;
 mod effect_booster;
 mod event;
 mod event_commands;

@@ -25,6 +25,7 @@ SUITES = (
     "effect_booster_jptx",
     "effect_booster_retouch",
     "eb_timeline",
+    "eb_motion",
     "jpdc",
     "suspend_area",
     "script_wait",

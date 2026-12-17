@@ -257,10 +257,9 @@ impl<'a> Renderer<'a> {
             }
             Err(reason) => return Err(reason),
         };
-        if sections
-            .iter()
-            .any(|(_, section)| int(section, "animation", 0) != 0)
-        {
+        if sections.iter().any(|(_, sec)| {
+            int(sec, "animation", 0) != 0 || sec.get("filename").is_some_and(|name| is_wave(name))
+        }) {
             return Ok(true);
         }
         let dirdepth = sections
@@ -284,12 +283,9 @@ impl<'a> Renderer<'a> {
             return Ok(());
         }
         if !matches!(animation, 1..=4)
-            || (animation != 4 && int(sec, "animespeed", 0) != 0)
             || (animation != 4 && matches!(int(sec, "paintmode", 0), 1 | 2))
         {
-            return Err(
-                "unsupported EffectBooster timeline operation (mode, speed or blend)".into(),
-            );
+            return Err("unsupported EffectBooster timeline operation (mode or blend)".into());
         }
         let position = sec
             .contains_key("animeposition")
@@ -309,15 +305,19 @@ impl<'a> Renderer<'a> {
             list(sec, "position", [0, 0])?
         };
         let image = image.filter(|_| int(sec, "paintmode", 0) != 4);
-        self.timeline.as_mut().unwrap().add(
-            animation,
-            int(sec, "wait", 0),
-            image,
-            position,
-            movement,
-            default,
-            clip,
-        )
+        self.timeline
+            .as_mut()
+            .unwrap()
+            .add(crate::eb_timeline::Draw {
+                animation,
+                wait: int(sec, "wait", 0),
+                image,
+                position,
+                movement,
+                default,
+                clip,
+                speed: int(sec, "animespeed", 0).clamp(0, 255) as u8,
+            })
     }
 
     fn charge(&mut self, w: u32, h: u32) -> Result<()> {
@@ -335,50 +335,64 @@ impl<'a> Renderer<'a> {
                 .ok_or("missing EffectBooster resource")?
         } else {
             let root = if skin {
-                self.skin.as_ref().ok_or("missing ClassicTable")?
+                self.skin.as_deref().ok_or("missing ClassicTable")?
             } else {
                 &self.root
-            }
-            .canonicalize()
-            .map_err(|_| "missing EffectBooster resource directory")?;
-            let candidate = root.join(name);
-            let path = candidate
-                .canonicalize()
-                .or_else(|original_error| {
-                    // Bundled Classic tables can contain a lossless .png conversion of a
-                    // nominal .bmp/.gif/.jpg. Match the ordinary Classic table lookup.
-                    if skin
-                        && matches!(
-                            extension(name).as_str(),
-                            "bmp" | "gif" | "png" | "jpg" | "jpeg"
-                        )
-                        && original_error.kind() == std::io::ErrorKind::NotFound
-                    {
-                        for ext in ["png", "bmp", "gif", "jpg"] {
-                            if let Ok(path) = candidate.with_extension(ext).canonicalize() {
-                                return Ok(path);
-                            }
-                        }
-                    }
-                    Err(original_error)
-                })
-                .map_err(|_| "missing EffectBooster resource")?;
-            if !path.starts_with(&root) || !path.is_file() {
-                return Err("EffectBooster image lies outside its material directory".into());
-            }
-            let mut bytes = Vec::new();
-            std::fs::File::open(path)
-                .map_err(|e| e.to_string())?
-                .take(limit as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
-            bytes
+            };
+            read_directory_asset(root, name, limit, skin)?
         };
         if bytes.len() > limit {
             return Err("EffectBooster input byte limit exceeded".into());
         }
         self.file_budget -= bytes.len();
         Ok(bytes)
+    }
+
+    fn wave(
+        &mut self,
+        parent: &str,
+        name: &str,
+        dirtype: i32,
+        dirdepth: usize,
+        in_skin: bool,
+    ) -> Result<()> {
+        if self.timeline.is_none() {
+            return Ok(());
+        }
+        let asset = if dirtype == 5 {
+            let name = relative("", name, 0)?;
+            let limit = crate::eb_wav::MAX_WAV.min(self.file_budget);
+            let directory = self
+                .skin
+                .as_ref()
+                .ok_or("missing EffectBooster resource directory")
+                .map(|skin| skin.with_file_name("ClassicAudio"))?;
+            let asset = read_directory_asset(&directory, &name, limit, false);
+            if let Ok(bytes) = &asset {
+                self.file_budget -= bytes.len();
+            }
+            asset
+        } else {
+            let (path, skin) = part_path(parent, name, dirtype, dirdepth, in_skin)?;
+            self.read(&path, skin, crate::eb_wav::MAX_WAV)
+        };
+        match asset {
+            Ok(bytes) => {
+                crate::eb_wav::validate(&bytes)?;
+                self.timeline.as_mut().unwrap().sound(&bytes)
+            }
+            // Reboot treats a missing asset as empty. Invalid files and path traversal
+            // are separate errors, and any visible pixels still come from authored images.
+            Err(reason)
+                if matches!(
+                    reason.as_str(),
+                    "missing EffectBooster resource" | "missing EffectBooster resource directory"
+                ) =>
+            {
+                Ok(())
+            }
+            Err(reason) => Err(reason),
+        }
     }
 
     fn step(&mut self) -> Result<()> {
@@ -527,6 +541,27 @@ impl<'a> Renderer<'a> {
         let colorkey = int(sec, "transparent", i32::from(!base)) != 0;
         let mut image = if let Some(name) = name {
             let dirtype = int(sec, "dirtype", 1);
+            if is_wave(name) {
+                if !self.captures.playback {
+                    return Err("unsupported static EffectBooster WAV".into());
+                }
+                self.wave(parent, name, dirtype, dirdepth, in_skin)?;
+                // A sound loads an empty surface. Reboot leaves parts empty;
+                // an init surface is then allocated at the authored/default background size.
+                if !base || width == 0 || height == 0 {
+                    return Ok(None);
+                }
+                let (w, h) = (
+                    if width < 0 { 632 } else { width as u32 },
+                    if height < 0 { 420 } else { height as u32 },
+                );
+                self.charge(w, h)?;
+                return Ok(Some(Image {
+                    w,
+                    h,
+                    rgba: [0, 0, 0, 255].repeat((w * h) as usize),
+                }));
+            }
             let (path, skin) = part_path(parent, name, dirtype, dirdepth, in_skin)?;
             self.image(&path, skin, false, depth + 1)?
         } else if let Some(index) = cache_index(int(sec, "loadcache", 0)) {
@@ -641,6 +676,55 @@ impl<'a> Renderer<'a> {
         }
         Ok(Some(image))
     }
+}
+
+fn is_wave(name: &str) -> bool {
+    matches!(extension(name).as_str(), "wav" | "wave")
+}
+
+fn read_directory_asset(
+    root: &Path,
+    name: &str,
+    limit: usize,
+    converted_classic_image: bool,
+) -> Result<Vec<u8>> {
+    let root = root
+        .canonicalize()
+        .map_err(|_| "missing EffectBooster resource directory")?;
+    let candidate = root.join(name);
+    let path = candidate
+        .canonicalize()
+        .or_else(|original_error| {
+            // Classic tables may contain a lossless conversion of the configured raster.
+            if converted_classic_image
+                && matches!(
+                    extension(name).as_str(),
+                    "bmp" | "gif" | "png" | "jpg" | "jpeg"
+                )
+                && original_error.kind() == std::io::ErrorKind::NotFound
+            {
+                for ext in ["png", "bmp", "gif", "jpg"] {
+                    if let Ok(path) = candidate.with_extension(ext).canonicalize() {
+                        return Ok(path);
+                    }
+                }
+            }
+            Err(original_error)
+        })
+        .map_err(|_| "missing EffectBooster resource")?;
+    if !path.starts_with(&root) || !path.is_file() {
+        return Err("EffectBooster asset lies outside its material directory".into());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err("EffectBooster input byte limit exceeded".into());
+    }
+    Ok(bytes)
 }
 
 fn part_path(

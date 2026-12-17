@@ -872,6 +872,7 @@ impl Session {
                     "movements",
                     "waits_ms",
                     "effect_booster_overlay",
+                    "effect_booster_sound",
                     "effect_booster_clear_overlay",
                 ] {
                     object.remove(key);
