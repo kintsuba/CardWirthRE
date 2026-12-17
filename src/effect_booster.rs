@@ -14,6 +14,40 @@ const MAX_PIXELS: u32 = 1024 * 1024;
 const MAX_ZOOM_PIXELS: u32 = 2 * MAX_PIXELS;
 type Result<T> = std::result::Result<T, String>;
 type Section = HashMap<String, String>;
+type LoadResult<T> = std::result::Result<T, LoadError>;
+
+#[derive(Debug, PartialEq, Eq)]
+enum LoadError {
+    MissingResource,
+    MissingDirectory,
+    MissingSections,
+    MissingClassicTable,
+    Invalid(String),
+}
+
+impl From<String> for LoadError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl From<&str> for LoadError {
+    fn from(message: &str) -> Self {
+        Self::Invalid(message.into())
+    }
+}
+
+impl From<LoadError> for String {
+    fn from(error: LoadError) -> Self {
+        match error {
+            LoadError::MissingResource => "missing EffectBooster resource".into(),
+            LoadError::MissingDirectory => "missing EffectBooster resource directory".into(),
+            LoadError::MissingSections => "missing EffectBooster sections".into(),
+            LoadError::MissingClassicTable => "missing ClassicTable".into(),
+            LoadError::Invalid(message) => message,
+        }
+    }
+}
 
 pub(crate) fn playback<'a>(
     root: &Path,
@@ -270,13 +304,8 @@ impl<'a> Renderer<'a> {
                     .and_then(|bytes| parse(&bytes, Some(self.legacy_section_duplicates)))
                 {
                     Ok(sections) => sections,
-                    Err(reason)
-                        if reason == "missing EffectBooster resource"
-                            || reason == "missing EffectBooster sections" =>
-                    {
-                        Vec::new()
-                    }
-                    Err(reason) => return Err(reason),
+                    Err(LoadError::MissingResource | LoadError::MissingSections) => Vec::new(),
+                    Err(reason) => return Err(reason.into()),
                 };
                 let init = sections
                     .iter()
@@ -401,17 +430,12 @@ impl<'a> Renderer<'a> {
             .and_then(|bytes| parse(&bytes, Some(self.legacy_section_duplicates)))
         {
             Ok(sections) => sections,
-            Err(reason)
-                if [
-                    "missing EffectBooster resource",
-                    "missing EffectBooster sections",
-                    "missing EffectBooster resource directory",
-                ]
-                .contains(&reason.as_str()) =>
-            {
-                return Ok(false)
-            }
-            Err(reason) => return Err(reason),
+            Err(
+                LoadError::MissingResource
+                | LoadError::MissingSections
+                | LoadError::MissingDirectory,
+            ) => return Ok(false),
+            Err(reason) => return Err(reason.into()),
         };
         if sections.iter().any(|(_, sec)| {
             let animation = int(sec, "animation", 0);
@@ -497,14 +521,13 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    fn read(&mut self, name: &str, skin: bool, limit: usize) -> Result<Vec<u8>> {
+    fn read(&mut self, name: &str, skin: bool, limit: usize) -> LoadResult<Vec<u8>> {
         let limit = limit.min(self.file_budget);
         let bytes = if let Some(wsn) = self.wsn.filter(|_| !skin) {
-            wsn.read(name, limit)?
-                .ok_or("missing EffectBooster resource")?
+            wsn.read(name, limit)?.ok_or(LoadError::MissingResource)?
         } else {
             let root = if skin {
-                self.skin.as_deref().ok_or("missing ClassicTable")?
+                self.skin.as_deref().ok_or(LoadError::MissingClassicTable)?
             } else {
                 &self.root
             };
@@ -552,15 +575,8 @@ impl<'a> Renderer<'a> {
             }
             // Reboot treats a missing asset as empty. Invalid files and path traversal
             // are separate errors, and any visible pixels still come from authored images.
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "missing EffectBooster resource" | "missing EffectBooster resource directory"
-                ) =>
-            {
-                Ok(())
-            }
-            Err(reason) => Err(reason),
+            Err(LoadError::MissingResource | LoadError::MissingDirectory) => Ok(()),
+            Err(reason) => Err(reason.into()),
         }
     }
 
@@ -957,10 +973,10 @@ fn read_directory_asset(
     name: &str,
     limit: usize,
     converted_classic_image: bool,
-) -> Result<Vec<u8>> {
+) -> LoadResult<Vec<u8>> {
     let root = root
         .canonicalize()
-        .map_err(|_| "missing EffectBooster resource directory")?;
+        .map_err(|_| LoadError::MissingDirectory)?;
     let candidate = root.join(name);
     let path = candidate
         .canonicalize()
@@ -981,7 +997,7 @@ fn read_directory_asset(
             }
             Err(original_error)
         })
-        .map_err(|_| "missing EffectBooster resource")?;
+        .map_err(|_| LoadError::MissingResource)?;
     if !path.starts_with(&root) || !path.is_file() {
         return Err("EffectBooster asset lies outside its material directory".into());
     }
@@ -1067,7 +1083,7 @@ pub(crate) fn extension(path: &str) -> String {
 
 // Reboot executes each named occurrence, reusing the first definition (1.50)
 // or last definition (pre-1.30). This rule is needed for duplicated JPY1 parts.
-fn parse(bytes: &[u8], legacy_duplicates: Option<bool>) -> Result<Vec<(String, Section)>> {
+fn parse(bytes: &[u8], legacy_duplicates: Option<bool>) -> LoadResult<Vec<(String, Section)>> {
     let (text, _) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes);
     let mut sections: Vec<(String, Section)> = Vec::new();
     let mut current = None;
@@ -1102,7 +1118,7 @@ fn parse(bytes: &[u8], legacy_duplicates: Option<bool>) -> Result<Vec<(String, S
         }
     }
     if sections.is_empty() {
-        return Err("missing EffectBooster sections".into());
+        return Err(LoadError::MissingSections);
     }
     if let Some(legacy) = legacy_duplicates {
         // Keep each occurrence in sequence. A duplicated body has the same
@@ -1138,6 +1154,68 @@ fn temporary_dimensions(w: u32, h: u32) -> Result<u32> {
 #[cfg(test)]
 mod jpy_section_tests {
     use super::*;
+
+    #[test]
+    fn absence_is_classified_without_changing_public_messages() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let missing = "__missing_effect_booster_fixture__/absent.jpy1";
+        assert_eq!(
+            read_directory_asset(root, missing, MAX_SCRIPT, false),
+            Err(LoadError::MissingResource)
+        );
+        assert_eq!(
+            read_directory_asset(&root.join(missing), "absent.jpy1", MAX_SCRIPT, false),
+            Err(LoadError::MissingDirectory)
+        );
+        assert_eq!(
+            parse(b"; empty recipe", None),
+            Err(LoadError::MissingSections)
+        );
+        assert_eq!(
+            read_directory_asset(root, "Cargo.toml", 1, false),
+            Err(LoadError::Invalid(
+                "EffectBooster input byte limit exceeded".into()
+            ))
+        );
+        assert_eq!(
+            String::from(LoadError::MissingSections),
+            "missing EffectBooster sections"
+        );
+    }
+
+    #[test]
+    fn capture_timing_and_wave_keep_distinct_missing_policies() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let missing = "__missing_effect_booster_fixture__/absent.jpy1";
+        let captures = crate::jpdc::Captures::default();
+        let mut renderer = Renderer::new(root, None, &captures).unwrap();
+        assert!(renderer
+            .find_captures(missing, 2, false, 0, &mut Vec::new(), false, false)
+            .is_ok());
+        renderer.root = root.join("__missing_effect_booster_fixture__");
+        assert!(!renderer.has_timing(missing, false, 0, false).unwrap());
+        assert_eq!(
+            renderer.find_captures("another.jpy1", 2, false, 0, &mut Vec::new(), false, false),
+            Err("missing EffectBooster resource directory".into())
+        );
+        renderer.timeline = Some(crate::eb_timeline::Builder::new(None));
+        assert!(renderer
+            .wave("entry.jpy1", "missing.wav", 1, 0, false)
+            .is_ok());
+        renderer.skin = None;
+        assert_eq!(
+            renderer.has_timing("missing.jpy1", true, 0, false),
+            Err("missing ClassicTable".into())
+        );
+        assert_eq!(
+            renderer.wave("entry.jpy1", "missing.wav", 5, 0, false),
+            Err("missing EffectBooster resource directory".into())
+        );
+        assert_eq!(
+            renderer.wave("entry.jpy1", "../outside.wav", 1, 0, false),
+            Err("EffectBooster resource escapes scenario".into())
+        );
+    }
 
     #[test]
     fn transient_zoom_has_a_separate_bounded_pixel_limit() {
