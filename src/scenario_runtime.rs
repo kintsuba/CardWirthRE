@@ -28,6 +28,10 @@ mod area_session;
 mod background;
 mod battle_round;
 mod card_play;
+
+pub(crate) fn validate_import_item(item: &crate::event::BackpackItem) -> Result<(), String> {
+    card_play::read_stored_item(item).map(|_| ())
+}
 mod classic_binary;
 mod companions;
 mod event_actions;

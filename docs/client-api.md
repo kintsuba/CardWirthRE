@@ -748,15 +748,34 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 冒険を終えて宿の進行を保存するとき、取り消されていない恒久的な対象消去を宿からの削除と同じ保存で記録します。`＿消滅予約` のある冒険者、単なる戦闘不能、取り消された消去、冒険の中断・破棄、現役から待機への移動は記録しません。全滅を明示的に受け入れたときも記録します。加齢による永眠は対象外です。
 
+### inspect_inn_import と import_inn
+
+Py-Rebootの宿フォルダー（Environment.xml の dataVersion が1）を事前確認します。元の宿と出力先には書き込みません。
+
+```json
+{"version":1,"command":"inspect_inn_import","source_path":"C:/Py/Yado/風の宿"}
+{"version":1,"result":{"format":"CardWirthPy","version":1,"name":"風の宿","revision":"…","adventurers":4,"parties":1,"album":1,"cards":9,"skipped_cards":1,"warnings":[{"target":"SkillCard/例.xml 例","reason":"カードを除外します。…"}]}}
+```
+
+adventurers は待機と全パーティを合わせた人数、cards は取り込めるカード枚数です。warnings の全項目を提示し、警告がある場合は利用者が同意したときだけ allow_partial を true にします。出力先は元の宿の外にある既存フォルダー内の新しい .json ファイルです。
+
+```json
+{"version":1,"command":"import_inn","source_path":"C:/Py/Yado/風の宿","inn_path":"C:/Inns/new.json","revision":"…","allow_partial":true}
+```
+
+応答は inn_get と同じです。移行した冒険者の members と adventurers には任意の description（解説）と portrait_image（先頭の顔画像のバイト配列）があります。除外したカードなどの元XMLは import_archive に保存します。元の素材すべてを再現するバックアップではありません。
+
+冒険中の .wsl、未知の版、破損した宿、重複所属、リンク、確認後の読み込み対象の変更、同意不足、出力先の重複はエラーです。XMLとMaterialの合計上限は128 MiB、5万ファイルです。Yado.dbの並び順には依存せず、各組の隊列はParty.xmlの順、宿や荷物袋のカードはファイル名順です。
+
 ### 宿の保存形式と移行元の情報
 
-保存に必要な最小の版を使います。通常は7、共有カード置場があれば8、アルバムがあれば9、待機パーティがあれば10、移行元のプロフィール・最大生命力の補正・身体特性や戦闘補正があれば11です。複数条件に当てはまる場合は最も大きい版を使います。
+保存に必要な最小の版を使います。通常は7、共有カード置場があれば8、アルバムがあれば9、待機パーティがあれば10、移行元のプロフィール・最大生命力の補正・身体特性や戦闘補正があれば11、未移行のXMLを保管する場合は12です。複数条件に当てはまる場合は最も大きい版を使います。
 
-以下は保存項目の対応表です。現時点の `classic_party_profiles_path` は検証用の部分読み込みで、宿全体のインポート機能はありません。NEXT 1.60の宿ではWDPの展開まで確認しています。個々のフィールドの並びは未確認です。
+以下は保存項目の対応表です。現時点の `classic_party_profiles_path` は検証用の部分読み込みで、Py-Rebootの宿は上記の専用コマンドで移行します。NEXT 1.60の宿ではWDPの展開まで確認しています。個々のフィールドの並びは未確認です。
 
 | 項目 | Py-RebootのXML | Classic 1.28～1.50の冒険者 | REでの保持と制限 |
 | --- | --- | --- | --- |
-| 顔・解説 | ImagePaths、Description | 長さ付き画像、説明文 | source_profile に画像本体と解説を保存。Classicの検証用読み込みは画像末尾のゼロも残す。Pyの素材解決や複数画像の配置、IWAでの移行画像表示は未対応 |
+| 顔・解説 | ImagePaths、Description | 長さ付き画像、説明文 | source_profile に画像本体と解説を保存。Classicの検証用読み込みは画像末尾のゼロも残す。Pyの画像はMaterialから取り込む。複数画像の配置は未対応 |
 | 称号 | Couponsの各Couponとvalue | 名前と点数の列 | original_coupons に元の順序と重複を保持。シナリオ判定は現在の coupons を使う。Classicの新規隊列では同名の最後の値を採用し、時限・隊列番号は通常の称号に加えない。既存隊列への適用時は現在の称号を維持 |
 | 生命力 | Lifeのmax、coefficient | 現在値と最大値 | 帰宿後の最大値を使用。係数がなければ最大値を通常の計算値で割る。同じレベルでは元の最大値、変更後は通常値に係数を掛けて最も近い整数に丸める。中間なら偶数、最小1。Classicの最大値0は通常計算 |
 | 能力と身体特性 | Ability、Feature | 身体6種・精神5種、10フラグ、回避・抵抗・防御 | aptitudes に保存。身体特性・耐性・弱点と各補正を戦闘判定に使う |

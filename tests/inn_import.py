@@ -1,0 +1,103 @@
+
+"""Migration must never update the input or replace an existing inn."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from engine_test_client import engine_requests
+
+
+def run(root):
+    src = root / "移行元"
+    out = root / "new.json"
+
+    def write(key, data):
+        path = src / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data, encoding="utf-8")
+        return path
+
+    def inspect():
+        return engine_requests(dict(command="inspect_inn_import", source_path=str(src)))[0]
+
+    def create(preview, **extra):
+        args = dict(command="import_inn", source_path=str(src), inn_path=str(out),
+                    revision=preview["revision"])
+        return engine_requests({**args, **extra})[0]
+
+    write("Environment.xml", """<Environment dataVersion="1"><Property>
+<Name>風の宿</Name><Cashbox>600</Cashbox><NowSelectingParty>Party/東/Party.xml</NowSelectingParty>
+</Property><Gossips><Gossip>噂</Gossip></Gossips><CompleteStamps><CompleteStamp>冒険</CompleteStamp></CompleteStamps>
+<SavedVariables><Variables scenario="塔" author="作者"><Flags><Flag name="開始" value="True"/></Flags>
+<Steps><Step name="進行" value="3"/></Steps><Variants><Variant name="文字" type="String" value="文字列"/></Variants></Variables></SavedVariables></Environment>""")
+    person = """<Adventurer><Property><Name>同名</Name><Level>2</Level><Life max="12" coefficient="0.5">12</Life>
+<ImagePaths><ImagePath>Material/a.png</ImagePath></ImagePaths><Description>紹介</Description>
+<Ability><Physical dex="8" agl="7" int="5" str="6" vit="6" min="6"/></Ability>
+<Feature><Resist ice="True"/></Feature><Coupons><Coupon value="2">勇者</Coupon></Coupons></Property>
+<ItemCards><ItemCard><Property><Id>2</Id><Name>傷薬</Name><UseLimit max="3">2</UseLimit></Property></ItemCard></ItemCards>
+</Adventurer>"""
+    write("Material/a.png", "abc")
+    for key in ["一", "二", "三"]:
+        write(f"Adventurer/{key}.xml", person)
+    party = """<Party><Property><Name>隊</Name><Money>123</Money><Members><Member>{}</Member></Members></Property></Party>"""
+    write("Party/東/Party.xml", party.format("一"))
+    write("Party/西/Party.xml", party.format("二"))
+    write("Album/先輩.xml","<Album><Property><Name>先輩</Name><Level>3</Level></Property></Album>")
+    item = "<ItemCard><Property><Id>1</Id><Name>証</Name><UseLimit>0</UseLimit></Property></ItemCard>"
+    write("SkillCard/技.xml", """<SkillCard><Property><Id>1</Id><Name>技</Name>
+<Target>None</Target><Level>1</Level><UseLimit max="1">1</UseLimit></Property></SkillCard>""")
+    write("Party/西/BeastCard/守り手.xml", """<BeastCard><Property><Id>1</Id><Name>守り手</Name>
+<UseLimit>0</UseLimit><Attachment>False</Attachment></Property></BeastCard>""")
+    write("ItemCard/証.xml", item)
+    write("Party/東/ItemCard/証.xml", item)
+    preview = inspect()["result"]
+    assert not preview["warnings"] and preview["cards"] == 7, preview
+    assert (preview["adventurers"],preview["parties"],preview["album"]) == (3,2,1)
+    assert not out.exists()
+    assert "error" in create(preview,inn_path=str(src / "inside.json"))
+    assert not (src/"inside.json").exists()
+    bad = write("SkillCard/未対応.xml","<SkillCard><Property><Name>未対応</Name></Property></SkillCard>")
+    assert "error" in create(preview,allow_partial=True)
+    partial = inspect()["result"]
+    assert partial["skipped_cards"] == len(partial["warnings"]) == 1
+    assert "error" in create(partial)
+    assert "error" in create(partial,allow_partial="true")
+    assert not out.exists()
+    suspended = write("Party/西/Party.wsl","suspended")
+    assert "冒険" in inspect()["error"] and "error" in create(partial,allow_partial=True)
+    suspended.unlink()
+    before = {p:p.read_bytes() for p in src.rglob("*") if p.is_file()}
+    reply = create(partial,allow_partial=True)
+    assert "result" in reply,reply
+    view = reply["result"]
+    assert {p:p.read_bytes() for p in src.rglob("*") if p.is_file()} == before
+    data = json.loads(out.read_bytes())
+    assert data["version"] == 12 and "未対応" in next(iter(data["import_archive"].values()))
+    assert data["gossips"] == ["噂"] and data["completion_stamps"] == ["冒険"]
+    assert data["wsn_scenario_variables"]["塔"]["作者"]["steps"]["進行"] == 3
+    assert view["shared_money"]==600 and view["money"]==123 and len(view["waiting_parties"])==1
+    assert len(data["storage"]) == 2
+    assert len(data["party"]["backpack"]) == len(data["adventurers"]) == 1
+    assert len(data["waiting_parties"][0]["backpack"]) == 1
+    member = data["party"]["members"][0]
+    assert member["source_profile"]["portraits"]==[[97,98,99]] and member["coupons"]["勇者"]==2
+    assert member["aptitudes"]["life"]["coefficient"]==0.5
+    assert member["aptitudes"]["innate"]["flags"]==128
+    old = out.read_bytes()
+    assert "error" in create(partial,allow_partial=True) and old == out.read_bytes()
+    bad.unlink()
+    assert "result" in create(preview,inn_path=str(root/"complete.json"))
+    write("Party/西/Party.xml",party.format("一"))
+    assert "error" in inspect()
+    src.rename(root/"renamed")
+    get, inventory, switched = engine_requests(
+        dict(command="inn_get",inn_path=str(out)),dict(command="inn_inventory",inn_path=str(out)),
+        dict(command="inn_switch_party",inn_path=str(out),revision=view["revision"],party_index=0))
+    assert get["result"] == view and switched["result"]["members"]!=view["members"]
+    assert inventory["result"]["pockets"][0][0]["remaining_uses"]==2
+    assert json.loads(out.read_bytes())["import_archive"]==data["import_archive"]
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder:
+        run(Path(folder))
+    print("Py inn inspection, consent, archive, party switching and safe creation passed")

@@ -1001,6 +1001,9 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some("list") => scan(Path::new(
             req["directory"].as_str().ok_or("missing directory")?,
         )),
+        Some(command @ ("inspect_inn_import" | "import_inn")) => {
+            inn::migration::handle(command, &req)
+        }
         Some(command @ ("inspect_scenario_import" | "import_scenario")) => {
             scenario_import::handle(command, &req)
         }

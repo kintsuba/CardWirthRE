@@ -1,5 +1,6 @@
 mod adventurer;
 pub(crate) mod edit;
+pub(crate) mod migration;
 mod snapshot;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +22,7 @@ use adventurer::{make_adventurer, Profile};
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
 const STORAGE_WRITE_VERSION: u32 = 8;
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -322,7 +323,7 @@ fn member_views(members: &[Member]) -> Vec<Value> {
     members
         .iter()
         .map(|member| {
-            if let Some(entry) = &member.registration {
+            let mut view = if let Some(entry) = &member.registration {
                 json!({
                     "id": entry.id,
                     "name": member.name,
@@ -331,7 +332,14 @@ fn member_views(members: &[Member]) -> Vec<Value> {
                 })
             } else {
                 json!({"name": member.name, "level": member.level})
+            };
+            if let Some(source) = &member.source_profile {
+                if let Some(image) = source.portraits.first() {
+                    view["portrait_image"] = json!(image);
+                }
+                view["description"] = json!(source.description);
             }
+            view
         })
         .collect()
 }
@@ -354,6 +362,8 @@ struct Save<T, C, A> {
     party: T,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting_parties: Vec<Party>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    import_archive: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     shared_money: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -381,6 +391,8 @@ pub(crate) struct InnState {
     pub party: Party,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting_parties: Vec<Party>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    import_archive: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     shared_money: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -417,6 +429,7 @@ impl InnState {
             shared_money: 0,
             storage: Vec::new(),
             waiting_parties: Vec::new(),
+            import_archive: BTreeMap::new(),
             name: None,
             gossips: BTreeSet::new(),
             completion_stamps: BTreeSet::new(),
@@ -704,6 +717,7 @@ impl Inn {
             shared_money: save.shared_money,
             storage: save.storage,
             waiting_parties: save.waiting_parties,
+            import_archive: save.import_archive,
             name: save.name,
             gossips: save.gossips,
             completion_stamps: save.completion_stamps,
@@ -759,9 +773,19 @@ impl Inn {
         state: &InnState,
         next_checkpoint: Option<&serde_json::Value>,
     ) -> Result<Vec<u8>, String> {
+        let bytes = Self::encode(state, next_checkpoint)?;
+        let _lock = self.lock_current()?;
+        self.write_snapshot_at(&self.path, &bytes)
+            .map_err(|error| format!("{}: {error}", self.path.display()))?;
+        Ok(bytes)
+    }
+
+    fn encode(state: &InnState, next_checkpoint: Option<&Value>) -> Result<Vec<u8>, String> {
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
-            version: if state
+            version: if !state.import_archive.is_empty() {
+                VERSION
+            } else if state
                 .adventurers
                 .iter()
                 .chain(state.party.members.iter().flatten())
@@ -782,7 +806,7 @@ impl Inn {
                     .iter()
                     .any(|entry| entry.source_profile.is_some())
             {
-                VERSION
+                11
             } else if !state.waiting_parties.is_empty() {
                 10
             } else if !state.album.is_empty() {
@@ -796,6 +820,7 @@ impl Inn {
             shared_money: state.shared_money,
             storage: state.storage.clone(),
             waiting_parties: state.waiting_parties.clone(),
+            import_archive: state.import_archive.clone(),
             gossips: state.gossips.clone(),
             completion_stamps: state.completion_stamps.clone(),
             wsn_scenario_variables: state.wsn_scenario_variables.clone(),
@@ -807,9 +832,6 @@ impl Inn {
         })
         .map_err(|error| error.to_string())?;
         bytes.push(b'\n');
-        let _lock = self.lock_current()?;
-        self.write_snapshot_at(&self.path, &bytes)
-            .map_err(|error| format!("{}: {error}", self.path.display()))?;
         Ok(bytes)
     }
 
