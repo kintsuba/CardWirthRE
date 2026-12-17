@@ -1262,7 +1262,8 @@ impl Conversation {
         if !capture.plan.acknowledge_playback(id, clicked)? {
             return Ok(());
         }
-        let capture = self.pending_capture.take().unwrap();
+        let mut capture = self.pending_capture.take().unwrap();
+        capture.plan.commit_ordered_images(&mut scene.captures);
         scene.backgrounds = capture.backgrounds;
         scene.redisplay(inn_state, status, self.selected_slot());
         self.seek_with_work(

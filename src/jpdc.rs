@@ -58,6 +58,7 @@ struct Copy {
     origin: (u32, u32),
     size: (u32, u32),
     initial_timeline: bool,
+    ordered: bool,
 }
 
 #[derive(Clone)]
@@ -67,6 +68,7 @@ pub(crate) struct Plan {
     playback: Option<crate::eb_timeline::Plan>,
     backdrop_paths: Option<Rc<Vec<String>>>,
     best_effort: bool,
+    ordered_images: Option<Captures>,
 }
 
 fn next_id() -> u64 {
@@ -84,16 +86,19 @@ impl Plan {
     ) -> Result<Option<Self>> {
         let mut bytes = 0usize;
         let mut copies = Vec::new();
-        for (path, default_mode, initial_timeline) in
+        for (path, default_mode, initial_timeline, ordered) in
             effect_booster::capture_sources(root, wsn, paths, allow_initial)?
         {
             if copies.len() >= BATCH_LIMIT {
                 return Err("too many JPDC recipes in one background change".into());
             }
-            if copies
+            if let Some(copy) = copies
                 .iter()
-                .any(|copy: &Copy| copy.path.eq_ignore_ascii_case(&path))
+                .find(|copy: &&Copy| copy.path.eq_ignore_ascii_case(&path))
             {
+                if initial_timeline || copy.initial_timeline {
+                    return Err("repeated JPDC capture in an ordered background change".into());
+                }
                 continue;
             }
             let recipe = effect_booster::read_capture_recipe(root, wsn, &path)?;
@@ -137,6 +142,7 @@ impl Plan {
                 origin,
                 size,
                 initial_timeline,
+                ordered,
             });
         }
         if copies.is_empty() {
@@ -148,6 +154,7 @@ impl Plan {
             playback: None,
             backdrop_paths: None,
             best_effort: false,
+            ordered_images: None,
         }))
     }
 
@@ -162,7 +169,7 @@ impl Plan {
             if !captures.blend_capture
                 || plan.copies.len() != 1
                 || !plan.copies[0].initial_timeline
-                || plan.copies[0].mode != 1
+                || plan.copies[0].mode != if plan.copies[0].ordered { 2 } else { 1 }
             {
                 return Err("unsupported mixed JPDC and animated JPY1 capture".into());
             }
@@ -180,6 +187,7 @@ impl Plan {
                 copies: Vec::new(),
                 playback: None,
                 best_effort: false,
+                ordered_images: None,
                 backdrop_paths: Some(Rc::new(
                     paths.iter().map(|path| (*path).to_owned()).collect(),
                 )),
@@ -198,6 +206,7 @@ impl Plan {
             playback: Some(plan),
             backdrop_paths: None,
             best_effort: false,
+            ordered_images: None,
         }
     }
 
@@ -211,6 +220,18 @@ impl Plan {
 
     pub(crate) fn allow_legacy_redisplay_fallback(&mut self) {
         self.best_effort = true;
+    }
+
+    pub(crate) fn matches_ordered_path(&self, path: &str) -> bool {
+        self.copies
+            .first()
+            .is_some_and(|copy| copy.ordered && copy.path.eq_ignore_ascii_case(path))
+    }
+
+    pub(crate) fn commit_ordered_images(&mut self, captures: &mut Captures) {
+        if let Some(staged) = self.ordered_images.take() {
+            *captures = staged;
+        }
     }
 
     pub(crate) fn acknowledge_backdrop(
@@ -240,7 +261,20 @@ impl Plan {
             rgba,
         };
         let mut staged = captures.clone();
+        let mut ordered_images = None;
         let try_playback = || {
+            if self.copies.first().is_some_and(|copy| copy.ordered) {
+                let (playback, captured) = effect_booster::ordered_capture_playback(
+                    root,
+                    wsn,
+                    paths.iter().map(String::as_str),
+                    &staged,
+                    image,
+                    self,
+                )?;
+                ordered_images = Some(captured);
+                return playback.ok_or_else(|| "ordered JPDC needs a playback frame".into());
+            }
             if !self.copies.is_empty() {
                 self.install(Some(&image.rgba), &mut staged)?;
             }
@@ -259,6 +293,7 @@ impl Plan {
             Err(error) => return Err(error),
         };
         self.playback = Some(playback);
+        self.ordered_images = ordered_images;
         self.backdrop_paths = None;
         *captures = staged;
         Ok(true)
@@ -326,7 +361,7 @@ impl Plan {
         self.install(None, assets)
     }
 
-    fn install(&self, buffer: Option<&[u8]>, assets: &mut Captures) -> Result<()> {
+    pub(crate) fn install(&self, buffer: Option<&[u8]>, assets: &mut Captures) -> Result<()> {
         let mut images = assets.images.clone();
         for copy in &self.copies {
             let (w, h) = copy.size;

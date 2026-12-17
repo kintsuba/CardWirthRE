@@ -19,7 +19,35 @@ pub(crate) fn playback<'a>(
     captures: &crate::jpdc::Captures,
     backdrop: Option<Image>,
 ) -> Result<Option<crate::eb_timeline::Plan>> {
+    Ok(playback_impl(root, wsn, paths, captures, backdrop, None)?.0)
+}
+
+pub(crate) fn ordered_capture_playback<'a>(
+    root: &Path,
+    wsn: Option<&crate::wsn::Files>,
+    paths: impl IntoIterator<Item = &'a str>,
+    captures: &crate::jpdc::Captures,
+    backdrop: Image,
+    capture: &crate::jpdc::Plan,
+) -> Result<(Option<crate::eb_timeline::Plan>, crate::jpdc::Captures)> {
+    let (timeline, captured) =
+        playback_impl(root, wsn, paths, captures, Some(backdrop), Some(capture))?;
+    Ok((timeline, captured.ok_or("ordered JPDC was not reached")?))
+}
+
+fn playback_impl<'a>(
+    root: &Path,
+    wsn: Option<&crate::wsn::Files>,
+    paths: impl IntoIterator<Item = &'a str>,
+    captures: &crate::jpdc::Captures,
+    backdrop: Option<Image>,
+    ordered: Option<&crate::jpdc::Plan>,
+) -> Result<(
+    Option<crate::eb_timeline::Plan>,
+    Option<crate::jpdc::Captures>,
+)> {
     let mut renderer = Renderer::new(root, wsn, captures)?;
+    renderer.ordered = ordered;
     if backdrop.is_some() {
         // A complete logical-stage recipe can legitimately combine several
         // full-size retouches with a second timed layer (still bounded).
@@ -34,10 +62,13 @@ pub(crate) fn playback<'a>(
             renderer.image(&path, false, false, 0)?;
         }
     }
-    Ok(renderer
-        .timeline
-        .take()
-        .and_then(crate::eb_timeline::Builder::finish))
+    Ok((
+        renderer
+            .timeline
+            .take()
+            .and_then(crate::eb_timeline::Builder::finish),
+        renderer.ordered_images,
+    ))
 }
 
 pub(crate) fn needs_backdrop(
@@ -89,6 +120,8 @@ struct Renderer<'a> {
     active: HashSet<(bool, String)>,
     cache: [Option<Image>; 8],
     timeline: Option<crate::eb_timeline::Builder>,
+    ordered: Option<&'a crate::jpdc::Plan>,
+    ordered_images: Option<crate::jpdc::Captures>,
 }
 
 #[derive(Clone)]
@@ -151,13 +184,21 @@ pub(crate) fn capture_sources<'a>(
     wsn: Option<&crate::wsn::Files>,
     paths: impl IntoIterator<Item = &'a str>,
     allow_initial: bool,
-) -> Result<Vec<(String, u8, bool)>> {
+) -> Result<Vec<(String, u8, bool, bool)>> {
     let empty = crate::jpdc::Captures::default();
     let mut loader = Renderer::new(root, wsn, &empty)?;
     let mut out = Vec::new();
     for (index, path) in paths.into_iter().enumerate() {
         let path = relative("", path, 0)?;
-        loader.find_captures(&path, 2, false, 0, &mut out, allow_initial && index == 0)?;
+        loader.find_captures(
+            &path,
+            2,
+            false,
+            0,
+            &mut out,
+            allow_initial && index == 0,
+            false,
+        )?;
     }
     Ok(out)
 }
@@ -169,8 +210,9 @@ impl<'a> Renderer<'a> {
         mode: u8,
         temporal: bool,
         depth: u8,
-        out: &mut Vec<(String, u8, bool)>,
+        out: &mut Vec<(String, u8, bool, bool)>,
         initial: bool,
+        ordered: bool,
     ) -> Result<()> {
         if depth > 6 {
             return Err("excessive nested JPDC capture search".into());
@@ -178,12 +220,12 @@ impl<'a> Renderer<'a> {
         self.step()?;
         match extension(path).as_str() {
             "jpdc" => {
-                if temporal && !initial {
+                if temporal && !initial && !ordered {
                     return Err(
                         "JPDC in an animated JPY1 needs ordered EffectBooster playback".into(),
                     );
                 }
-                out.push((path.to_owned(), mode, temporal));
+                out.push((path.to_owned(), mode, temporal, ordered));
             }
             "jpy1" => {
                 if !self.active.insert((false, path.to_lowercase())) {
@@ -214,11 +256,21 @@ impl<'a> Renderer<'a> {
                         .any(|(_, sec)| int(sec, "animation", 0) != 0 || int(sec, "wait", 0) != 0);
                 // [init] loads before JPY1 initializes the named-part default.
                 let mut pristine = initial && depth == 0;
+                let mut safe_prefix = pristine;
+                let mut accumulated = false;
                 for (section, sec) in &sections {
                     // Only the first named part of the first EB cell can read the
                     // original stage in an animated recipe. No previous part may
                     // have drawn, waited, made a capture, or started a nested script.
                     let can_use_initial = pristine && section != "init";
+                    let can_use_ordered = safe_prefix && accumulated && section != "init";
+                    let animation = int(sec, "animation", 0);
+                    accumulated |= animation == 1;
+                    safe_prefix &= matches!(animation, 0 | 1)
+                        && (section != "init" || animation == 0 && !sec.contains_key("filename"))
+                        && sec
+                            .get("filename")
+                            .is_none_or(|p| !matches!(extension(p).as_str(), "jpdc" | "jpy1"));
                     pristine &= section == "init"
                         && int(sec, "animation", 0) == 0
                         && int(sec, "wait", 0) == 0
@@ -238,11 +290,16 @@ impl<'a> Renderer<'a> {
                     let part = relative(path, file, up)?;
                     self.find_captures(
                         &part,
-                        if section == "init" { 2 } else { 1 },
+                        if section == "init" || can_use_ordered {
+                            2
+                        } else {
+                            1
+                        },
                         dynamic,
                         depth + 1,
                         out,
                         can_use_initial && extension(file) == "jpdc",
+                        can_use_ordered && extension(file) == "jpdc",
                     )?;
                 }
                 self.active.remove(&(false, path.to_lowercase()));
@@ -270,6 +327,8 @@ impl<'a> Renderer<'a> {
             active: HashSet::new(),
             cache: std::array::from_fn(|_| None),
             timeline: None,
+            ordered: None,
+            ordered_images: None,
         })
     }
 
@@ -468,9 +527,30 @@ impl<'a> Renderer<'a> {
     fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
         let ext = extension(name);
         if !skin {
-            if let Some(captured) = self.captures.get(name) {
-                self.charge(captured.w, captured.h)?;
-                let mut image = self.captures.get(name).unwrap().clone();
+            if self
+                .ordered
+                .is_some_and(|plan| plan.matches_ordered_path(name))
+            {
+                let mut images = self.captures.clone();
+                let stage = self
+                    .timeline
+                    .as_ref()
+                    .ok_or("missing ordered JPDC timeline")?
+                    .accumulated_pixels();
+                self.ordered
+                    .take()
+                    .unwrap()
+                    .install(Some(stage), &mut images)?;
+                self.ordered_images = Some(images);
+            }
+            if let Some(mut image) = self
+                .ordered_images
+                .as_ref()
+                .unwrap_or(self.captures)
+                .get(name)
+                .cloned()
+            {
+                self.charge(image.w, image.h)?;
                 if mask {
                     image.key();
                 }

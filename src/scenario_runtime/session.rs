@@ -350,6 +350,7 @@ impl Session {
             return Ok(view);
         }
         let mut state = self.state.clone();
+        capture.plan.commit_ordered_images(&mut state.captures);
         state.backgrounds = capture.backgrounds.clone();
         if capture.redisplay {
             state.redisplay_classic()?;

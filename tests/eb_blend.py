@@ -314,6 +314,80 @@ def verify_classic_redisplay(folder):
             assert c.result("choose", id=0)["message"] == "Still visible"
 
 
+def verify_accumulated_capture(folder, explicit):
+    from effect_booster import png_pixels
+    summary = setup(folder)
+    (folder / "Capture.jpdc").write_text(
+        "[jpdc:init]\n" + ("copymode=2\n" if explicit else "")
+        + "clip=5,8,3,1\nsavefilename=Memory.bmp\n", encoding="ascii")
+    (folder / "effect.jpy1").write_text("""[init]
+backwidth=10
+backheight=10
+[red]
+width=1
+height=1
+color=#ff0000
+visible=0
+transparent=0
+animation=1
+animeposition=5,8
+wait=12
+[green]
+width=1
+height=1
+color=#00ff00
+visible=0
+transparent=0
+animation=1
+animeposition=6,8
+wait=18
+[capture]
+filename=Capture.jpdc
+visible=1
+transparent=0
+animation=3
+animeposition=10,12
+wait=-1
+[future]
+width=1
+height=1
+color=#ff00ff
+visible=0
+transparent=0
+animation=1
+animeposition=7,8
+wait=23
+""", encoding="ascii")
+    before = snapshot(folder)
+    expected = [[(255,0,0,255), (0,255,0,255), (22,33,44,255)]]
+    with Client() as c:
+        c.result("start", path=str(summary), member_levels=[2], capture_stage=True,
+                 effect_booster_playback=True, effect_booster_blend_capture=True)
+        original = c.result("choose", id=0)
+        assert original["capture_kind"] == "effect_booster_backdrop"
+        frame = c.result("ack_capture", **capture_request(original, stage((22,33,44,255))))
+        assert frame["effect_booster_wait_ms"] == 12 and "effect_booster_epoch" not in frame
+        assert "error" in c.send("effect_booster_image", path="Memory.bmp")
+        frame = ack(c, frame)
+        assert frame["effect_booster_wait_ms"] == 18
+        frame = ack(c, frame)
+        assert frame["effect_booster_wait_requires_click"]
+        pixels = overlay_pixels(frame)
+        # Frame transports only changed pixels; the blue third pixel already
+        # exists in the retained logical backdrop at its destination.
+        assert pixels[-1][-2:] == expected[0][:2]
+        assert "error" in c.send("save_adventure")
+        assert "error" in c.send("effect_booster_image", path="Memory.bmp")
+        frame = ack(c, frame, True)
+        assert frame["effect_booster_wait_ms"] == 23
+        final = ack(c, frame)
+        assert final["message"] == "After" and final["effect_booster_epoch"] == 1
+        assert png_pixels(c.send("effect_booster_image", path="Memory.bmp")) == expected
+        assert png_pixels(c.send("effect_booster_image", path="Capture.jpdc")) == expected
+        assert "error" in c.send("ack_capture", **capture_request(original, stage((0,0,0,255))))
+    assert snapshot(folder) == before
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--thunder-directory", type=Path)
@@ -330,6 +404,10 @@ if __name__ == "__main__":
         initial.mkdir()
         verify_initial_capture(initial)
         verify_classic_redisplay(root / "redisplay")
+        for explicit in (True, False):
+            ordered = root / f"ordered-{explicit}"
+            ordered.mkdir()
+            verify_accumulated_capture(ordered, explicit)
         if args.thunder_directory:
             authored = root / "thunder"
             authored.mkdir()

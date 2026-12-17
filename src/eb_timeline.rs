@@ -101,6 +101,10 @@ impl Builder {
         self.backdrop.is_some()
     }
 
+    pub(crate) fn accumulated_pixels(&self) -> &[u8] {
+        &self.permanent.rgba
+    }
+
     pub(crate) fn finish(self) -> Option<Plan> {
         (!self.frames.is_empty()).then(|| Plan {
             frames: Rc::new(self.frames),
