@@ -316,7 +316,12 @@ def verify_classic_redisplay(folder):
 
 def verify_accumulated_capture(folder, explicit):
     from effect_booster import png_pixels
+    from jpdc_checkpoint import make_inn
     summary = setup(folder)
+    inn = folder.parent / (folder.name + ".json")
+    make_inn(inn)
+    config = dict(inn_path=str(inn), capture_stage=True, effect_booster_playback=True,
+                  effect_booster_blend_capture=True)
     (folder / "Capture.jpdc").write_text(
         "[jpdc:init]\n" + ("copymode=2\n" if explicit else "")
         + "clip=5,8,3,1\nsavefilename=Memory.bmp\n", encoding="ascii")
@@ -361,8 +366,7 @@ wait=23
     before = snapshot(folder)
     expected = [[(255,0,0,255), (0,255,0,255), (22,33,44,255)]]
     with Client() as c:
-        c.result("start", path=str(summary), member_levels=[2], capture_stage=True,
-                 effect_booster_playback=True, effect_booster_blend_capture=True)
+        c.result("start", path=str(summary), member_levels=[2], **config)
         original = c.result("choose", id=0)
         assert original["capture_kind"] == "effect_booster_backdrop"
         frame = c.result("ack_capture", **capture_request(original, stage((22,33,44,255))))
@@ -385,6 +389,11 @@ wait=23
         assert png_pixels(c.send("effect_booster_image", path="Memory.bmp")) == expected
         assert png_pixels(c.send("effect_booster_image", path="Capture.jpdc")) == expected
         assert "error" in c.send("ack_capture", **capture_request(original, stage((0,0,0,255))))
+        assert c.result("suspend")["phase"] == "suspended"
+    with Client() as c:
+        restored = c.result("resume", **config)
+        assert restored["message"] == "After" and not restored.get("effect_booster_frame_id")
+        assert png_pixels(c.send("effect_booster_image", path="Memory.bmp")) == expected
     assert snapshot(folder) == before
 
 
