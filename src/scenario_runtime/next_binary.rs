@@ -101,6 +101,19 @@ pub(super) fn read_next_cast_card(
     kind: u8,
     owner_level: u8,
 ) -> Result<CombatCard, String> {
+    read_cast_card_record(input, kind, Some(owner_level))
+}
+
+// Saved personal backpacks carry the actual use count, independent of cast level.
+pub(crate) fn read_personal_card(input: &mut &[u8], kind: u8) -> Result<Option<u32>, String> {
+    read_cast_card_record(input, kind, None).map(|card| card.uses)
+}
+
+fn read_cast_card_record(
+    input: &mut &[u8],
+    kind: u8,
+    owner_level: Option<u8>,
+) -> Result<CombatCard, String> {
     let start = *input;
     if take(input, 3, "NEXT cast card header")? != [0x80, 7, kind] {
         return Err("unsupported NEXT cast card header".into());
@@ -132,10 +145,12 @@ pub(super) fn read_next_cast_card(
             (0, uses, uses)
         }
         5 => {
-            number(input, "NEXT cast card parameter")?;
+            let saved = number(input, "NEXT cast card parameter")?;
             byte(input, "NEXT cast card end flag")?;
             let level = ((first >> 1) as i32) ^ -((first & 1) as i32);
-            let uses = Some(u32::from(skill_use_limit(owner_level, level)));
+            let uses = Some(owner_level.map_or(saved, |level_of_owner| {
+                u32::from(skill_use_limit(level_of_owner, level))
+            }));
             (level, uses, uses)
         }
         6 => {

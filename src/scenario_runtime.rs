@@ -42,6 +42,7 @@ mod event_effect;
 mod event_loop;
 pub(crate) mod inventory;
 mod next_binary;
+pub(crate) use next_binary::read_personal_card;
 pub(crate) fn skip_owned_next_card(input: &mut &[u8], kind: u8, level: u8) -> Result<(), String> {
     read_next_cast_card(input, kind, level).map(|_| ())
 }

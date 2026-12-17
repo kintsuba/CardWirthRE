@@ -757,7 +757,7 @@ Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd 
 {"version":1,"result":{"format":"CardWirthPy","version":1,"name":"風の宿","revision":"…","adventurers":4,"parties":1,"album":1,"cards":9,"skipped_cards":1,"warnings":[{"target":"SkillCard/例.xml 例","reason":"カードを除外します。…"}]}}
 ```
 
-Classicの場合、format は Classic、version は10または11です。NEXTの場合は format が NEXT、version が13です。adventurers は待機と全パーティを合わせた人数、cards は取り込めるカード枚数です。warnings の全項目を提示し、警告がある場合は利用者が同意したときだけ allow_partial を true にします。出力先は元の宿の外にある既存フォルダー内の新しい .json ファイルです。
+Classicの場合、format は Classic、version は10または11です。NEXTの場合は format が NEXT、version が13です。adventurers は待機と全パーティを合わせた人数、cards は取り込めるカード枚数です。NEXTの個人用バックパックは所属パーティの共有荷物袋の末尾に冒険者順で統合します。例として warnings に `{"kind":"merge_personal_backpack","target":"東の一行","reason":"個人用バックパックのカード1枚を、このパーティの共有荷物袋に移します。"}` が入ります。統合分は cards に含め、skipped_cards には含めません。warnings の全項目を提示し、警告がある場合は利用者が同意したときだけ allow_partial を true にします。出力先は元の宿の外にある既存フォルダー内の新しい .json ファイルです。
 
 ```json
 {"version":1,"command":"import_inn","source_path":"C:/Py/Yado/風の宿","inn_path":"C:/Inns/new.json","revision":"…","allow_partial":true}

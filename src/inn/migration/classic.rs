@@ -137,7 +137,7 @@ impl<'a> Records<'a> {
             let convert = || -> Result<BackpackCard, String> {
                 if self.next {
                     let mut rest = data;
-                    let card = next::card(&mut rest, kind, 1, self.root, Some(uses))?;
+                    let card = next::card(&mut rest, kind, Some(1), self.root, Some(uses))?;
                     if !rest.is_empty() {
                         return Err("カードに未対応のデータがあります。".into());
                     }
@@ -357,8 +357,14 @@ pub(super) fn read(
             }
             "wrm" => state.album.push(album(data)?),
             "wpt" => {
+                let mut personal = vec![];
                 let mut p = if next {
-                    next::party(data, root, records.get(&format!("{stem}.wpl"))?)
+                    next::party(
+                        data,
+                        root,
+                        records.get(&format!("{stem}.wpl"))?,
+                        &mut personal,
+                    )
                 } else {
                     read_inn_party(data, Some(root))
                 }
@@ -366,11 +372,17 @@ pub(super) fn read(
                 for m in &mut p.members {
                     register(m, &mut state, report);
                 }
+                let mut backpack = records.stock(p.bag, report, stem)?;
+                if !personal.is_empty() {
+                    report.cards += personal.len();
+                    report.warnings.push(json!({"kind":"merge_personal_backpack","target":p.name,"reason":format!("個人用バックパックのカード{}枚を、このパーティの共有荷物袋に移します。",personal.len())}));
+                    backpack.extend(personal);
+                }
                 let party = Party {
                     money: p.money,
                     name: Some(p.name),
                     members: Some(p.members),
-                    backpack: records.stock(p.bag, report, stem)?,
+                    backpack,
                 };
                 if selected == stem.to_lowercase() {
                     state.party = party;

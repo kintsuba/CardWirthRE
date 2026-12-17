@@ -42,6 +42,25 @@ def run(root):
     profile = data["party"]["members"][0]["source_profile"]
     assert profile["original_coupons"] == [["称号", 1]] * 2
     assert inventory["result"]["backpack"][0]["remaining_uses"] == 2, inventory
+    # One shared copy, two personal copies and the equipped item must stay distinct.
+    marker = b"\0\2" + field("称号")
+    assert body.count(marker) == 1
+    personal = b"\2\3" + item + b"\3" + item + marker[1:]
+    party.write_bytes(body.replace(marker, personal))
+    merged = engine_requests(inspect)[0]["result"]
+    assert merged["cards"] == 4 and merged["skipped_cards"] == 0, merged
+    warning, = merged["warnings"]
+    assert warning["kind"] == "merge_personal_backpack" and warning["target"] == "隊"
+    target = root / "merged.json"
+    request = dict(create, inn_path=str(target), revision=merged["revision"])
+    assert "error" in engine_requests(request)[0] and not target.exists()
+    created, inv = engine_requests(dict(request, allow_partial=True),
+                                   dict(command="inn_inventory", inn_path=str(target)))
+    assert "result" in created, created
+    assert [c["remaining_uses"] for c in inv["result"]["backpack"]] == [2, 3, 3], inv
+    assert len(inv["result"]["pockets"][0]) == 1
+    party.write_bytes(body.replace(marker, b"\1\5" + item + marker[1:]))
+    assert "error" in engine_requests(inspect)[0]
     for bad in (body[:-1], body[:-13] + number(123) + bytes(9), body + b"\1"):
         party.write_bytes(bad)
         assert "error" in engine_requests(inspect)[0]

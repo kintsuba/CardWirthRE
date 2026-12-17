@@ -6,12 +6,17 @@ use crate::scenario_runtime::{number, signed_number, skip_owned_next_card, text,
 pub(super) fn card(
     input: &mut &[u8],
     kind: u8,
-    level: u8,
+    level: Option<u8>,
     root: &Path,
     uses: Option<u32>,
 ) -> Result<BackpackCard, String> {
     let start = *input;
-    skip_owned_next_card(input, kind, level)?;
+    let personal_uses = if let Some(owner_level) = level {
+        skip_owned_next_card(input, kind, owner_level)?;
+        None
+    } else {
+        crate::scenario_runtime::read_personal_card(input, kind)?
+    };
     let raw = &start[..start.len() - input.len()];
     let mut h = &raw[3..];
     read_field(&mut h, "絵柄")?;
@@ -26,7 +31,10 @@ pub(super) fn card(
             wid: raw.into(),
             wsn: None,
             learned: false,
-            remaining_uses: None,
+            remaining_uses: personal_uses
+                .map(u8::try_from)
+                .transpose()
+                .map_err(|_| "技能の使用回数が大きすぎます。")?,
             return_uses: None,
         })
     } else {
@@ -37,6 +45,7 @@ pub(super) fn card(
             origin,
             next_wid: raw.into(),
             remaining_uses: if kind == 3 {
+                // Inline items already encode their remaining uses in the WID.
                 uses.filter(|v| *v > 0)
             } else {
                 None
@@ -52,7 +61,7 @@ pub(super) fn card(
     Ok(card)
 }
 
-fn member(d: &mut &[u8], root: &Path) -> Result<Member, String> {
+fn member(d: &mut &[u8], root: &Path, personal: &mut Vec<BackpackCard>) -> Result<Member, String> {
     if take(d, 3, "NEXT冒険者")? != [128, 7, 0] {
         return Err("未対応のNEXT冒険者形式です。".into());
     }
@@ -97,7 +106,7 @@ fn member(d: &mut &[u8], root: &Path) -> Result<Member, String> {
     let mut next_attachments = vec![];
     for kind in [3, 5, 6] {
         for _ in 0..number(d, "所有カード数")? {
-            match card(d, kind, level, root, None)? {
+            match card(d, kind, Some(level), root, None)? {
                 BackpackCard::NextItem(i) => items.push(EquippedItem::Next(i)),
                 BackpackCard::NextSkill(s) => skills.push(s),
                 BackpackCard::NextBeast(b) => {
@@ -107,7 +116,13 @@ fn member(d: &mut &[u8], root: &Path) -> Result<Member, String> {
             }
         }
     }
-    take(d, 1, "称号見出し")?;
+    for _ in 0..number(d, "個人用バックパックの枚数")? {
+        let kind = take(d, 1, "個人用バックパックのカード種別")?[0];
+        personal.push(
+            card(d, kind, None, root, None)
+                .map_err(|e| format!("{name}の個人用バックパックを読み込めません。{e}"))?,
+        );
+    }
     let mut coupons = BTreeMap::new();
     let mut original_coupons = vec![];
     for _ in 0..number(d, "称号数")? {
@@ -145,14 +160,19 @@ fn member(d: &mut &[u8], root: &Path) -> Result<Member, String> {
     })
 }
 
-pub(super) fn party(mut d: &[u8], root: &Path, mut h: &[u8]) -> Result<InnParty, String> {
+pub(super) fn party(
+    mut d: &[u8],
+    root: &Path,
+    mut h: &[u8],
+    personal: &mut Vec<BackpackCard>,
+) -> Result<InnParty, String> {
     let n = count(&mut d)?;
     if !(71..=76).contains(&n) {
         return Err("NEXTのパーティ人数が不正です。".into());
     }
     let mut members = vec![];
     for _ in 70..n {
-        members.push(member(&mut d, root)?)
+        members.push(member(&mut d, root, personal)?)
     }
     if take(&mut d, 1, "消失者")? != [0] {
         return Err("消失者の記録は未対応です。".into());
