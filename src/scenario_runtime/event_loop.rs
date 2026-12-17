@@ -90,24 +90,47 @@ impl EventState {
         cells: &[Rc<BackgroundCell>],
         classic: bool,
     ) -> Result<Option<DeferredCapture>, String> {
-        if !self.capture_stage {
+        if !self.capture_stage && !self.captures.playback {
             return Ok(None);
         }
-        let paths = cells.iter().filter_map(|cell| {
-            cell.capture_recipe_path(|name| {
-                self.variables
-                    .as_ref()
-                    .and_then(|v| v.flags.get(name))
-                    .is_none_or(|flag| flag.value)
+        let paths = cells
+            .iter()
+            .filter_map(|cell| {
+                cell.capture_recipe_path(|name| {
+                    self.variables
+                        .as_ref()
+                        .and_then(|v| v.flags.get(name))
+                        .is_none_or(|flag| flag.value)
+                })
             })
-        });
-        let Some(plan) = crate::jpdc::Plan::read(
-            &self.directory,
-            self.wsn_files.as_deref(),
-            paths,
-            self.classic_compatibility.jpdc_before_1_30,
-        )?
-        else {
+            .collect::<Vec<_>>();
+        let capture = if self.capture_stage {
+            crate::jpdc::Plan::read(
+                &self.directory,
+                self.wsn_files.as_deref(),
+                paths.iter().copied(),
+                self.classic_compatibility.jpdc_before_1_30,
+            )?
+        } else {
+            None
+        };
+        let playback = if self.captures.playback {
+            crate::effect_booster::playback(
+                &self.directory,
+                self.wsn_files.as_deref(),
+                paths.iter().copied(),
+                &self.captures,
+            )?
+            .map(crate::jpdc::Plan::playback)
+        } else {
+            None
+        };
+        if capture.is_some() && playback.is_some() {
+            return Err(
+                "mixed JPDC and timed JPY1 in one background change is not supported".into(),
+            );
+        }
+        let Some(plan) = capture.or(playback) else {
             return Ok(None);
         };
         if !plan.needs_client() {
@@ -135,7 +158,7 @@ impl EventState {
                 .as_ref()
                 .is_some_and(|card| card.wsn_scope.is_some());
         let mut legacy_work = crate::script_wait::Work::default();
-        let work = if self.yield_waits || self.capture_stage {
+        let work = if self.yield_waits || self.capture_stage || self.captures.playback {
             continuing
         } else {
             &mut legacy_work
@@ -189,7 +212,7 @@ impl EventState {
             }
             if self.classic && !wsn {
                 event::check_classic_work(work.actions)?;
-            } else if (self.yield_waits || self.capture_stage)
+            } else if (self.yield_waits || self.capture_stage || self.captures.playback)
                 && !wsn
                 && work.actions > crate::wsn::EVENT_ACTION_LIMIT
             {

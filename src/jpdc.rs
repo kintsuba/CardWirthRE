@@ -19,6 +19,7 @@ type Result<T> = std::result::Result<T, String>;
 pub(crate) struct Captures {
     images: HashMap<String, Rc<Image>>,
     epoch: u32,
+    pub(crate) playback: bool,
 }
 
 impl Captures {
@@ -57,6 +58,7 @@ struct Copy {
 pub(crate) struct Plan {
     id: u64,
     copies: Vec<Copy>,
+    playback: Option<crate::eb_timeline::Plan>,
 }
 
 impl Plan {
@@ -127,14 +129,37 @@ impl Plan {
         Ok(Some(Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             copies,
+            playback: None,
         }))
     }
 
+    pub(crate) fn playback(plan: crate::eb_timeline::Plan) -> Self {
+        Self {
+            id: 0,
+            copies: Vec::new(),
+            playback: Some(plan),
+        }
+    }
+
+    pub(crate) fn is_playback(&self) -> bool {
+        self.playback.is_some()
+    }
+
+    pub(crate) fn acknowledge_playback(&mut self, id: u64, clicked: bool) -> Result<bool> {
+        self.playback
+            .as_mut()
+            .ok_or("no pending EffectBooster frame")?
+            .acknowledge(id, clicked)
+    }
+
     pub(crate) fn needs_client(&self) -> bool {
-        self.copies.iter().any(|copy| copy.mode != 3)
+        self.playback.is_some() || self.copies.iter().any(|copy| copy.mode != 3)
     }
 
     pub(crate) fn view(&self) -> Value {
+        if let Some(playback) = &self.playback {
+            return playback.view();
+        }
         json!({
             "phase": "capture_stage", "finished": false, "can_save": false, "capture_id": self.id,
             "capture_mode": self.copies.iter().filter(|copy| copy.mode != 3).map(|copy| copy.mode).max(),
@@ -151,7 +176,7 @@ impl Plan {
         encoded: &str,
         assets: &mut Captures,
     ) -> Result<()> {
-        if id != self.id {
+        if self.playback.is_some() || id != self.id {
             return Err("stale or unknown JPDC capture ID".into());
         }
         if !self.needs_client() || w != u64::from(WIDTH) || h != u64::from(HEIGHT) {

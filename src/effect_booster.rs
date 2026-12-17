@@ -12,6 +12,28 @@ const MAX_PIXELS: u32 = 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 type Section = HashMap<String, String>;
 
+pub(crate) fn playback<'a>(
+    root: &Path,
+    wsn: Option<&crate::wsn::Files>,
+    paths: impl IntoIterator<Item = &'a str>,
+    captures: &crate::jpdc::Captures,
+) -> Result<Option<crate::eb_timeline::Plan>> {
+    let mut renderer = Renderer::new(root, wsn, captures)?;
+    renderer.timeline = Some(crate::eb_timeline::Builder::new());
+    for path in paths.into_iter().filter(|name| extension(name) == "jpy1") {
+        let path = relative("", path, 0)?;
+        if renderer.has_animation(&path, false, 0)? {
+            renderer.timeline.as_mut().unwrap().new_recipe();
+            renderer.cache = std::array::from_fn(|_| None);
+            renderer.image(&path, false, false, 0)?;
+        }
+    }
+    Ok(renderer
+        .timeline
+        .take()
+        .and_then(crate::eb_timeline::Builder::finish))
+}
+
 pub(crate) fn render(
     summary: &Path,
     wsn: Option<&crate::wsn::Files>,
@@ -45,6 +67,7 @@ struct Renderer<'a> {
     steps: u32,
     active: HashSet<(bool, String)>,
     cache: [Option<Image>; 8],
+    timeline: Option<crate::eb_timeline::Builder>,
 }
 
 #[derive(Clone)]
@@ -208,7 +231,93 @@ impl<'a> Renderer<'a> {
             steps: 128,
             active: HashSet::new(),
             cache: std::array::from_fn(|_| None),
+            timeline: None,
         })
+    }
+
+    fn has_animation(&mut self, name: &str, skin: bool, depth: u8) -> Result<bool> {
+        if depth > 6 {
+            return Ok(false);
+        }
+        self.step()?;
+        let sections = match self
+            .read(name, skin, MAX_SCRIPT)
+            .and_then(|bytes| parse(&bytes))
+        {
+            Ok(sections) => sections,
+            Err(reason)
+                if [
+                    "missing EffectBooster resource",
+                    "missing EffectBooster sections",
+                    "missing EffectBooster resource directory",
+                ]
+                .contains(&reason.as_str()) =>
+            {
+                return Ok(false)
+            }
+            Err(reason) => return Err(reason),
+        };
+        if sections
+            .iter()
+            .any(|(_, section)| int(section, "animation", 0) != 0)
+        {
+            return Ok(true);
+        }
+        let dirdepth = sections
+            .iter()
+            .find(|(label, _)| label == "init")
+            .map_or(0, |(_, sec)| int(sec, "dirdepth", 0).clamp(0, 32) as usize);
+        for (_, sec) in &sections {
+            if let Some(path) = sec.get("filename").filter(|p| extension(p) == "jpy1") {
+                let (path, skin) = part_path(name, path, int(sec, "dirtype", 1), dirdepth, skin)?;
+                if self.has_animation(&path, skin, depth + 1)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn record_animation(&mut self, sec: &Section, image: Option<&Image>, init: bool) -> Result<()> {
+        let animation = int(sec, "animation", 0);
+        if animation == 0 || self.timeline.is_none() {
+            return Ok(());
+        }
+        if !matches!(animation, 1..=4)
+            || (animation != 4 && int(sec, "animespeed", 0) != 0)
+            || (animation != 4 && matches!(int(sec, "paintmode", 0), 1 | 2))
+        {
+            return Err(
+                "unsupported EffectBooster timeline operation (mode, speed or blend)".into(),
+            );
+        }
+        let position = sec
+            .contains_key("animeposition")
+            .then(|| list(sec, "animeposition", [0, 0]))
+            .transpose()?;
+        let movement = sec
+            .contains_key("animemove")
+            .then(|| list(sec, "animemove", [0, 0]))
+            .transpose()?;
+        let clip = sec
+            .contains_key("animeclip")
+            .then(|| list(sec, "animeclip", [0; 4]))
+            .transpose()?;
+        let default = if init {
+            [0, 0]
+        } else {
+            list(sec, "position", [0, 0])?
+        };
+        let image = image.filter(|_| int(sec, "paintmode", 0) != 4);
+        self.timeline.as_mut().unwrap().add(
+            animation,
+            int(sec, "wait", 0),
+            image,
+            position,
+            movement,
+            default,
+            clip,
+        )
     }
 
     fn charge(&mut self, w: u32, h: u32) -> Result<()> {
@@ -330,15 +439,36 @@ impl<'a> Renderer<'a> {
                     continue;
                 }
                 self.step()?;
-                if let Some(part) = self.part(name, skin, sec, false, dirdepth, depth)? {
+                let part = self.part(name, skin, sec, false, dirdepth, depth)?;
+                self.record_animation(sec, part.as_ref(), false)?;
+                if let Some(part) = part {
                     if int(sec, "visible", 1) != 0 && int(sec, "paintmode", 0) != 4 {
                         self.charge(part.w, part.h)?;
                         let [x, y] = list(sec, "position", [0, 0])?;
                         base.blit(&part, x, y, int(sec, "paintmode", 0));
+                        if mask && !matches!(int(sec, "paintmode", 0), 1 | 2) {
+                            crate::eb_retouch::mask_pattern(
+                                &mut base.rgba,
+                                base.w,
+                                base.h,
+                                int(sec, "mask", 0),
+                                [x, y, part.w as i32, part.h as i32],
+                            )?;
+                        }
                     }
                 }
             }
-            if mask || int(init, "transparent", 0) != 0 {
+            let (colormap, filter) = (int(init, "colormap", 0), int(init, "filter", 0));
+            apply_retouch(&mut base, colormap, filter)?;
+            let (noise, point) = (int(init, "noise", 0), int(init, "noisepoint", 0));
+            crate::eb_retouch::apply_noise(&mut base.rgba, base.w, base.h, noise, point)?;
+            if int(init, "transparent", 0) != 0
+                && permits_key(colormap, filter, noise, point, int(init, "paintmode", 0))
+            {
+                base.key();
+            }
+            self.record_animation(init, Some(&base), true)?;
+            if mask {
                 base.key();
             }
             return Ok(base);
@@ -372,17 +502,13 @@ impl<'a> Renderer<'a> {
         dirdepth: usize,
         depth: u8,
     ) -> Result<Option<Image>> {
-        for key in [
-            "animation",
-            "wait",
-            "noise",
-            "colormap",
-            "filter",
-            "mask",
-            "exchange",
-            "colorexchange",
-        ] {
+        for key in ["exchange", "colorexchange"] {
             if int(sec, key, 0) != 0 {
+                return Err(format!("unsupported static EffectBooster option: {key}"));
+            }
+        }
+        for key in ["animation", "wait", "colormap", "filter", "noise", "mask"] {
+            if int(sec, key, 0) != 0 && !self.captures.playback {
                 return Err(format!("unsupported static EffectBooster option: {key}"));
             }
         }
@@ -401,13 +527,7 @@ impl<'a> Renderer<'a> {
         let colorkey = int(sec, "transparent", i32::from(!base)) != 0;
         let mut image = if let Some(name) = name {
             let dirtype = int(sec, "dirtype", 1);
-            let (path, skin) = match dirtype {
-                1 => (relative(parent, name, 0)?, in_skin),
-                2 => (relative("", name, 0)?, true),
-                4 => (relative(parent, name, dirdepth)?, in_skin),
-                6 => (relative(parent, name, 1)?, in_skin),
-                _ => return Err("unsupported EffectBooster material directory type".into()),
-            };
+            let (path, skin) = part_path(parent, name, dirtype, dirdepth, in_skin)?;
             self.image(&path, skin, false, depth + 1)?
         } else if let Some(index) = cache_index(int(sec, "loadcache", 0)) {
             let Some(image) = self.cache[index].as_ref() else {
@@ -429,8 +549,9 @@ impl<'a> Renderer<'a> {
         } else {
             return Ok(None);
         };
-        if !base && colorkey {
-            image.key();
+        let (colormap, filter) = (int(sec, "colormap", 0), int(sec, "filter", 0));
+        if !base {
+            apply_retouch(&mut image, colormap, filter)?;
         }
         if int(sec, "mirror", 0) != 0 {
             for row in image.rgba.chunks_exact_mut(image.w as usize * 4) {
@@ -449,6 +570,14 @@ impl<'a> Renderer<'a> {
                         .rgba
                         .swap(y * row + x, (image.h as usize - 1 - y) * row + x);
                 }
+            }
+        }
+        if !base {
+            let (noise, point) = (int(sec, "noise", 0), int(sec, "noisepoint", 0));
+            crate::eb_retouch::apply_noise(&mut image.rgba, image.w, image.h, noise, point)?;
+            if colorkey && permits_key(colormap, filter, noise, point, mode) {
+                let [x, y, _, _] = list(sec, "clip", [0; 4])?;
+                image.key_at(x, y);
             }
         }
         let turn = int(sec, "turn", 0);
@@ -490,6 +619,16 @@ impl<'a> Renderer<'a> {
             self.charge(w, h)?;
             image = image.map(w, h, |x, y| (x * image.w / w, y * image.h / h));
         }
+        if !base {
+            let (noise, point) = (int(sec, "noise", 0), int(sec, "noisepoint", 0));
+            crate::eb_retouch::mask_part(
+                &mut image.rgba,
+                image.w,
+                image.h,
+                int(sec, "mask", 0),
+                colorkey && !permits_key(colormap, filter, noise, point, mode),
+            )?;
+        }
         if mode == 3 {
             let alpha = int(sec, "alpha", 0).clamp(0, 255) as u16;
             for pix in image.rgba.chunks_exact_mut(4) {
@@ -502,6 +641,31 @@ impl<'a> Renderer<'a> {
         }
         Ok(Some(image))
     }
+}
+
+fn part_path(
+    parent: &str,
+    name: &str,
+    dirtype: i32,
+    dirdepth: usize,
+    in_skin: bool,
+) -> Result<(String, bool)> {
+    Ok(match dirtype {
+        1 => (relative(parent, name, 0)?, in_skin),
+        2 => (relative("", name, 0)?, true),
+        4 => (relative(parent, name, dirdepth)?, in_skin),
+        6 => (relative(parent, name, 1)?, in_skin),
+        _ => return Err("unsupported EffectBooster material directory type".into()),
+    })
+}
+
+fn apply_retouch(image: &mut Image, colormap: i32, filter: i32) -> Result<()> {
+    crate::eb_retouch::apply(&mut image.rgba, image.w, image.h, colormap, filter)
+}
+
+fn permits_key(colormap: i32, filter: i32, noise: i32, point: i32, paintmode: i32) -> bool {
+    crate::eb_retouch::permits_colorkey(colormap, filter, paintmode)
+        && crate::eb_retouch::noise_permits_colorkey(noise, point, paintmode)
 }
 
 fn cache_index(n: i32) -> Option<usize> {
@@ -629,14 +793,22 @@ fn color(sec: &Section, key: &str) -> Result<[u8; 4]> {
 }
 impl Image {
     fn key(&mut self) {
-        let rgb = [self.rgba[0], self.rgba[1], self.rgba[2]];
+        self.key_at(0, 0)
+    }
+    fn key_at(&mut self, x: i32, y: i32) {
+        let index = if (0..self.w as i32).contains(&x) && (0..self.h as i32).contains(&y) {
+            ((y as u32 * self.w + x as u32) * 4) as usize
+        } else {
+            0
+        };
+        let rgb: [u8; 3] = self.rgba[index..index + 3].try_into().unwrap();
         for p in self.rgba.chunks_exact_mut(4) {
             if p[..3] == rgb {
                 p[3] = 0;
             }
         }
     }
-    fn map(&self, w: u32, h: u32, coords: impl Fn(u32, u32) -> (u32, u32)) -> Self {
+    pub(crate) fn map(&self, w: u32, h: u32, coords: impl Fn(u32, u32) -> (u32, u32)) -> Self {
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
             for x in 0..w {
@@ -647,7 +819,7 @@ impl Image {
         }
         Self { w, h, rgba }
     }
-    fn blit(&mut self, part: &Self, x: i32, y: i32, mode: i32) {
+    pub(crate) fn blit(&mut self, part: &Self, x: i32, y: i32, mode: i32) {
         for yy in 0..part.h {
             let dest_y = y.saturating_add(yy as i32);
             if !(0..self.h as i32).contains(&dest_y) {
@@ -680,7 +852,7 @@ impl Image {
             }
         }
     }
-    fn png(&self) -> Result<Vec<u8>> {
+    pub(crate) fn png(&self) -> Result<Vec<u8>> {
         let mut zlib = ZlibEncoder::new(Vec::new(), Compression::fast());
         for row in self.rgba.chunks_exact(self.w as usize * 4) {
             zlib.write_all(&[0])

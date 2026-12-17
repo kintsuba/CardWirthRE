@@ -1,4 +1,6 @@
 mod cards;
+mod eb_retouch;
+mod eb_timeline;
 mod effect_booster;
 mod event;
 mod event_commands;
@@ -117,6 +119,7 @@ fn open_event(
     visual_playback: bool,
     yield_waits: bool,
     capture_stage: bool,
+    effect_booster_playback: bool,
 ) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
@@ -129,6 +132,7 @@ fn open_event(
     scene.visual_playback = visual_playback;
     scene.yield_waits = yield_waits;
     scene.capture_stage = capture_stage;
+    scene.captures.playback = effect_booster_playback;
     if let Some(mut files) = wsn_files {
         files.canonicalize_path()?;
         scene.wsn_variables = wsn::read_variables(&files)?;
@@ -499,7 +503,10 @@ fn advance_area_with_budget(
         scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
     let mut result = view(session)?;
-    if matches!(result["phase"].as_str(), Some("wait" | "capture_stage")) {
+    if matches!(
+        result["phase"].as_str(),
+        Some("wait" | "capture_stage" | "effect_booster_playback")
+    ) {
         session.wait_area_budget = *area_budget;
     }
     if session.scene.visual_playback {
@@ -610,7 +617,10 @@ fn finish_area_action_with_budget(
         return Ok(result);
     }
     if result["phase"] != "area" {
-        if matches!(result["phase"].as_str(), Some("wait" | "capture_stage")) {
+        if matches!(
+            result["phase"].as_str(),
+            Some("wait" | "capture_stage" | "effect_booster_playback")
+        ) {
             session.wait_area_budget = *area_budget;
             if result["battle"].is_null() {
                 result["scene_cards"] = json!(visible_cards_view(session)?);
@@ -765,6 +775,13 @@ fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
                 view
             })
             .collect())
+}
+
+fn clear_effect_booster_after_playback(mut view: Value) -> Value {
+    if view["phase"] != "effect_booster_playback" {
+        view["effect_booster_clear_overlay"] = true.into();
+    }
+    view
 }
 
 fn area_view(session: &AreaSession) -> Result<Value, String> {
@@ -1170,9 +1187,11 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 let (mut opened, result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
                 opened.scene.yield_waits = req["yield_waits"] == true;
                 opened.scene.capture_stage = req["capture_stage"] == true;
+                opened.scene.captures.playback = req["effect_booster_playback"] == true;
                 if let Some(battle) = &mut opened.battle {
                     battle.set_yield_waits(opened.scene.yield_waits);
                     battle.set_capture_stage(opened.scene.capture_stage);
+                    battle.set_effect_booster_playback(opened.scene.captures.playback);
                 }
                 *session = Some(Session::Area(opened));
                 return Ok(result);
@@ -1180,6 +1199,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             let (mut opened, title, mut result) = scenario_runtime::resume_next(inn, enable_visual_playback)?;
             opened.set_yield_waits(req["yield_waits"] == true);
             opened.set_capture_stage(req["capture_stage"] == true);
+            opened.set_effect_booster_playback(req["effect_booster_playback"] == true);
             result["scenario_path"] = json!(opened.summary_path());
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
@@ -1336,6 +1356,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     req["visual_playback"].as_bool().unwrap_or(false),
                     command == "start" && req["yield_waits"] == true,
                     command == "start" && req["capture_stage"] == true,
+                    command == "start" && req["effect_booster_playback"] == true,
                 )?;
                 let result = next_view(&summary.title, result, &opened);
                 if command == "start" {
@@ -1388,6 +1409,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 req["visual_playback"].as_bool().unwrap_or(false),
                 command == "start" && req["yield_waits"] == true,
                 command == "start" && req["capture_stage"] == true,
+                command == "start" && req["effect_booster_playback"] == true,
             )?;
             let mut result = advance_area(&mut opened)?;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {
@@ -1529,6 +1551,40 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             result["bgm"] = json!([]);
             result["sounds"] = json!([]);
             Ok(result)
+        }
+        Some("ack_effect_booster_frame") => {
+            let id = req["effect_booster_frame_id"]
+                .as_u64()
+                .ok_or("invalid EffectBooster frame ID")?;
+            let session = match session.as_mut().ok_or("no active session")? {
+                Session::Next { title, session } => {
+                    let result = session
+                        .acknowledge_effect_booster(id, req["effect_booster_clicked"] == true)?;
+                    return Ok(clear_effect_booster_after_playback(next_view(
+                        title, result, session,
+                    )));
+                }
+                Session::Area(session) => session,
+            };
+            let mut budget = session.wait_area_budget;
+            if let Some(mut battle) = session.battle.clone() {
+                let result =
+                    battle.acknowledge_effect_booster(id, req["effect_booster_clicked"] == true)?;
+                return finish_area_action_with_budget(session, battle, result, true, &mut budget)
+                    .map(clear_effect_booster_after_playback);
+            }
+            let mut updated = session.clone();
+            updated.conversation.acknowledge_effect_booster(
+                id,
+                req["effect_booster_clicked"] == true,
+                &mut updated.inn_state,
+                &mut updated.status,
+                &updated.directory,
+                &mut updated.scene,
+            )?;
+            let result = advance_area_with_budget(&mut updated, &mut budget)?;
+            *session = updated;
+            Ok(clear_effect_booster_after_playback(result))
         }
         Some("ack_capture") => {
             let id = req["capture_id"]

@@ -23,6 +23,8 @@ SUITES = (
     "background_inheritance",
     "effect_booster",
     "effect_booster_jptx",
+    "effect_booster_retouch",
+    "eb_timeline",
     "jpdc",
     "suspend_area",
     "script_wait",

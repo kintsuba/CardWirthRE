@@ -13,6 +13,7 @@ pub fn open_next(
     visual_playback: bool,
     yield_waits: bool,
     capture_stage: bool,
+    effect_booster_playback: bool,
 ) -> Result<(Session, Value), String> {
     let party = &mut inn_state.party;
     let saved_size = party.members.as_ref().map(|members| members.len() as u8);
@@ -104,6 +105,7 @@ pub fn open_next(
     state.visual_playback = visual_playback.then(Vec::new);
     state.yield_waits = yield_waits;
     state.capture_stage = capture_stage;
+    state.captures.playback = effect_booster_playback;
     let next_source = inn
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
@@ -267,6 +269,10 @@ impl Session {
         self.state.capture_stage = enabled;
     }
 
+    pub(crate) fn set_effect_booster_playback(&mut self, enabled: bool) {
+        self.state.captures.playback = enabled;
+    }
+
     pub(crate) fn captures(&self) -> &crate::jpdc::Captures {
         &self.state.captures
     }
@@ -289,6 +295,37 @@ impl Session {
             state.redisplay_classic()?;
         }
         self.advance_with_work(state, pending.frames.clone(), work.clone())
+    }
+
+    pub(crate) fn acknowledge_effect_booster(
+        &mut self,
+        id: u64,
+        clicked: bool,
+    ) -> Result<Value, String> {
+        let mut pending = self
+            .pending
+            .clone()
+            .ok_or("no pending EffectBooster frame")?;
+        let PendingInput::Capture(capture, work) = &mut pending.input else {
+            return Err("no pending EffectBooster frame".into());
+        };
+        if !capture.plan.acknowledge_playback(id, clicked)? {
+            let mut view = pending
+                .checkpoint_view
+                .clone()
+                .ok_or("no EffectBooster stage snapshot")?;
+            view.as_object_mut()
+                .unwrap()
+                .extend(capture.plan.view().as_object().unwrap().clone());
+            self.pending = Some(pending);
+            return Ok(view);
+        }
+        let mut state = self.state.clone();
+        state.backgrounds = capture.backgrounds.clone();
+        if capture.redisplay {
+            state.redisplay_classic()?;
+        }
+        self.advance_with_work(state, pending.frames, work.clone())
     }
 
     pub(crate) fn acknowledge_wait(&mut self, id: u64) -> Result<Value, String> {
@@ -819,6 +856,27 @@ impl Session {
                 ) {
                     pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
                 }
+            }
+        }
+        if let Some(pending) = &mut pending {
+            if matches!(&pending.input, PendingInput::Capture(capture, _) if capture.plan.is_playback())
+            {
+                let mut snapshot = view.clone();
+                let object = snapshot.as_object_mut().unwrap();
+                for key in [
+                    "bgm",
+                    "sounds",
+                    "audio",
+                    "embedded_sounds",
+                    "visual_events",
+                    "movements",
+                    "waits_ms",
+                    "effect_booster_overlay",
+                    "effect_booster_clear_overlay",
+                ] {
+                    object.remove(key);
+                }
+                pending.checkpoint_view = Some(snapshot);
             }
         }
         self.state = state;

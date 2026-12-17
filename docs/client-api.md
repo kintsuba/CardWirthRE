@@ -354,6 +354,22 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 日本語の JPTX と、静止画像を重ねる JPY1 に対応します（画像素材のデコード・JPTX の描画は Windows）。参照先は開始したシナリオの素材、またはエンジンに同梱された `ClassicTable` に限ります。待機・一時アニメーションと一部の画像加工は未対応です。JPDC は以下の手順で取得します。対応外の命令や不明な素材は通常の `error` 応答となります。成功時の PNG はおよそ 2 MiB までで、入力・ピクセル・入れ子にも上限があります。
 
+### JPY1 の一時描画・待機
+
+`start` / `resume` に `effect_booster_playback: true` を指定すると、対応するイベントの背景変更を JPY1 の描画順に停止・再開できます。`yield_waits` と `capture_stage` はそれぞれ独立した設定です。従来クライアントはこの指定なしで従来の挙動を維持します。
+
+```json
+{"phase":"effect_booster_playback","finished":false,"can_save":false,"effect_booster_frame_id":21,"effect_booster_wait_ms":1000,"effect_booster_wait_requires_click":false,"effect_booster_overlay":{"x":0,"y":0,"width":74,"height":94,"png_b64":"..."}}
+```
+
+既存の背景・カード状態の上に、透過 PNG を 632 × 420 の論理座標で表示します。PNG はその時点の一時描画全体です（前フレームに加算しません）。`effect_booster_clear_overlay: true` は一時描画を消します。描画と待機が終わったら以下を送ります。クリック待ちでは実際のプレイヤー入力を待ち、`effect_booster_clicked: true` も送ってください。時間待ちはクライアントで待ち、ゼロの場合は描画後にすぐ通知できます。
+
+```json
+{"version":1,"command":"ack_effect_booster_frame","effect_booster_frame_id":21}
+```
+
+ID は一回限りです。`choose` や `ack_wait` では進みません。最後の通知後に背景を確定し、後続のシナリオ処理に進みます。次に JPDC が来る場合は、この確定済み背景をキャプチャしてください。途中の保存・再開はできません。まだ対応していない非ゼロ速度の移動、加算・暗転など下地依存の一時合成、WAV、同一背景変更に混在する動的 JPY1 と JPDC、動的 JPY1 内の JPDC は、このプレビューの対象外です。初期背景の読み込みや背景セルの部分置換に専用の再生境界は追加していません。
+
 ### JPDC でゲーム画面の一部を使う
 
 `start` または `resume` に `capture_stage: true` を指定すると、イベント命令による背景変更で使用する JPDC を処理します。静止 JPY1 内の JPDC も対象です。クライアントは背景変更**前**の応答を使い、ゲーム領域だけを 632 × 420 の RGBA に描画します。ダイアログ、ウィンドウ枠、他のアプリやデスクトップを含めてはいけません。

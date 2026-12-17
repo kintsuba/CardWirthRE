@@ -1,0 +1,235 @@
+"""Drive ordered JPY1 playback and JPDC reuse through the production JSONL entry point."""
+import argparse
+import base64
+from pathlib import Path
+import tempfile
+
+from effect_booster import png_pixels
+from jpdc import snapshot
+from script_wait import Client
+
+
+def overlay_pixels(view):
+    image = view["effect_booster_overlay"]
+    return png_pixels({"result": {"width": image["width"], "height": image["height"], "png": list(base64.b64decode(image["png_b64"]))}})
+
+
+def ack(client, step, click=False):
+    return client.result("ack_effect_booster_frame",
+                         effect_booster_frame_id=step["effect_booster_frame_id"],
+                         effect_booster_clicked=click)
+
+
+def author_background(path):
+    return f"""<Change type="BgImage"><BgImages><BgImage mask="False"><ImagePath>{path}</ImagePath>
+        <Location left="3" top="5"/><Size width="10" height="10"/></BgImage></BgImages></Change>"""
+
+
+def synthetic(folder):
+    (folder / 'Area').mkdir()
+    summary = folder / 'Summary.xml'
+    summary.write_text("""<Summary dataVersion="4"><Property><Name>Ordered JPY</Name>
+    <Author>Verifier</Author><StartAreaId>1</StartAreaId></Property></Summary>""", encoding="utf8")
+    (folder / "timeline.jpy1").write_text("""[init]
+backwidth=10
+backheight=10
+backcolor=#081018
+[first]
+width=3
+height=3
+color=#ff0000
+transparent=0
+position=1,2
+animeposition=12,45
+animeclip=13,46,1,1
+animation=1
+wait=25
+[hold]
+animation=4
+wait=-1
+[temporary]
+width=2
+height=2
+color=#00ff00
+transparent=0
+visible=0
+animeposition=13,46
+animation=2
+wait=30
+[restore]
+width=1
+height=1
+color=#0000ff
+visible=0
+transparent=0
+animeposition=20,19
+animation=3
+""", encoding='ascii')
+    (folder / "nested.jpy1").write_text("""[init]
+filename=timeline.jpy1
+animation=4
+wait=-1
+""", encoding='ascii')
+    (folder / 'Area/Area1.xml').write_text(f"""<Area><Property><Id>1</Id><Name>Stage</Name></Property>
+    <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+    <Change type="BgImage"><BgImages><ColorCell><BlendMode>Normal</BlendMode>
+    <Color r="0" g="0" b="0" a="255"/><Location left="0" top="0"/>
+    <Size width="632" height="420"/></ColorCell></BgImages></Change>
+    <Talk type="Message"><Text>Before</Text></Talk>
+    <Get type="Money" value="7"/>{author_background("nested.jpy1")}
+    <Get type="Money" value="11"/><Talk type="Message"><Text>After</Text></Talk>
+    <Wait value="3"/><Talk type="Message"><Text>After ordinary wait</Text></Talk>
+    </ContentsLine></Contents></Event></Events></Area>""", encoding='utf8')
+    original = snapshot(folder)
+    req = dict(path=str(summary), member_levels=[2], yield_waits=True)
+    with Client() as client:
+        client.result("start", **req)
+        assert client.result("choose", id=0)["message"] == "After"
+    with Client() as client:
+        client.result("start", **req, effect_booster_playback=True)
+        frame = client.result("choose", id=0)
+        assert frame["phase"] == "effect_booster_playback" and frame["can_save"] is False
+        assert frame["money"] == 7 and frame["effect_booster_wait_ms"] == 25
+        assert frame["effect_booster_wait_requires_click"] is False
+        assert not any(layer.get("image_path") == "nested.jpy1" for layer in frame["background_layers"])
+        assert overlay_pixels(frame) == [[(255, 0, 0, 255)]]
+        assert (frame["effect_booster_overlay"]["x"], frame["effect_booster_overlay"]["y"]) == (13, 46)
+        old_id = frame["effect_booster_frame_id"]
+        for command, kwargs in [
+            ("choose", {"id": 0}), ("ack_wait", {"wait_id": old_id}),
+            ("ack_effect_booster_frame", {"effect_booster_frame_id": old_id + 500}),
+        ]:
+            assert "error" in client.send(command, **kwargs)
+        frame = ack(client, frame)
+        assert frame["effect_booster_wait_requires_click"] is True
+        assert frame["effect_booster_wait_ms"] == 0 and frame["money"] == 7
+        assert overlay_pixels(frame) == [[(255,0,0,255)]]
+        assert "error" in client.send("ack_effect_booster_frame", effect_booster_frame_id=old_id)
+        assert "requires explicit click" in client.send("ack_effect_booster_frame",
+            effect_booster_frame_id=frame["effect_booster_frame_id"])["error"]
+        frame=ack(client, frame, True)
+        assert frame["effect_booster_wait_ms"] == 30 and overlay_pixels(frame)[0][0] == (0,255,0,255)
+        frame=ack(client,frame)
+        assert frame["effect_booster_wait_ms"] == 0
+        pixels = overlay_pixels(frame)
+        assert pixels[0][-1] == (0,0,255,255) and pixels[-1][0] == (255,0,0,255)
+        frame=ack(client,frame)
+        assert frame["effect_booster_wait_requires_click"] is True
+        assert "error" in client.send("ack_effect_booster_frame", effect_booster_frame_id=frame["effect_booster_frame_id"])
+        after=ack(client,frame,True)
+        assert after["message"] == "After" and after["money"] == 18 and after["effect_booster_clear_overlay"] is True
+        rendered = png_pixels(client.send("effect_booster_image", path="nested.jpy1"))
+        assert rendered[2][1] == (255,0,0,255) and rendered[0][0] == (8,16,24,255)
+        ordinary = client.result("choose", id=0)
+        assert ordinary["phase"] == "wait" and ordinary["wait_ms"] == 300
+        assert client.result("ack_wait",wait_id=ordinary["wait_id"])["message"] == "After ordinary wait"
+    assert snapshot(folder) == original
+
+
+def binary_fixture(folder, is_next):
+    from coupon_roundtrip import compact, field, next_message, next_node, next_text, node, number
+    from coupon_roundtrip import message, write_classic_area, write_next_area, write_summary
+    write_summary(folder, 70000 if is_next else 40000, "Temporal JPY1")
+    (folder / "hold.jpy1").write_text("[init]\nbackwidth=1\nbackheight=1\nanimation=4\nwait=-1\n", encoding="ascii")
+    coords = number(0) * 2 + number(70001 if is_next else 40001) + number(1)
+    if is_next:
+        payload = compact(1) + coords + bytes(4) + next_text("hold.jpy1") + bytes(3)
+        switch = next_node(8, children=[next_message("After")], payload=payload)
+        write_next_area(folder, next_message("Before", switch))
+    else:
+        payload = number(1) + coords + field("hold.jpy1") + bytes(1) + field("") + bytes(1)
+        switch = node(8, "", [message("", "After")], payload)
+        write_classic_area(folder, message("", "Before", [switch]))
+    with Client() as client:
+        client.result("start", path=str(folder / "Summary.wsm"), effect_booster_playback=True,
+                      member_levels=[2], party_size=1)
+        frame = client.result("choose", id=0)
+        assert frame["phase"] == "effect_booster_playback" and frame["effect_booster_wait_requires_click"]
+        assert "error" in client.send("ack_effect_booster_frame", effect_booster_frame_id=frame["effect_booster_frame_id"])
+        result = ack(client, frame, True)
+        assert result["message"] == "After" and result.get("effect_booster_clear_overlay")
+
+
+def real(summary):
+    before = snapshot(summary.parent)
+    with Client() as client:
+        intro = client.result("start", path=str(summary), capture_stage=True,
+                              effect_booster_playback=True, member_levels=[2]*6)
+        assert intro["phase"]=="message"
+        first = client.result("choose", id=0)
+        assert first["phase"] == "capture_stage" and len(first["capture_paths"]) == 6
+        # Simulated stage pixels: six distinguishable solid portraits at actual PCCell positions.
+        portraits = [(90+i*19, 18+i*21, 20+i*15, 255) for i in range(6)]
+        stage = bytearray(632*420*4)
+        def paint(pixels,x,y):
+            for row, line in enumerate(pixels):
+                offset = ((y+row)*632+x)*4
+                stage[offset:offset+len(line)*4] = b"".join(map(bytes,line))
+        def capture(view):
+            return client.result("ack_capture", capture_id=view["capture_id"], width=632,height=420,
+                                 rgba_b64=base64.b64encode(stage).decode("ascii"))
+        def gray(r,g,b,a):
+            lum=(306*r+601*g+117*b)>>10
+            return (lum,lum,lum,a)
+        expected=[gray(*color) for color in portraits]
+        for i,rgba in enumerate(portraits):
+            paint([[(10,20,30,255) if x<2 or y<2 else rgba for x in range(74)] for y in range(94)],i*75,0)
+        frame=capture(first)
+        ids=set()
+        for i in range(6):
+            assert frame["phase"]=="effect_booster_playback" and frame["effect_booster_epoch"]==1
+            ids.add(frame["effect_booster_frame_id"])
+            assert overlay_pixels(frame)[10][10] == expected[i], (i, overlay_pixels(frame)[10][10],expected[i])
+            frame=ack(client,frame)
+        assert len(ids)==6 and frame["phase"]=="capture_stage" and len(frame["capture_paths"])==6
+        assert frame["capture_mode"]==2 and frame["effect_booster_clear_overlay"] is True
+        assets=[layer for layer in frame["background_layers"] if layer.get("image_path","").lower().endswith("jpy1")]
+        assert len(assets)==6
+        for i,layer in enumerate(assets):
+            assert layer["x"]==i*75 and layer["y"]==95
+            pixels=png_pixels(client.send("effect_booster_image", path=layer["image_path"], mask=layer["mask"]))
+            assert pixels[10][10]==expected[i], (i,pixels[10][10],expected[i],layer)
+            paint(pixels,layer["x"],layer["y"])
+        ready=capture(frame)
+        assert ready["phase"]=="message" and "\u5f79\u5272\u3092\u8a2d\u5b9a" in ready["message"]
+        assert ready["effect_booster_epoch"]==2
+        for i,color in enumerate(expected):
+            pixels=png_pixels(client.send("effect_booster_image", path=f"Material/Material/PC{i+1} - コピー.bmp"))
+            assert pixels[10][10]==color, (i,pixels[10][10],color)
+    assert snapshot(summary.parent)==before
+    print("Real Py opening: six distinct source colors, six ordered filtered tiles, six processed virtual recaptures, role setup.")
+
+
+def actual_wait_asset(path, folder):
+    # Only the authored recipe is reused. We do not claim to have played to its original event.
+    (folder / "Area").mkdir()
+    summary = folder / "Summary.xml"
+    summary.write_text('<Summary dataVersion="4"><Property><Name>Authored wait probe</Name><Author>Verifier</Author><StartAreaId>1</StartAreaId></Property></Summary>',encoding='utf8')
+    (folder / "source.jpy1").write_bytes(path.read_bytes())
+    (folder / "Area/Area1.xml").write_text(f"""<Area><Property><Id>1</Id><Name>Stage</Name></Property>
+    <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+    {author_background("source.jpy1")}<Talk type="Message"><Text>After real wait</Text></Talk>
+    </ContentsLine></Contents></Event></Events></Area>""",encoding='utf8')
+    with Client() as c:
+        frame=c.result("start",path=str(summary),member_levels=[2],effect_booster_playback=True)
+        assert frame["phase"]=="effect_booster_playback" and frame["effect_booster_wait_ms"]==1000
+        assert frame["effect_booster_wait_requires_click"] is False and frame["effect_booster_clear_overlay"] is True
+        assert ack(c,frame)["message"]=="After real wait"
+    print("Real 1-second JPY1 asset: transparent stage, 1000ms boundary, then authored synthetic continuation.")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--real-summary",type=Path)
+    parser.add_argument("--wait-asset",type=Path)
+    args=parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        synthetic(Path(tmp))
+        binary_fixture(Path(tmp)/"classic", False)
+        binary_fixture(Path(tmp)/"next", True)
+    if args.wait_asset:
+        with tempfile.TemporaryDirectory() as tmp:
+            actual_wait_asset(args.wait_asset, Path(tmp))
+    if args.real_summary:
+        real(args.real_summary)
+    print("Ordered JPY1 playback, clipped overlays, timed/click waits, and one-time ack verified.")

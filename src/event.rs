@@ -1234,6 +1234,35 @@ impl Conversation {
         )
     }
 
+    pub(crate) fn acknowledge_effect_booster(
+        &mut self,
+        id: u64,
+        clicked: bool,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        let capture = self
+            .pending_capture
+            .as_mut()
+            .ok_or("no pending EffectBooster frame")?;
+        if !capture.plan.acknowledge_playback(id, clicked)? {
+            return Ok(());
+        }
+        let capture = self.pending_capture.take().unwrap();
+        scene.backgrounds = capture.backgrounds;
+        scene.redisplay(inn_state, status, self.selected_slot());
+        self.seek_with_work(
+            capture.next,
+            inn_state,
+            status,
+            directory,
+            scene,
+            capture.work,
+        )
+    }
+
     fn defer_jpdc_background(
         &mut self,
         directory: &Path,
@@ -1242,26 +1271,49 @@ impl Conversation {
         next: Option<usize>,
         work: &crate::script_wait::Work,
     ) -> Result<bool, String> {
-        if !scene.capture_stage {
+        if !scene.capture_stage && !scene.captures.playback {
             return Ok(false);
         }
-        let paths = cells.iter().filter_map(|cell| {
-            cell.capture_recipe_path(|name| {
-                scene
-                    .flags
-                    .as_ref()
-                    .ok()
-                    .and_then(|flags| flags.get(name))
-                    .is_none_or(|flag| flag.value)
+        let paths = cells
+            .iter()
+            .filter_map(|cell| {
+                cell.capture_recipe_path(|name| {
+                    scene
+                        .flags
+                        .as_ref()
+                        .ok()
+                        .and_then(|flags| flags.get(name))
+                        .is_none_or(|flag| flag.value)
+                })
             })
-        });
-        let Some(plan) = crate::jpdc::Plan::read(
-            directory,
-            scene.wsn_files.as_deref(),
-            paths,
-            scene.compatibility.jpdc_before_1_30,
-        )?
-        else {
+            .collect::<Vec<_>>();
+        let capture = if scene.capture_stage {
+            crate::jpdc::Plan::read(
+                directory,
+                scene.wsn_files.as_deref(),
+                paths.iter().copied(),
+                scene.compatibility.jpdc_before_1_30,
+            )?
+        } else {
+            None
+        };
+        let playback = if scene.captures.playback {
+            crate::effect_booster::playback(
+                directory,
+                scene.wsn_files.as_deref(),
+                paths.iter().copied(),
+                &scene.captures,
+            )?
+            .map(crate::jpdc::Plan::playback)
+        } else {
+            None
+        };
+        if capture.is_some() && playback.is_some() {
+            return Err(
+                "mixed JPDC and timed JPY1 in one background change is not supported".into(),
+            );
+        }
+        let Some(plan) = capture.or(playback) else {
             return Ok(false);
         };
         if !plan.needs_client() {
