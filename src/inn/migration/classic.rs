@@ -137,7 +137,7 @@ impl<'a> Records<'a> {
             let convert = || -> Result<BackpackCard, String> {
                 if self.next {
                     let mut rest = data;
-                    let card = next::card(&mut rest, kind, Some(1), self.root, Some(uses))?;
+                    let card = next::card(&mut rest, kind, 1, self.root, Some(uses))?;
                     if !rest.is_empty() {
                         return Err("カードに未対応のデータがあります。".into());
                     }

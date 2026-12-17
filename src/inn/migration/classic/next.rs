@@ -6,17 +6,12 @@ use crate::scenario_runtime::{number, signed_number, skip_owned_next_card, text,
 pub(super) fn card(
     input: &mut &[u8],
     kind: u8,
-    level: Option<u8>,
+    level: u8,
     root: &Path,
     uses: Option<u32>,
 ) -> Result<BackpackCard, String> {
     let start = *input;
-    let personal_uses = if let Some(owner_level) = level {
-        skip_owned_next_card(input, kind, owner_level)?;
-        None
-    } else {
-        crate::scenario_runtime::read_personal_card(input, kind)?
-    };
+    skip_owned_next_card(input, kind, level)?;
     let raw = &start[..start.len() - input.len()];
     let mut h = &raw[3..];
     read_field(&mut h, "絵柄")?;
@@ -31,10 +26,7 @@ pub(super) fn card(
             wid: raw.into(),
             wsn: None,
             learned: false,
-            remaining_uses: personal_uses
-                .map(u8::try_from)
-                .transpose()
-                .map_err(|_| "技能の使用回数が大きすぎます。")?,
+            remaining_uses: None,
             return_uses: None,
         })
     } else {
@@ -106,7 +98,7 @@ fn member(d: &mut &[u8], root: &Path, personal: &mut Vec<BackpackCard>) -> Resul
     let mut next_attachments = vec![];
     for kind in [3, 5, 6] {
         for _ in 0..number(d, "所有カード数")? {
-            match card(d, kind, Some(level), root, None)? {
+            match card(d, kind, level, root, None)? {
                 BackpackCard::NextItem(i) => items.push(EquippedItem::Next(i)),
                 BackpackCard::NextSkill(s) => skills.push(s),
                 BackpackCard::NextBeast(b) => {
@@ -119,7 +111,7 @@ fn member(d: &mut &[u8], root: &Path, personal: &mut Vec<BackpackCard>) -> Resul
     for _ in 0..number(d, "個人用バックパックの枚数")? {
         let kind = take(d, 1, "個人用バックパックのカード種別")?[0];
         personal.push(
-            card(d, kind, None, root, None)
+            card(d, kind, level, root, None)
                 .map_err(|e| format!("{name}の個人用バックパックを読み込めません。{e}"))?,
         );
     }

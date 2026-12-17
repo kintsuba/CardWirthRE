@@ -162,7 +162,7 @@ pub(crate) fn handle(command: &str, req: &Value) -> Result<Value, String> {
         return Err("確認後に宿が変更されました。もう一度確認してください。".into());
     }
     if !report.warnings.is_empty() && req["allow_partial"] != true {
-        return Err("一部のデータを移行できません。確認と同意が必要です。".into());
+        return Err("移行時の注意事項を確認し、取り込みに同意してください。".into());
     }
     let dest = path("inn_path")?;
     let parent = dest

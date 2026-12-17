@@ -47,7 +47,9 @@ def run(root):
     assert body.count(marker) == 1
     personal = b"\2\3" + item + b"\3" + item + marker[1:]
     party.write_bytes(body.replace(marker, personal))
-    merged = engine_requests(inspect)[0]["result"]
+    preview, = engine_requests(inspect)
+    assert "result" in preview, preview
+    merged = preview["result"]
     assert merged["cards"] == 4 and merged["skipped_cards"] == 0, merged
     warning, = merged["warnings"]
     assert warning["kind"] == "merge_personal_backpack" and warning["target"] == "隊"
@@ -59,6 +61,17 @@ def run(root):
     assert "result" in created, created
     assert [c["remaining_uses"] for c in inv["result"]["backpack"]] == [2, 3, 3], inv
     assert len(inv["result"]["pockets"][0]) == 1
+    skill = bytearray(item[:-7] + bytes([0, 2, 7, 1]))
+    skill[2] = 5
+    party.write_bytes(body.replace(marker, b"\1\5" + skill + marker[1:]))
+    preview, = engine_requests(inspect)
+    assert "result" in preview, preview
+    dest = root / "skill.json"
+    result, = engine_requests(dict(request, inn_path=str(dest), allow_partial=True,
+                                   revision=preview["result"]["revision"]))
+    assert "result" in result, result
+    bag = json.loads(dest.read_bytes())["party"]["backpack"]
+    assert len(bag) == 2 and bytes(bag[1]["next_wid"]) == skill
     party.write_bytes(body.replace(marker, b"\1\5" + item + marker[1:]))
     assert "error" in engine_requests(inspect)[0]
     for bad in (body[:-1], body[:-13] + number(123) + bytes(9), body + b"\1"):
