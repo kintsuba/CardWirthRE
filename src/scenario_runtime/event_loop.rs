@@ -46,8 +46,11 @@ pub(super) struct Choice {
     pub(super) next: Option<Rc<Node>>,
 }
 
+pub(super) const NEXT_EVENT_ACTION_LIMIT: usize = 16_384;
+
 #[derive(Clone)]
 pub(super) struct Pending {
+    pub(super) next_message_actions: usize,
     pub(super) input: PendingInput,
     pub(super) frames: Vec<Frame>,
     pub(super) checkpoint_view: Option<Value>,
@@ -177,7 +180,8 @@ impl EventState {
                 .as_ref()
                 .is_some_and(|card| card.wsn_scope.is_some());
         let mut legacy_work = crate::script_wait::Work::default();
-        let work = if self.yield_waits || self.capture_stage || self.captures.playback {
+        let is_next = !self.classic && !wsn;
+        let work = if is_next || self.yield_waits || self.capture_stage || self.captures.playback {
             continuing
         } else {
             &mut legacy_work
@@ -185,9 +189,15 @@ impl EventState {
         while let Some((frame, callers)) = frames.split_last_mut() {
             self.scenario_ignition = frame.scenario_ignition;
             let has_caller = !callers.is_empty();
+            if is_next {
+                // Older checkpoints may carry NEXT's former cumulative jump count.
+                frame.depth = callers.len();
+            }
             if frame.depth >= 64 {
                 return Err(if self.classic && !wsn {
                     "classic event exceeds supported call depth"
+                } else if is_next {
+                    "NEXT event exceeds supported call depth"
                 } else {
                     "NEXT event jumps exceed supported depth"
                 }
@@ -231,10 +241,7 @@ impl EventState {
             }
             if self.classic && !wsn {
                 event::check_classic_work(work.actions)?;
-            } else if (self.yield_waits || self.capture_stage || self.captures.playback)
-                && !wsn
-                && work.actions > crate::wsn::EVENT_ACTION_LIMIT
-            {
+            } else if is_next && work.actions > NEXT_EVENT_ACTION_LIMIT {
                 return Err("NEXT event exceeds supported action count".into());
             }
             frame.next = Some(Continuation::Children(node.clone()));
@@ -1058,7 +1065,7 @@ impl EventState {
                     let returns = *call && (!classic || !node.children.is_empty());
                     let target_frame = Frame {
                         next: Some(Continuation::Node(start)),
-                        depth: frame.depth + usize::from(returns || (!classic && !wsn)),
+                        depth: frame.depth + usize::from(returns),
                         ..frame.clone()
                     };
                     if returns {
@@ -1097,7 +1104,7 @@ impl EventState {
                     let wid = find_wid(&self.directory, *id, Header::Package)?;
                     let roots = package(&wid).map_err(|error| at(&wid.path, error))?;
                     let target_frame = Frame {
-                        depth: frame.depth + 1,
+                        depth: frame.depth + usize::from(*call),
                         package_path: Some(Rc::from(wid.path.as_path())),
                         checkpoint_source: Some(next_checkpoint::FrameSource::Package(*id)),
                         ..Frame::entry(roots)

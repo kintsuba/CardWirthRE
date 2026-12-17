@@ -1618,6 +1618,42 @@ mod tests {
         };
         assert_eq!(message["message"], "a\nb");
         assert_eq!(message["choices"][0]["label"], "OK");
+        // Ordinary generated scenario event: many local links, but no caller frames.
+        let roots: Roots = (0..=80)
+            .map(|i| {
+                Rc::new(Node {
+                    name: i.to_string(),
+                    children: vec![],
+                    action: if i == 80 {
+                        Action::Start
+                    } else {
+                        Action::Local {
+                            target: (i + 1).to_string(),
+                            call: false,
+                            classic: false,
+                        }
+                    },
+                })
+            })
+            .collect();
+        for yield_waits in [false, true] {
+            preview.yield_waits = yield_waits;
+            let mut frame = Frame::entry(Rc::clone(&roots));
+            frame.depth = 63; // saved by an older engine after many tail transfers
+            let mut work = crate::script_wait::Work::default();
+            assert!(preview.walk(&mut vec![frame], &area, &mut work).is_ok());
+            assert_eq!(work.actions, 81);
+
+            // The same ordinary event must respect the current action budget in either mode.
+            work.actions = super::super::event_loop::NEXT_EVENT_ACTION_LIMIT;
+            let Err(error) =
+                preview.walk(&mut vec![Frame::entry(Rc::clone(&roots))], &area, &mut work)
+            else {
+                panic!("expected the action budget to be enforced");
+            };
+            assert_eq!(error, "NEXT event exceeds supported action count");
+        }
+
         for length in 0..bytes.len() {
             assert!(entry(&bytes[..length]).is_err());
         }

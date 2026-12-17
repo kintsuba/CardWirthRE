@@ -421,7 +421,11 @@ impl Session {
                 frames.last_mut().unwrap().next = state.boolean_branch(node, confirmed)?;
             }
         }
-        self.advance(state, frames)
+        let work = crate::script_wait::Work {
+            actions: pending.next_message_actions,
+            ..Default::default()
+        };
+        self.advance_with_work(state, frames, work)
     }
 
     pub(super) fn advance(
@@ -510,6 +514,7 @@ impl Session {
                     }
                     break (
                         Some(Pending {
+                            next_message_actions: 0,
                             input: PendingInput::Capture(capture, work),
                             frames,
                             checkpoint_view: None,
@@ -527,6 +532,7 @@ impl Session {
                     }
                     break (
                         Some(Pending {
+                            next_message_actions: 0,
                             input: PendingInput::Wait(wait, work),
                             frames,
                             checkpoint_view: None,
@@ -537,8 +543,16 @@ impl Session {
                 }
                 Outcome::Message(choices, view) => {
                     let input = PendingInput::Message(choices);
+                    // Synthesized Continue is a presentation boundary, not a new event.
+                    let next_message_actions =
+                        if !state.classic && view.get("auto_advance_choice").is_some() {
+                            work.actions
+                        } else {
+                            0
+                        };
                     break (
                         Some(Pending {
+                            next_message_actions,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -568,6 +582,7 @@ impl Session {
                     let input = PendingInput::MemberSelection(candidates, node);
                     break (
                         Some(Pending {
+                            next_message_actions: 0,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -583,6 +598,7 @@ impl Session {
                     let input = PendingInput::SkillLearning(learning);
                     break (
                         Some(Pending {
+                            next_message_actions: 0,
                             input,
                             frames,
                             checkpoint_view: None,

@@ -480,9 +480,15 @@ enum SavedInput {
 
 #[derive(Deserialize, Serialize)]
 struct SavedPending {
+    #[serde(default, skip_serializing_if = "actions_zero")]
+    next_message_actions: usize,
     frames: Vec<SavedFrame>,
     input: SavedInput,
     view: Value,
+}
+
+fn actions_zero(actions: &usize) -> bool {
+    *actions == 0
 }
 
 impl SavedPending {
@@ -546,6 +552,7 @@ impl SavedPending {
             }
         };
         Ok(Self {
+            next_message_actions: pending.next_message_actions,
             frames,
             input,
             view: pending
@@ -647,7 +654,11 @@ impl SavedPending {
         if self.view["phase"] != expected {
             return Err("invalid NEXT interaction display phase".into());
         }
+        if self.next_message_actions > super::event_loop::NEXT_EVENT_ACTION_LIMIT {
+            return Err("invalid NEXT checkpoint action count".into());
+        }
         Ok(Pending {
+            next_message_actions: self.next_message_actions,
             input,
             frames,
             checkpoint_view: Some(checkpoint_view(&self.view)),
