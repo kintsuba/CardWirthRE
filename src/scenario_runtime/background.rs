@@ -216,6 +216,21 @@ impl BackgroundCell {
         if !self.is_visible(flag_enabled) {
             return None;
         }
+        self.effect_recipe_path()
+    }
+
+    pub(crate) fn capture_recipe_on_reveal(
+        &self,
+        flag_enabled: impl FnOnce(&str) -> bool,
+    ) -> Option<&str> {
+        if self.classic_visible != Some(false) || self.flag.is_empty() || !flag_enabled(&self.flag)
+        {
+            return None;
+        }
+        self.effect_recipe_path()
+    }
+
+    fn effect_recipe_path(&self) -> Option<&str> {
         let path = match &self.layer.as_ref()?.content {
             BackgroundContent::Image(path) => path,
             _ => return None,

@@ -269,6 +269,51 @@ def verify_initial_capture(root):
         assert "JPDC in an animated JPY1" in c.send("choose", id=0)["error"]
 
 
+def verify_classic_redisplay(folder):
+    from coupon_roundtrip import field, message, node, number, write_classic_area, write_summary
+
+    write_summary(folder, 40000, "Flagged redisplay")
+    summary = folder / "Summary.wsm"
+    flag = field("Show")
+    summary.write_bytes(summary.read_bytes()[:-20] + number(0) + number(1) + flag
+                        + b"\0" + field("On") + field("Off") + bytes(12))
+    tail = node(64, "", [message("", "Still visible", [])], b"")
+    reveal = node(64, "", [message("", "Revealed", [tail])], b"")
+    start = message("", "Before", [node(16, "", [reveal], flag + b"\1")])
+    write_classic_area(folder, start)
+    def image(name, flag):
+        return number(0) * 2 + number(40632) + number(420) + field(name) + b"\0" + field(flag) + b"\0"
+    area = folder / "Area1.wid"
+    old = number(1) + image("Black.bmp", "")
+    assert area.read_bytes().endswith(old)
+    area.write_bytes(area.read_bytes()[:-len(old)] + number(2) + image("Black.bmp", "") + image("Reveal.jpy1", "Show"))
+    (folder / "default.jpdc").write_bytes(b"init")
+    recipe = folder / "Reveal.jpy1"
+    text = ("[init]\n[first]\nfilename=default.jpdc\nsavecache=1\n"
+            "[second]\nloadcache=1\ntransparent=0\nvisible=1\nanimation=3\nwait=33\nnoise=1\nnoisepoint=30\n")
+    req = dict(path=str(summary), member_levels=[2], capture_stage=True,
+               effect_booster_playback=True, effect_booster_blend_capture=True)
+    for fallback in (False, True):
+        recipe.write_text(text + ("[bad]\nfilename=missing.bmp\nanimation=1\n" if fallback else ""), encoding="ascii")
+        with Client() as c:
+            opened = c.result("start", **req)
+            assert opened["message"] == "Before"
+            view = c.result("choose", id=0)
+            assert view["capture_kind"] == "effect_booster_backdrop"
+            assert not any(x.get("image_path") == "Reveal.jpy1" for x in view["background_layers"])
+            pixels = stage((120,99,65,255))
+            assert "error" in c.send("ack_capture", **capture_request(view, pixels, width=W-1))
+            view = c.result("ack_capture", **capture_request(view, pixels))
+            if fallback:
+                assert "effect_booster_epoch" not in view
+            else:
+                assert overlay_pixels(view)[0][0] == (150,129,95,255)
+                view = ack(c, view)
+            assert view["message"] == "Revealed"
+            assert any(x.get("image_path") == "Reveal.jpy1" for x in view["background_layers"])
+            assert c.result("choose", id=0)["message"] == "Still visible"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--thunder-directory", type=Path)
@@ -284,6 +329,7 @@ if __name__ == "__main__":
         initial = root / "initial"
         initial.mkdir()
         verify_initial_capture(initial)
+        verify_classic_redisplay(root / "redisplay")
         if args.thunder_directory:
             authored = root / "thunder"
             authored.mkdir()

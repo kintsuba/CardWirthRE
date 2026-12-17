@@ -66,6 +66,7 @@ pub(crate) struct Plan {
     copies: Vec<Copy>,
     playback: Option<crate::eb_timeline::Plan>,
     backdrop_paths: Option<Rc<Vec<String>>>,
+    best_effort: bool,
 }
 
 fn next_id() -> u64 {
@@ -146,6 +147,7 @@ impl Plan {
             copies,
             playback: None,
             backdrop_paths: None,
+            best_effort: false,
         }))
     }
 
@@ -168,6 +170,7 @@ impl Plan {
                 backdrop_paths: Some(Rc::new(
                     paths.iter().map(|path| (*path).to_owned()).collect(),
                 )),
+                best_effort: false,
                 ..plan
             }));
         }
@@ -176,6 +179,7 @@ impl Plan {
                 id: next_id(),
                 copies: Vec::new(),
                 playback: None,
+                best_effort: false,
                 backdrop_paths: Some(Rc::new(
                     paths.iter().map(|path| (*path).to_owned()).collect(),
                 )),
@@ -193,6 +197,7 @@ impl Plan {
             copies: Vec::new(),
             playback: Some(plan),
             backdrop_paths: None,
+            best_effort: false,
         }
     }
 
@@ -204,13 +209,17 @@ impl Plan {
         self.copies.iter().any(|copy| copy.initial_timeline)
     }
 
+    pub(crate) fn allow_legacy_redisplay_fallback(&mut self) {
+        self.best_effort = true;
+    }
+
     pub(crate) fn acknowledge_backdrop(
         &mut self,
         (id, w, h, encoded): (u64, u64, u64, &str),
         root: &Path,
         wsn: Option<&crate::wsn::Files>,
         captures: &mut Captures,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let paths = self
             .backdrop_paths
             .as_ref()
@@ -231,21 +240,28 @@ impl Plan {
             rgba,
         };
         let mut staged = captures.clone();
-        if !self.copies.is_empty() {
-            self.install(Some(&image.rgba), &mut staged)?;
-        }
-        let playback = effect_booster::playback(
-            root,
-            wsn,
-            paths.iter().map(String::as_str),
-            &staged,
-            Some(image),
-        )?
-        .ok_or("EffectBooster backdrop no longer has a playback plan")?;
+        let try_playback = || {
+            if !self.copies.is_empty() {
+                self.install(Some(&image.rgba), &mut staged)?;
+            }
+            effect_booster::playback(
+                root,
+                wsn,
+                paths.iter().map(String::as_str),
+                &staged,
+                Some(image),
+            )?
+            .ok_or_else(|| "EffectBooster backdrop no longer has a playback plan".into())
+        };
+        let playback = match try_playback() {
+            Ok(playback) => playback,
+            Err(_) if self.best_effort => return Ok(false),
+            Err(error) => return Err(error),
+        };
         self.playback = Some(playback);
         self.backdrop_paths = None;
         *captures = staged;
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn is_playback(&self) -> bool {

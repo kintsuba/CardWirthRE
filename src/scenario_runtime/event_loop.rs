@@ -89,6 +89,7 @@ impl EventState {
         &mut self,
         cells: &[Rc<BackgroundCell>],
         classic: bool,
+        reveal_only: bool,
     ) -> Result<Option<DeferredCapture>, String> {
         if !self.capture_stage && !self.captures.playback {
             return Ok(None);
@@ -96,12 +97,17 @@ impl EventState {
         let paths = cells
             .iter()
             .filter_map(|cell| {
-                cell.capture_recipe_path(|name| {
+                let enabled = |name: &str| {
                     self.variables
                         .as_ref()
                         .and_then(|v| v.flags.get(name))
                         .is_none_or(|flag| flag.value)
-                })
+                };
+                if reveal_only {
+                    cell.capture_recipe_on_reveal(enabled)
+                } else {
+                    cell.capture_recipe_path(enabled)
+                }
             })
             .collect::<Vec<_>>();
         let mut capture = if self.capture_stage {
@@ -138,7 +144,7 @@ impl EventState {
                 "mixed JPDC and timed JPY1 in one background change is not supported".into(),
             );
         }
-        let Some(plan) = capture.or(playback) else {
+        let Some(mut plan) = capture.or(playback) else {
             return Ok(None);
         };
         if !plan.needs_client() {
@@ -146,7 +152,12 @@ impl EventState {
             return Ok(None);
         }
         let mut backgrounds = self.backgrounds.clone();
-        compose_background(&mut backgrounds, cells, !classic);
+        if reveal_only {
+            plan.allow_legacy_redisplay_fallback();
+        }
+        if !reveal_only {
+            compose_background(&mut backgrounds, cells, !classic);
+        }
         Ok(Some(DeferredCapture {
             plan,
             backgrounds,
@@ -380,7 +391,7 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, result)?;
                 }
                 Action::ChangeBackground(cells) => {
-                    if let Some(capture) = self.defer_background_capture(cells, false)? {
+                    if let Some(capture) = self.defer_background_capture(cells, false, false)? {
                         return Ok(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, cells, true);
@@ -391,7 +402,7 @@ impl EventState {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
-                    if let Some(capture) = self.defer_background_capture(&cells, true)? {
+                    if let Some(capture) = self.defer_background_capture(&cells, true, false)? {
                         return Ok(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, &cells, false);
@@ -420,13 +431,26 @@ impl EventState {
                     return Err(format!("unsupported WSN event content: {kind}"))
                 }
                 Action::ChangeClassicBackground(cells) => {
-                    if let Some(capture) = self.defer_background_capture(cells, true)? {
+                    if let Some(capture) = self.defer_background_capture(cells, true, false)? {
                         return Ok(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, cells, false);
                     self.redisplay_classic()?;
                 }
-                Action::RedisplayClassic => self.redisplay_classic()?,
+                Action::RedisplayClassic => {
+                    if self.classic
+                        && self.wsn_files.is_none()
+                        && self.captures.playback
+                        && self.captures.blend_capture
+                    {
+                        let cells = self.backgrounds.clone();
+                        if let Ok(Some(capture)) = self.defer_background_capture(&cells, true, true)
+                        {
+                            return Ok(Outcome::Capture(capture));
+                        }
+                    }
+                    self.redisplay_classic()?;
+                }
                 Action::ChangeClassicFlag(name, value) => {
                     if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = value.unwrap_or(!flag.value);

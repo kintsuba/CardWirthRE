@@ -1219,19 +1219,21 @@ impl Conversation {
             .clone()
             .ok_or("no pending JPDC capture")?;
         if capture.plan.awaits_backdrop() {
-            capture.plan.acknowledge_backdrop(
+            if capture.plan.acknowledge_backdrop(
                 frame,
                 directory,
                 scene.wsn_files.as_deref(),
                 &mut scene.captures,
-            )?;
-            self.pending_capture = Some(capture);
-            return Ok(());
+            )? {
+                self.pending_capture = Some(capture);
+                return Ok(());
+            }
+        } else {
+            let (id, w, h, rgba) = frame;
+            capture
+                .plan
+                .acknowledge(id, w, h, rgba, &mut scene.captures)?;
         }
-        let (id, w, h, rgba) = frame;
-        capture
-            .plan
-            .acknowledge(id, w, h, rgba, &mut scene.captures)?;
         scene.backgrounds = capture.backgrounds;
         scene.redisplay(inn_state, status, self.selected_slot());
         self.seek_with_work(
@@ -1280,6 +1282,7 @@ impl Conversation {
         cells: &[Rc<BackgroundCell>],
         next: Option<usize>,
         work: &crate::script_wait::Work,
+        reveal_only: bool,
     ) -> Result<bool, String> {
         if !scene.capture_stage && !scene.captures.playback {
             return Ok(false);
@@ -1287,14 +1290,19 @@ impl Conversation {
         let paths = cells
             .iter()
             .filter_map(|cell| {
-                cell.capture_recipe_path(|name| {
+                let enabled = |name: &str| {
                     scene
                         .flags
                         .as_ref()
                         .ok()
                         .and_then(|flags| flags.get(name))
                         .is_none_or(|flag| flag.value)
-                })
+                };
+                if reveal_only {
+                    cell.capture_recipe_on_reveal(enabled)
+                } else {
+                    cell.capture_recipe_path(enabled)
+                }
             })
             .collect::<Vec<_>>();
         let mut capture = if scene.capture_stage {
@@ -1331,7 +1339,7 @@ impl Conversation {
                 "mixed JPDC and timed JPY1 in one background change is not supported".into(),
             );
         }
-        let Some(plan) = capture.or(playback) else {
+        let Some(mut plan) = capture.or(playback) else {
             return Ok(false);
         };
         if !plan.needs_client() {
@@ -1339,7 +1347,12 @@ impl Conversation {
             return Ok(false);
         }
         let mut backgrounds = scene.backgrounds.clone();
-        scenario_runtime::compose_background(&mut backgrounds, cells, false);
+        if reveal_only {
+            plan.allow_legacy_redisplay_fallback();
+        }
+        if !reveal_only {
+            scenario_runtime::compose_background(&mut backgrounds, cells, false);
+        }
         self.pending_capture = Some(Box::new(PendingCapture {
             plan,
             backgrounds,
@@ -1885,7 +1898,7 @@ impl Conversation {
                     }
                 }
                 Kind::ChangeBackground(cells) => {
-                    if self.defer_jpdc_background(directory, scene, cells, next, &work)? {
+                    if self.defer_jpdc_background(directory, scene, cells, next, &work, false)? {
                         return Ok(());
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, cells, false);
@@ -1897,7 +1910,7 @@ impl Conversation {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
-                    if self.defer_jpdc_background(directory, scene, &cells, next, &work)? {
+                    if self.defer_jpdc_background(directory, scene, &cells, next, &work, false)? {
                         return Ok(());
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
@@ -1922,7 +1935,21 @@ impl Conversation {
                         scene.redisplay(inn_state, status, self.selected_slot());
                     }
                 }
-                Kind::Redisplay => scene.redisplay(inn_state, status, self.selected_slot()),
+                Kind::Redisplay => {
+                    if scene.wsn_files.is_none()
+                        && scene.captures.playback
+                        && scene.captures.blend_capture
+                    {
+                        let cells = scene.backgrounds.clone();
+                        if self
+                            .defer_jpdc_background(directory, scene, &cells, next, &work, true)
+                            .unwrap_or(false)
+                        {
+                            return Ok(());
+                        }
+                    }
+                    scene.redisplay(inn_state, status, self.selected_slot());
+                }
                 Kind::PartyVisibility(visible) => scene.party_visible = *visible,
                 Kind::BranchMoney(amount) => {
                     next = self.boolean_child(

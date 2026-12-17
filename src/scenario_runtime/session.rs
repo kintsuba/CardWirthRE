@@ -291,13 +291,15 @@ impl Session {
         let PendingInput::Capture(capture, work) = &mut pending.input else {
             return Err("no pending JPDC capture".into());
         };
-        if capture.plan.awaits_backdrop() {
-            capture.plan.acknowledge_backdrop(
+        let was_backdrop = capture.plan.awaits_backdrop();
+        if was_backdrop
+            && capture.plan.acknowledge_backdrop(
                 frame,
                 &self.state.directory,
                 self.state.wsn_files.as_deref(),
                 &mut self.state.captures,
-            )?;
+            )?
+        {
             let mut view = pending
                 .checkpoint_view
                 .clone()
@@ -312,9 +314,11 @@ impl Session {
         }
         let mut state = self.state.clone();
         let (id, w, h, pixels) = frame;
-        capture
-            .plan
-            .acknowledge(id, w, h, pixels, &mut state.captures)?;
+        if !was_backdrop {
+            capture
+                .plan
+                .acknowledge(id, w, h, pixels, &mut state.captures)?;
+        }
         state.backgrounds = capture.backgrounds.clone();
         if capture.redisplay {
             state.redisplay_classic()?;
