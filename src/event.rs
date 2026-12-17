@@ -7,7 +7,7 @@ use std::sync::Arc;
 use encoding_rs::SHIFT_JIS;
 use serde::{Deserialize, Serialize};
 
-use crate::event_commands::{self, InnRecord, InnRecordCommand, MessageChoice};
+use crate::event_commands::{self, InnRecord, InnRecordCommand, MessageChoices};
 use crate::inn::InnState;
 use crate::scenario::{ClassicStep, Flag};
 use crate::scenario_runtime::{self, BackgroundCell};
@@ -42,8 +42,161 @@ struct EventReturn {
 }
 
 struct EventTree {
+    source: Option<ConversationSource>,
     nodes: Vec<Node>,
     roots: Vec<usize>,
+}
+
+/// A checkpoint stores only an index into an unchanged source, never
+/// interpreter nodes that could be injected through a save file.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) enum ConversationSource {
+    Entry(u64),
+    Menu(usize, u64),
+    Package(i32, u64),
+}
+
+pub(crate) fn conversation_stamp(bytes: &[u8]) -> u64 {
+    // Stable FNV-1a detects source changes across process and application updates.
+    // This is an integrity check for indexing engine-parsed content, not a signature.
+    bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct ConversationPause {
+    tree: ConversationSource,
+    current: usize,
+    returns: Vec<(ConversationSource, usize, usize)>,
+    jump_depth: usize,
+    dialogue_line: Option<(u8, usize)>,
+    message_speaker: Option<u8>,
+    member_selection: Option<Vec<u8>>,
+    #[serde(default)]
+    skill_learning: Option<scenario_runtime::SkillLearning>,
+}
+
+impl Conversation {
+    pub(crate) fn set_source(&mut self, source: ConversationSource) {
+        Arc::get_mut(&mut self.tree)
+            .expect("newly parsed event tree")
+            .source = Some(source);
+    }
+
+    pub(crate) fn can_checkpoint(&self) -> bool {
+        !self.game_over
+            && !self.ends_scenario()
+            && self.area_change.is_none()
+            && self.pending_effect.is_none()
+            && self.current.is_none_or(|_| {
+                self.awaits_choice()
+                    && self.tree.source.is_some()
+                    && self.returns.iter().all(|frame| frame.tree.source.is_some())
+            })
+    }
+
+    pub(crate) fn checkpoint(&self) -> Result<Option<ConversationPause>, String> {
+        if !self.can_checkpoint() {
+            return Err("this event cannot be suspended safely".into());
+        }
+        Ok(self.current.map(|current| ConversationPause {
+            tree: self.tree.source.unwrap(),
+            current,
+            returns: self
+                .returns
+                .iter()
+                .map(|frame| (frame.tree.source.unwrap(), frame.next, frame.depth))
+                .collect(),
+            jump_depth: self.jump_depth,
+            dialogue_line: self.dialogue_line,
+            message_speaker: self.message_speaker,
+            member_selection: self.member_selection.clone(),
+            skill_learning: self.skill_learning.clone(),
+        }))
+    }
+}
+
+impl ConversationPause {
+    pub(crate) fn restore(
+        self,
+        entry: &Conversation,
+        cards: &[crate::cards::Card],
+        scene: &Scene,
+        directory: &Path,
+        status: &[MemberStatus],
+    ) -> Result<Conversation, String> {
+        use ConversationSource::*;
+        if self.returns.len() > 63 || self.jump_depth > 63 {
+            return Err("invalid conversation call stack in checkpoint".into());
+        }
+        let mut budget = ClassicPackageWork::default();
+        let mut load = |source: ConversationSource| -> Result<Arc<EventTree>, String> {
+            let conversation = match source {
+                Entry(_) => Some(entry.clone()),
+                Menu(id, _) => cards.get(id).and_then(|c| c.click.clone()),
+                Package(id, _) => match scene.wsn_files.as_deref() {
+                    Some(files) => crate::wsn::read_package(files, id)?,
+                    None => scene.classic_packages.load(directory, id, &mut budget)?,
+                },
+            };
+            conversation
+                .map(|conversation| conversation.tree)
+                .filter(|tree| tree.source == Some(source))
+                .ok_or_else(|| "the scenario event changed since suspension".into())
+        };
+        let tree = load(self.tree)?;
+        let node = tree
+            .nodes
+            .get(self.current)
+            .ok_or("invalid paused event index")?;
+        let slot_valid = |slot: u8| usize::from(slot) < status.len();
+        let valid = match (&node.kind, &self.member_selection, self.dialogue_line) {
+            (Kind::SelectMember { random: false, .. }, Some(slots), None) => {
+                slots.len() <= status.len() && slots.iter().copied().all(slot_valid)
+            }
+            (Kind::Dialogue(_, lines), None, Some((slot, line))) => {
+                slot_valid(slot) && line < lines.len()
+            }
+            (
+                Kind::Message(..) | Kind::WsnRandomMessage(_) | Kind::WsnSelectedMessage(_),
+                None,
+                None,
+            ) => true,
+            _ => false,
+        };
+        let valid = if let Some(learning) = &self.skill_learning {
+            matches!(node.kind, Kind::SkillCard { .. })
+                && learning.remaining > 0
+                && self.member_selection.is_none()
+                && self.dialogue_line.is_none()
+        } else {
+            valid
+        };
+        if !valid || self.message_speaker.is_some_and(|slot| !slot_valid(slot)) {
+            return Err("invalid pending conversation state".into());
+        }
+        let returns = self
+            .returns
+            .into_iter()
+            .map(|(source, next, depth)| {
+                let tree = load(source)?;
+                if next >= tree.nodes.len() || depth >= self.jump_depth {
+                    return Err("invalid conversation return in checkpoint".into());
+                }
+                Ok(EventReturn { tree, next, depth })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut conversation = conversation_from_tree(tree);
+        conversation.current = Some(self.current);
+        conversation.returns = returns;
+        conversation.jump_depth = self.jump_depth;
+        conversation.dialogue_line = self.dialogue_line;
+        conversation.message_speaker = self.message_speaker;
+        conversation.member_selection = self.member_selection;
+        conversation.skill_learning = self.skill_learning;
+        Ok(conversation)
+    }
 }
 
 #[derive(Clone)]
@@ -1004,9 +1157,9 @@ impl Conversation {
         &self,
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
-    ) -> Result<Vec<MessageChoice<'_, usize>>, String> {
+    ) -> Result<MessageChoices<'_, usize>, String> {
         let Some(id) = self.current else {
-            return Ok(Vec::new());
+            return Ok(MessageChoices::default());
         };
         event_commands::message_choices(
             self.tree.nodes[id]
@@ -1064,6 +1217,7 @@ impl Conversation {
         }
         let (_, _, next) = self
             .choices(scene, (inn_state, status))?
+            .entries
             .into_iter()
             .find(|(id, _, _)| *id == choice)
             .ok_or("invalid choice")?;
@@ -2504,11 +2658,21 @@ pub fn open_area(
 ) -> Result<(Conversation, Result<Vec<crate::cards::Card>, String>), String> {
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut input = bytes.as_slice();
-    let conversation = read_entry(&mut input, expected_area_id)
+    let stamp = conversation_stamp(&bytes);
+    let mut conversation = read_entry(&mut input, expected_area_id)
         .map_err(|error| format!("{}: {error}", path.display()))?;
+    conversation.set_source(ConversationSource::Entry(stamp));
     scene.area_id = expected_area_id;
     let cards = crate::cards::read_cards(&mut input)
-        .map_err(|error| format!("{}: {error}", path.display()));
+        .map_err(|error| format!("{}: {error}", path.display()))
+        .map(|mut cards| {
+            for (id, card) in cards.iter_mut().enumerate() {
+                if let Some(click) = &mut card.click {
+                    click.set_source(ConversationSource::Menu(id, stamp));
+                }
+            }
+            cards
+        });
     if cards.is_ok() && !input.is_empty() {
         let cells = scenario_runtime::read_classic_backgrounds(&mut input)
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -2549,7 +2713,11 @@ fn read_entry(input: &mut &[u8], expected_area_id: i32) -> Result<Conversation, 
 }
 
 pub(crate) fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
-    conversation_from_tree(Arc::new(EventTree { nodes, roots }))
+    conversation_from_tree(Arc::new(EventTree {
+        source: None,
+        nodes,
+        roots,
+    }))
 }
 
 fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
@@ -2719,7 +2887,8 @@ impl ClassicPackages {
             if read_count(&mut input, "classic package event count")? == 0 {
                 return Ok(None);
             }
-            let package = read_simple_event(&mut input)?;
+            let mut package = read_simple_event(&mut input)?;
+            package.set_source(ConversationSource::Package(id, conversation_stamp(&bytes)));
             Ok(package.current.is_some().then_some(package))
         };
         let package =

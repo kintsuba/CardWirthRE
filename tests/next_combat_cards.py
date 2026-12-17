@@ -1165,8 +1165,18 @@ def verify_classic_vanish_target(folder):
     def saved_members():
         return [member["name"] for member in json.loads(save.read_text(encoding="utf-8"))["party"]["members"]]
     assert saved_members() == ["隊長", "三人目"]
+    album = engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
+    assert [(entry["name"], entry["level"]) for entry in album] == [("消える人", 2)], album
+    assert "＿死亡" in album[0]["coupons"]
     _, reopened = engine_requests(dict(command="start", path=start["path"], inn_path=str(save)), click)
     assert [choice["label"] for choice in reopened["choices"][:2]] == ["隊長", "三人目"], reopened
+
+    suppressed = json.loads(initial_save)
+    suppressed["party"]["members"][1]["coupons"]["＿消滅予約"] = 0
+    save.write_text(json.dumps(suppressed), encoding="utf-8")
+    _, _, _, returned = engine_requests(saved_start, click, choose_second, end_click)
+    assert returned["inn_saved"] and saved_members() == ["隊長", "三人目"]
+    assert not engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
 
     save.write_bytes(initial_save)
     (folder / "mode.ini").write_text(
@@ -1174,6 +1184,7 @@ def verify_classic_vanish_target(folder):
     )
     _, _, returned = engine_requests(saved_start, dict(click, id=2), choose_second)
     assert returned["inn_saved"] and saved_members() == names
+    assert not engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
     _, _, _, returned = engine_requests(saved_start, click, choose_second, end_click)
     assert returned["inn_saved"] and saved_members() == ["隊長", "三人目"]
     previous_save = save.read_bytes()
@@ -1435,11 +1446,11 @@ def verify_checkpoint(folder):
         return dict(command="click", id=index)
 
     use = dict(command="use_skill", member_slot=0, skill_index=0)
-    first, learning, denied, ready, used, locked, no_save, no_suspend = engine_replies(
-        start, click(0), save, CHOOSE, use, click(0), save, suspend,
+    first, learning, ready, used, locked, no_save, no_suspend = engine_replies(
+        start, click(0), CHOOSE, use, click(0), save, suspend,
     )
     assert first["result"]["money"] == 7 and learning["result"]["phase"] == "skill_learning"
-    assert "idle area" in denied["error"] and not inn.exists()
+    assert learning["result"]["can_save"] and not inn.exists()
     assert locked["result"]["can_save"] is False
     assert all("disabled saving" in reply["error"] for reply in (no_save, no_suspend))
     assert used["result"]["skill_members"][0]["skills"][0]["remaining_uses"] == (
@@ -1481,7 +1492,18 @@ def verify_checkpoint(folder):
     baseline = snapshot
     _, suspended = engine_requests(start, suspend)
     assert suspended["phase"] == "suspended"
+    info = dict(command="inn_get", inn_path=str(inn))
+    old_revision = engine_replies(info)[0]["result"]["revision"]
+    # A different connection replaces the checkpoint after the UI began
+    # confirming the prior version. The prior revision must not erase it.
+    _, _, suspended = engine_requests(resume, dict(command="open_camp"), suspend)
+    assert suspended["phase"] == "suspended"
     before_discard = inn.read_bytes()
+    current = engine_replies(info)[0]["result"]
+    assert current["revision"] != old_revision and current["supports_revisioned_discard"]
+    discard_old = dict(command="discard_adventure", inn_path=str(inn), revision=old_revision)
+    assert "changed by another session" in engine_replies(discard_old)[0]["error"]
+    assert inn.read_bytes() == before_discard
     checkpoint = json.loads(before_discard)["next_checkpoint"]
     assert checkpoint["inn_state"]["party"]["money"] == 19
     summary.rename(folder / "Summary.moved")
@@ -1504,7 +1526,214 @@ def verify_checkpoint(folder):
     recovered, = engine_requests(other_start)
     assert recovered["money"] == baseline["party"]["money"]
     discard = dict(command="discard_adventure", inn_path=str(inn))
-    assert "no saved NEXT adventure" in engine_replies(discard)[0]["error"]
+    assert "no saved adventure" in engine_replies(discard)[0]["error"]
+
+
+def verify_interaction_checkpoint(folder):
+    summary = write_fixture(folder)
+    inn = folder / "interaction-inn.json"
+    start = dict(command="start", path=str(summary), inn_path=str(inn), party_size=2,
+                 member_levels=[2, 2], member_names=["first", "second"])
+    resume = dict(command="resume", inn_path=str(inn))
+    suspend = dict(command="suspend")
+    click = dict(command="click", id=0)
+    before, suspended = engine_requests(start, suspend)
+    assert before["phase"] == "message" and before["can_save"], before
+    assert suspended["phase"] == "suspended"
+    checkpoint = json.loads(inn.read_bytes())["next_checkpoint"]
+    assert checkpoint["version"] == 2 and checkpoint["pending"]["frames"]
+    after, ready, entered = engine_requests(resume, CHOOSE, click)
+    for key in ("message", "choices", "members"):
+        assert after[key] == before[key], key
+    assert len(ready["members"][0]["items"]) == 2, ready
+    assert entered["phase"] == "battle" and entered["can_save"], entered
+    assert "auto_advance_choice" not in entered
+
+    order = dict(command="set_battle_action", member_slot=0, hand_index=2)
+    # Resume the original prompt again, set an action from the actual hand
+    # and suspend without running the selected action.
+    _, _, entered = engine_requests(resume, CHOOSE, click)
+    order["hand_index"] = next(i for i, card in enumerate(entered["battle_hands"][0])
+                               if card["name"] == ATTACK)
+    _, _, _, selected, suspended = engine_requests(resume, CHOOSE, click, order, suspend)
+    assert selected["can_save"] and suspended["phase"] == "suspended"
+    restored, usage = engine_requests(resume, dict(command="start_battle_round"))
+    for key in ("battle_hands", "battle_orders", "battle", "members", "skill_members"):
+        assert restored.get(key) == selected.get(key), (key, restored.get(key), selected.get(key))
+    assert usage["message"] == "攻撃札の使用時イベントです。", usage
+    assert usage["auto_advance_choice"] == 0
+
+    # A card event can itself wait for UI input while a battle is resolving.
+    # Continue both the card's effect and the remaining battle event sequence
+    # after a completely new process (rather than replaying the chosen action).
+    _, during_use, paused = engine_requests(resume, dict(command="start_battle_round"), suspend)
+    assert during_use["can_save"] and paused["phase"] == "suspended", during_use
+    restored_use, during_keycode, paused_again = engine_requests(resume, CHOOSE, suspend)
+    assert restored_use["message"] == during_use["message"]
+    assert restored_use["auto_advance_choice"] == 0
+    assert during_keycode["message"] == "戦闘が攻撃のキーコードに反応しました。"
+    assert paused_again["phase"] == "suspended"
+    restored_keycode, *continuations = engine_requests(resume, *([CHOOSE] * 5))
+    assert restored_keycode["message"] == during_keycode["message"]
+    assert [r["message"] for r in continuations[:-1]] == [
+        "番人が攻撃のキーコードに反応しました。", "番人の死亡時イベントです。",
+        "番人の死亡時イベントです。", "カードの訓練に勝利しました。",
+    ]
+    assert not continuations[-1]["members"][0].get("items") or all(
+        item["name"] != ATTACK for item in continuations[-1]["members"][0]["items"])
+
+    # Files changed since suspension must be rejected without changing the inn.
+    saved = inn.read_bytes()
+    area = folder / "Area1.wid"
+    area.write_bytes(area.read_bytes() + b"edited")
+    rejected, = engine_replies(resume)
+    assert "changed" in rejected["error"] and inn.read_bytes() == saved, rejected
+
+
+def verify_lock_at_interaction(folder):
+    write_summary(folder, 70000, "NEXT checkpoint lock")
+    summary = folder / "Summary.wsm"
+    lock = next_node(78, payload=b"\2", children=[next_message("Locked")])
+    write_next_area(folder, lock)
+    inn = folder / "lock.json"
+    first, denied = engine_replies(dict(command="start", path=str(summary), inn_path=str(inn), party_size=1),
+                                  dict(command="suspend"))
+    assert first["result"]["phase"] == "message"
+    assert not first["result"]["can_save"] and "disabled saving" in denied["error"]
+    assert not inn.exists()
+
+
+def verify_package_manual_checkpoint(folder):
+    from defeat_acceptance import saved_inn
+    from engine_test_client import engine_requests as raw_requests
+    write_summary(folder, 70000, "NEXT package manual checkpoint")
+    summary = folder / "Summary.wsm"
+    package = number(7) + next_text("Pack") + b"\1\1" + tree(next_message("Inside"))
+    (folder / "Package1.wid").write_bytes(package)
+    call = next_node(54, children=[next_message("Returned")], payload=b"\1")
+    write_next_area(folder, call)
+    inn = folder / "manual-inn.json"
+    baseline = saved_inn(inn)
+    get = dict(command="inn_get", inn_path=str(inn))
+    revision = raw_requests(get)[0]["result"]["revision"]
+    edit = dict(edit_id="d1" * 16)
+    assert "result" in raw_requests(dict(get, command="inn_edit_begin", revision=revision, **edit))[0]
+    prompt, suspended = engine_requests(dict(get, command="start", path=str(summary), **edit),
+                                        dict(command="suspend"))
+    assert prompt["message"] == "Inside" and prompt["can_save"] and suspended["phase"] == "suspended"
+    assert inn.read_bytes() == baseline
+    prompt, returned = engine_requests(dict(get, command="resume", **edit), CHOOSE)
+    assert prompt["message"] == "Inside" and returned["message"] == "Returned"
+    assert inn.read_bytes() == baseline
+
+
+def verify_foreign_wsn_checkpoint(folder):
+    from defeat_acceptance import saved_inn
+    write_summary(folder, 70000, "NEXT foreign card checkpoint")
+    write_next_area(folder, next_node(0), [next_menu("Return", next_node(3, payload=b"\0"), 200)])
+    summary = folder / "Summary.wsm"
+    inn = folder / "foreign-inn.json"
+    card = """<ItemCard><Property><Id>1</Id><Name>Imported WSN card</Name>
+<Target>None</Target><UseLimit max="10">10</UseLimit></Property>
+<Variants><Variant defaulttype="Number" defaultvalue="0" initialize="None"><Name>counter</Name></Variant></Variants>
+<Events><Event><Contents><ContentsLine><Start/>
+<Set type="Variant" variant="counter"><Expression>VAR("counter") + 7</Expression></Set>
+<Talk type="Message"><Text>Counter @counter@</Text></Talk>
+<Set type="Variant" variant="counter"><Expression>VAR("counter") + 2</Expression></Set>
+<Talk type="Message"><Text>Counter @counter@</Text></Talk>
+</ContentsLine></Contents></Event></Events></ItemCard>"""
+    old = json.loads(saved_inn(inn))
+    old["party"]["members"][0]["items"] = [dict(id=1, name="Imported WSN card", quantity=1,
+        origin=str(folder / "offline.wsn"), wsn=dict(xml=card, image=[], scenario=["Origin", "Author"]))]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    start = dict(command="start", path=str(summary), inn_path=str(inn))
+    resume = dict(command="resume", inn_path=str(inn))
+    use = dict(command="use_item", member_slot=0, item_index=0)
+    suspend = dict(command="suspend")
+    _, before, paused = engine_requests(start, use, suspend)
+    assert before["message"] == "Counter 7" and before["can_save"], before
+    assert paused["phase"] == "suspended"
+    resumed, during, paused = engine_requests(resume, CHOOSE, suspend)
+    assert resumed["message"] == "Counter 7" and during["message"] == "Counter 9"
+    assert during["can_save"] and paused["phase"] == "suspended"
+    resumed, _, again = engine_requests(resume, CHOOSE, use)
+    assert resumed["message"] == "Counter 9" and again["message"] == "Counter 16", again
+    finished, returned = engine_requests(resume, CHOOSE, dict(command="click", id=0))[-2:]
+    assert returned["inn_saved"]
+    assert finished["members"][0]["items"][0]["remaining_uses"] == 9
+
+    # An imported WSN skill uses the same local-variable checkpoint path.
+    skill = dict(id=1, name="Imported WSN card", learned=True, next_wid=[],
+                 origin=str(folder / "offline.wsn"),
+                 wsn=dict(xml=card.replace("ItemCard", "SkillCard"), image=[],
+                          scenario=["Origin", "Author"]))
+    old["party"]["members"][0]["items"] = []
+    old["party"]["members"][0]["skills"] = [skill]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    use_skill = dict(command="use_skill", member_slot=0, skill_index=0)
+    _, before, paused = engine_requests(start, use_skill, suspend)
+    assert before["message"] == "Counter 7" and before["can_save"]
+    assert paused["phase"] == "suspended"
+    resumed, later = engine_requests(resume, CHOOSE)
+    assert resumed["message"] == "Counter 7" and later["message"] == "Counter 9"
+
+    # The restored active beast must share its local state with the exact
+    # attached beast instance, so a later invocation sees its prior changes.
+    old["party"]["members"][0]["skills"] = []
+    beast_xml = card.replace("ItemCard", "BeastCard").replace(
+        '<UseLimit max="10">10</UseLimit>', '<UseLimit>5</UseLimit><Attachment>True</Attachment>')
+    old["party"]["members"][0]["wsn_attachments"] = [dict(id=1,
+        name="Imported WSN card", quantity=1, origin=str(folder / "offline.wsn"),
+        wsn=dict(xml=beast_xml, image=[], scenario=["Origin", "Author"]))]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    write_next_area(folder, next_node(0), [next_menu("Fight", next_node(2, payload=b"\1"), 200)])
+    (folder / "Battle1.wid").write_bytes(battle("Beast test", 1, [], [enemy(1, 220)]))
+    (folder / "Mate1.wid").write_bytes(cast("Sleeping target", 1, True))
+    run_round = dict(command="start_battle_round")
+    exchange = lambda slot: dict(command="set_battle_action", member_slot=slot, hand_index=0)
+    *_, during, paused = engine_requests(start, dict(command="click", id=0), exchange(0), exchange(1), run_round, suspend)
+    assert during["message"] == "Counter 7" and during["can_save"]
+    assert paused["phase"] == "suspended"
+    restored, during, next_round, *_, again = engine_requests(resume, CHOOSE, CHOOSE,
+        exchange(0), exchange(1), run_round)
+    assert restored["message"] == "Counter 7" and during["message"] == "Counter 9"
+    assert next_round["phase"] == "battle" and again["message"] == "Counter 16", again
+
+
+def verify_linked_wsn_checkpoint(folder):
+    from defeat_acceptance import saved_inn
+    from zipfile import ZipFile
+    write_summary(folder, 70000, "NEXT linked WSN checkpoint")
+    write_next_area(folder, next_node(0))
+    summary, inn, source = [folder / name for name in ("Summary.wsm", "linked-inn.json", "source.wsn")]
+
+    def publish_beast(name):
+        with ZipFile(source, "w") as zip:
+            zip.writestr("Summary.xml", "<Summary/>")
+            zip.writestr("BeastCard/7.xml", f"""<BeastCard><Property><Id>7</Id>
+<Name>{name}</Name><Target>None</Target><UseLimit>1</UseLimit></Property></BeastCard>""")
+
+    publish_beast("Original beast")
+    card = """<ItemCard><Property><Id>1</Id><Name>Linked item</Name>
+<Target>None</Target><UseLimit max="5">5</UseLimit></Property>
+<Motions><Motion type="SummonBeast" element="All"><Beasts><BeastCard>
+<Property><LinkId>7</LinkId></Property></BeastCard></Beasts></Motion></Motions>
+<Events><Event><Contents><Talk type="Message"><Text>Linked card prompt</Text></Talk>
+</Contents></Event></Events></ItemCard>"""
+    old = json.loads(saved_inn(inn))
+    old["party"]["members"][0]["items"] = [dict(id=1, name="Linked item", quantity=1,
+        origin=str(source), wsn=dict(xml=card, image=[], scenario=["Origin", "Author"]))]
+    inn.write_text(json.dumps(old), encoding="utf-8")
+    _, prompt, paused = engine_requests(dict(command="start", path=str(summary), inn_path=str(inn)),
+        dict(command="use_item", member_slot=0, item_index=0), dict(command="suspend"))
+    assert prompt["message"] == "Linked card prompt" and paused["phase"] == "suspended"
+    resume = dict(command="resume", inn_path=str(inn))
+    assert engine_requests(resume)[0]["message"] == prompt["message"]
+    saved = inn.read_bytes()
+    publish_beast("Revised beast")
+    refused, = engine_replies(resume)
+    assert "linked WSN card records changed" in refused["error"] and inn.read_bytes() == saved, refused
+
 
 
 if __name__ == "__main__":
@@ -1562,4 +1791,9 @@ if __name__ == "__main__":
             verify_classic_vanished_card_owner(Path(folder) / "対象消去と使用中のアイテム")
             verify_classic_companion_vanish(Path(folder) / "同行者の対象消去")
             verify_checkpoint(Path(folder) / "NEXT中断再開")
+            verify_interaction_checkpoint(Path(folder) / "NEXT interaction checkpoint")
+            verify_lock_at_interaction(Path(folder) / "NEXT suspension lock")
+            verify_package_manual_checkpoint(Path(folder) / "NEXT package checkpoint")
+            verify_foreign_wsn_checkpoint(Path(folder) / "NEXT foreign WSN checkpoint")
+            verify_linked_wsn_checkpoint(Path(folder) / "NEXT linked WSN checkpoint")
     print("Classic and NEXT combat cards, battle events, summons and escape passed")

@@ -73,7 +73,7 @@ pub(crate) use inventory::{
     validate_classic_item_uses, validate_item_uses,
 };
 pub(crate) use next_binary::{number, read_beast, read_item, read_skill, text};
-pub(crate) use next_checkpoint::{resume_next, WsnFighters};
+pub(crate) use next_checkpoint::{resume_next, AreaBattlePause, WsnFighters};
 pub use session::open_next;
 pub(crate) use wsn_content::load_wsn_item;
 pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponScope};
@@ -452,6 +452,8 @@ pub struct Session {
     inn: Option<Inn>,
     finished: bool,
     camp_open: bool,
+    party_wiped: bool,
+    next_source: Option<u64>,
 }
 
 struct Area {
@@ -648,6 +650,17 @@ struct MenuPosition {
     scale: u32,
 }
 
+pub(crate) fn validate_import_area(
+    summary: &Path,
+    scenario: &crate::scenario::Summary,
+) -> Result<(), String> {
+    let directory = summary.parent().ok_or("missing scenario directory")?;
+    let id = u32::try_from(scenario.start_area).map_err(|_| "invalid NEXT start area ID")?;
+    let (area, _) = Area::load(directory, id)?;
+    area.cards()?;
+    Ok(())
+}
+
 pub(crate) fn random_below(limit: u32) -> u32 {
     (RandomState::new().hash_one(0u8) % u64::from(limit)) as u32
 }
@@ -803,6 +816,8 @@ mod tests {
             inn: None,
             finished: false,
             camp_open: false,
+            party_wiped: false,
+            next_source: None,
         };
         let question = session
             .advance(session.state.clone(), vec![Frame::entry(roots)])

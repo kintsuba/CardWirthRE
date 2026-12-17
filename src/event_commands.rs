@@ -79,10 +79,25 @@ pub(crate) fn comparison_label<T: Ord>(
 
 pub(crate) type MessageChoice<'a, T> = (usize, &'a str, Option<T>);
 
+pub(crate) struct MessageChoices<'a, T> {
+    pub(crate) entries: Vec<MessageChoice<'a, T>>,
+    /// Only a fallback made by the interpreter, never an authored choice.
+    pub(crate) auto_advance: Option<usize>,
+}
+
+impl<'a, T> Default for MessageChoices<'a, T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            auto_advance: None,
+        }
+    }
+}
+
 pub(crate) fn message_choices<'a, T: Copy>(
     children: impl IntoIterator<Item = (T, &'a str)>,
     mut check: impl FnMut(T) -> Result<bool, String>,
-) -> Result<Vec<MessageChoice<'a, T>>, String> {
+) -> Result<MessageChoices<'a, T>, String> {
     let mut choices = Vec::new();
     let mut first = None;
     for (index, (child, label)) in children.into_iter().enumerate() {
@@ -93,10 +108,19 @@ pub(crate) fn message_choices<'a, T: Copy>(
             }
         }
     }
-    if choices.is_empty() {
-        choices.push((0, "OK", first));
-    }
-    Ok(choices)
+    // Never infer provenance from the label or the count of replies. An
+    // authored option can be named "OK", even when it is the only option.
+    let auto_advance = if choices.is_empty() {
+        let fallback = 0;
+        choices.push((fallback, "OK", first));
+        Some(fallback)
+    } else {
+        None
+    };
+    Ok(MessageChoices {
+        entries: choices,
+        auto_advance,
+    })
 }
 
 pub(crate) fn rated_speaker<'a>(

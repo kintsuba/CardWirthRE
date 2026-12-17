@@ -5,6 +5,8 @@
 *.[mM][dD]
 *.[rR][sS][tT]
 *.[tT][xX][tT]
+!/THIRD-PARTY-NOTICES.txt
+!/THIRD-PARTY-SOURCE.txt
 
 # Local comparisons against third-party scenarios.
 /tests/classic_shop.py

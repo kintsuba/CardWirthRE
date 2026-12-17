@@ -21,6 +21,11 @@ pub(crate) enum BackgroundContent {
         path: Option<String>,
     },
     PartyPortrait(u8),
+    WsnPartyPortrait {
+        number: u8,
+        expand: bool,
+        smoothing: Option<bool>,
+    },
     Text {
         text: String,
         font: String,
@@ -68,9 +73,19 @@ impl BackgroundLayer {
                     view["image_path"] = json!(path);
                 }
             }
-            BackgroundContent::PartyPortrait(number) => {
+            BackgroundContent::PartyPortrait(number)
+            | BackgroundContent::WsnPartyPortrait { number, .. } => {
                 view["kind"] = json!("party_portrait");
                 view["member_slot"] = json!(number.checked_sub(1));
+                if let BackgroundContent::WsnPartyPortrait {
+                    expand, smoothing, ..
+                } = &self.content
+                {
+                    view["expand"] = json!(expand);
+                    if let Some(smoothing) = smoothing {
+                        view["smoothing"] = json!(smoothing);
+                    }
+                }
             }
             BackgroundContent::Text {
                 text,
@@ -860,6 +875,28 @@ impl EventState {
 mod tests {
     use super::*;
 
+    #[test]
+    fn portrait_cell_checkpoints_keep_legacy_and_wsn_options() {
+        let old = json!({"PartyPortrait": 2});
+        let legacy: BackgroundContent = serde_json::from_value(old.clone()).unwrap();
+        assert!(matches!(&legacy, BackgroundContent::PartyPortrait(2)));
+        assert_eq!(serde_json::to_value(legacy).unwrap(), old);
+
+        let authored = BackgroundContent::WsnPartyPortrait {
+            number: 3,
+            expand: true,
+            smoothing: Some(false),
+        };
+        let loaded = serde_json::from_value(serde_json::to_value(authored).unwrap()).unwrap();
+        assert!(matches!(
+            loaded,
+            BackgroundContent::WsnPartyPortrait {
+                number: 3,
+                expand: true,
+                smoothing: Some(false)
+            }
+        ));
+    }
     #[test]
     fn reads_background_layers_and_distinguishes_masked_images() {
         let mut cell = vec![1];

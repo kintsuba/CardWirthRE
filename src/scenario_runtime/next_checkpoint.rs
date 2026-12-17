@@ -4,7 +4,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 // Keep scenario card records, so resuming uses the same bounded binary
 // parsers as normal play and does not deserialize an executable event tree.
@@ -14,6 +14,7 @@ pub(super) enum CardSource {
     Beast { data: Rc<[u8]>, depth: u8 },
     Skill(Arc<[u8]>),
     ClassicAttachment(Rc<[u8]>),
+    ClassicCard { kind: u8, data: Rc<[u8]> },
     Wsn { xml: Rc<str>, depth: u8 },
 }
 
@@ -35,10 +36,10 @@ struct SavedCard {
 impl SavedCard {
     fn capture(card: &CombatCard) -> Result<Self, String> {
         let source = match (&card.checkpoint_source, &card.saved_attachment) {
-            (Some(source), _) => source.clone(),
             (_, Some(SavedAttachment::Classic(data))) => {
                 CardSource::ClassicAttachment(data.clone())
             }
+            (Some(source), _) => source.clone(),
             _ => return Err("cannot save a card without its source record".into()),
         };
         Ok(Self {
@@ -61,39 +62,54 @@ impl SavedCard {
         level: u8,
         wsn_files: Option<&crate::wsn::Files>,
     ) -> Result<CombatCard, String> {
-        let mut card = match &self.source {
-            CardSource::Cast { kind, data } => {
-                let mut input = data.as_ref();
-                let card = read_next_cast_card(&mut input, *kind, level)?;
-                if !input.is_empty() {
-                    return Err("unexpected data after saved cast card".into());
+        let mut card = if let Some(attachment) = self.wsn_attachment {
+            wsn_content::read_owned_beast(&attachment, level)?
+        } else {
+            match &self.source {
+                CardSource::Cast { kind, data } => {
+                    let mut input = data.as_ref();
+                    let card = read_next_cast_card(&mut input, *kind, level)?;
+                    if !input.is_empty() {
+                        return Err("unexpected data after saved cast card".into());
+                    }
+                    card
                 }
-                card
-            }
-            CardSource::Beast { data, depth } if *depth <= 16 => {
-                let mut input = data.as_ref();
-                let (_, card) = read_beast_record(&mut input, *depth)?;
-                if !input.is_empty() {
-                    return Err("unexpected data after saved beast".into());
+                CardSource::Beast { data, depth } if *depth <= 16 => {
+                    let mut input = data.as_ref();
+                    let (_, card) = read_beast_record(&mut input, *depth)?;
+                    if !input.is_empty() {
+                        return Err("unexpected data after saved beast".into());
+                    }
+                    card
                 }
-                card
-            }
-            CardSource::Beast { .. } => return Err("invalid saved beast depth".into()),
-            CardSource::Skill(data) => {
-                let skill = read_skill(data)?;
-                skill.cast_card(data.clone(), level)
-            }
-            CardSource::ClassicAttachment(data) => {
-                classic_binary::read_classic_attachment(data, level)?
-            }
-            CardSource::Wsn { xml, depth } => {
-                let doc = crate::wsn::parse(xml, "checkpoint WSN card")?;
-                wsn_content::read_card(doc.root_element(), wsn_files, level, *depth)?
+                CardSource::Beast { .. } => return Err("invalid saved beast depth".into()),
+                CardSource::Skill(data) => {
+                    let skill = read_skill(data)?;
+                    skill.cast_card(data.clone(), level)
+                }
+                CardSource::ClassicCard {
+                    kind: kind @ 3 | kind @ 5 | kind @ 6,
+                    data,
+                } => {
+                    let mut input = data.as_ref();
+                    let card = classic_binary::read_card(&mut input, *kind, level)?;
+                    if !input.is_empty() {
+                        return Err("unexpected data after saved Classic card".into());
+                    }
+                    card
+                }
+                CardSource::ClassicCard { .. } => {
+                    return Err("invalid saved Classic card kind".into())
+                }
+                CardSource::ClassicAttachment(data) => {
+                    classic_binary::read_classic_attachment(data, level)?
+                }
+                CardSource::Wsn { xml, depth } => {
+                    let doc = crate::wsn::parse(xml, "checkpoint WSN card")?;
+                    wsn_content::read_card(doc.root_element(), wsn_files, level, *depth)?
+                }
             }
         };
-        if let Some(attachment) = self.wsn_attachment {
-            card = wsn_content::read_owned_beast(&attachment, level)?;
-        }
         if let Some(local) = card
             .selection
             .wsn
@@ -107,6 +123,22 @@ impl SavedCard {
         card.attached = self.attached;
         Ok(card)
     }
+}
+
+pub(super) fn restore_activation_card(
+    source: CardSource,
+    level: u8,
+    files: Option<&crate::wsn::Files>,
+) -> Result<CombatCard, String> {
+    SavedCard {
+        source,
+        uses: None,
+        limit: None,
+        attached: false,
+        variables: Default::default(),
+        wsn_attachment: None,
+    }
+    .restore(level, files)
 }
 
 fn capture_cards(cards: &[CombatCard]) -> Result<Vec<SavedCard>, String> {
@@ -133,19 +165,25 @@ struct SavedCompanion {
     items: Vec<SavedCard>,
     skills: Vec<SavedCard>,
     beasts: Vec<SavedCard>,
+    #[serde(default)]
+    deck: BattleDeck,
 }
 
 impl SavedCompanion {
     fn capture(companion: &companions::Companion) -> Result<Self, String> {
-        let state = &companion.state;
+        Self::capture_state(companion.id, &companion.state)
+    }
+
+    fn capture_state(id: u32, state: &CastState) -> Result<Self, String> {
         Ok(Self {
-            id: companion.id,
+            id,
             status: state.status.clone(),
             coupons: state.coupons.clone(),
             withdrawn: state.withdrawn,
             items: capture_cards(&state.item_cards)?,
             skills: capture_cards(&state.skill_cards)?,
             beasts: capture_cards(&state.beasts)?,
+            deck: state.deck.clone(),
         })
     }
 
@@ -153,16 +191,38 @@ impl SavedCompanion {
         self,
         directory: &Path,
         wsn_files: Option<&crate::wsn::Files>,
+        classic: bool,
     ) -> Result<companions::Companion, String> {
         let (name, profile) = if let Some(path) = wsn_files {
             let companion = wsn_content::load_companion(path, self.id)?
                 .ok_or("missing WSN companion in checkpoint")?;
             (companion.name, companion.profile)
+        } else if classic {
+            let wid = classic_binary::find_wid_optional(directory, self.id, 2)?
+                .ok_or("missing Classic companion in checkpoint")?;
+            let (profile, _) = classic_binary::read_cast(&mut &wid.bytes[wid.offset..])?;
+            (wid.name, profile)
         } else {
             let wid = find_wid(directory, self.id, Header::Cast)?;
             let (_, profile) = read_cast_status(&mut &wid.bytes[wid.offset..])?;
             (wid.name, profile)
         };
+        let id = self.id;
+        Ok(companions::Companion {
+            id,
+            name,
+            profile,
+            state: self.restore_state(wsn_files)?,
+        })
+    }
+
+    fn restore_state(self, wsn_files: Option<&crate::wsn::Files>) -> Result<CastState, String> {
+        if self.status.level == 0
+            || self.status.hp() > self.status.max_hp()
+            || !self.deck.valid_checkpoint()
+        {
+            return Err("invalid saved cast state".into());
+        }
         let level = self.status.level;
         let item_cards = restore_cards(self.items, level, wsn_files)?;
         let items = item_cards
@@ -173,22 +233,491 @@ impl SavedCompanion {
                 name: card.selection.name.as_str().into(),
             })
             .collect();
-        Ok(companions::Companion {
-            id: self.id,
-            name,
-            profile,
-            state: CastState {
-                coupons: self.coupons,
-                status: self.status,
-                withdrawn: self.withdrawn,
-                deck: BattleDeck::default(),
-                items,
-                item_cards,
-                skill_cards: restore_cards(self.skills, level, wsn_files)?,
-                beasts: restore_cards(self.beasts, level, wsn_files)?,
-            },
+        Ok(CastState {
+            coupons: self.coupons,
+            status: self.status,
+            withdrawn: self.withdrawn,
+            deck: self.deck,
+            items,
+            item_cards,
+            skill_cards: restore_cards(self.skills, level, wsn_files)?,
+            beasts: restore_cards(self.beasts, level, wsn_files)?,
         })
     }
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedBattle {
+    id: u32,
+    enemies: HashMap<usize, SavedCompanion>,
+    party_decks: Vec<BattleDeck>,
+    round: BattleRound,
+}
+
+impl SavedBattle {
+    fn capture(state: &EventState, battle: &Battle) -> Result<Self, String> {
+        Ok(Self {
+            id: battle.id,
+            enemies: state
+                .enemy_states
+                .iter()
+                .map(|(&slot, cast)| {
+                    let definition = battle
+                        .enemies
+                        .get(slot)
+                        .ok_or("missing enemy in NEXT battle")?;
+                    Ok((
+                        slot,
+                        SavedCompanion::capture_state(definition.cast_id, cast)?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?,
+            party_decks: state.battle_decks.clone(),
+            round: state.battle_round.clone(),
+        })
+    }
+
+    fn restore(self, state: &mut EventState) -> Result<(), String> {
+        let battle = load_saved_battle(state, self.id)?;
+        if !self.round.valid_checkpoint(
+            &self.party_decks,
+            state.status.len(),
+            battle.enemies.len(),
+            |id| state.classic_companions.get(id).is_some(),
+        ) {
+            return Err("invalid NEXT battle round in checkpoint".into());
+        }
+        state.enemy_states = self
+            .enemies
+            .into_iter()
+            .map(|(index, saved)| {
+                if battle
+                    .enemies
+                    .get(index)
+                    .is_none_or(|entry| entry.cast_id != saved.id)
+                {
+                    return Err("invalid NEXT enemy in checkpoint".into());
+                }
+                Ok((index, saved.restore_state(state.wsn_files.as_deref())?))
+            })
+            .collect::<Result<_, String>>()?;
+        state.battle_decks = self.party_decks;
+        state.battle_round = self.round;
+        state.battle = Some(battle);
+        Ok(())
+    }
+}
+
+// Only references to original bounded parser output are saved. In particular,
+// opening an inn must not execute an event to reach a suspended dialogue.
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) enum FrameSource {
+    Area(usize),
+    Menu(usize),
+    Battle(u32, usize),
+    Enemy(u32, usize, usize),
+    Package(u32),
+    ClassicPackage(i32),
+    ActiveCard,
+}
+
+impl FrameSource {
+    pub(super) fn battle_event(battle: &Battle, roots: &Roots) -> Option<Self> {
+        battle
+            .events
+            .iter()
+            .position(|event| Rc::ptr_eq(&event.roots, roots))
+            .map(|index| Self::Battle(battle.id, index))
+    }
+
+    fn capture(area: &Area, state: &EventState, frame: &Frame) -> Option<Self> {
+        if let Some(source) = &frame.checkpoint_source {
+            return Some(source.clone());
+        }
+        if let Some(index) = area
+            .events
+            .iter()
+            .position(|event| Rc::ptr_eq(&event.roots, &frame.roots))
+        {
+            return Some(Self::Area(index));
+        }
+        if let Ok(cards) = area.cards() {
+            if let Some(index) = cards
+                .iter()
+                .position(|card| Rc::ptr_eq(&card.click, &frame.roots))
+            {
+                return Some(Self::Menu(index));
+            }
+        }
+        if state
+            .card_activation
+            .as_ref()
+            .and_then(|card| card.next_roots.as_ref())
+            .is_some_and(|roots| Rc::ptr_eq(roots, &frame.roots))
+        {
+            return Some(Self::ActiveCard);
+        }
+        let battle = state.battle.as_deref()?;
+        Self::battle_event(battle, &frame.roots).or_else(|| {
+            battle.enemies.iter().enumerate().find_map(|(slot, enemy)| {
+                enemy
+                    .events
+                    .iter()
+                    .position(|event| Rc::ptr_eq(&event.roots, &frame.roots))
+                    .map(|index| Self::Enemy(battle.id, slot, index))
+            })
+        })
+    }
+
+    fn restore(
+        &self,
+        area: &Area,
+        state: &EventState,
+    ) -> Result<(Roots, Option<Rc<Path>>), String> {
+        let roots = match *self {
+            Self::Area(index) => area.events.get(index).map(|event| event.roots.clone()),
+            Self::Menu(index) => area.cards()?.get(index).map(|card| card.click.clone()),
+            Self::Battle(id, index) => {
+                let battle = matching_battle(state, id)?;
+                battle.events.get(index).map(|event| event.roots.clone())
+            }
+            Self::Enemy(id, slot, index) => {
+                let battle = matching_battle(state, id)?;
+                battle
+                    .enemies
+                    .get(slot)
+                    .and_then(|enemy| enemy.events.get(index))
+                    .map(|event| event.roots.clone())
+            }
+            Self::ActiveCard => state
+                .card_activation
+                .as_ref()
+                .and_then(|card| card.next_roots.clone()),
+            Self::Package(id) => {
+                let wid = find_wid(&state.directory, id, Header::Package)?;
+                return Ok((package(&wid)?, Some(Rc::from(wid.path.as_path()))));
+            }
+            Self::ClassicPackage(id) => {
+                let event = match state.wsn_files.as_deref() {
+                    Some(files) => crate::wsn::read_package(files, id)?,
+                    None => state.classic_packages.load(
+                        &state.directory,
+                        id,
+                        &mut event::ClassicPackageWork::default(),
+                    )?,
+                }
+                .ok_or("missing Classic or WSN checkpoint event package")?;
+                return Ok((event_actions::event_roots(&event), None));
+            }
+        }
+        .ok_or("missing NEXT checkpoint event source")?;
+        Ok((roots, None))
+    }
+}
+
+fn matching_battle(state: &EventState, id: u32) -> Result<Rc<Battle>, String> {
+    if let Some(battle) = state.battle.as_ref().filter(|battle| battle.id == id) {
+        return Ok(battle.clone());
+    }
+    if state.battle_round.result_battle_id != Some(id) {
+        return Err("NEXT checkpoint battle event does not match the session".into());
+    }
+    load_saved_battle(state, id)
+}
+
+fn load_saved_battle(state: &EventState, id: u32) -> Result<Rc<Battle>, String> {
+    if !state.classic {
+        return Ok(Battle::load(&state.directory, id)?.0);
+    }
+    Ok(Rc::new(match state.wsn_files.as_deref() {
+        Some(files) => wsn_content::read_battle(files, id)?,
+        None => classic_binary::read_battle(&state.directory, id)?,
+    }))
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedFrame {
+    source: FrameSource,
+    depth: usize,
+    scenario_ignition: bool,
+    next: Option<(bool, usize)>,
+}
+
+fn nodes(roots: &Roots) -> impl Iterator<Item = &Rc<Node>> {
+    let mut frontier: Vec<_> = roots.iter().rev().collect();
+    std::iter::from_fn(move || {
+        let next = frontier.pop()?;
+        frontier.extend(next.children.iter().rev());
+        Some(next)
+    })
+}
+
+fn index_node(roots: &Roots, node: &Rc<Node>) -> Option<usize> {
+    nodes(roots)
+        .position(|candidate| Rc::ptr_eq(node, candidate))
+        .or_else(|| {
+            // Repeated learning choices use a synthetic copy of the grant with a
+            // reduced remaining count. At the prompt only its children are used.
+            let Action::GiveSkill { id, .. } = &node.action else {
+                return None;
+            };
+            nodes(roots).position(|candidate| {
+            matches!(&candidate.action, Action::GiveSkill { id: original, .. } if original == id)
+                && candidate.children.len() == node.children.len()
+                && candidate.children.iter().zip(&node.children).all(|(a,b)| Rc::ptr_eq(a,b))
+        })
+        })
+}
+
+#[derive(Deserialize, Serialize)]
+enum SavedInput {
+    Message(Vec<(usize, Option<usize>)>),
+    Members(Vec<u8>, usize),
+    Skill(SkillLearning),
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedPending {
+    frames: Vec<SavedFrame>,
+    input: SavedInput,
+    view: Value,
+}
+
+impl SavedPending {
+    fn capture(state: &EventState, area: &Area, pending: &Pending) -> Result<Self, String> {
+        let frames = pending
+            .frames
+            .iter()
+            .map(|frame| {
+                let source = FrameSource::capture(area, state, frame)
+                    .ok_or("the current NEXT event source cannot be suspended")?;
+                let next = match &frame.next {
+                    None => None,
+                    Some(Continuation::Children(node) | Continuation::Node(node)) => {
+                        let id = index_node(&frame.roots, node)
+                            .ok_or("invalid NEXT event continuation")?;
+                        Some((matches!(frame.next, Some(Continuation::Children(_))), id))
+                    }
+                    Some(Continuation::Effect(_)) => {
+                        return Err("cannot suspend a NEXT effect continuation".into())
+                    }
+                };
+                Ok(SavedFrame {
+                    source,
+                    depth: frame.depth,
+                    scenario_ignition: frame.scenario_ignition,
+                    next,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let last = pending.frames.last().ok_or("missing pending NEXT frame")?;
+        let input = match &pending.input {
+            PendingInput::Message(choices) => SavedInput::Message(
+                choices
+                    .iter()
+                    .map(|choice| {
+                        let next = choice
+                            .next
+                            .as_ref()
+                            .map(|node| {
+                                index_node(&last.roots, node)
+                                    .ok_or("missing NEXT message reply continuation")
+                            })
+                            .transpose()?;
+                        Ok((choice.id, next))
+                    })
+                    .collect::<Result<_, String>>()?,
+            ),
+            PendingInput::MemberSelection(candidates, node) => SavedInput::Members(
+                candidates.clone(),
+                index_node(&last.roots, node).ok_or("missing NEXT member selection node")?,
+            ),
+            PendingInput::SkillLearning(learning) => SavedInput::Skill(learning.clone()),
+        };
+        Ok(Self {
+            frames,
+            input,
+            view: pending
+                .checkpoint_view
+                .clone()
+                .ok_or("missing NEXT interaction view")?,
+        })
+    }
+
+    fn restore(self, state: &EventState, area: &Area) -> Result<Pending, String> {
+        if self.frames.is_empty() || self.frames.len() > 64 {
+            return Err("invalid NEXT checkpoint frame count".into());
+        }
+        let frames = self
+            .frames
+            .into_iter()
+            .map(|frame| {
+                if frame.depth >= 64 {
+                    return Err("invalid NEXT checkpoint frame depth".into());
+                }
+                let (roots, package_path) = frame.source.restore(area, state)?;
+                let next = frame
+                    .next
+                    .map(|(children, index)| {
+                        let node = nodes(&roots)
+                            .nth(index)
+                            .ok_or("invalid NEXT event continuation")?
+                            .clone();
+                        Ok::<_, String>(if children {
+                            Continuation::Children(node)
+                        } else {
+                            Continuation::Node(node)
+                        })
+                    })
+                    .transpose()?;
+                Ok(Frame {
+                    roots,
+                    next,
+                    depth: frame.depth,
+                    package_path,
+                    scenario_ignition: frame.scenario_ignition,
+                    checkpoint_source: Some(frame.source),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let last = &frames.last().expect("validated frame count").roots;
+        let input = match self.input {
+            SavedInput::Message(choices) => PendingInput::Message(
+                choices
+                    .into_iter()
+                    .map(|(id, next)| {
+                        let next = next
+                            .map(|index| {
+                                nodes(last)
+                                    .nth(index)
+                                    .cloned()
+                                    .ok_or("invalid NEXT message reply node")
+                            })
+                            .transpose()?;
+                        Ok(event_loop::Choice { id, next })
+                    })
+                    .collect::<Result<_, String>>()?,
+            ),
+            SavedInput::Members(candidates, index) => {
+                if candidates
+                    .iter()
+                    .any(|slot| usize::from(*slot) >= state.status.len())
+                {
+                    return Err("invalid NEXT member selection slot".into());
+                }
+                PendingInput::MemberSelection(
+                    candidates,
+                    nodes(last)
+                        .nth(index)
+                        .cloned()
+                        .ok_or("invalid NEXT member selection node")?,
+                )
+            }
+            SavedInput::Skill(learning) => {
+                if learning.remaining == 0 {
+                    return Err("invalid NEXT skill learning count".into());
+                }
+                let node = frames.last().and_then(|frame| frame.next.as_ref());
+                if !matches!(node, Some(Continuation::Children(node)) if matches!(&node.action, Action::GiveSkill { id, .. } if *id == learning.card.id))
+                {
+                    return Err("invalid NEXT skill learning node".into());
+                }
+                PendingInput::SkillLearning(learning)
+            }
+        };
+        let expected = match &input {
+            PendingInput::Message(_) => "message",
+            PendingInput::MemberSelection(..) => "member_selection",
+            PendingInput::SkillLearning(_) => "skill_learning",
+        };
+        if self.view["phase"] != expected {
+            return Err("invalid NEXT interaction display phase".into());
+        }
+        Ok(Pending {
+            input,
+            frames,
+            checkpoint_view: Some(checkpoint_view(&self.view)),
+        })
+    }
+}
+
+pub(super) fn checkpoint_view(view: &Value) -> Value {
+    let mut result = view.clone();
+    if let Some(fields) = result.as_object_mut() {
+        for key in [
+            "bgm",
+            "sounds",
+            "audio",
+            "embedded_sounds",
+            "visual_events",
+            "waits_ms",
+            "battle_actions",
+            "battle_result",
+            "battle_escape",
+            "movements",
+            "inn_saved",
+            "can_accept_defeat",
+        ] {
+            fields.remove(key);
+        }
+    }
+    result
+}
+
+pub(super) fn source_revision(summary: &Path) -> Result<u64, String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::io::Read;
+    let directory = summary
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut records = fs::read_dir(directory)
+        .map_err(|error| at(directory, error))?
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| at(directory, error))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    records.retain(|path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wid"))
+            && path.is_file()
+    });
+    records.sort_unstable();
+    records.push(summary.to_owned());
+    if records.len() > 4096 {
+        return Err("too many NEXT records to protect a checkpoint".into());
+    }
+    let mut hash = DefaultHasher::new();
+    let mut remaining = 256 * 1024 * 1024;
+    let mut buffer = [0; 16384];
+    for path in records {
+        path.file_name().hash(&mut hash);
+        let mut file = fs::File::open(&path).map_err(|error| at(&path, error))?;
+        let size = file.metadata().map_err(|error| at(&path, error))?.len();
+        if size > remaining {
+            return Err("NEXT checkpoint source exceeds size limit".into());
+        }
+        size.hash(&mut hash);
+        let mut read = 0;
+        loop {
+            let count = file.read(&mut buffer).map_err(|error| at(&path, error))?;
+            if count == 0 {
+                break;
+            }
+            read += count as u64;
+            if read > size {
+                return Err("NEXT checkpoint source changed while being read".into());
+            }
+            hash.write(&buffer[..count]);
+        }
+        if read != size {
+            return Err("NEXT checkpoint source changed while being read".into());
+        }
+        remaining -= read;
+    }
+    Ok(hash.finish())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -218,21 +747,71 @@ struct Checkpoint {
     party_visible: bool,
     music: String,
     camp_open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    battle: Option<SavedBattle>,
+    #[serde(default)]
+    visual_playback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<SavedPending>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aftermath: Option<BattleRound>,
+    #[serde(default)]
+    source_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activation: Option<card_play::SavedActivation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_card: Option<WsnSelectedCard>,
 }
 
 impl Session {
+    pub(super) fn can_save_next(
+        state: &EventState,
+        area: &Area,
+        pending: Option<&Pending>,
+        finished: bool,
+        has_inn: bool,
+        has_source: bool,
+    ) -> bool {
+        has_inn
+            && has_source
+            && !finished
+            && !state.classic
+            && !state.restrictions.save()
+            && state
+                .card_activation
+                .as_ref()
+                .is_none_or(|card| card.next_source.is_some() && pending.is_some())
+            && if let Some(pending) = pending {
+                pending.frames.iter().all(|frame| {
+                    FrameSource::capture(area, state, frame).is_some()
+                        && !matches!(frame.next, Some(Continuation::Effect(_)))
+                })
+            } else {
+                state
+                    .battle
+                    .as_ref()
+                    .is_none_or(|_| state.battle_round.number > 0 && !state.battle_round.resolving)
+            }
+    }
+
     pub(crate) fn save_adventure(&mut self) -> Result<(), String> {
         let state = &self.state;
-        if self.finished
-            || self.pending.is_some()
-            || state.classic
-            || state.battle.is_some()
-            || state.card_activation.is_some()
-        {
-            return Err("NEXT adventures can only be saved in an idle area".into());
-        }
         if state.restrictions.save() {
             return Err("the scenario has disabled saving and suspending".into());
+        }
+        if !Self::can_save_next(
+            state,
+            &self.area,
+            self.pending.as_ref(),
+            self.finished,
+            self.inn.is_some(),
+            self.next_source.is_some(),
+        ) {
+            return Err("NEXT cannot suspend at the current interaction".into());
+        }
+        let source = source_revision(&state.summary)?;
+        if self.next_source != Some(source) {
+            return Err("NEXT scenario records have changed since the adventure started".into());
         }
         let inn = self
             .inn
@@ -293,6 +872,26 @@ impl Session {
             party_visible: state.party_visible,
             music: state.music.clone(),
             camp_open: self.camp_open,
+            battle: state
+                .battle
+                .as_ref()
+                .map(|battle| SavedBattle::capture(state, battle))
+                .transpose()?,
+            visual_playback: state.visual_playback.is_some(),
+            pending: self
+                .pending
+                .as_ref()
+                .map(|pending| SavedPending::capture(state, &self.area, pending))
+                .transpose()?,
+            aftermath: (state.battle.is_none() && state.battle_round.result_battle_id.is_some())
+                .then(|| state.battle_round.clone()),
+            source_revision: Some(source),
+            activation: state
+                .card_activation
+                .as_ref()
+                .map(|card| card_play::SavedActivation::capture(state, card))
+                .transpose()?,
+            selected_card: state.wsn_selected_card.clone(),
         };
         inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
     }
@@ -303,13 +902,17 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved NEXT adventure")?;
-    if value["version"].as_u64() != Some(u64::from(VERSION)) {
+    if !matches!(value["version"].as_u64(), Some(1 | 2)) {
         return Err("unsupported NEXT checkpoint version".into());
     }
     let mut checkpoint: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid NEXT checkpoint: {error}"))?;
     if !checkpoint.summary.is_absolute() {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
+    }
+    let next_source = source_revision(&checkpoint.summary)?;
+    if checkpoint.version == VERSION && checkpoint.source_revision != Some(next_source) {
+        return Err("NEXT scenario records have changed since the adventure was suspended".into());
     }
     let summary = scenario::inspect(&checkpoint.summary)?;
     if summary.format != crate::scenario::Format::Next {
@@ -391,10 +994,28 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
         state
             .classic_companions
             .0
-            .push(companion.restore(directory, None)?);
+            .push(companion.restore(directory, None, false)?);
     }
+    if let Some(battle) = checkpoint.battle {
+        battle.restore(&mut state)?;
+    }
+    if let Some(aftermath) = checkpoint.aftermath {
+        if state.battle.is_some() || aftermath.result_battle_id.is_none() {
+            return Err("invalid NEXT checkpoint battle aftermath".into());
+        }
+        state.battle_round = aftermath;
+    }
+    state.visual_playback = checkpoint.visual_playback.then(Vec::new);
     state.selected = match checkpoint.selected {
         Some(Selected::Party(slot)) if usize::from(slot) < party_size => checkpoint.selected,
+        Some(Selected::Enemy(index))
+            if state
+                .battle
+                .as_ref()
+                .is_some_and(|battle| index < battle.enemies.len()) =>
+        {
+            checkpoint.selected
+        }
         Some(Selected::Companion(id))
             if state.classic_companions.0.iter().any(|cast| cast.id == id) =>
         {
@@ -410,15 +1031,39 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
     state.restrictions = checkpoint.restrictions;
     state.party_visible = checkpoint.party_visible;
     state.play_music(&checkpoint.music);
+    state.card_activation = checkpoint
+        .activation
+        .map(|card| card.restore(&mut state))
+        .transpose()?;
+    state.wsn_selected_card = checkpoint.selected_card;
+    let pending = checkpoint
+        .pending
+        .map(|pending| pending.restore(&state, &area))
+        .transpose()?;
     let mut session = Session {
         state,
+        next_source: Some(next_source),
         area,
-        pending: None,
+        pending,
         inn: Some(inn),
         finished: false,
         camp_open: checkpoint.camp_open,
+        party_wiped: false,
     };
-    let result = session.advance(session.state.clone(), Vec::new())?;
+    let result = if let Some(pending) = &session.pending {
+        let mut view = pending
+            .checkpoint_view
+            .clone()
+            .ok_or("missing NEXT interaction view")?;
+        view["can_save"] = json!(!session.state.restrictions.save());
+        if !checkpoint.music.is_empty() {
+            view["bgm"] = json!([checkpoint.music]);
+        }
+        session.state.bgm.clear();
+        view
+    } else {
+        session.advance(session.state.clone(), Vec::new())?
+    };
     Ok((session, summary.title, result))
 }
 
@@ -449,11 +1094,9 @@ impl WsnFighters {
         self,
         scene: &mut event::Scene,
         status: &[MemberStatus],
+        directory: &Path,
     ) -> Result<(), String> {
-        let path = scene
-            .wsn_files
-            .as_deref()
-            .ok_or("missing WSN checkpoint path")?;
+        let path = scene.wsn_files.as_deref();
         scene.party_beasts = self
             .party_beasts
             .into_iter()
@@ -462,14 +1105,164 @@ impl WsnFighters {
                     .get(usize::from(slot))
                     .ok_or("invalid WSN beast owner")?
                     .level;
-                Ok::<_, String>((slot, restore_cards(beasts, level, Some(path))?))
+                Ok::<_, String>((slot, restore_cards(beasts, level, path)?))
             })
             .collect::<Result<_, _>>()?;
         scene.companions.0 = self
             .companions
             .into_iter()
-            .map(|companion| companion.restore(Path::new("."), Some(path)))
+            .map(|companion| companion.restore(directory, path, true))
             .collect::<Result<_, _>>()?;
         Ok(())
+    }
+}
+
+/// The dialogue belongs to the battle runtime; the inn and area snapshot
+/// beside this record carry the shared party and scene data.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct AreaBattlePause {
+    battle: Option<SavedBattle>,
+    pending: Option<SavedPending>,
+    aftermath: Option<BattleRound>,
+    music: String,
+    selection: Option<Selected>,
+    scenario_ignition: bool,
+    #[serde(default)]
+    activation: Option<card_play::SavedActivation>,
+}
+
+impl Session {
+    pub(crate) fn can_suspend_area_battle(&self) -> bool {
+        self.state.classic
+            && !self.finished
+            && !self.state.restrictions.save()
+            && self.state.card_activation.as_ref().is_none_or(|card| {
+                self.pending.is_some()
+                    && card_play::SavedActivation::capture(&self.state, card).is_ok()
+            })
+            && self.state.effect_targets.is_none()
+            && self
+                .state
+                .inn_state
+                .party
+                .members
+                .as_ref()
+                .is_some_and(|members| members.len() == self.state.status.len())
+            && (self.state.battle.is_some()
+                || (self.pending.is_some()
+                    && (self.state.battle_round.result_battle_id.is_some()
+                        || self.state.card_activation.is_some())))
+            && self.pending.as_ref().is_none_or(|pending| {
+                SavedPending::capture(&self.state, &self.area, pending).is_ok()
+            })
+    }
+}
+
+impl AreaBattlePause {
+    pub(crate) fn capture(session: &Session) -> Result<Self, String> {
+        if !session.can_suspend_area_battle() {
+            return Err("the current battle interaction cannot be suspended safely".into());
+        }
+        let state = &session.state;
+        Ok(Self {
+            battle: state
+                .battle
+                .as_deref()
+                .map(|battle| SavedBattle::capture(state, battle))
+                .transpose()?,
+            pending: session
+                .pending
+                .as_ref()
+                .map(|pending| SavedPending::capture(state, &session.area, pending))
+                .transpose()?,
+            aftermath: (state.battle.is_none() && state.battle_round.result_battle_id.is_some())
+                .then(|| state.battle_round.clone()),
+            music: state.music.clone(),
+            selection: state.selected,
+            scenario_ignition: state.scenario_ignition,
+            activation: state
+                .card_activation
+                .as_ref()
+                .map(|card| card_play::SavedActivation::capture(state, card))
+                .transpose()?,
+        })
+    }
+
+    pub(crate) fn restore(
+        self,
+        path: &Path,
+        title: &str,
+        area_state: AreaState,
+    ) -> Result<(Session, Value), String> {
+        // Creating an area card session only loads resources. Entering a battle
+        // would execute its opening event and deal fresh hands; never do so.
+        let mut session = Session::area_card_session(
+            path,
+            title,
+            &area_state.scene,
+            &self.music,
+            area_state.inn_state,
+            area_state.status,
+        )?;
+        let state = &mut session.state;
+        if let Some(battle) = self.battle {
+            battle.restore(state)?;
+        }
+        if let Some(aftermath) = self.aftermath {
+            if state.battle.is_some()
+                || aftermath.result_battle_id.is_none()
+                || self.pending.is_none()
+            {
+                return Err("invalid battle aftermath in checkpoint".into());
+            }
+            state.battle_round = aftermath;
+        } else if state.battle.is_none() && (self.activation.is_none() || self.pending.is_none()) {
+            return Err("missing suspended battle or card event".into());
+        }
+        state.selected = match self.selection {
+            Some(Selected::Party(slot)) if usize::from(slot) < state.status.len() => self.selection,
+            Some(Selected::Enemy(slot))
+                if state
+                    .battle
+                    .as_ref()
+                    .is_some_and(|battle| slot < battle.enemies.len()) =>
+            {
+                self.selection
+            }
+            Some(Selected::Companion(id)) if state.classic_companions.get(id).is_some() => {
+                self.selection
+            }
+            None => None,
+            _ => return Err("invalid battle selection in checkpoint".into()),
+        };
+        state.scenario_ignition = self.scenario_ignition;
+        state.card_activation = self
+            .activation
+            .map(|card| card.restore(state))
+            .transpose()?;
+        session.pending = self
+            .pending
+            .map(|pending| pending.restore(state, &session.area))
+            .transpose()?;
+        let mut view = if let Some(pending) = &session.pending {
+            pending
+                .checkpoint_view
+                .clone()
+                .ok_or("missing battle interaction view")?
+        } else {
+            session.advance(session.state.clone(), Vec::new())?
+        };
+        let state = &session.state;
+        if state.wsn_files.is_some() {
+            view["audio"] = json!(state
+                .wsn_music
+                .tracks()
+                .map(|track| crate::wsn_audio::Audio::bgm(track.clone()))
+                .collect::<Vec<_>>());
+        } else if !self.music.is_empty() {
+            view["bgm"] = json!([self.music]);
+        }
+        view["can_save"] = json!(session.can_suspend_area_battle());
+        Ok((session, view))
     }
 }

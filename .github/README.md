@@ -19,3 +19,21 @@ CardWirthREはシナリオを読み込みJSONを出力するという、サー�
 現状kintsubaはWindows版として[IWA](https://github.com/kintsuba/IWA)の開発に注力しているため、スマホ版やブラウザ版のクライアントを作ってくださる方を募集しております。API仕様は以下を参照してください。  
 
 [クライアントAPIリファレンス](../docs/client-api.md)
+
+## 謝辞
+
+CardWirth REIWA の開発にあたって、原作と先行エンジンの仕様や挙動を参考にしています。
+
+- [CardWirth](https://cardwirth.net/office/message.php) の groupAsk の皆さん
+- [CardWirthNext](https://lyna.space/cardwirth/) の Lyna さん
+- [CardWirthPy](https://github.com/shiwano/cwpy/blob/master/ReadMe.txt) の logの中の人さんと開発に携わった皆さん
+- [CardWirthPy Reboot](https://github.com/k4nagatsuki/CardWirthPy-Reboot) の長月さんとコントリビューターの皆さん
+- [CardWirthPy_C](https://github.com/kaadowaasu/CardWirthPy_C) の kaadowaasu さんとコントリビューターの皆さん
+
+CardWirth を作り、遊び続けられるように手を入れてきた皆さんに感謝します。シナリオ作者、検証や情報整理に携わってきた皆さんにも、ありがとうございます。
+
+## ライセンス
+
+CardWirthRE の自作コードとドキュメントは [MIT License](../LICENSE) です。
+CardWirthPy Reboot 由来の箇所は [出典とライセンス](../THIRD-PARTY-SOURCE.txt)、Rust の依存ライブラリは [第三者ライセンス一覧](../THIRD-PARTY-NOTICES.txt) を参照してください。
+原作の画像・音声、フォント、第三者のシナリオは、この MIT License の対象外です。

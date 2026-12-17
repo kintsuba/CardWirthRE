@@ -17,6 +17,7 @@ pub(super) struct Frame {
     pub(super) depth: usize,
     pub(super) package_path: Option<Rc<Path>>,
     pub(super) scenario_ignition: bool,
+    pub(super) checkpoint_source: Option<next_checkpoint::FrameSource>,
 }
 
 #[derive(Clone)]
@@ -34,6 +35,7 @@ impl Frame {
             depth: 0,
             package_path: None,
             scenario_ignition: false,
+            checkpoint_source: None,
         }
     }
 }
@@ -48,6 +50,7 @@ pub(super) struct Choice {
 pub(super) struct Pending {
     pub(super) input: PendingInput,
     pub(super) frames: Vec<Frame>,
+    pub(super) checkpoint_view: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -940,6 +943,9 @@ impl EventState {
                         let target_frame = Frame {
                             depth: frame.depth + usize::from(returns),
                             scenario_ignition: wsn || frame.scenario_ignition,
+                            checkpoint_source: Some(next_checkpoint::FrameSource::ClassicPackage(
+                                *id,
+                            )),
                             ..Frame::entry(event_actions::event_roots(&package))
                         };
                         if returns {
@@ -955,6 +961,7 @@ impl EventState {
                     let target_frame = Frame {
                         depth: frame.depth + 1,
                         package_path: Some(Rc::from(wid.path.as_path())),
+                        checkpoint_source: Some(next_checkpoint::FrameSource::Package(*id)),
                         ..Frame::entry(roots)
                     };
                     if *call {
@@ -1127,10 +1134,11 @@ impl EventState {
                 .map(|child| (child, child.name.as_str())),
             |child| self.check(&child.action),
         )?;
-        if text.is_empty() && replies.len() <= 1 {
+        if text.is_empty() && replies.entries.len() <= 1 {
             return Ok(None);
         }
         let choices: Vec<_> = replies
+            .entries
             .iter()
             .map(|(id, label, _)| json!({"id": id, "label": label}))
             .collect();
@@ -1144,6 +1152,9 @@ impl EventState {
             "bgm": self.bgm,
             "sounds": self.sounds,
         });
+        if let Some(choice) = replies.auto_advance {
+            view["auto_advance_choice"] = json!(choice);
+        }
         layout.add_to(&mut view);
         match portrait {
             Portrait::Image(path) => {
@@ -1161,6 +1172,7 @@ impl EventState {
         }
         Ok(Some(Outcome::Message(
             replies
+                .entries
                 .into_iter()
                 .map(|(id, _, next)| Choice {
                     id,

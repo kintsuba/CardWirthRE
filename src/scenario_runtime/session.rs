@@ -100,13 +100,18 @@ pub fn open_next(
     );
     state.party_beasts = party_beasts;
     state.visual_playback = visual_playback.then(Vec::new);
+    let next_source = inn
+        .as_ref()
+        .and_then(|_| next_checkpoint::source_revision(summary).ok());
     let mut session = Session {
         state,
+        next_source,
         area,
         pending: None,
         inn,
         finished: false,
         camp_open: false,
+        party_wiped: false,
     };
     let view = session.advance(session.state.clone(), vec![Frame::entry(nodes)])?;
     Ok((session, view))
@@ -139,6 +144,42 @@ impl Session {
         self.camp_open = open;
         view["camp_open"] = json!(open);
         Ok(view)
+    }
+
+    pub(crate) fn wiped_inn_state(&self) -> Option<Result<InnState, String>> {
+        self.party_wiped.then(|| {
+            let state = &self.state;
+            let mut inn = state.inn_state.clone();
+            if let (Some(path), Some(identity)) = (&state.wsn_files, &state.wsn_identity) {
+                crate::wsn_variables::save_scenario(
+                    path,
+                    identity,
+                    false,
+                    &state
+                        .variables
+                        .as_ref()
+                        .ok_or("missing scenario flags")?
+                        .flags,
+                    state.classic_steps.as_ref().map_err(Clone::clone)?,
+                    &state.wsn_variables,
+                    &mut inn,
+                )?;
+            }
+            inn.lose_party();
+            Ok(inn)
+        })
+    }
+
+    pub(crate) fn accept_defeat(&self) -> Result<(), String> {
+        let inn = self
+            .inn
+            .as_ref()
+            .filter(|inn| inn.can_accept_defeat())
+            .ok_or("no saved inn party in this adventure")?;
+        let wiped = self
+            .wiped_inn_state()
+            .ok_or("no terminal party wipe to accept")??;
+        inn.save(&wiped)
     }
 
     pub(crate) fn uses_active_inn(&self, path: &Path) -> bool {
@@ -273,7 +314,7 @@ impl Session {
     ) -> Result<Value, String> {
         let mut area = self.area.clone();
         let mut scene_changes = 0;
-        let (pending, mut view, finished) = loop {
+        let (mut pending, mut view, finished) = loop {
             match state.walk(&mut frames, &area).map_err(|error| {
                 let path = frames
                     .last()
@@ -337,7 +378,15 @@ impl Session {
                 }
                 Outcome::Message(choices, view) => {
                     let input = PendingInput::Message(choices);
-                    break (Some(Pending { input, frames }), view, false);
+                    break (
+                        Some(Pending {
+                            input,
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 Outcome::MemberSelection(candidates, node) => {
                     let mut choices = Vec::new();
@@ -358,14 +407,30 @@ impl Session {
                         "sounds": state.sounds,
                     });
                     let input = PendingInput::MemberSelection(candidates, node);
-                    break (Some(Pending { input, frames }), view, false);
+                    break (
+                        Some(Pending {
+                            input,
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 Outcome::SkillLearning(learning) => {
                     let mut view = learning.view(&state.status, |slot| self.member_name(slot));
                     view["bgm"] = json!(state.bgm);
                     view["sounds"] = json!(state.sounds);
                     let input = PendingInput::SkillLearning(learning);
-                    break (Some(Pending { input, frames }), view, false);
+                    break (
+                        Some(Pending {
+                            input,
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
                 }
                 outcome @ (Outcome::Complete | Outcome::Defeat) => {
                     let forced_defeat = matches!(outcome, Outcome::Defeat);
@@ -424,7 +489,15 @@ impl Session {
                                 };
                                 state.finish_battle(won, event.as_ref().map(|_| battle.id));
                                 if let Some(roots) = event {
-                                    frames = vec![Frame::entry(roots)];
+                                    let mut frame = Frame::entry(roots);
+                                    if !state.classic {
+                                        frame.checkpoint_source =
+                                            next_checkpoint::FrameSource::battle_event(
+                                                &battle,
+                                                &frame.roots,
+                                            );
+                                    }
+                                    frames = vec![frame];
                                     continue;
                                 }
                             }
@@ -494,6 +567,12 @@ impl Session {
                 return Err(at(&area.path, "NEXT scene changes exceed supported depth"));
             }
         };
+        let party_wiped = finished
+            && matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over"))
+            && state.inn_state.party_wiped(&state.status);
+        if party_wiped && self.inn.as_ref().is_some_and(Inn::can_accept_defeat) {
+            view["can_accept_defeat"] = json!(true);
+        }
         state.battle_round.write_updates(&mut view);
         if !state.audio.is_empty() {
             view["audio"] = json!(std::mem::take(&mut state.audio));
@@ -507,8 +586,15 @@ impl Session {
         }
         if !finished {
             view["restrictions"] = state.restrictions.view();
-            if !state.classic && view["phase"] == "area" && self.inn.is_some() {
-                view["can_save"] = json!(!state.restrictions.save());
+            if !state.classic && self.inn.is_some() {
+                view["can_save"] = json!(Self::can_save_next(
+                    &state,
+                    &area,
+                    pending.as_ref(),
+                    finished,
+                    true,
+                    self.next_source.is_some()
+                ));
             }
         }
         view["party_visible"] = json!(state.party_visible);
@@ -552,6 +638,7 @@ impl Session {
             {
                 save_party_beasts(&mut state.inn_state.party, &state.party_beasts);
                 crate::wsn_variables::reset_party_cards(&mut state.inn_state.party)?;
+                state.inn_state.record_permanent_losses(&state.status);
                 state.inn_state.party.remove_vanished_members(&state.status);
             }
         }
@@ -631,10 +718,16 @@ impl Session {
         // Audio effects in the response have already been delivered to the client.
         state.bgm.clear();
         state.sounds.clear();
+        if state.classic || self.next_source.is_some() {
+            if let Some(pending) = &mut pending {
+                pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
+            }
+        }
         self.state = state;
         self.area = area;
         self.pending = pending;
         self.finished = finished;
+        self.party_wiped = party_wiped;
         self.camp_open = camp_open;
         Ok(view)
     }

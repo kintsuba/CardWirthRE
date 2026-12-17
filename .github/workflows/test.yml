@@ -20,3 +20,7 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
         run: python tests/run.py
+      - name: Check Windows dependency notices
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: python -X utf8 tools/generate-third-party-notices.py --check

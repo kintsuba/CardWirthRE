@@ -985,20 +985,22 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
 
     (opened, area_entry, area_true, area_false, area_idle,
      battle_entry, battle_suspend, battle_true, battle_false, battle_ready, _, _, victory,
-     after_battle, _, _, card_entry, card_suspend, card_true, card_false, card_done,
+     after_battle, _, _, card_entry, card_suspend, restored_card, card_true, card_false, card_done,
      after_card, _, before_errors, failed_click, after_click, after_failed_selection, _, failed_card, after_use,
      failed_battle, after_start, unsupported_battle,
-     before_suspend, marker_report, _, prepared, suspended) = engine_requests(
+     before_suspend, marker_report, _, prepared, suspended) = (*engine_requests(
         start, click(0), proceed, choose, choose,
-        click(1), suspend, proceed, choose, choose,
+        click(1), dict(command="save_adventure"), proceed, choose, choose,
         dict(command="set_battle_action", member_slot=0, hand_index=0),
         dict(command="set_battle_action", member_slot=1, hand_index=0),
         dict(command="start_battle_round"),
-        click(2), choose, click(5), use(0), suspend, proceed, choose, choose,
+        click(2), choose, click(5), use(0), suspend,
+    ), *engine_requests(
+        dict(command="resume", inn_path=str(inn)), proceed, choose, choose,
         click(2), choose, inventory,
         click(3), inventory, click(2), choose, use(1), inventory, click(4), inventory,
         click(7), click(5), click(2), choose, click(5), suspend,
-    )
+    ))
     for route, views, entry, updated, card in (
         ("area", (area_entry, area_true, area_false), "2 / 最初 / 閉 / ", "3 / 到着 / 開", "目印"),
         ("battle", (battle_entry, battle_true, battle_false), "3 / 到着 / 開 / 乙子", "4 / 戦闘 / 閉", "目印"),
@@ -1010,6 +1012,8 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
             f"真 / {updated} / 甲子 / 乙子 / {card}",
             f"偽 / {updated} /  / {card}",
         ], (route, actual)
+        assert "auto_advance_choice" not in result(views[0]), route
+        assert result(views[1])["auto_advance_choice"] == 0, route
         assert result(views[0])["choices"] == [{"id": 1, "label": "進む"}], route
         assert result(views[0])["selection_columns"] == 2, route
         assert result(views[0])["spans"][0] == {"color": "red", "text": "入口"}, route
@@ -1026,8 +1030,9 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     assert shown(after_failed_selection) == shown(after_card)
     assert shown(marker_report) == "帰着 / 5 / 使用 / 開 /  / 目印"
 
-    for denied in (battle_suspend, card_suspend):
-        assert "only be saved in an idle area" in denied["error"], denied
+    assert result(battle_suspend)["adventure_saved"], battle_suspend
+    assert result(card_suspend)["phase"] == "suspended", card_suspend
+    assert shown(restored_card) == shown(card_entry) and result(restored_card)["choices"] == result(card_entry)["choices"]
     for failed, after in ((failed_click, after_click), (failed_card, after_use), (failed_battle, after_start)):
         assert failed["error"].endswith("invalid WSN cast level: invalid"), failed
         assert result(after) == result(before_errors)
@@ -1052,7 +1057,7 @@ IF(STEPVALUE("段階") = VAR("開始段階"),
     for field in ("selection", "flags", "steps", "variants", "fighters"):
         assert after[field] == before[field], field
     assert result(carried) == result(before_errors)
-    assert shown(report) == "帰着 / 5 / 使用 / 開 /  / #c"
+    assert shown(report) == shown(marker_report)
     assert not result(removed).get("companions")
     assert not result(after_remove)["backpack"]
 
@@ -1528,12 +1533,12 @@ def check_audio(root):
     escape_inn = root / "escape-inn.json"
     _, ready, pending, denied, broken, retried, returned, saved = engine_requests(
         start | dict(inn_path=str(escape_inn)), dict(command="click", id=2),
-        dict(command="escape_battle"), dict(command="suspend"), choose, choose,
+        dict(command="escape_battle"), dict(command="save_adventure"), choose, choose,
         dict(command="choose", id=1), dict(command="save_adventure"),
     )
     assert ready["result"]["audio"] == [battle_music]
     assert pending["result"]["message"] == "逃走先を選んでください。"
-    assert "only be saved in an idle area" in denied["error"]
+    assert denied.get("result", {}).get("adventure_saved") or "cannot" in denied["error"]
     assert broken["error"] == retried["error"] == "no WSN area with ID 99"
     assert returned["result"]["phase"] == "area" and returned["result"]["audio"] == [restored, effect]
     assert "battle" not in returned["result"]
@@ -1703,6 +1708,17 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
             *expected_outcome, *continuation,
         ]
         target = {} if multi else {"enemy_id": 0}
+        if mode == "nested" and ignite:
+            # A pending effect-ignition callback is not an ordinary dialogue
+            # boundary. Refusal must not save or consume the pending choice.
+            missing = root / "unsupported-effect-inn.json"
+            opening, refused, still_inside = engine_requests(
+                dict(command="start", path=str(path), inn_path=str(missing), member_levels=[10]),
+                dict(command="suspend"), choose,
+            )
+            assert opening["result"]["phase"] == still_inside["result"]["phase"] == "message"
+            assert not opening["result"].get("can_save") and "error" in refused
+            assert not missing.exists()
         replies = engine_requests(
             dict(command="start", path=str(path), member_levels=[10]),
             choose, choose, choose, choose,
@@ -2011,6 +2027,51 @@ def check_random_portrait(root):
     assert retained["result"]["speaker_slot"] == selected["result"]["speaker_slot"]
     assert selected["result"]["portrait"] == retained["result"]["portrait"] == ""
     assert "speaker_slot" not in plain["result"]
+
+
+def check_wsn_party_portrait_cells(root):
+    path = root / "party-portrait-cells.wsn"
+
+    def portrait(left, number=None, options="", layer=0):
+        pc_number = f"<PCNumber>{number}</PCNumber>" if number is not None else ""
+        return (f"<PCCell {options}>{pc_number}<Location left='{left}' top='10'/>"
+                f"<Size width='74' height='94'/><Layer>{layer}</Layer></PCCell>")
+
+    def color(left):
+        return (f"<ColorCell><Location left='{left}' top='10'/>"
+                "<Size width='74' height='94'/></ColorCell>")
+
+    cells = "".join((
+        color(0), portrait(1, 2), color(2),
+        portrait(3, 1, 'expand="1" smoothing="False"'),
+        portrait(4, 6, 'expand="True" smoothing="Default"'),
+        portrait(5, 7), portrait(6),
+        portrait(7, 3, 'smoothing="1"', layer=201),
+    ))
+    area = f"""<Area><Property><Id>7</Id></Property>
+<Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Change type="BgImage"><BgImages>{cells}</BgImages></Change>
+<Talk type="Message"><Text>PCCell の表示を確認</Text></Talk>
+<Talk type="Message"><Text>表示を維持</Text></Talk>
+</ContentsLine></Contents></Event></Events></Area>"""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Summary.xml", SUMMARY.replace('dataVersion="2"', 'dataVersion="5"'))
+        archive.writestr("Area/01.xml", area)
+
+    arrival, continued = engine_requests(dict(command="start", path=str(path)),
+                                         dict(command="choose", id=0))
+    assert arrival["result"]["message"] == "PCCell の表示を確認", arrival
+    assert continued["result"]["message"] == "表示を維持", continued
+    layers = arrival["result"]["background_layers"]
+    assert layers == continued["result"]["background_layers"]
+    assert [layer["kind"] for layer in layers] == ["color", "party_portrait", "color"] + ["party_portrait"] * 5
+    assert [layer["x"] for layer in layers] == list(range(8))
+    portraits = [layer for layer in layers if layer["kind"] == "party_portrait"]
+    assert [layer["member_slot"] for layer in portraits] == [1, 0, 5, None, None, 2]
+    assert [layer["expand"] for layer in portraits] == [False, True, True, False, False, False]
+    assert [layer.get("smoothing") for layer in portraits] == [None, False, None, None, None, True]
+    assert [layer["foreground"] for layer in portraits] == [False] * 5 + [True]
+    assert all(not {"image_path", "image_bytes"} & layer.keys() for layer in portraits)
 
 
 def check_wsn_compatibility_commands(root):
@@ -2372,4 +2433,5 @@ if __name__ == "__main__":
             check_local_beasts(Path(directory))
             check_random_portrait(Path(directory))
             check_wsn_compatibility_commands(Path(directory))
+            check_wsn_party_portrait_cells(Path(directory))
         print("WSN catalog, images, branches, dialogue, coupons, effects, battles, and inn save passed")

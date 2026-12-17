@@ -16,11 +16,20 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
 | 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と所有カードを取得する |
+| 宿 | [`inn_snapshot_status`](#宿の手動保存点) | 宿の手動保存点の状態を取得する |
+| 宿 | [`inn_snapshot_list`](#宿の手動保存点) | 宿の使用済み保存枠を一覧する |
+| 宿 | [`inn_save_snapshot`](#宿の手動保存点) | 宿を手動保存点に保存する |
+| 宿 | [`inn_restore_snapshot`](#宿の手動保存点) | 手動保存点を別の宿として復元する |
+| 宿 | [`inn_edit_begin`](#宿の手動編集セッション) / [`inn_edit_status`](#宿の手動編集セッション) | 確定済みの宿とは別に作業を始め、未保存状態を確認する |
+| 宿 | [`inn_edit_commit`](#宿の手動編集セッション) / [`inn_edit_discard`](#宿の手動編集セッション) | 作業を確定、または破棄して閉じる |
+| 宿 | [`inn_move_storage_cards`](#inn_move_storage_cards) | 荷物袋とカード置場の間で札を移す |
+| 宿 | [`inn_set_party_money`](#inn_set_party_money) | 共有資金とパーティ所持金を振り分ける |
 | 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と所有カードの間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
 | 宿 | [`inn_dismiss_adventurer`](#inn_dismiss_adventurer) | 隊列の冒険者を宿の待機リストへ戻す |
+| 宿 | [`inn_dissolve_party`](#inn_dissolve_party) | パーティ全員を待機に戻す |
 | 宿 | [`inn_reorder`](#inn_reorder) | 隊列を並べ替える |
 | 宿 | [`inn_duplicate`](#inn_duplicate) | 宿を複製する |
 | 宿 | [`inn_delete`](#inn_delete) | 宿を削除する |
@@ -120,6 +129,8 @@ WSNの開始要求
 {"version":1,"command":"start","path":"Scenario\\風待ちの塔.wsn"}
 ```
 
+`phase: "message"` で `auto_advance_choice`（数値）があるときだけ、明示的に選択へフォーカスしていない状態の Enter や本文クリックを、その `id` の `choose` として扱えます。この項目は、エンジンが順送りのために合成した選択肢にだけ付きます。作者が作成した選択肢は、1件だけで表示名が `OK` でも対象外です。省略時は自動で選ばず、明示的な選択を待ちます。この項目は描画や演出の完了を表すものではないため、クライアントは処理中に入力を通さないでください。
+
 WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `Talk/Dialog` の選択肢の列数を表します。省略時や1未満の値は1列として扱います。配列順に左から右へ並べ、行が埋まったら次の行へ進みます。条件で表示されない選択肢がある場合は、`id` が飛ぶことがあります。選択時は表示位置から番号を作らず、応答の `id` を使います。この項目を省略するエンジンの応答にも対応できます。
 
 検証用シナリオ「WSN 会話の列数」の開始応答から表示に必要な項目を抜粋します。「先へ」を選ぶと3列の台詞へ進みます。
@@ -208,6 +219,7 @@ WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `
 エリアの `cards` は表示順です。WSN ではカード名に `spchars="true"` が指定されていれば、現在のステップとフラグの表示名を `label` に展開します。各要素の `label` と `description` はカードの名前と説明です。`image_path` が空文字列でない場合は、シナリオフォルダーからの相対パスです。Classic の埋め込み画像は `image` にバイト値（0〜255）の配列として入り、そのカードの `image_path` は空文字列です。BMP の場合、`image` の先頭2要素は `66` と `77` です。外部画像や画像のないカードでは `image` を省略します。
 
 WSN の背景 `PCCell` は既存の `kind: "party_portrait"` とゼロ始まりの `member_slot` で返します。無効な番号は `null` です。
+WSN では `expand` も返します。`false`（既定）は画像を元の大きさでセルの左上から描画し、セル外を切ります。`true` は画像をまず 74×94 の透明な領域に配置してから、指定のセル寸法へ拡大縮小します。`smoothing` はシナリオが補間を明示したときの真偽値で、省略時はクライアントの既定値を使用します。補間指定は `expand: true` の拡大縮小にだけ適用されます。`member_slot` の冒険者に画像がない場合は何も描画しません。宿内の画像パスや画像データは返しません。NEXT の同種の背景応答には `expand` と `smoothing` は追加しません。
 
 `background_layers` は描画順のレイヤー、`party_visible` は冒険者カードの表示状態です。`bgm` と `sounds` はその入力に対して発生した音声指定です。ひとつの応答で受け取った音声指定は一度再生し、画面の再描画時は再生済みの指定を使い回さないようにします。
 
@@ -311,7 +323,7 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 {"version":1,"command":"escape_battle"}
 ```
 
-進行に応じて `battle_actions` に実行したカードの `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` では宿に成果を書き込みません。
+進行に応じて `battle_actions` に実行したカードの `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` が表示された時点では宿に書き込みません。物理的な全滅で保存済みのパーティがあると、終端応答に `can_accept_defeat: true` が入ります。確認後に同じ接続へ `{"version":1,"command":"accept_defeat"}` を送ると、アルバムに対象の冒険者を記録し、パーティと所持金・持ち物を失います。金庫・待機中の冒険者・手動セーブ枠には移しません。成功応答は `{"finished":true,"phase":"defeat_accepted","inn_saved":true}` です。同じ接続で開始・再開した宿だけを対象とし、他の書き込みがあれば拒否します。手動編集モードでは作業中の宿にのみ保存します。結果を受け入れず接続を閉じた場合、従来どおり宿は変わりません。
 
 ### 冒険中のキャンプ
 
@@ -328,7 +340,9 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 ### 冒険の保存・再開
 
-NEXTとWSNの操作待ちのエリアで応答の `can_save` が `true` の場合、`save_adventure` は冒険を宿に保存してプレイを続けます。`suspend` は保存してセッションを閉じます。会話中や戦闘中、保存が禁止されている場面、宿を指定せずに開始したセッションでは保存できません。
+Classic・NEXT・WSNで、現在の応答の `can_save` が `true` なら、`save_adventure` は冒険を宿に保存してプレイを続け、`suspend` は保存して接続中のセッションを閉じます。操作待ちのエリアだけでなく、対応する会話・対象選択・戦闘の選択画面からも使えます。戦闘では配られた手札、選択したカード・対象・ラウンドを保持します。
+
+保存を禁止するシナリオ指定、宿のないセッション、完了済みの冒険、まだ復元を保証できない一部の効果発火やカードイベントでは `can_save` が `false` または省略されます。クライアントはエリアやシナリオ形式だけで判断せず、最新の応答を使用してください。 たとえば、効果の発火に割り込んだ会話で、その効果が未完了の場合には中断できません。クライアントは別の場所へ巻き戻して保存せず、次の操作待ちまで進めてもらってください。
 
 ```json
 {"version":1,"command":"save_adventure"}
@@ -338,9 +352,29 @@ NEXTとWSNの操作待ちのエリアで応答の `can_save` が `true` の場�
 {"version":1,"command":"resume","inn_path":"inn.json"}
 ```
 
-`resume` は指定した宿に中断データがあれば新たにセッションを開きます。応答にはエリアの状態と、素材の基準になる `scenario_path`（NEXTでは `Summary.wsm`、WSNでは `.wsn` または `Summary.xml` の絶対パス）が含まれます。NEXTのキャンプ中に保存していれば `camp_open` は `true` です。中断データや元のシナリオを読み取れない場合はエラーです。
+`resume` は中断データからセッションを再構築し、続きのエリア・会話・戦闘などの状態を返します。`scenario_format` は `"Classic"`、`"NEXT"`、`"WSN"` のいずれかです。素材の基準になる `scenario_path` はClassic・NEXTでは `Summary.wsm`、WSNでは `.wsn` または `Summary.xml` の絶対パスです。NEXTのキャンプ中に保存していれば `camp_open` は `true` です。従来のNEXT・WSNの中断データも読み込めます。破損や参照先の変更で復元できない場合はエラーを返し、中断データは変更しません。
+
+確認した中断を安全に破棄するには、確認前に同じ宿の `inn_get` で取得した `revision` を `discard_adventure` に渡します（手動編集モードでは同じ `edit_id` と作業側の `revision` を指定）。その間に中断が更新されていれば別セッションによる変更として拒否します。破棄に成功すると出発前の宿を保持し、その中断だけを取り除きます。対応エンジンは宿管理応答に `supports_revisioned_discard: true` を含めます。`revision` を省略した従来の要求も使えます。
+
+```json
+{"version":1,"command":"discard_adventure","inn_path":"inn.json","revision":"0123456789abcdef"}
+```
 
 WSNの中断・再開では、カードごとのフラグ、ステップ、コモン変数と使用回数、プレイ中のシナリオ変数を保存時点から引き継ぎます。シナリオを終了して帰宿すると、カード内変数は各定義の `initialize` に従って保存または初期化されます。
+
+
+### シナリオの取り込み
+
+`inspect_scenario_import` で、ローカルのフォルダ、`Summary.wsm` / `Summary.xml`、`.wsn`、`.zip`、`.cab`、`.lzh`、`.lha` を検査します。Summaryファイルを指定したときは、その親フォルダが取り込み元になります。応答の `scenarios` には読み込めた全シナリオのタイトルと形式、`source_revision` には展開後の内容を照合するトークンが入ります。検査だけではシナリオ置き場は変更しません。
+
+`import_scenario` には同じ絶対パス、確認した `source_revision`、既存のシナリオ置き場の絶対パス `destination_directory` を渡します。変更・破損・非対応形式なら失敗し、再検査が必要です。検証できたファイル一式を新しいサブフォルダにまとめて配置し、`installed_path` と各シナリオの `path` を返します。同名のフォルダや取り込み元のデータは上書きしません。WSNは展開して入れ替えず、そのままコピーします。
+
+元データの読み出しと一時フォルダでの展開には上限があり、リンク、Windowsで衝突する名前、暗号化ZIP、分割CABなどは取り込めません。ZIP・CAB・LZHに入っている別のZIPなどは再帰展開しません（既存の読み込み形式であるWSNは対象）。RAR・7z・自己解凍書庫の展開には対応していません。成功はSummaryと開始エリアが読めることを示し、全イベントの互換性を保証するものではありません。
+
+```json
+{"version":1,"command":"inspect_scenario_import","path":"C:/Incoming/scenario.zip"}
+{"version":1,"command":"import_scenario","path":"C:/Incoming/scenario.zip","source_revision":"検査応答の値","destination_directory":"C:/CardWirth/Scenario"}
+```
 
 ## 宿と編成
 
@@ -355,6 +389,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 ### inn_create
 
 未使用のパスに宿を作ります。`name` は空白を除いて1文字以上の文字列です。
+`initial_shared_money` は新規作成時だけ指定できる任意項目です。0以上 `max_money` 以下の整数を渡すと、宿側の共有資金をその額で始めます。省略時は従来どおり0です。IWAで新しい宿を作る場合は4000 SPを指定します。既存の宿に加算されることはありません。
 
 送信
 
@@ -675,6 +710,75 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 }
 ```
 
+### inn_dissolve_party
+
+パーティを解散し、全員を一度の更新で宿帳の待機リストに戻します。登録済みの冒険者はID・プロフィール・持ち札を保持し、未登録の冒険者には新しいIDを割り当てます。パーティ所持金は宿の共有資金へ戻し、上限を超える分だけ切り捨てます。荷物袋と宿のカード置場は移動・消去しません。
+
+```json
+{"version":1,"command":"inn_dissolve_party","inn_path":"inn.json","revision":"5c7ff9dfc988b7f7"}
+```
+
+成功時は更新後の `inn_get` と同じ形式です。対応エンジンの宿管理応答には `supports_dissolve_party: true` が含まれます。編成が空、古いリビジョン、中断データがある、または同じ接続でその宿を使って冒険中の場合は更新しません。
+
+### 宿のアルバム
+
+対応エンジンの宿管理応答には `supports_inn_album: true` が含まれます。
+
+```json
+{"version":1,"command":"inn_album","inn_path":"inn.json"}
+```
+
+読み取り専用で、`entries`（保存順）と宿の `revision` を返します。
+各記録は `name`、`level`、`coupons`（名前から点数への写像）、任意の `profile`（宿管理と同じ顔・性別・年代・素質・特徴）を含みます。手札や荷物は含みません。`edit_id` を指定すると作業中の宿を読みます。
+
+冒険を終えて宿の進行を保存するとき、取り消されていない恒久的な対象消去を宿からの削除と同じ保存で記録します。`＿消滅予約` のある冒険者、単なる戦闘不能、取り消された消去、冒険の中断・破棄、現役から待機への移動は記録しません。全滅を受け入れる処理や加齢による永眠は現在の機能の対象外です。アルバムを含む宿は保存形式9で、アルバムが空の宿は従来の形式のまま保存します。
+
+### 宿の手動保存点
+
+対応するエンジンは宿管理応答に `supports_inn_snapshot_slots: true` を含めます。手動保存点は宿ごとに01〜100の任意の枠に保存できます。空枠のためのファイルは作りません。宿操作や通常帰宿の自動保存、冒険中断、[手動編集セッション](#宿の手動編集セッション)の確定だけでは更新しません。同一環境での復元用で、外部素材やシナリオのコピーは含みません。
+
+```json
+{"version":1,"command":"inn_snapshot_list","inn_path":"inn.json"}
+{"version":1,"command":"inn_snapshot_status","inn_path":"inn.json","slot":2}
+{"version":1,"command":"inn_save_snapshot","inn_path":"inn.json","revision":"0123456789abcdef","slot":2,"snapshot_revision":null}
+```
+
+`inn_snapshot_list` は使用済みの枠だけを `slots` に、枠番号の昇順で返します。各枠には `slot`、`exists`、記録日時 `saved_at_unix`（Unix秒）、`snapshot_revision`、`valid`、`member_names`（パーティ内の名前）が含まれます。破損等の枠は `valid: false` と `error` で示し、他の枠は読み込めます。枠を指定した状態取得・保存も同じ形です。
+
+保存には現在の宿の `revision` と、選んだ枠の `snapshot_revision`（空枠なら `null`）の両方が必要です。確認後に別の操作で枠が更新された場合は拒否します。読める破損ファイルは明示確認後に上書きできますが、読めず枠の改訂を取得できない場合は空枠とは扱いません。冒険中の接続や中断データがある宿からは作成できません。
+
+```json
+{"version":1,"command":"inn_restore_snapshot","inn_path":"inn.json","slot":2,"snapshot_revision":"0123456789abcdef","destination":"restored.json","name":"風待ち亭の復元"}
+```
+
+保存点から別名・未使用先に新しい宿を作り、その `inn_get` 相当の情報を返します。元の宿と保存点は変えません。改訂の不一致、破損、非対応形式、使用済みの復元先では拒否します。元の宿への上書き復元はありません。
+
+従来の一枠用APIは `slot` の省略で引き続き使えます。このときの保存先は01、物理ファイルは従来の `.<宿ファイル名>.manual-save` です。省略APIと枠指定APIの `snapshot_revision` は互換ではありません。新規クライアントは一覧または枠指定の状態取得で得た改訂と枠番号を組で使います。
+
+### 宿の手動編集セッション
+
+対応するエンジンは宿管理応答に `supports_inn_edit_sessions: true` を含めます。既定は従来どおり即時保存です。手動モードを使う場合のみ、クライアントが新しいランダムなUUIDをハイフンなし・小文字16進32文字の `edit_id` として生成します。閉じたIDは使い回しません。
+
+```json
+{"version":1,"command":"inn_edit_begin","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695","revision":"0123456789abcdef"}
+{"version":1,"command":"inn_edit_status","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695"}
+```
+
+開始には確定済みの宿の `revision` を渡します。応答は宿管理情報に `dirty`（作業ファイルが開始時点と異なる）、`conflict`（確定済みの宿が開始時点と異なる）、`base_revision` を加えた形です。`revision` は以後、作業中の宿の改訂です。作業ファイルはプロセスを閉じても残りますが、同じ宿とIDで明示的にアクセスしない限り通常の起動には入りません。確定済みの宿と作業ファイル、#88の手動保存点は別です。
+
+`inn_get`、`inn_inventory`、編成・登録・資金・カード操作、`start`、`resume`、`discard_adventure` に元の `inn_path` と `edit_id` を渡すと、作業中の宿だけを扱います。`edit_id` を省略した要求は確定済みの宿を扱います。冒険を開始・再開した接続の `save_adventure` / `suspend` ではIDを渡さず、開いた作業中の宿が使われます。その接続の帰宿応答で `inn_saved` が `true` でも、保存先は作業ファイルです。中断できるかどうかは最新の `can_save` に従います。
+
+```json
+{"version":1,"command":"inn_edit_commit","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695","revision":"fedcba9876543210"}
+{"version":1,"command":"inn_edit_discard","inn_path":"inn.json","edit_id":"8cc141fb19194d3ba423fb010df5d695","revision":"fedcba9876543210"}
+```
+
+確定と破棄には作業中の `revision` を使います。確定は開始時点の確定済みデータと現時点の内容が完全に一致する場合だけ許可し、作業状態を原子的に反映します。結果は最新の宿管理情報と `committed: true`、`closed` です。破棄は確定済みの宿を変更せずに作業を閉じ、`closed` を返します。作業を閉じた後も続けたい場合は新しい `edit_id` で始めます。作業ファイルの掃除だけに失敗した場合は `cleanup_error` が返り、`committed` と `closed` はそれぞれの実際の結果を示します。
+
+この接続で対象宿の冒険中は確定・破棄できません。作業中の宿に中断データがある状態からは確定できません。冒険を再開して帰宿するか、作業中の宿の中断データだけを破棄してから確定します。作業全体を破棄した場合は中断データも一緒に処分します。古いリビジョンや競合、書き込み失敗により確定済みの宿を上書きすることはありません。
+
+このAPIは#88の保存点を作成・更新しません。確定した時点を別枠にも残したい場合は、確定後の `revision` を使い、`edit_id` なしで `inn_save_snapshot` を呼びます。編集中のデータから直接#88の保存点を作ることはできません。
+
 ## 荷物袋
 
 ### inn_inventory
@@ -696,8 +800,10 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 ```
 
 ```json
-{"version":1,"result":{"revision":"d27e8719e9cbb536","has_checkpoint":false,"backpack":[],"pockets":[]}}
+{"version":1,"result":{"revision":"d27e8719e9cbb536","has_checkpoint":false,"backpack":[],"pockets":[],"storage":[],"money":0,"shared_money":0,"max_money":9999999,"has_party":false,"supports_shared_storage":true}}
 ```
+
+`storage` は宿のカード置場で、各札は `backpack` と同じ形式です。`has_party` は編成済みの冒険者がいるかどうかを表します。`money` はパーティ所持金、`shared_money` は宿の共有資金、`max_money` は各残高の上限です。`supports_shared_storage: true` はカード置場と資金振り分けに対応するエンジンに限り、`inn_get` と `inn_inventory` の両方に含まれます。`adventure_inventory` には宿のカード置場や共有資金は出ません。
 
 ### 進行の追加通知
 
@@ -723,6 +829,30 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 
 成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。習得した技能は持ち主に固定され、NEXTの一時召喚獣は宿で冒険者に渡せません。
 
+
+### inn_move_storage_cards
+
+宿全体のカード置場と、現在のパーティの共有荷物袋の間でカードを移動します。冒険者の持ち札への直接移動は行いません。パーティがいない宿でも `inn_inventory.storage` は取得できますが、移動はできません。
+
+```json
+{"version":1,"command":"inn_move_storage_cards","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","moves":[{"kind":"item","card_index":0,"quantity":2}]}
+```
+
+`source` は `backpack`（荷物袋から置場へ）または `storage`（置場から荷物袋へ）です。直前の `inn_inventory` の `revision` と移動元の `index`・`kind` を渡し、同じ元の札を重複指定しないでください。道具の山は一部だけ移せます。技能・召喚獣は1枚ずつです。札の元データ・残り回数・移動元での順序を保ったまま、移動先の末尾に加えます（既存の山とは自動で合流しません）。成功時は更新後の `inn_inventory` と同じ形式です。古いリビジョン、無効な移動、冒険中の同じ宿、および中断データのある宿では更新しません。
+
+カード置場に札がある宿は保存形式8になります。従来の形式1〜7はそのまま読めますが、古いエンジンは形式8を開けません。置場を空にした後の保存は形式7に戻ります。
+
+### inn_set_party_money
+
+最初の1人を `inn_add_member` または `inn_enlist_adventurer` で編成すると、宿の共有資金から最大4000 SPをパーティへ移します。共有資金が少ない場合や、既存のパーティ所持金により上限の空きが少ない場合はその範囲内です。最後の1人を `inn_dismiss_adventurer` で外す際は、所持金を宿へ戻し、共有資金上限の超過分だけを切り捨てます。途中の編入や離脱では資金を移しません。
+
+宿の共有資金とパーティ所持金の合計を変えずに、パーティが持つ金額を設定します。`money` は増減量ではなく、変更後のパーティ所持金です。
+
+```json
+{"version":1,"command":"inn_set_party_money","inn_path":"inn.json","revision":"0123456789abcdef","money":500}
+```
+
+`inn_get` または `inn_inventory` の `revision` を渡します。両方の残高は0以上かつ `max_money`（現在9,999,999）以下です。パーティがいない場合、現在の残高や上限で設定できない金額、古いリビジョン、冒険中の同じ宿、および中断データのある宿では更新しません。成功時は更新後の `inn_get` と同じ形式です。
 
 ## 通信例を再現する
 

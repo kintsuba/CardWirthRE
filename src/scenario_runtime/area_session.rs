@@ -98,11 +98,21 @@ impl Session {
             inn: None,
             finished: false,
             camp_open: false,
+            party_wiped: false,
+            next_source: None,
         })
     }
 
-    pub(crate) fn into_finished_area_party(mut self) -> (InnState, Vec<MemberStatus>) {
+    pub(crate) fn into_finished_area_party(
+        mut self,
+        committed: bool,
+    ) -> (InnState, Vec<MemberStatus>) {
         debug_assert!(self.finished);
+        if committed {
+            self.state
+                .inn_state
+                .record_permanent_losses(&self.state.status);
+        }
         let party = &mut self.state.inn_state.party;
         save_party_beasts(party, &self.state.party_beasts);
         party.remove_vanished_members(&self.state.status);
@@ -111,9 +121,12 @@ impl Session {
 
     pub(crate) fn into_area_state(self) -> AreaState {
         debug_assert!(self.state.classic && !self.finished && self.pending.is_none());
-        // The scene carries scenario variables, fighters, backgrounds and WSN
-        // audio channels. Legacy BGM is delivered via the transition response.
-        let state = self.state;
+        self.area_snapshot()
+    }
+
+    pub(crate) fn area_snapshot(&self) -> AreaState {
+        // A paused battle can be snapshotted without advancing it.
+        let state = self.state.clone();
         AreaState {
             scene: event::Scene {
                 area_id: self.area.id as i32,
