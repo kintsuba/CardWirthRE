@@ -2630,7 +2630,7 @@ def check_ordered_menu_movement_checkpoint(root):
         return {card["id"]: (card["x"], card["y"]) for card in cards}
 
     reveal = next_node(16, children=[next_message("Revealed")], payload=flag + b"\1")
-    movement = move(0, 20, move(1, 30, next_message("Moved", reveal)))
+    movement = move(0, 20, move(1, 30, next_message("Moved", move(0, 10, reveal))))
     write_next_area(folder, next_message("Opening", movement), [
         next_menu("Visible", next_message("Visible click"), 100, group="group"),
         next_menu("Hidden", next_message("Hidden click"), 250, group="group", flag="show-hidden"),
@@ -2659,7 +2659,27 @@ def check_ordered_menu_movement_checkpoint(root):
     assert coords(restored["scene_cards"]) == coords(moved["scene_cards"])
     assert not restored.get("visual_events") and not restored.get("movements")
     assert revealed["message"] == "Revealed"
-    assert coords(revealed["scene_cards"]) == {0: (150, 140), 1: (300, 140), 2: (400, 140)}
+    assert coords(revealed["scene_cards"]) == {0: (160, 140), 1: (310, 140), 2: (400, 140)}
+
+    legacy_path = root / "legacy.json"
+    legacy = inn_requests(legacy_path)
+    state = legacy("inn_create", name="Legacy verifier", initial_shared_money=0)["result"]
+    legacy("inn_add_member", revision=state["revision"], name="Verifier")["result"]
+    legacy_inn = dict(inn_path=str(legacy_path))
+    _, moved, suspended = engine_requests(
+        dict(command="start", path=str(summary), **legacy_inn), CHOOSE, dict(command="suspend"))
+    assert "visual_events" not in moved and suspended["phase"] == "suspended"
+    saved = legacy_path.read_bytes()
+    restored, revealed = engine_requests(
+        dict(command="resume", visual_playback=True, **legacy_inn), CHOOSE)
+    assert restored["message"] == "Moved"
+    assert not restored.get("visual_events") and not restored.get("movements")
+    assert legacy_path.read_bytes() == saved
+    future, = revealed["visual_events"]
+    assert future["animation"] == "slide"
+    assert future["cards"] == [{"id": 0, "from": {"x": 150, "y": 140},
+                                "to": {"x": 160, "y": 140}}]
+    assert coords(revealed["scene_cards"]) == {0: (160, 140), 1: (310, 140), 2: (400, 140)}
 
 
 if __name__ == "__main__":

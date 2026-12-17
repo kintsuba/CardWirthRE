@@ -196,7 +196,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
     inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
 }
 
-pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
+pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSession, Value), String> {
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved area adventure")?;
@@ -285,7 +285,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
     scene.wsn_selected_card = saved.selected_card;
     scene.backgrounds = saved.background;
     scene.party_visible = saved.party_visible;
-    scene.visual_playback = saved.visual_playback;
+    scene.visual_playback = saved.visual_playback || enable_visual_playback;
     scene.info_cards = saved.info_cards;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     saved

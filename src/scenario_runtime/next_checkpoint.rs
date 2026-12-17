@@ -897,7 +897,10 @@ impl Session {
     }
 }
 
-pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> {
+pub(crate) fn resume_next(
+    inn: Inn,
+    enable_visual_playback: bool,
+) -> Result<(Session, String, Value), String> {
     // Check the checkpoint version before decoding fields of this version.
     let value = inn
         .checkpoint()
@@ -1005,7 +1008,7 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
         }
         state.battle_round = aftermath;
     }
-    state.visual_playback = checkpoint.visual_playback.then(Vec::new);
+    state.visual_playback = (checkpoint.visual_playback || enable_visual_playback).then(Vec::new);
     state.selected = match checkpoint.selected {
         Some(Selected::Party(slot)) if usize::from(slot) < party_size => checkpoint.selected,
         Some(Selected::Enemy(index))

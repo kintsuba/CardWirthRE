@@ -225,6 +225,18 @@ def check(root):
                  target=dict(side="party", id=0))
         ], result
         assert not [event for event in guard["result"]["visual_events"] if event["kind"] == "card_effect"]
+        if source.suffix == ".xml":
+            legacy_inn = str(root / f"{source.stem}-legacy-visual.json")
+            legacy_start = dict(start, inn_path=legacy_inn, visual_playback=False)
+            *_, suspended = engine_requests(legacy_start, *approach[:-1], dict(command="suspend"))
+            assert suspended["result"]["phase"] == "suspended", suspended
+            saved = Path(legacy_inn).read_bytes()
+            restored, future = engine_requests(
+                dict(command="resume", inn_path=legacy_inn, visual_playback=True), approach[-1],
+            )
+            assert not restored["result"].get("visual_events")
+            assert future["result"]["visual_events"] == result["visual_events"]
+            assert Path(legacy_inn).read_bytes() == saved
         assert result["spans"] == [{"text": "見つけた。\n到着。", "color": "orange"}]
         assert result["sounds"] == ["足音.wav"]
         assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(ART)]

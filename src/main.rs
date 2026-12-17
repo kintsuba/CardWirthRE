@@ -1107,12 +1107,14 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 inn.discard_checkpoint(expected)?;
                 return Ok(json!({"adventure_discarded": true}));
             }
+            let enable_visual_playback = req["visual_playback"] == true;
             if inn.checkpoint().is_some_and(wsn_checkpoint::is_area) {
-                let (opened, result) = wsn_checkpoint::resume(inn)?;
+                let (opened, result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
                 *session = Some(Session::Area(opened));
                 return Ok(result);
             }
-            let (opened, title, mut result) = scenario_runtime::resume_next(inn)?;
+            let (opened, title, mut result) =
+                scenario_runtime::resume_next(inn, enable_visual_playback)?;
             result["scenario_path"] = json!(opened.summary_path());
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
