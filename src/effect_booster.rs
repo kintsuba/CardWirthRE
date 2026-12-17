@@ -660,21 +660,11 @@ impl<'a> Renderer<'a> {
                     continue;
                 }
                 self.step()?;
-                // A completed stage raster does not replay temporary-only
-                // zoom frames. Keep cache writes and nested recipes, which can
-                // still affect the final image or consume JPDC occurrences.
                 if self.timeline.is_none()
                     && self.captures.playback
                     && int(sec, "visible", 1) == 0
-                    && matches!(int(sec, "animation", 0), 1..=3)
                     && cache_index(int(sec, "savecache", 0)).is_none()
-                    && sec.get("filename").is_none_or(|name| {
-                        name.is_empty()
-                            || matches!(
-                                extension(name).as_str(),
-                                "bmp" | "gif" | "png" | "jpg" | "jpeg"
-                            )
-                    })
+                    && self.hidden_part_has_no_replay_effect(name, skin, sec, dirdepth)
                 {
                     continue;
                 }
@@ -730,6 +720,42 @@ impl<'a> Renderer<'a> {
             image.key();
         }
         Ok(image)
+    }
+
+    fn hidden_part_has_no_replay_effect(
+        &mut self,
+        parent: &str,
+        skin: bool,
+        section: &Section,
+        dirdepth: usize,
+    ) -> bool {
+        let filename = section.get("filename").map_or("", String::as_str);
+        let extension = extension(filename);
+        if extension == "jpy1" {
+            // A child drawn only as an animation may have spent its entire
+            // budget preparing temporary frames. On the completed raster it
+            // can be skipped only if it cannot publish JPDC or change cache.
+            let Ok((path, skin)) =
+                part_path(parent, filename, int(section, "dirtype", 1), dirdepth, skin)
+            else {
+                return false;
+            };
+            let legacy = self.legacy_section_duplicates;
+            return self
+                .read(&path, skin, MAX_SCRIPT)
+                .and_then(|bytes| parse(&bytes, Some(legacy)))
+                .is_ok_and(|parts| {
+                    parts.iter().all(|(_, part)| {
+                        cache_index(int(part, "savecache", 0)).is_none()
+                            && part.get("filename").is_none_or(|source| {
+                                !matches!(self::extension(source).as_str(), "jpy1" | "jpdc")
+                            })
+                    })
+                });
+        }
+        matches!(int(section, "animation", 0), 1..=3)
+            && (filename.is_empty()
+                || matches!(extension.as_str(), "bmp" | "gif" | "png" | "jpg" | "jpeg"))
     }
 
     fn part(
