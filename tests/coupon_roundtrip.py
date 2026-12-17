@@ -14,6 +14,9 @@ TIMED = ("：進行中", "；進行中")
 CHOOSE = {"command": "choose", "id": 0}
 
 
+def without_details(rows):
+    return [{k: v for k, v in row.items() if k != "details"} for row in rows]
+
 def compact(n):
     result = bytearray()
     while n >= 128:
@@ -125,7 +128,7 @@ def check_roundtrip(directory):
 
     seeded = engine_requests(dict(next_start, **initial_members), CHOOSE, CHOOSE)
     assert seeded[-1]["result"]["inn_saved"]
-    assert seeded[-1]["result"]["members"] == [
+    assert without_details(seeded[-1]["result"]["members"]) == [
         {"name": "テスト", "coupons": {}}, {"name": "テスト", "coupons": {REWARD: 3}},
     ]
     before_classic = save.read_bytes()
@@ -135,7 +138,7 @@ def check_roundtrip(directory):
     resumed, = engine_requests(next_start)
     stale_args, = engine_requests(dict(next_start, **initial_members))
     for reply in (resumed, stale_args):
-        assert reply["result"]["members"] == seeded[-1]["result"]["members"]
+        assert without_details(reply["result"]["members"]) == without_details(seeded[-1]["result"]["members"])
     assert "match the saved inn party" in engine_requests(dict(next_start, party_size=1))[0]["error"]
 
     opened, all_members = engine_requests(classic_start, CHOOSE)
@@ -173,12 +176,12 @@ def check_party_grant(directory):
     opened, returned = (reply["result"] for reply in engine_requests(
         dict(start, party_size=2, member_names=["一人目", "二人目"]), CHOOSE))
     assert opened["message"] == "全員が時限称号を持っています。"
-    assert opened["members"] == [
+    assert without_details(opened["members"]) == [
         {"name": "一人目", "coupons": {REWARD: 3, TIMED[0]: 0}},
         {"name": "二人目", "coupons": {REWARD: 3, TIMED[0]: 0, "案内役": -1}},
     ]
     assert returned["inn_saved"]
-    assert returned["members"] == [
+    assert without_details(returned["members"]) == [
         {"name": "一人目", "coupons": {REWARD: 3}},
         {"name": "二人目", "coupons": {REWARD: 3, "案内役": -1}},
     ]

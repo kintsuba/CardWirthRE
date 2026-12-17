@@ -189,7 +189,11 @@ def verify_fixture(summary):
     recovered, = healed["item_used"]["targets"]
     assert recovered["target"] == dict(side="party", id=1)
     assert recovered["outcome"] == "applied" and recovered["hp_recovered"] > 0, recovered
-    assert combat["battle_hands"][0][1]["name"] == ATTACK, combat
+    hand = combat["battle_hands"][0][1]
+    assert hand["name"] == ATTACK, combat
+    assert hand["description"] == "戦闘カードの確認用です。"
+    assert hand["scenario"] == summary.parent.name and hand["author"] == "令和版CardWirth"
+    assert "image" not in hand
     assert all(bytes(enemy["image"]) == classic_image()[4:] and "hp" not in enemy
                for enemy in combat["battle"]["enemies"]), combat
     assert len(results) == len(replies) - 1, [r["error"] for r in replies if "error" in r]

@@ -275,6 +275,9 @@ fn view(session: &AreaSession) -> Result<Value, String> {
             .write_classic_view(&mut result, &session.status);
     }
     result["sounds"] = json!(session.conversation.sounds);
+    if !session.scene.party_visible {
+        event::Party::hide_inspector_profiles(&mut result);
+    }
     if !session.conversation.audio.is_empty() {
         result["audio"] = json!(session.conversation.audio);
     }
@@ -1102,6 +1105,36 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 effect_booster::render(summary, files, path, mask, captures)?;
             Ok(json!({"width": width, "height": height, "png": png}))
         }
+        Some("inspect_member") => {
+            let slot = req["member_slot"]
+                .as_u64()
+                .and_then(|slot| usize::try_from(slot).ok())
+                .ok_or("missing or invalid member_slot")?;
+            match session.as_ref().ok_or("no active session")? {
+                Session::Next { session, .. } => session.inspect_member(slot),
+                Session::Area(session) => {
+                    if let Some(battle) = &session.battle {
+                        return battle.inspect_member(slot);
+                    }
+                    if session.terminal || !session.scene.party_visible {
+                        return Err("adventurer is not visible".into());
+                    }
+                    let status = session
+                        .status
+                        .get(slot)
+                        .filter(|status| !status.vanished)
+                        .ok_or("adventurer is not visible")?;
+                    let member = session
+                        .inn_state
+                        .party
+                        .members
+                        .as_ref()
+                        .and_then(|members| members.get(slot))
+                        .ok_or("unknown party member")?;
+                    Ok(inn::inspect_member_view(member, Some(status)))
+                }
+            }
+        }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             if !wsn::is_path(path)
@@ -1116,6 +1149,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some(
             command @ ("inn_get"
             | "inn_inventory"
+            | "inn_inspect_member"
             | "inn_album"
             | "inn_snapshot_list"
             | "inn_snapshot_status"
@@ -1213,7 +1247,8 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 *session = Some(Session::Area(opened));
                 return Ok(result);
             }
-            let (mut opened, title, mut result) = scenario_runtime::resume_next(inn, enable_visual_playback)?;
+            let (mut opened, title, mut result) =
+                scenario_runtime::resume_next(inn, enable_visual_playback)?;
             opened.set_yield_waits(req["yield_waits"] == true);
             opened.set_capture_stage(req["capture_stage"] == true);
             opened.set_effect_booster_playback(req["effect_booster_playback"] == true);

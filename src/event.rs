@@ -2690,10 +2690,52 @@ impl Party {
             .get_mut("members")
             .and_then(serde_json::Value::as_array_mut)
         {
-            for (member, status) in members.iter_mut().zip(status) {
+            let party = self.members.as_deref().unwrap_or_default();
+            for ((member, actual), status) in members.iter_mut().zip(party).zip(status) {
                 if status.vanished {
                     *member = serde_json::json!({"vanished": true});
+                } else {
+                    member["details"] = crate::inn::member_details(actual, Some(status));
                 }
+            }
+        }
+    }
+
+    pub(crate) fn hide_inspector_profiles(view: &mut serde_json::Value) {
+        if let Some(members) = view
+            .get_mut("members")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for member in members {
+                if let Some(member) = member.as_object_mut() {
+                    member.remove("details");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn write_inspector_conditions(
+        &self,
+        view: &mut serde_json::Value,
+        status: &[MemberStatus],
+    ) {
+        let Some(rows) = view
+            .get_mut("members")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            return;
+        };
+        for ((row, member), status) in rows
+            .iter_mut()
+            .zip(self.members.as_deref().unwrap_or_default())
+            .zip(status)
+        {
+            if status.vanished {
+                if let Some(object) = row.as_object_mut() {
+                    object.remove("details");
+                }
+            } else {
+                row["details"] = crate::inn::member_details(member, Some(status));
             }
         }
     }
@@ -2755,6 +2797,7 @@ impl Party {
                     .map(|member| {
                         let mut view = json!({
                             "name": member.name, "coupons": member.coupons,
+                            "details": crate::inn::member_details(member, None),
                         });
                         if !member.items.is_empty() {
                             view["items"] = json!(member

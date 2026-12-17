@@ -992,6 +992,48 @@ impl EventState {
                     .map(|definition| (definition, item))
             }) {
                 view["remaining_uses"] = json!(definition.remaining(item.remaining_uses()));
+                match item {
+                    EquippedItem::Next(item) => {
+                        inventory::write_hand_details(&mut view, "item", &item.next_wid, None, None)
+                    }
+                    EquippedItem::Classic(item) => {
+                        let wsn_description =
+                            item.wsn.as_ref().and_then(|_| read_stored_item(item).ok());
+                        inventory::write_hand_details(
+                            &mut view,
+                            "item",
+                            &item.classic_wid,
+                            item.wsn.as_ref(),
+                            wsn_description
+                                .as_ref()
+                                .map(|card| card.description.as_str()),
+                        );
+                    }
+                }
+            }
+        }
+        if let BattleCard::Skill { slot, .. } = card {
+            if let Some(skill) = self
+                .inn_state
+                .party
+                .members
+                .as_ref()
+                .and_then(|party| party.get(member))
+                .and_then(|member| member.skills.get(*slot as usize))
+            {
+                let wsn_description = skill
+                    .wsn
+                    .as_ref()
+                    .and_then(|_| read_owned_skill(skill).ok());
+                inventory::write_hand_details(
+                    &mut view,
+                    "skill",
+                    &skill.wid,
+                    skill.wsn.as_ref(),
+                    wsn_description
+                        .as_ref()
+                        .map(|definition| definition.description.as_str()),
+                );
             }
         }
         if let Ok(target) = self.battle_card_target(member, card) {
@@ -2382,6 +2424,7 @@ mod tests {
             items: cards.clone(),
             item_cards: ["木札", "傷薬"]
                 .map(|name| CombatCard {
+                    authored_by: None,
                     selection: CardSelection {
                         wsn: None,
                         effect: effect.clone(),

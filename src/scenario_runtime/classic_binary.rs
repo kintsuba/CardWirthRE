@@ -481,9 +481,14 @@ pub(super) fn read_card_with_budget(
     } else {
         0
     };
+    let mut authored_by = None;
     let events = if version >= 4 {
-        read_field(input, "classic card scenario")?;
-        read_field(input, "classic card author")?;
+        let scenario = read_field(input, "classic card scenario")?;
+        let author = read_field(input, "classic card author")?;
+        authored_by = Some([
+            decode(scenario).unwrap_or_default(),
+            decode(author).unwrap_or_default(),
+        ]);
         let events = (0..unsigned(input, "classic card event count")?)
             .map(|_| {
                 event::read_card_event(input, budget, embedded_depth)
@@ -554,6 +559,7 @@ pub(super) fn read_card_with_budget(
         visual,
     };
     Ok(CombatCard {
+        authored_by,
         description,
         selection: CardSelection {
             wsn: None,

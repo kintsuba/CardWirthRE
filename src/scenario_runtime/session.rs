@@ -130,6 +130,27 @@ impl Session {
         &self.state.summary
     }
 
+    pub(crate) fn inspect_member(&self, slot: usize) -> Result<Value, String> {
+        if self.finished || !self.state.party_visible {
+            return Err("adventurer is not visible".into());
+        }
+        let status = self
+            .state
+            .status
+            .get(slot)
+            .filter(|status| !status.vanished)
+            .ok_or("adventurer is not visible")?;
+        let member = self
+            .state
+            .inn_state
+            .party
+            .members
+            .as_ref()
+            .and_then(|members| members.get(slot))
+            .ok_or("unknown party member")?;
+        Ok(crate::inn::inspect_member_view(member, Some(status)))
+    }
+
     pub(crate) fn camp_inventory_party(&self) -> Result<&Party, String> {
         if !self.camp_open || self.pending.is_some() || self.finished || self.state.battle.is_some()
         {
@@ -838,6 +859,13 @@ impl Session {
                 }
             } else {
                 state.inn_state.party.write_view(&mut view);
+                state
+                    .inn_state
+                    .party
+                    .write_inspector_conditions(&mut view, &state.status);
+            }
+            if !state.party_visible {
+                Party::hide_inspector_profiles(&mut view);
             }
         }
         if !finished

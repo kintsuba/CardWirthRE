@@ -60,6 +60,24 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     if command == "inn_inventory" {
         return Ok(inventory_view(&state, original, has_checkpoint));
     }
+    if command == "inn_inspect_member" {
+        let members = state.party.members.as_deref().unwrap_or_default();
+        let member = if let Some(id) = request["adventurer_id"].as_u64() {
+            members.iter().chain(&state.adventurers).find(|member| {
+                member
+                    .registration
+                    .as_ref()
+                    .is_some_and(|entry| entry.id == id)
+            })
+        } else {
+            request["member_slot"]
+                .as_u64()
+                .and_then(|slot| usize::try_from(slot).ok())
+                .and_then(|slot| members.get(slot))
+        }
+        .ok_or("unknown adventurer")?;
+        return Ok(inspect_member_view(member, None));
+    }
     if command == "inn_album" {
         return Ok(json!({"entries": state.album, "revision": revision(original)}));
     }
@@ -289,6 +307,18 @@ fn inventory_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value
     view
 }
 
+pub(crate) use adventurer::details as member_details;
+
+pub(crate) fn inspect_member_view(
+    member: &Member,
+    status: Option<&crate::skill::MemberStatus>,
+) -> Value {
+    json!({
+        "details": member_details(member, status),
+        "cards": crate::scenario_runtime::inventory::member_pocket(member),
+    })
+}
+
 fn member_views(members: &[Member]) -> Vec<Value> {
     members
         .iter()
@@ -299,9 +329,10 @@ fn member_views(members: &[Member]) -> Vec<Value> {
                     "name": member.name,
                     "level": member.level,
                     "profile": entry.profile,
+                    "details": member_details(member, None),
                 })
             } else {
-                json!({"name": member.name, "level": member.level})
+                json!({"name": member.name, "level": member.level, "details": member_details(member, None)})
             }
         })
         .collect()

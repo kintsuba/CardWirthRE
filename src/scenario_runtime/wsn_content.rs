@@ -425,6 +425,7 @@ pub(super) fn read_card(
         self_heal: None,
     };
     Ok(CombatCard {
+        authored_by: None,
         selection: CardSelection {
             wsn: Some(WsnCardScope {
                 scenario,

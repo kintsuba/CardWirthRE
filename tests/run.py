@@ -15,6 +15,7 @@ SUITES = (
     "coupon_roundtrip",
     "gossip_roundtrip",
     "inn_management",
+    "inspector",
     "skill_roundtrip",
     "next_opening",
     "next_combat_cards",

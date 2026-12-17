@@ -33,6 +33,7 @@ pub(crate) struct CombatCard {
     pub(super) premium: bool,
     pub(super) rarity: Option<u8>,
     pub(super) owner_enhancements: [i32; 3],
+    pub(super) authored_by: Option<[String; 2]>,
 }
 
 #[derive(Clone)]
@@ -1173,6 +1174,7 @@ impl SkillDefinition {
     pub(super) fn cast_card(&self, data: std::sync::Arc<[u8]>, owner_level: u8) -> CombatCard {
         let uses = Some(u32::from(skill_use_limit(owner_level, self.level)));
         CombatCard {
+            authored_by: None,
             selection: CardSelection {
                 wsn: None,
                 effect: self.effect.clone(),

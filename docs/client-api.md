@@ -949,3 +949,11 @@ python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); fr
 `list` → `start` → `choose` → `click` の送信例を順に入力すると、冒頭の会話から帰宿まで進みます。`Scenario` に他のシナリオがある場合は「NEXT技能使用」を選んでください。宿の例は未使用のパスから始め、応答の `revision` を使い回します。
 
 このページの例を更新する際は、実プロセスから要求と応答を採取し、挙動が変わったコマンドの説明も同じ変更に含めてください。
+
+### 冒険者と所持札の詳細
+
+宿・冒険の既存メンバー表示には、取得できる範囲で `members[].details` が加わります。宿の待機中メンバーでは `adventurers[].details` です。冒険中に隠れている、または消滅した冒険者には付けません。
+
+現在の冒険セッションで本人の所持札も見る場合は、`{"version":1,"command":"inspect_member","member_slot":0}` を送ります。宿では `{"version":1,"command":"inn_inspect_member","inn_path":"inn.json","member_slot":0}` か、登録済み冒険者の `adventurer_id` を指定します。指定できるのは本人のパーティ枠または宿に登録された冒険者だけです。敵や同行キャストは取得できません。これらの操作では宿・シナリオを書き換えません。
+
+応答は `{"details":{"name":"...","level":2,"titles":[]},"cards":[]}` です。`details` の `ep`、`sex`、`age`、`aptitude`、`portrait`、`conditions` は判明している場合のみ返します。既存のセーブに記録されていない自己紹介は補いません。称号の内部値や非表示クーポン、状態異常の残りターン数・強度はこの詳細には含めません。カードは `inn_inventory.pockets` と同じ形で、元の札の記録にある場合のみ `scenario` と `author` を返します。端末上の素材・シナリオのパスは出典にしません。

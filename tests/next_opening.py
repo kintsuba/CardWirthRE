@@ -1378,7 +1378,9 @@ def check_battle_hand_fixture(folder):
     assert len(first) == len(second) == 5
     for hand in (first, second):
         assert [card["id"] for card in hand[:2]] == [0, 2]
-    assert second[2] == {"kind": "skill", "slot": 0, "name": "旅の手当て", "target": "none"}
+    assert {k: v for k, v in second[2].items() if k not in ("description", "scenario", "author")} == {
+        "kind": "skill", "slot": 0, "name": "旅の手当て", "target": "none",
+    }
 
 
 def write_battle_round_fixture(folder, *, ending="victory", enemy_asleep=False):
