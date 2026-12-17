@@ -114,6 +114,7 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
         classic_slot_coupons: Default::default(),
         aptitudes: Some(MemberAptitudes {
             life: None,
+            innate: Default::default(),
             physical: physical.map(|value| value.clamp(1, 12)),
             mental: mental.map(|value| value.clamp(-8, 8) / 2),
         }),

@@ -391,6 +391,25 @@ pub(crate) struct MemberAptitudes {
     pub(crate) mental: [i32; 5],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) life: Option<LifeAdjustment>,
+    #[serde(default, skip_serializing_if = "InnateTraits::is_default")]
+    pub(crate) innate: InnateTraits,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InnateTraits {
+    // Same ordering as BattleProfile and the ten Classic adventurer flags.
+    pub(crate) flags: u8,
+    pub(crate) weaknesses: u8,
+    pub(crate) avoidance: i32,
+    pub(crate) resistance: i32,
+    pub(crate) defense: i32,
+}
+
+impl InnateTraits {
+    pub(crate) fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -3506,6 +3525,7 @@ mod tests {
             physical: [6; 6],
             mental: [0; 5],
             life: None,
+            innate: Default::default(),
         };
         stats.import_life(2, 24, None);
         assert!(stats.life.is_none());
@@ -3529,6 +3549,7 @@ mod tests {
             physical: [1, 2, 3, 4, 9, 7],
             mental: [3, -2, 0, 0, 0],
             life: None,
+            innate: Default::default(),
         };
         assert_eq!(aptitudes.aptitude(4, 1), 12);
         assert_eq!(aptitudes.aptitude(4, -1), 6);

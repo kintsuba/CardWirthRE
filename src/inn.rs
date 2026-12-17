@@ -767,8 +767,11 @@ impl Inn {
                         .iter()
                         .flat_map(|p| p.members.iter().flatten()),
                 )
-                .any(|m| m.aptitudes.as_ref().is_some_and(|a| a.life.is_some()))
-            {
+                .any(|m| {
+                    m.aptitudes
+                        .as_ref()
+                        .is_some_and(|a| a.life.is_some() || !a.innate.is_default())
+                }) {
                 VERSION
             } else if !state.waiting_parties.is_empty() {
                 10

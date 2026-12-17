@@ -140,14 +140,18 @@ pub(super) fn find_wid_optional(
     Ok(found)
 }
 
-pub(super) fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState), String> {
-    let bits = take(input, 10, "classic cast traits")?;
+fn read_traits(input: &mut &[u8]) -> Result<[u8; 2], String> {
+    let bits = take(input, 10, "classic traits")?;
     let flags = |bits: &[u8]| {
         bits.iter()
             .enumerate()
             .fold(0, |value, (bit, &set)| value | (u8::from(set != 0) << bit))
     };
-    let traits = [flags(&bits[..8]), flags(&bits[8..])];
+    Ok([flags(&bits[..8]), flags(&bits[8..])])
+}
+
+pub(super) fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState), String> {
+    let traits = read_traits(input)?;
     let level = unsigned(input, "classic cast level")?.clamp(1, 255) as u8;
     unsigned(input, "classic cast money")?;
     read_field(input, "classic cast description")?;
@@ -285,7 +289,7 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
         if !(40000..60000).contains(&id) || name.trim().is_empty() {
             return Err("expected a named classic v4 or v5 adventurer".into());
         }
-        take(input, 10, "classic adventurer traits")?;
+        let [flags, weaknesses] = read_traits(input)?;
         let level = u8::try_from(unsigned(input, "classic adventurer level")?)
             .ok()
             .filter(|&level| level > 0)
@@ -296,11 +300,14 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
         read_field(input, "classic adventurer description")?;
         read_i32(input, "classic adventurer health")?;
         let maximum = unsigned(input, "classic adventurer maximum health")?;
-        take(
-            input,
-            5 * 4,
-            "classic adventurer conditions and enhancements",
-        )?;
+        take(input, 2 * 4, "classic adventurer paralysis and poison")?;
+        let innate = event::InnateTraits {
+            flags,
+            weaknesses,
+            avoidance: read_i32(input, "classic adventurer avoidance")?,
+            resistance: read_i32(input, "classic adventurer resistance")?,
+            defense: read_i32(input, "classic adventurer defense")?,
+        };
         let mut physical = [0; 6];
         let mut mental = [0; 5];
         for value in physical.iter_mut().chain(&mut mental) {
@@ -310,6 +317,7 @@ fn read_classic_party_profiles(mut input: &[u8]) -> Result<(String, Vec<Member>)
             physical,
             mental,
             life: None,
+            innate,
         };
         if maximum > 0 {
             aptitudes.import_life(level, maximum, None);

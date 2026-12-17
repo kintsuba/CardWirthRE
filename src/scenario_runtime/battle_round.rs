@@ -162,7 +162,11 @@ impl BattleProfile {
             brave,
             cautious,
             trickish,
-            ..Self::default()
+            avoidance: aptitudes.innate.avoidance.clamp(-10, 10),
+            resistance: aptitudes.innate.resistance.clamp(-10, 10),
+            defense: aptitudes.innate.defense.clamp(-10, 10),
+            traits: aptitudes.innate.flags,
+            elemental_weaknesses: aptitudes.innate.weaknesses,
         }
     }
 
@@ -2355,10 +2359,19 @@ mod tests {
             "aptitudes": {
                 "physical": [3, 22, 5, 10, 8, 7],
                 "mental": [-2, 1, 4, -3, 5],
+                "innate": {"flags": 68, "weaknesses": 2, "avoidance": 2, "resistance": -3, "defense": 4},
             },
         }))
         .unwrap();
         let profile = BattleProfile::for_member(Some(&member));
+        assert!(profile.blocks_element(MotionElement::Health));
+        assert!(profile.blocks_element(MotionElement::Fire));
+        assert!(!profile.blocks_element(MotionElement::Ice));
+        assert!(profile.weak_to(MotionElement::Ice));
+        assert_eq!(
+            (profile.avoidance, profile.resistance, profile.defense),
+            (2, -3, 4)
+        );
         assert_eq!(profile.attack(1).0, 14);
         assert_eq!(profile.aptitude(1, 5), 27);
         assert!(profile.initiative() > BattleProfile::default().initiative());
