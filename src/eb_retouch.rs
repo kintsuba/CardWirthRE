@@ -184,6 +184,78 @@ pub(crate) fn apply_noise(
     Ok(())
 }
 
+/// Pattern written into the already-composited canvas, only when the
+/// caller requests mask transparency. In the legacy renderer, stripes
+/// use the part's offset on their patterned axis but start at zero on
+/// the other axis; the mesh is global.
+pub(crate) fn mask_pattern(
+    canvas: &mut [u8],
+    width: u32,
+    height: u32,
+    mode: i32,
+    rect: [i32; 4],
+) -> Result<(), String> {
+    paint_pattern(canvas, width, height, mode, rect, true)
+}
+
+/// Post-resize pattern for a single part, prior to paintmode alpha.
+pub(crate) fn mask_part(
+    image: &mut [u8],
+    width: u32,
+    height: u32,
+    mode: i32,
+    force_alpha: bool,
+) -> Result<(), String> {
+    paint_pattern(
+        image,
+        width,
+        height,
+        mode,
+        [0, 0, width as i32, height as i32],
+        force_alpha,
+    )
+}
+
+fn paint_pattern(
+    image: &mut [u8],
+    width: u32,
+    height: u32,
+    mode: i32,
+    rect: [i32; 4],
+    force_alpha: bool,
+) -> Result<(), String> {
+    if mode == 0 {
+        return Ok(());
+    }
+    if !matches!(mode, 1..=3) {
+        return Err(format!("unsupported EffectBooster mask={mode}"));
+    }
+    let (width, _) = bounds(image, width, height)?;
+    let mut mark = [image[0], image[1], image[2], image[3]];
+    if force_alpha {
+        mark[3] = 0;
+    }
+    let [x0, y0, span_x, span_y] = rect.map(i64::from);
+    let stripe = |pos: i64, offset: i64, span: i64| {
+        let d = pos - offset;
+        d >= 0 && d % 2 == 0 && d / 2 < span / 2 - 1
+    };
+    for (i, pixel) in image.chunks_exact_mut(4).enumerate() {
+        let x = (i % width) as i64;
+        let y = (i / width) as i64;
+        let matches = match mode {
+            1 => y <= span_y && stripe(x, x0, span_x),
+            2 => x <= span_x && stripe(y, y0, span_y),
+            3 => (x + y) % 2 == 0,
+            _ => unreachable!(),
+        };
+        if matches {
+            pixel.copy_from_slice(&mark);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +325,42 @@ mod tests {
         assert!(permits_colorkey(1, 8, 3));
         assert!(!noise_permits_colorkey(1, 1, 0));
         assert!(noise_permits_colorkey(1, 0, 0));
+    }
+
+    #[test]
+    fn part_masks_preserve_top_left_color_and_legacy_border_gap() {
+        let mut vertical = [12, 34, 56, 255].repeat(8 * 8);
+        vertical[..4].copy_from_slice(&[4, 42, 99, 112]);
+        let mut horizontal = vertical.clone();
+        let mut mesh = vertical.clone();
+        mask_part(&mut vertical, 8, 8, 1, false).unwrap();
+        mask_part(&mut horizontal, 8, 8, 2, true).unwrap();
+        mask_part(&mut mesh, 8, 8, 3, true).unwrap();
+        let pixel = |x: usize, y: usize| (y * 8 + x) * 4;
+        assert_eq!(&vertical[pixel(4, 5)..pixel(4, 5) + 4], &[4, 42, 99, 112]);
+        assert_eq!(&vertical[pixel(6, 5)..pixel(6, 5) + 4], &[12, 34, 56, 255]);
+        assert_eq!(horizontal[pixel(5, 4) + 3], 0);
+        assert_eq!(horizontal[pixel(5, 6) + 3], 255);
+        assert_eq!(mesh[pixel(7, 7) + 3], 0);
+        assert_eq!(mesh[pixel(7, 6) + 3], 255);
+    }
+
+    #[test]
+    fn aggregate_masks_force_alpha_with_legacy_offsets() {
+        let mut vertical = [12, 34, 56, 254].repeat(8 * 8);
+        let mut horizontal = vertical.clone();
+        let mut mesh = vertical.clone();
+        mask_pattern(&mut vertical, 8, 8, 1, [-2, 6, 8, 3]).unwrap();
+        mask_pattern(&mut horizontal, 8, 8, 2, [6, 1, 3, 8]).unwrap();
+        mask_pattern(&mut mesh, 8, 8, 3, [4, 4, 1, 1]).unwrap();
+        let alpha = |pixels: &[u8], x: usize, y: usize| pixels[(y * 8 + x) * 4 + 3];
+        assert_eq!(alpha(&vertical, 0, 3), 0);
+        assert_eq!(alpha(&vertical, 2, 2), 0);
+        assert_eq!(alpha(&vertical, 2, 4), 254);
+        assert_eq!(alpha(&vertical, 4, 1), 254);
+        assert_eq!(alpha(&horizontal, 3, 1), 0);
+        assert_eq!(alpha(&horizontal, 4, 1), 254);
+        assert_eq!(alpha(&mesh, 0, 0), 0);
+        assert_eq!(alpha(&mesh, 7, 7), 0);
     }
 }
