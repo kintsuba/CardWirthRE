@@ -54,13 +54,21 @@ fn playback_impl<'a>(
         renderer.pixel_budget = 16 * 1024 * 1024;
     }
     renderer.timeline = Some(crate::eb_timeline::Builder::new(backdrop));
+    let mut opened_timeline = false;
     for path in paths.into_iter().filter(|name| extension(name) == "jpy1") {
         let path = relative("", path, 0)?;
-        if renderer.has_animation(&path, false, 0)? {
-            renderer.timeline.as_mut().unwrap().new_recipe();
+        let animated = renderer.has_animation(&path, false, 0)?;
+        if animated || ordered.is_some() && opened_timeline {
+            renderer
+                .timeline
+                .as_mut()
+                .unwrap()
+                .new_recipe(ordered.is_some());
             renderer.cache = std::array::from_fn(|_| None);
+            renderer.begin_recipe(&path);
             renderer.image(&path, false, false, 0)?;
         }
+        opened_timeline |= animated;
     }
     if let Some(plan) = renderer.ordered {
         if renderer.ordered_index != plan.ordered_len() {
@@ -99,6 +107,12 @@ pub(crate) fn render(
     captures: &crate::jpdc::Captures,
 ) -> Result<(u32, u32, Vec<u8>)> {
     let path = relative("", path, 0)?;
+    if path
+        .to_lowercase()
+        .starts_with(crate::jpdc::OCCURRENCE_ROOT)
+    {
+        return Err("reserved internal JPDC path".into());
+    }
     if !matches!(extension(&path).as_str(), "jpy1" | "jptx" | "jpdc")
         && captures.get(&path).is_none()
     {
@@ -109,6 +123,9 @@ pub(crate) fn render(
         wsn,
         captures,
     )?;
+    if extension(&path) == "jpy1" {
+        renderer.begin_recipe(&path);
+    }
     let image = renderer.image(&path, false, mask, 0)?;
     let png = image.png()?;
     Ok((image.w, image.h, png))
@@ -129,6 +146,8 @@ struct Renderer<'a> {
     ordered: Option<&'a crate::jpdc::Plan>,
     ordered_index: usize,
     ordered_images: Option<crate::jpdc::Captures>,
+    recipe_capture_prefix: Option<String>,
+    recipe_capture_index: usize,
 }
 
 #[derive(Clone)]
@@ -195,17 +214,21 @@ pub(crate) fn capture_sources<'a>(
     let empty = crate::jpdc::Captures::default();
     let mut loader = Renderer::new(root, wsn, &empty)?;
     let mut out = Vec::new();
+    let mut opened_timeline = false;
     for (index, path) in paths.into_iter().enumerate() {
         let path = relative("", path, 0)?;
+        let jpy = extension(&path) == "jpy1";
+        let animated = allow_initial && jpy && loader.has_animation(&path, false, 0)?;
         loader.find_captures(
             &path,
             2,
-            false,
+            jpy && (animated || opened_timeline),
             0,
             &mut out,
             allow_initial && index == 0,
-            false,
+            allow_initial && jpy && (animated || opened_timeline),
         )?;
+        opened_timeline |= animated;
     }
     Ok(out)
 }
@@ -263,24 +286,28 @@ impl<'a> Renderer<'a> {
                         .any(|(_, sec)| int(sec, "animation", 0) != 0 || int(sec, "wait", 0) != 0);
                 // [init] loads before JPY1 initializes the named-part default.
                 let mut pristine = initial && depth == 0;
-                let mut safe_prefix = pristine;
+                let mut safe_prefix = initial || ordered;
                 let mut animated_canvas = false;
-                for (section, sec) in &sections {
-                    // Only the first named part of the first EB cell can read the
-                    // original stage in an animated recipe. No previous part may
-                    // have drawn, waited, made a capture, or started a nested script.
+                // The init image loads first even when authored out of order.
+                // Its temporary draw happens after all named parts.
+                for (section, sec) in init.into_iter().map(|sec| ("init", sec)).chain(
+                    sections
+                        .iter()
+                        .filter(|(name, _)| name != "init")
+                        .map(|(name, sec)| (name.as_str(), sec)),
+                ) {
                     let can_use_initial = pristine && section != "init";
-                    let can_use_ordered = safe_prefix && !pristine && section != "init";
+                    let can_use_ordered = safe_prefix && !can_use_initial;
                     let default_mode = if section == "init" || animated_canvas {
                         2
                     } else {
                         1
                     };
                     let animation = int(sec, "animation", 0);
-                    animated_canvas |= matches!(animation, 1..=3);
-                    safe_prefix &= matches!(animation, 0..=3)
-                        && (section != "init" || animation == 0 && !sec.contains_key("filename"))
-                        && sec.get("filename").is_none_or(|p| extension(p) != "jpy1");
+                    if section != "init" {
+                        animated_canvas |= matches!(animation, 1..=3);
+                        safe_prefix &= matches!(animation, 0..=3);
+                    }
                     pristine &= section == "init"
                         && int(sec, "animation", 0) == 0
                         && int(sec, "wait", 0) == 0
@@ -305,7 +332,11 @@ impl<'a> Renderer<'a> {
                         depth + 1,
                         out,
                         can_use_initial && extension(file) == "jpdc",
-                        can_use_ordered && extension(file) == "jpdc",
+                        if extension(file) == "jpy1" {
+                            can_use_initial || can_use_ordered
+                        } else {
+                            can_use_ordered
+                        },
                     )?;
                 }
                 self.active.remove(&(false, path.to_lowercase()));
@@ -338,7 +369,19 @@ impl<'a> Renderer<'a> {
             ordered: None,
             ordered_index: 0,
             ordered_images: None,
+            recipe_capture_prefix: None,
+            recipe_capture_index: 0,
         })
+    }
+
+    fn begin_recipe(&mut self, path: &str) {
+        use sha2::{Digest, Sha256};
+        self.recipe_capture_prefix = Some(format!(
+            "{}{:x}/",
+            crate::jpdc::OCCURRENCE_ROOT,
+            Sha256::digest(path.to_lowercase())
+        ));
+        self.recipe_capture_index = 0;
     }
 
     fn has_animation(&mut self, name: &str, skin: bool, depth: u8) -> Result<bool> {
@@ -536,6 +579,15 @@ impl<'a> Renderer<'a> {
     fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
         let ext = extension(name);
         if !skin {
+            let capture_key = if ext == "jpdc" {
+                self.recipe_capture_prefix.as_ref().map(|prefix| {
+                    let index = self.recipe_capture_index;
+                    self.recipe_capture_index += 1;
+                    format!("{prefix}{index}.jpdc")
+                })
+            } else {
+                None
+            };
             if let Some(plan) = self.ordered.filter(|_| ext == "jpdc") {
                 let images = self
                     .ordered_images
@@ -545,14 +597,25 @@ impl<'a> Renderer<'a> {
                     .as_ref()
                     .ok_or("missing ordered JPDC timeline")?;
                 let (stage, temporal) = timeline.capture_pixels()?;
+                if self.recipe_capture_index == 1 {
+                    images.clear_occurrences(
+                        self.recipe_capture_prefix
+                            .as_deref()
+                            .ok_or("missing ordered JPDC recipe context")?,
+                    );
+                }
                 plan.install_ordered(self.ordered_index, name, stage, temporal, images)?;
+                let key = capture_key
+                    .as_deref()
+                    .ok_or("missing ordered JPDC recipe context")?;
+                images.remember_occurrence(key, name)?;
                 self.ordered_index += 1;
             }
-            if let Some(mut image) = self
-                .ordered_images
-                .as_ref()
-                .unwrap_or(self.captures)
-                .get(name)
+            let images = self.ordered_images.as_ref().unwrap_or(self.captures);
+            if let Some(mut image) = capture_key
+                .as_deref()
+                .and_then(|key| images.get(key))
+                .or_else(|| images.get(name))
                 .cloned()
             {
                 self.charge(image.w, image.h)?;

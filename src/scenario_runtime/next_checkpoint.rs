@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 const VERSION: u32 = 2;
 const CAPTURE_VERSION: u32 = 3;
+const ORDERED_CAPTURE_VERSION: u32 = 4;
 
 // Keep scenario card records, so resuming uses the same bounded binary
 // parsers as normal play and does not deserialize an executable event tree.
@@ -839,7 +840,12 @@ impl Session {
             .ok_or("saving an adventure requires inn_path")?;
         let captures = state.captures.checkpoint(&state.summary)?;
         let checkpoint = Checkpoint {
-            version: if captures.is_some() {
+            version: if captures
+                .as_ref()
+                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+            {
+                ORDERED_CAPTURE_VERSION
+            } else if captures.is_some() {
                 CAPTURE_VERSION
             } else {
                 VERSION
@@ -931,7 +937,7 @@ pub(crate) fn resume_next(
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved NEXT adventure")?;
-    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION))
+    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
     {
         return Err("unsupported NEXT checkpoint version".into());
     }
@@ -940,7 +946,16 @@ pub(crate) fn resume_next(
     if !checkpoint.summary.is_absolute() {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
     }
-    if (checkpoint.version == CAPTURE_VERSION) != checkpoint.captures.is_some() {
+    if matches!(
+        checkpoint.version,
+        CAPTURE_VERSION | ORDERED_CAPTURE_VERSION
+    ) != checkpoint.captures.is_some()
+        || (checkpoint.version == ORDERED_CAPTURE_VERSION)
+            != checkpoint
+                .captures
+                .as_ref()
+                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+    {
         return Err("invalid JPDC NEXT checkpoint version".into());
     }
     let next_source = source_revision(&checkpoint.summary)?;

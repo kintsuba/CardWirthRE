@@ -17,6 +17,7 @@ use crate::{wsn, AreaSession};
 const LEGACY_WSN_VERSION: u32 = 1;
 const VERSION: u32 = 2;
 const CAPTURE_VERSION: u32 = 3;
+const ORDERED_CAPTURE_VERSION: u32 = 4;
 
 #[derive(Deserialize, Serialize)]
 struct SkillUses {
@@ -152,7 +153,12 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
             "classic"
         }
         .into(),
-        version: if captures.is_some() {
+        version: if captures
+            .as_ref()
+            .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+        {
+            ORDERED_CAPTURE_VERSION
+        } else if captures.is_some() {
             CAPTURE_VERSION
         } else {
             VERSION
@@ -211,7 +217,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         .ok_or("this inn has no saved area adventure")?;
     let format = format(value);
     let version = value["version"].as_u64();
-    if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION))
+    if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
         && !(format == Format::Wsn && version == Some(u64::from(LEGACY_WSN_VERSION)))
     {
         return Err("unsupported area checkpoint version".into());
@@ -221,7 +227,14 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the checkpoint".into());
     }
-    if (saved.version == CAPTURE_VERSION) != saved.captures.is_some() {
+    if matches!(saved.version, CAPTURE_VERSION | ORDERED_CAPTURE_VERSION)
+        != saved.captures.is_some()
+        || (saved.version == ORDERED_CAPTURE_VERSION)
+            != saved
+                .captures
+                .as_ref()
+                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+    {
         return Err("invalid JPDC area checkpoint version".into());
     }
     if saved.battle.is_some()

@@ -12,6 +12,7 @@ const FRAME_BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
 const ALIAS_LIMIT: usize = 128;
 const BYTE_LIMIT: usize = 8 * 1024 * 1024;
 const BATCH_LIMIT: usize = 24;
+pub(crate) const OCCURRENCE_ROOT: &str = "_reiwa-jpdc-order/";
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -28,6 +29,27 @@ pub(crate) struct Captures {
 }
 
 impl Captures {
+    pub(crate) fn clear_occurrences(&mut self, prefix: &str) {
+        self.images.retain(|path, _| !path.starts_with(prefix));
+    }
+
+    pub(crate) fn remember_occurrence(&mut self, key: &str, path: &str) -> Result<()> {
+        let image = self
+            .images
+            .get(&path.to_lowercase())
+            .cloned()
+            .ok_or("missing ordered JPDC occurrence")?;
+        self.images.insert(key.to_owned(), image);
+        if !Self::within_limit(&self.images) {
+            return Err("ordered JPDC occurrence storage exceeds limit".into());
+        }
+        Ok(())
+    }
+
+    fn within_limit(images: &HashMap<String, Rc<Image>>) -> bool {
+        images.len() <= ALIAS_LIMIT
+            && images.values().map(|image| image.rgba.len()).sum::<usize>() <= BYTE_LIMIT
+    }
     pub(crate) fn get(&self, path: &str) -> Option<&Image> {
         self.images.get(&path.to_lowercase()).map(Rc::as_ref)
     }
@@ -89,6 +111,9 @@ impl Plan {
         for (path, default_mode, initial_timeline, ordered) in
             effect_booster::capture_sources(root, wsn, paths, allow_initial)?
         {
+            if path.to_lowercase().starts_with(OCCURRENCE_ROOT) {
+                return Err("reserved internal JPDC path".into());
+            }
             if copies.len() >= BATCH_LIMIT {
                 return Err("too many JPDC recipes in one background change".into());
             }
@@ -125,10 +150,11 @@ impl Plan {
                 .map(|name| effect_booster::relative(&path, &name, 0))
                 .transpose()?;
             if alias.as_ref().is_some_and(|name| {
-                !matches!(
-                    effect_booster::extension(name).as_str(),
-                    "bmp" | "png" | "gif" | "jpg" | "jpeg"
-                )
+                name.to_lowercase().starts_with(OCCURRENCE_ROOT)
+                    || !matches!(
+                        effect_booster::extension(name).as_str(),
+                        "bmp" | "png" | "gif" | "jpg" | "jpeg"
+                    )
             }) {
                 return Err("JPDC capture alias must use a raster image extension".into());
             }
@@ -414,9 +440,7 @@ impl Plan {
                 images.insert(alias.to_lowercase(), image);
             }
         }
-        if images.len() > ALIAS_LIMIT
-            || images.values().map(|image| image.rgba.len()).sum::<usize>() > BYTE_LIMIT
-        {
+        if !Captures::within_limit(&images) {
             return Err("adventure JPDC virtual material limit exceeded".into());
         }
         assets.images = images;

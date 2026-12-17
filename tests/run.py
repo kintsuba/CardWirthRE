@@ -30,6 +30,7 @@ SUITES = (
     "jpdc",
     "jpdc_checkpoint",
     "jpdc_ordered_many",
+    "jpdc_nested_order",
     "suspend_area",
     "script_wait",
     "keyboard_progress",

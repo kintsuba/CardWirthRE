@@ -120,11 +120,11 @@ impl Builder {
         })
     }
 
-    pub(crate) fn new_recipe(&mut self) {
+    pub(crate) fn new_recipe(&mut self, carry_temporal: bool) {
         // Positions are recipe-local; the temporal canvas itself belongs to the background change.
         self.last_position = [0, 0];
         if let Some(transient) = self.transient.take() {
-            if self.backdrop.is_none() {
+            if self.backdrop.is_none() || carry_temporal {
                 self.permanent = transient;
             }
         }

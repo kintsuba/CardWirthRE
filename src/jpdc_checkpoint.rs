@@ -74,6 +74,12 @@ impl Captures {
 }
 
 impl SavedCaptures {
+    pub(crate) fn has_occurrences(&self) -> bool {
+        self.images
+            .iter()
+            .flat_map(|entry| &entry.paths)
+            .any(|path| path.starts_with(super::OCCURRENCE_ROOT))
+    }
     pub(crate) fn restore(self, scenario: &Path) -> Result<Captures> {
         self.restore_with(|| source_revision(scenario))
     }
