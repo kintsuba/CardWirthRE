@@ -253,6 +253,42 @@ pub(crate) fn view(party: &Party) -> Value {
     json!({"backpack": backpack, "pockets": pockets})
 }
 
+/// The owned cards are independent of the round's dealt hand and planned action.
+pub(super) fn enemy_owned_cards(cast: &CastState) -> Vec<Value> {
+    [
+        ("skill", &cast.skill_cards),
+        ("item", &cast.item_cards),
+        ("beast", &cast.beasts),
+    ]
+    .into_iter()
+    .flat_map(|(kind, pocket)| {
+        pocket.iter().enumerate().map(move |(index, card)| {
+            let description = card.description.replace("\r\n", "\n");
+            let description = description.strip_prefix("TEXT\n").unwrap_or(&description);
+            let mut view = json!({
+                "kind": kind, "index": index, "name": card.selection.name, "quantity": 1,
+                "description": description, "remaining_uses": card.uses, "movable": false,
+                "max_uses": card.limit,
+                "recycle": card.selection.effect.keycodes.iter().any(|key| key == RECYCLE_KEYCODE),
+                "rarity": match card.rarity {
+                    Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None
+                },
+            });
+            if kind == "skill" {
+                view["skill_level"] = json!(card.selection.level);
+            }
+            let origin = card.authored_by.as_ref().or_else(|| {
+                card.selection.wsn.as_ref().and_then(|scope| scope.scenario.as_ref())
+            });
+            if let Some([scenario, author]) = origin {
+                add_origin(&mut view, scenario, author);
+            }
+            view
+        })
+    })
+    .collect()
+}
+
 pub(crate) fn member_pocket(member: &event::Member) -> Vec<Value> {
     let skills = member.skills.iter().enumerate().map(|(index, skill)| {
         let definition = read_owned_skill(skill).ok();

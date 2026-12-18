@@ -111,8 +111,9 @@ pub(super) fn read_next_cast_card(
     let description = text(input, "NEXT cast card description")?.replace("\r\n", "\n");
     let effect = read_card_effect(input, 0)?;
     let rarity = take(input, 2, "NEXT cast card rarity and options")?[0];
-    text(input, "NEXT cast card scenario")?;
-    text(input, "NEXT cast card author")?;
+    let scenario = text(input, "NEXT cast card scenario")?;
+    let author = text(input, "NEXT cast card author")?;
+    let authored_by = (!scenario.is_empty() || !author.is_empty()).then_some([scenario, author]);
     let events = read_card_events(input)?;
     byte(input, "NEXT cast card hold flag")?;
     let first = number(input, "NEXT cast card parameter")?;
@@ -146,7 +147,7 @@ pub(super) fn read_next_cast_card(
         _ => return Err("unsupported NEXT cast card kind".into()),
     };
     Ok(CombatCard {
-        authored_by: None,
+        authored_by,
         description,
         selection: CardSelection {
             wsn: None,
@@ -653,10 +654,12 @@ pub(super) fn read_card_effect(
         // Non-spell, single target (user), untyped effect, guaranteed success.
         (
             [0, 0, 1, 4, 2],
-            [Some(AttributedMotion {
-                element: MotionElement::All,
-                motion: CharacterMotion::Heal(amount),
-            })],
+            [
+                Some(AttributedMotion {
+                    element: MotionElement::All,
+                    motion: CharacterMotion::Heal(amount),
+                }),
+            ],
         ) => Some(*amount),
         _ => None,
     };

@@ -2196,12 +2196,23 @@ impl EventState {
             if !enemy.image.is_empty() {
                 view["image"] = json!(enemy.image);
             }
-            let status = self
-                .enemy_states
-                .get(&id)
-                .map_or(&enemy.initial_status, |state| &state.status);
+            let cast = self.enemy_states.get(&id).or(enemy.classic_state.as_ref());
+            // NEXT can show the battle before it initializes the deck. Read an exposed
+            // enemy's initial pocket without seeding the live state or dealing cards.
+            let preview = if cast.is_none()
+                && enemy.initial_status.condition_turns(TimedCondition::FaceUp) > 0
+            {
+                find_wid(&self.directory, enemy.cast_id, Header::Cast)
+                    .ok()
+                    .and_then(|wid| read_next_cast_state(&wid.bytes[wid.offset..]).ok())
+                    .map(|(_, cast)| cast)
+            } else {
+                None
+            };
+            let cast = cast.or(preview.as_ref());
+            let status = cast.map_or(&enemy.initial_status, |state| &state.status);
             let turns = status.condition_turns(TimedCondition::FaceUp);
-            let reversed = self.fighter_reversed(Selected::Enemy(id));
+            let reversed = cast.is_some_and(|state| state.coupons.contains_key("：Ｒ"));
             if reversed {
                 view["reversed"] = json!(true);
             }
@@ -2212,6 +2223,11 @@ impl EventState {
             }
             if turns > 0 {
                 status.write_life_view(&mut view);
+                if !reversed {
+                    if let Some(cast) = cast {
+                        view["owned_cards"] = json!(inventory::enemy_owned_cards(cast));
+                    }
+                }
             }
             enemies.push(view);
         }

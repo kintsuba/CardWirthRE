@@ -306,6 +306,7 @@ REIWA 独自拡張として、作者は WSN の `<Talk type="Message" monospace=
 Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は戦闘の行動を入力できる場面です。戦闘中のイベントで別の `phase` が返ったら、その場面の `choices` などに従います。戦闘が継続中ならイベント中も `battle` が入ります。
 
 - `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクション札の対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。開示された場合に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
+- 表示中かつ反転していない暴露中の敵に限り、`battle.enemies[].owned_cards` から技能・道具・召喚獣の所持札を閲覧できます。所持札がなければ空配列、暴露されていない場合はキー自体がありません。各札には `kind`（`skill`、`item`、`beast`）、その種類内での `index`、`name`、`description` があり、回数・出典などは判明するものだけを使えます。配られた手札や選択中の行動ではなく、行動選択には使用できません。
 - `skill_members` と `battle_hands`、 `battle_orders` の添字は、いずれも0始まりの隊列位置です。 `skill_members` には味方の `name`、 `hp`、 `max_hp`、 `active` が入ります。消滅した冒険者は `vanished: true` です。行動できない冒険者の手札は空です。
 - `battle_hands` の札は `name` と `kind`（`action`、`skill`、`item`）を持ちます。 `action` の `id` はアクション札の種類、技能・道具の `slot` は装備位置です。選択にはそのどちらでもなく、現在の手札内の位置を使います。道具の `remaining_uses`、技能に対応する `skill_members[member_slot].skills[slot].remaining_uses` は残り回数です。
 - `battle_orders` は各人の現在の選択です。自動選択も含まれます。未選択は `null` で、選択済みなら `hand_index` と、対象に応じて `enemy_id` または `target_member_slot` が入ります。
