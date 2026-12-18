@@ -3,6 +3,7 @@ mod eb_retouch;
 mod eb_timeline;
 mod eb_wav;
 mod effect_booster;
+mod error_code;
 mod event;
 mod event_commands;
 mod inn;
@@ -57,7 +58,11 @@ fn scan(directory: &Path) -> Result<Value, String> {
                     "description":summary.description, "author":summary.author,
                     "level_min":level_min, "level_max":level_max, "has_image":summary.has_image})
             }
-            Err(reason) => json!({"path":path,"error":reason}),
+            Err(reason) => {
+                let mut item = json!({"path":path});
+                error_code::attach(&mut item, &reason);
+                item
+            }
         })
         .collect();
     Ok(json!({"scenarios":scenarios}))
@@ -1802,7 +1807,11 @@ fn main() -> io::Result<()> {
                 }
                 json!({"version":1,"result":result})
             }
-            Err(error) => json!({"version":1,"error":error}),
+            Err(error) => {
+                let mut failure = json!({"version":1});
+                error_code::attach(&mut failure, &error);
+                failure
+            }
         };
         writeln!(output, "{reply}")?;
         output.flush()?;

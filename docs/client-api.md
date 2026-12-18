@@ -45,6 +45,24 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 - すべての要求に整数の `version: 1` と文字列の `command` を指定します。成功時は `result`、失敗時は文字列の `error` がトップレベルに入ります。どちらにも `version` が付きます。
 - `start` で始めた冒険は子プロセス内に保持されます。続く `choose` や `click` には同じプロセスを使います。終了するときは標準入力を閉じて子プロセスの終了を待ちます。
 
+- 失敗時は診断用の `error` を維持し、表示用の識別子 `error_code` と引数オブジェクト `error_args` を追加します。旧版では両方とも省略されます。未分類は `engine.unknown` です。未認識のコードでも失敗として扱い、クライアントで操作に応じた文言を表示してください。作品一覧や手動保存点の各要素にある `error` にも同じ項目が付きます。
+- `scenario.missing_resource` と `scenario.unsupported_content` は `error_args.name` にファイル名または命令名を文字列で返します。他のコードは空オブジェクトです。例として壊れた ZIP の検査結果を示します。
+
+```json
+{"version":1,"error":"input is not a supported ZIP or WSN archive","error_code":"scenario.invalid_archive","error_args":{}}
+```
+
+| 分類 | error_code |
+| --- | --- |
+| engine | `engine.unknown`、`engine.unknown_command`、`engine.version` |
+| scenario | `scenario.invalid_archive`、`scenario.invalid_cab`、`scenario.invalid_lzh`、`scenario.unsupported_compression`、`scenario.unsupported_input`、`scenario.archive_limit`、`scenario.expanded_limit`、`scenario.entry_limit`、`scenario.archive_contents`、`scenario.unsafe_entry`、`scenario.long_path`、`scenario.empty`、`scenario.source_changed`、`scenario.destination_changed`、`scenario.destination_missing`、`scenario.nested_destination`、`scenario.duplicates`、`scenario.missing_resource`、`scenario.unsupported_content`、`scenario.invalid` |
+| inn | `inn.exists`、`inn.missing`、`inn.conflict`、`inn.committed_conflict`、`inn.invalid`、`inn.unsupported`、`inn.edit_missing`、`inn.edit_exists` |
+| snapshot | `snapshot.conflict`、`snapshot.name`、`snapshot.missing`、`snapshot.suspended` |
+| party | `party.full`、`party.empty`、`party.member`、`party.money` |
+| inventory | `inventory.skill_full`、`inventory.item_full`、`inventory.beast_full`、`inventory.bound`、`inventory.learned`、`inventory.missing` |
+| adventure | `adventure.no_save`、`adventure.save_version`、`adventure.inactive`、`adventure.not_in_area` |
+| battle | `battle.target` |
+
 ## シナリオを開いて遊ぶ
 
 クラシック、NEXT、WSNで共通の呼び出し方です。応答例はNEXTの検証用シナリオから採取しました。パスや表示内容、応答に現れる項目はシナリオと進行状況に応じて変わります。WSNでは一部のイベント命令に対応します。
@@ -298,7 +316,7 @@ REIWA 独自拡張として、作者は WSN の `<Talk type="Message" monospace=
 応答
 
 ```json
-{"error":"not in area","version":1}
+{"error":"not in area","error_code":"adventure.not_in_area","error_args":{},"version":1}
 ```
 
 ### 戦闘

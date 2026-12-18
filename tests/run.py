@@ -11,6 +11,7 @@ from engine_test_client import ENGINE_ENV, ROOT
 
 
 SUITES = (
+    "error_codes",
     "dialogue",
     "coupon_roundtrip",
     "gossip_roundtrip",

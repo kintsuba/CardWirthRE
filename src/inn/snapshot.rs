@@ -172,14 +172,16 @@ fn detail(number: u8, path: &Path, data: &SlotData) -> Value {
                 .filter_map(|member| member.name.as_deref())
                 .collect::<Vec<_>>());
         }
-        Err(error) => result["error"] = json!(error),
+        Err(error) => crate::error_code::attach(&mut result, &error),
     }
     result
 }
 
 fn broken_slot(number: u8, error: String) -> Value {
-    json!({
+    let mut result = json!({
         "slot":number, "exists":true, "saved_at_unix":null,
-        "snapshot_revision":null, "valid":false, "member_names":[], "error":error
-    })
+        "snapshot_revision":null, "valid":false, "member_names":[]
+    });
+    crate::error_code::attach(&mut result, &error);
+    result
 }
