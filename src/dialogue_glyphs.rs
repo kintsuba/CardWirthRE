@@ -14,6 +14,42 @@ pub(crate) struct DialogueGlyphs {
     names: BTreeMap<char, String>,
 }
 
+thread_local! {
+    // The index contains paths, not image payloads. Cache only the current
+    // scenario: normal #M/#Y dialogue must not rescan every asset directory.
+    static SCENARIO_INDEX: std::cell::RefCell<Option<(PathBuf, DialogueGlyphs)>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+pub(crate) fn reset_scenario_index() {
+    SCENARIO_INDEX.with_borrow_mut(|slot| *slot = None);
+}
+
+pub(crate) fn resolve(
+    directory: &Path,
+    files: Option<&crate::wsn::Files>,
+    key: char,
+) -> Option<Vec<u8>> {
+    let path = files.map_or(directory, crate::wsn::Files::path);
+    SCENARIO_INDEX
+        .with_borrow_mut(|slot| {
+            if slot.as_ref().is_none_or(|(previous, _)| previous != path) {
+                let index = match files {
+                    Some(files) => DialogueGlyphs::from_wsn(files),
+                    None => DialogueGlyphs::from_loose_scenario(directory),
+                };
+                *slot = Some((path.to_path_buf(), index));
+            }
+            let (_, index) = slot.as_ref()?;
+            match files {
+                Some(files) => index.image_from_wsn(files, key),
+                None => index.image(key),
+            }
+        })
+        .or_else(|| local_stock_image(key))
+}
+
 fn key_char(key: char) -> char {
     key.to_ascii_lowercase()
 }

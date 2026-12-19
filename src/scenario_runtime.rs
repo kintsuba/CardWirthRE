@@ -41,6 +41,7 @@ mod next_checkpoint;
 mod scene_view;
 mod session;
 mod variable_scope;
+pub(crate) use variable_scope::virtual_dialogue_step;
 mod wsn_content;
 mod wsn_coupon;
 mod wsn_keycode;

@@ -351,7 +351,42 @@ impl event::Scene {
     }
 }
 
+pub(crate) fn virtual_dialogue_step<'a>(
+    name: &str,
+    selected: Option<u8>,
+    member_name: impl FnOnce(usize) -> Option<&'a str>,
+) -> Option<Substitution<'a>> {
+    let value = if name.eq_ignore_ascii_case("??SelectedPlayer") {
+        Cow::Owned(selected.map_or(0, |slot| u16::from(slot) + 1).to_string())
+    } else {
+        let (prefix, suffix) = name.split_at_checked("??Player".len())?;
+        if !prefix.eq_ignore_ascii_case("??Player") {
+            return None;
+        }
+        let [digit @ b'1'..=b'6'] = suffix.as_bytes() else {
+            return None;
+        };
+        Cow::Borrowed(member_name(usize::from(*digit - b'1')).unwrap_or(""))
+    };
+    // Names are values, not authored dialogue syntax.
+    Some(Substitution {
+        value,
+        expand: false,
+    })
+}
+
 impl Session {
+    fn dialogue_virtual_step(&self, marker: char, name: &str) -> Option<Substitution<'_>> {
+        if marker != '$' {
+            return None;
+        }
+        let selected = match self.state.selected {
+            Some(Selected::Party(slot)) if slot < self.state.party_size => Some(slot),
+            _ => None,
+        };
+        virtual_dialogue_step(name, selected, |slot| self.member_name(slot))
+    }
+
     pub(crate) fn dialogue_variable(&self, marker: char, name: &str) -> Option<Substitution<'_>> {
         let state = &self.state;
         if state.wsn_files.is_some() || state.foreign_card() {
@@ -364,7 +399,8 @@ impl Session {
                 },
                 marker,
                 name,
-            );
+            )
+            .or_else(|| self.dialogue_virtual_step(marker, name));
         }
         if marker == '$' {
             if let Some(step) = state
@@ -382,6 +418,12 @@ impl Session {
                 });
             }
         }
-        display_wsn_value(Tables::default(), state.scenario_wsn_tables(), marker, name)
+        display_wsn_value(Tables::default(), state.scenario_wsn_tables(), marker, name).or_else(
+            || {
+                (!state.classic)
+                    .then(|| self.dialogue_virtual_step(marker, name))
+                    .flatten()
+            },
+        )
     }
 }

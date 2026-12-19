@@ -14,6 +14,7 @@ SUITES = (
     "error_codes",
     "dialogue",
     "dialogue_special_text",
+    "dialogue_virtual_steps",
     "coupon_roundtrip",
     "gossip_roundtrip",
     "inn_management",

@@ -156,7 +156,7 @@ fn parse<'a>(
             } else if first == '#' {
                 let can_replace = matches!(lower, 'm' | 'r' | 't' | 'u' | 'y')
                     || (styled && matches!(lower, 'c' | 'i'));
-                if styled && !can_replace && !matches!(key, '\n' | '\r' | '#') {
+                if styled && !matches!(key, '\n' | '\r' | '#') {
                     if let Some(image) = glyph(key) {
                         flush(spans, buffer, color);
                         let fallback = crate::dialogue_glyphs::stock(key)

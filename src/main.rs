@@ -924,9 +924,17 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         'u' => *unselected.get_or_init(|| random_name(selected_slot)),
         _ => None,
     };
-    let index = std::cell::OnceCell::new();
-    let glyph = |key| dialogue_glyph(&index, &session.directory, wsn_path, key);
-    let lookup = |mark, key: &str| session.scene.dialogue_variable(mark, key);
+    let glyph = |key| dialogue_glyphs::resolve(&session.directory, wsn_path, key);
+    let lookup = |mark, key: &str| {
+        session.scene.dialogue_variable(mark, key).or_else(|| {
+            if !wsn || mark != '$' {
+                return None;
+            }
+            scenario_runtime::virtual_dialogue_step(key, selected_slot, |index| {
+                u8::try_from(index).ok().and_then(member_name)
+            })
+        })
+    };
     let spans = dialogue_text::render(
         message,
         dialogue_text::Options {
@@ -1002,23 +1010,6 @@ fn expand_selected_member<'a>(text: &'a str, name: &str) -> std::borrow::Cow<'a,
     expanded.push_str(&text[start..]);
     std::borrow::Cow::Owned(expanded)
 }
-fn dialogue_glyph(
-    index: &std::cell::OnceCell<dialogue_glyphs::DialogueGlyphs>,
-    directory: &Path,
-    files: Option<&wsn::Files>,
-    key: char,
-) -> Option<Vec<u8>> {
-    let index = index.get_or_init(|| match files {
-        Some(files) => dialogue_glyphs::DialogueGlyphs::from_wsn(files),
-        None => dialogue_glyphs::DialogueGlyphs::from_loose_scenario(directory),
-    });
-    match files {
-        Some(files) => index.image_from_wsn(files, key),
-        None => index.image(key),
-    }
-    .or_else(|| dialogue_glyphs::local_stock_image(key))
-}
-
 fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {
     result["title"] = json!(title);
     let authored = result
@@ -1059,10 +1050,8 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
             _ => None,
         };
         let lookup = |mark, key: &str| session.dialogue_variable(mark, key);
-        let index = std::cell::OnceCell::new();
         let glyph = |key| {
-            dialogue_glyph(
-                &index,
+            dialogue_glyphs::resolve(
                 session.dialogue_directory(),
                 session.dialogue_wsn_files(),
                 key,
@@ -1144,6 +1133,9 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         return Err("unsupported protocol version".into());
     }
     if let Some(command) = req["command"].as_str() {
+        if matches!(command, "start" | "preview" | "resume") {
+            dialogue_glyphs::reset_scenario_index();
+        }
         if inn::edit::is_session_command(command) {
             return inn::edit::manage(command, &req, |path| {
                 adventuring_inn(session.as_ref(), path)

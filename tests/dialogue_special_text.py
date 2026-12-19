@@ -84,6 +84,32 @@ def check_wsn(folder):
     assert view["choices"][0]["label"] == "宿：A&R宿／A&B", view
 
 
+def check_name_collisions(folder):
+    write_summary(folder, 70000, "同じ記号の画像と名前")
+    write_next_area(folder, next_message("本文：#Y", next_message("次：#y", name="選択肢：#Y")))
+    (folder / "FoNt_Y.BMP").write_bytes(bmp())
+    summary = folder / "Summary.wsm"
+    view = start(summary, party_size=1)
+    assert view["spans"] == [
+        dict(color="white", text="本文："),
+        dict(color="white", text="#Y", glyph_image=list(bmp())),
+    ], view
+    assert view["choices"][0]["label"] == "選択肢：A&R宿", view
+    # Index invalidation at a new start in the same engine, with identical path.
+    from engine_test_client import ENGINE, encode_request
+    import json, subprocess
+    with subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as engine:
+        request = dict(command="start", path=str(summary), party_size=1, inn_name="宿名")
+        def begin():
+            engine.stdin.write(encode_request(request))
+            engine.stdin.flush()
+            return json.loads(engine.stdout.readline())["result"]
+        assert begin()["spans"][-1]["glyph_image"] == list(bmp())
+        (folder / "FoNt_Y.BMP").unlink()
+        assert joined(begin()) == "本文：宿名"
+        engine.stdin.close()
+
+
 def png():
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -129,4 +155,5 @@ if __name__ == "__main__":
         check_next(root / "NEXT")
         check_wsn(root / "WSN")
         check_local_stock(root / "Shared")
+        check_name_collisions(root / "Collision")
     print("Special text checks passed (Classic, NEXT and WSN).")
