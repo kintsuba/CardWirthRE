@@ -121,21 +121,48 @@ impl DialogueGlyphs {
 
     pub(crate) fn image(&self, key: char) -> Option<Vec<u8>> {
         let root = self.root.as_ref()?;
-        let path = root
-            .join(self.names.get(&key_char(key))?)
-            .canonicalize()
-            .ok()?;
-        if !path.starts_with(root) || !path.is_file() {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        File::open(path)
-            .ok()?
-            .take(MAX_GLYPH_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        bmp(bytes)
+        bmp(read_disk(root, self.names.get(&key_char(key))?)?)
     }
+}
+
+fn read_disk(root: &Path, name: &str) -> Option<Vec<u8>> {
+    let path = root.join(name).canonicalize().ok()?;
+    if !path.starts_with(root) || !path.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_GLYPH_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() <= MAX_GLYPH_BYTES).then_some(bytes)
+}
+
+pub(crate) fn local_stock_image(key: char) -> Option<Vec<u8>> {
+    let directory = std::env::var_os("CARDWIRTH_CLASSIC_FONT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::current_exe().ok()?.parent()?.join("ClassicFont")))?;
+    read_stock_image(&directory, key)
+}
+
+fn read_stock_image(directory: &Path, key: char) -> Option<Vec<u8>> {
+    let (stem, _) = stock_entry(key)?;
+    let root = directory.canonicalize().ok()?;
+    read_disk(&root, &format!("{stem}.png"))
+        .and_then(png)
+        .or_else(|| read_disk(&root, &format!("{stem}.bmp")).and_then(bmp))
+}
+
+fn png(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.get(..16)? != b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" || bytes.len() < 33 {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    ((1..=MAX_GLYPH_SIDE).contains(&width) && (1..=MAX_GLYPH_SIDE).contains(&height))
+        .then_some(bytes)
 }
 
 fn bmp(bytes: Vec<u8>) -> Option<Vec<u8>> {
@@ -182,27 +209,31 @@ fn bmp(bytes: Vec<u8>) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-// Original pictogram meanings, rendered with independent Unicode equivalents.
+// Established skin filenames, with independent Unicode fallback characters.
 pub(crate) fn stock(key: char) -> Option<&'static str> {
+    stock_entry(key).map(|(_, fallback)| fallback)
+}
+
+fn stock_entry(key: char) -> Option<(&'static str, &'static str)> {
     Some(match key_char(key) {
-        'a' => "💢",
-        'b' => "♣",
-        'd' => "♦",
-        'e' => "♪",
-        'f' => "🪽",
-        'g' => "💧",
-        'h' => "♥",
-        'j' => "🃏",
-        'k' => "♡",
-        'l' => "😄",
-        'n' => "☺",
-        'o' => "♨",
-        'p' => "？",
-        'q' => "❗",
-        's' => "♠",
-        'w' => "💦",
-        'x' => "×",
-        'z' => "⚡",
+        'a' => ("ANGRY", "💢"),
+        'b' => ("CLUB", "♣"),
+        'd' => ("DIAMOND", "♦"),
+        'e' => ("EASY", "♪"),
+        'f' => ("FLY", "🪽"),
+        'g' => ("GRIEVE", "💧"),
+        'h' => ("HEART", "♥"),
+        'j' => ("JACK", "🃏"),
+        'k' => ("KISS", "♡"),
+        'l' => ("LAUGH", "😄"),
+        'n' => ("NIKO", "☺"),
+        'o' => ("ONSEN", "♨"),
+        'p' => ("PUZZLE", "？"),
+        'q' => ("QUICK", "❗"),
+        's' => ("SPADE", "♠"),
+        'w' => ("WORRY", "💦"),
+        'x' => ("X", "×"),
+        'z' => ("ZAP", "⚡"),
         _ => return None,
     })
 }

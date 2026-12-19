@@ -159,9 +159,10 @@ fn parse<'a>(
                 if styled && !can_replace && !matches!(key, '\n' | '\r' | '#') {
                     if let Some(image) = glyph(key) {
                         flush(spans, buffer, color);
-                        spans.push(
-                            json!({"color":color, "text":format!("#{key}"), "glyph_image":image}),
-                        );
+                        let fallback = crate::dialogue_glyphs::stock(key)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("#{key}"));
+                        spans.push(json!({"color":color, "text":fallback, "glyph_image":image}));
                         text = &text[key.len_utf8()..];
                         continue;
                     }

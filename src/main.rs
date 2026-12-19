@@ -1016,6 +1016,7 @@ fn dialogue_glyph(
         Some(files) => index.image_from_wsn(files, key),
         None => index.image(key),
     }
+    .or_else(|| dialogue_glyphs::local_stock_image(key))
 }
 
 fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {

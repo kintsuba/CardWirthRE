@@ -1,6 +1,8 @@
 """Expansion and glyph presentation across engine formats, without scenario assets."""
+import os
 import struct
 import tempfile
+import zlib
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -82,10 +84,49 @@ def check_wsn(folder):
     assert view["choices"][0]["label"] == "宿：A&R宿／A&B", view
 
 
+def png():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return bytes.fromhex("89504e470d0a1a0a") + chunk(
+        b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+    ) + chunk(b"IDAT", zlib.compress(bytes([0, 19, 216, 28, 255]))) + chunk(b"IEND", b"")
+
+
+def check_local_stock(folder):
+    write_summary(folder, 70000, "共有画像文字")
+    write_next_area(folder, next_message("#Fおしまい#f"))
+    summary = folder / "Summary.wsm"
+    local = folder.parent / "ClassicFont"
+    local.mkdir()
+    glyph = local / "FLY.bmp"
+    glyph.write_bytes(bmp())
+    # Supplying a shared image never overrides a scenario-authored custom glyph.
+    scenario_bmp = bmp()[:-1] + bytes([17])
+    override = folder / "font_f.bmp"
+    os.environ["CARDWIRTH_CLASSIC_FONT"] = str(local)
+    try:
+        view = start(summary, party_size=1)
+        assert [s["glyph_image"] for s in view["spans"] if "glyph_image" in s] == [list(bmp())]*2
+        override.write_bytes(scenario_bmp)
+        view = start(summary, party_size=1)
+        assert [s["glyph_image"] for s in view["spans"] if "glyph_image" in s] == [list(scenario_bmp)]*2
+        override.write_bytes(b"invalid")
+        assert start(summary, party_size=1)["spans"][0]["glyph_image"] == list(bmp())
+        (local / "FLY.png").write_bytes(png())
+        assert start(summary, party_size=1)["spans"][0]["glyph_image"] == list(png())
+        (local / "FLY.png").write_bytes(b"invalid")
+        glyph.write_bytes(b"invalid")
+        view = start(summary, party_size=1)
+        assert joined(view) == "🪽おしまい🪽" and not any("glyph_image" in s for s in view["spans"]), view
+    finally:
+        os.environ.pop("CARDWIRTH_CLASSIC_FONT", None)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         check_classic(root / "Classic")
         check_next(root / "NEXT")
         check_wsn(root / "WSN")
+        check_local_stock(root / "Shared")
     print("Special text checks passed (Classic, NEXT and WSN).")
