@@ -971,6 +971,8 @@ fn message_spans(
                 Some('r') => Some("red"),
                 Some('p') if format != Format::Classic => Some("purple"),
                 Some('o') if format != Format::Classic => Some("orange"),
+                Some('l') if format != Format::Classic => Some("light_gray"),
+                Some('d') if format != Format::Classic => Some("dark_gray"),
                 _ => None,
             };
             if let Some(next_color) = next_color {

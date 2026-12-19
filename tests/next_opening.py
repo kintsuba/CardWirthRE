@@ -24,6 +24,18 @@ def engine_requests(*requests):
     return [reply["result"] for reply in replies]
 
 
+def check_dialogue_gray_colors(folder):
+    write_summary(folder, 70000, "会話の文字色")
+    write_next_area(folder, next_message("手前&L（冬の荒地、か。）\n&d暗い&W通常&?未定義"))
+    [view] = engine_requests(dict(command="start", path=str(folder / "Summary.wsm"), party_size=2))
+    assert view["spans"] == [
+        {"color": "white", "text": "手前"},
+        {"color": "light_gray", "text": "（冬の荒地、か。）\n"},
+        {"color": "dark_gray", "text": "暗い"},
+        {"color": "white", "text": "通常&?未定義"},
+    ], view
+
+
 def check_opt_in_progress_events(folder):
     write_summary(folder, 70000, "進行通知")
     move = lambda destination: next_node(5, payload=compact(destination))
@@ -2688,6 +2700,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         check_menu_visibility_with_missing_flag(Path(folder) / "menu-undefined-flag")
         check_unselected_coupon_retains_target(Path(folder) / "selected-coupon")
+        check_dialogue_gray_colors(Path(folder) / "dialogue-colors")
         with tempfile.TemporaryDirectory() as progress:
             check_opt_in_progress_events(Path(progress) / "scenario")
         check_area_lookup_with_corrupt_wid(Path(folder) / "wid-lookup")

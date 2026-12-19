@@ -227,7 +227,7 @@ WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `
 | --- | --- |
 | トップレベルに `error` がある | エラーを知らせる。画面遷移の判定は成功した応答に対して行う |
 | `result.finished` が `true` | 冒険が終了したので冒険中の操作を閉じる |
-| `phase` が `"message"` | 本文と `choices` を表示し、選択時に `choose` を送る。色付き表示には `spans` の `text` と `color` を使う |
+| `phase` が `"message"` | 本文と `choices` を表示し、選択時に `choose` を送る。色付き表示には `spans` の `text` と `color` を使う。`&L` / `&D` に対応する色は `light_gray` / `dark_gray` |
 | `phase` が `"member_selection"` または `"skill_learning"` | `choices` を表示し、選択時に `choose` を送る |
 | `phase` が `"area"` | `cards` に含まれるカードを表示し、操作時に `click` を送る |
 | その他の `phase` | その状態に対応するUIを表示する。未実装ならユーザーに知らせる |
