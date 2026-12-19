@@ -1261,6 +1261,7 @@ impl EventState {
         layout: event::MessageLayout,
     ) -> Result<Option<Outcome>, String> {
         let wsn = self.wsn_files.is_some() || self.foreign_card();
+        let authored_text = text;
         let text = if wsn {
             self.expand_event_wsn_text(text)
         } else if text.contains(['%', '$']) {
@@ -1291,6 +1292,7 @@ impl EventState {
             "phase": "message",
             "finished": false,
             "message": text,
+            "_dialogue_source": authored_text,
             "portrait": "",
             "choices": choices,
             "selection_columns": columns.max(1),

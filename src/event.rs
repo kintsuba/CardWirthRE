@@ -246,6 +246,7 @@ pub(crate) struct ClassicCompatibility {
     pub(crate) keep_companions: bool,
     pub(crate) engine_1_20_or_earlier: bool,
     pub(crate) jpdc_before_1_30: bool,
+    pub(crate) old_dialogue_palette: bool,
 }
 
 impl ClassicCompatibility {
@@ -272,6 +273,7 @@ impl ClassicCompatibility {
                             rules.keep_companions = version <= 1.50;
                             rules.engine_1_20_or_earlier = version <= 1.20;
                             rules.jpdc_before_1_30 = version < 1.30;
+                            rules.old_dialogue_palette = version < 1.30;
                         }
                     } else if key
                         .trim()

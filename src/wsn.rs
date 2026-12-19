@@ -111,6 +111,29 @@ impl Files {
         })
     }
 
+    pub(crate) fn glyph_directory(&self) -> Option<&Path> {
+        match &self.source {
+            Source::Directory { root, .. } => Some(root),
+            Source::Archive { .. } => None,
+        }
+    }
+
+    pub(crate) fn visit_archive_glyph_names(&self, mut visit: impl FnMut(&str)) {
+        if let Source::Archive {
+            entries, prefix, ..
+        } = &self.source
+        {
+            for name in entries
+                .keys()
+                .filter_map(|name| name.strip_prefix(prefix.as_str()))
+            {
+                if safe_path(name) {
+                    visit(name);
+                }
+            }
+        }
+    }
+
     pub(crate) fn canonicalize_path(&mut self) -> Result<(), String> {
         self.path = self
             .path
@@ -487,6 +510,10 @@ pub(crate) fn flags(root: Xml<'_, '_>) -> Result<HashMap<String, Flag>, String> 
                     value,
                     on: text(flag, "True").to_owned(),
                     off: text(flag, "False").to_owned(),
+                    expand_label: bool_value(
+                        flag.attribute("spchars").unwrap_or("False"),
+                        "flag spchars",
+                    )?,
                 },
             ))
         })
@@ -506,7 +533,17 @@ pub(crate) fn steps(root: Xml<'_, '_>) -> Result<HashMap<String, ClassicStep>, S
                 labels.push(String::new());
             }
             let value = value.clamp(0, labels.len() as i32 - 1);
-            Ok((text(step, "Name").to_owned(), ClassicStep { value, labels }))
+            Ok((
+                text(step, "Name").to_owned(),
+                ClassicStep {
+                    value,
+                    labels,
+                    expand_label: bool_value(
+                        step.attribute("spchars").unwrap_or("False"),
+                        "step spchars",
+                    )?,
+                },
+            ))
         })
         .collect()
 }

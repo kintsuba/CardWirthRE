@@ -1,0 +1,297 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const MAX_GLYPH_BYTES: usize = 256 * 1024;
+const MAX_GLYPH_SIDE: u32 = 256;
+const MAX_ENTRIES: usize = 16_384;
+const MAX_DEPTH: usize = 16;
+
+#[derive(Default)]
+pub(crate) struct DialogueGlyphs {
+    root: Option<PathBuf>,
+    names: BTreeMap<char, String>,
+}
+
+fn key_char(key: char) -> char {
+    key.to_ascii_lowercase()
+}
+
+fn name_key(name: &str) -> Option<char> {
+    let file = name.rsplit('/').next()?;
+    let (prefix, ext) = file.rsplit_once('.')?;
+    if !ext.eq_ignore_ascii_case("bmp") {
+        return None;
+    }
+    let (prefix, key) = prefix.split_once('_')?;
+    if !prefix.eq_ignore_ascii_case("font") {
+        return None;
+    }
+    let mut chars = key.chars();
+    let glyph = chars.next()?;
+    (chars.next().is_none()
+        && !glyph.is_control()
+        && glyph != '\\'
+        && !matches!(glyph, '/' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+    .then_some(key_char(glyph))
+}
+
+fn shallow_first(a: &str, b: &str) -> std::cmp::Ordering {
+    a.bytes()
+        .filter(|c| *c == b'/')
+        .count()
+        .cmp(&b.bytes().filter(|c| *c == b'/').count())
+        .then_with(|| a.cmp(b))
+}
+
+impl DialogueGlyphs {
+    pub(crate) fn from_loose_scenario(root: &Path) -> Self {
+        let Ok(root) = root.canonicalize() else {
+            return Self::default();
+        };
+        let mut found = Self {
+            root: Some(root.clone()),
+            ..Self::default()
+        };
+        let mut pending = vec![(root.clone(), String::new(), 0)];
+        let mut visited = 0;
+        let mut visited_dirs = BTreeSet::from([root.clone()]);
+        while let Some((dir, prefix, depth)) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries {
+                if visited >= MAX_ENTRIES {
+                    return found;
+                }
+                visited += 1;
+                let Ok(entry) = entry else { continue };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let Some(file) = entry.file_name().into_string().ok() else {
+                    continue;
+                };
+                let relative = format!("{prefix}{file}");
+                // Resolve again before reading; Windows reparse-point directories
+                // are not assumed to behave like symlinks for file_type().
+                if kind.is_dir() && depth < MAX_DEPTH {
+                    let Ok(path) = entry.path().canonicalize() else {
+                        continue;
+                    };
+                    if path.starts_with(&root) && visited_dirs.insert(path.clone()) {
+                        pending.push((path, format!("{relative}/"), depth + 1));
+                    }
+                } else if kind.is_file() {
+                    found.consider(&relative);
+                }
+            }
+        }
+        found
+    }
+
+    pub(crate) fn from_wsn(files: &crate::wsn::Files) -> Self {
+        if let Some(root) = files.glyph_directory() {
+            return Self::from_loose_scenario(root);
+        }
+        let mut index = Self::default();
+        files.visit_archive_glyph_names(|name| index.consider(name));
+        index
+    }
+
+    fn consider(&mut self, name: &str) {
+        let Some(key) = name_key(name) else { return };
+        if self
+            .names
+            .get(&key)
+            .is_none_or(|old| shallow_first(name, old).is_lt())
+        {
+            self.names.insert(key, name.to_owned());
+        }
+    }
+
+    pub(crate) fn image_from_wsn(&self, files: &crate::wsn::Files, key: char) -> Option<Vec<u8>> {
+        if self.root.is_some() {
+            return self.image(key);
+        }
+        let name = self.names.get(&key_char(key))?;
+        bmp(files.read(name, MAX_GLYPH_BYTES).ok()??)
+    }
+
+    pub(crate) fn image(&self, key: char) -> Option<Vec<u8>> {
+        let root = self.root.as_ref()?;
+        let path = root
+            .join(self.names.get(&key_char(key))?)
+            .canonicalize()
+            .ok()?;
+        if !path.starts_with(root) || !path.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        File::open(path)
+            .ok()?
+            .take(MAX_GLYPH_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        bmp(bytes)
+    }
+}
+
+fn bmp(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.len() > MAX_GLYPH_BYTES || !bytes.starts_with(b"BM") {
+        return None;
+    }
+    let u16_at = |at| {
+        bytes
+            .get(at..at + 2)
+            .and_then(|b| b.try_into().ok())
+            .map(u16::from_le_bytes)
+    };
+    let u32_at = |at| {
+        bytes
+            .get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let (width, height, planes, bits) = match u32_at(14)? {
+        12 => (
+            u32::from(u16_at(18)?),
+            u32::from(u16_at(20)?),
+            u16_at(22)?,
+            u16_at(24)?,
+        ),
+        dib @ (40 | 52 | 56 | 108 | 124) if bytes.len() >= 14 + dib as usize => (
+            u32_at(18)?,
+            (u32_at(22)? as i32).unsigned_abs(),
+            u16_at(26)?,
+            u16_at(28)?,
+        ),
+        _ => return None,
+    };
+    let offset = u32_at(10)? as usize;
+    if !(1..=MAX_GLYPH_SIDE).contains(&width)
+        || !(1..=MAX_GLYPH_SIDE).contains(&height)
+        || planes != 1
+        || !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32)
+        || offset >= bytes.len()
+        || offset < 14 + u32_at(14)? as usize
+    {
+        return None;
+    }
+    Some(bytes)
+}
+
+// Original pictogram meanings, rendered with independent Unicode equivalents.
+pub(crate) fn stock(key: char) -> Option<&'static str> {
+    Some(match key_char(key) {
+        'a' => "💢",
+        'b' => "♣",
+        'd' => "♦",
+        'e' => "♪",
+        'f' => "🪽",
+        'g' => "💧",
+        'h' => "♥",
+        'j' => "🃏",
+        'k' => "♡",
+        'l' => "😄",
+        'n' => "☺",
+        'o' => "♨",
+        'p' => "？",
+        'q' => "❗",
+        's' => "♠",
+        'w' => "💦",
+        'x' => "×",
+        'z' => "⚡",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glyph_keys_and_priority() {
+        let mut index = DialogueGlyphs::default();
+        for file in [
+            "Child/font_a.bmp",
+            "FONT_A.BMP",
+            "font_ｱ.bmp",
+            "font_1.x2.bmp",
+            "font_ab.bmp",
+        ] {
+            index.consider(file);
+        }
+        assert_eq!(index.names[&'a'], "FONT_A.BMP");
+        assert_eq!(index.names[&'ｱ'], "font_ｱ.bmp");
+        assert_eq!(index.names.len(), 2);
+        assert_eq!(stock('F'), stock('f'));
+        assert_eq!(stock('m'), None);
+    }
+
+    #[test]
+    fn loose_and_packed_wsn_glyphs_use_scenario_scope() {
+        use std::io::Write;
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        let root = std::env::temp_dir().join(format!("cardwirth-glyph-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Fixture(root.clone());
+        let mut sample = vec![0; 58];
+        sample[..2].copy_from_slice(b"BM");
+        sample[10] = 54;
+        sample[14] = 40;
+        sample[18] = 1;
+        sample[22] = 1;
+        sample[26] = 1;
+        sample[28] = 24;
+        fs::create_dir(root.join("Material")).unwrap();
+        fs::write(root.join("Material/FoNt_ｱ.BMP"), &sample).unwrap();
+        let loose = DialogueGlyphs::from_loose_scenario(&root);
+        assert_eq!(loose.image('ｱ'), Some(sample.clone()));
+        assert_eq!(loose.image('a'), None);
+
+        let archive = root.join("fixture.wsn");
+        let mut writer = ZipWriter::new(File::create(&archive).unwrap());
+        for (path, data) in [
+            ("scenario/Summary.xml", b"<Summary />".as_slice()),
+            ("outside/FONT_1.BMP", sample.as_slice()),
+            ("scenario/Material/FONT_F.BMP", sample.as_slice()),
+            ("scenario/Material/font_ｱ.bmp", sample.as_slice()),
+        ] {
+            writer
+                .start_file(path, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+        let files = crate::wsn::Files::open(&archive).unwrap();
+        let packed = DialogueGlyphs::from_wsn(&files);
+        assert_eq!(packed.image_from_wsn(&files, '1'), None);
+        assert_eq!(packed.image_from_wsn(&files, 'f'), Some(sample.clone()));
+        assert_eq!(packed.image_from_wsn(&files, 'ｱ'), Some(sample));
+    }
+
+    #[test]
+    fn bmp_validates_pixel_bounds() {
+        let mut sample = vec![0; 58];
+        sample[..2].copy_from_slice(b"BM");
+        sample[10] = 54;
+        sample[14] = 40;
+        sample[18] = 1;
+        sample[22] = 1;
+        sample[26] = 1;
+        sample[28] = 24;
+        assert!(bmp(sample.clone()).is_some());
+        sample[19] = 4;
+        assert!(bmp(sample).is_none());
+        assert!(bmp(vec![0; MAX_GLYPH_BYTES + 1]).is_none());
+    }
+}

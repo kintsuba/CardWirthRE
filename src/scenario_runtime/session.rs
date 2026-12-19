@@ -226,6 +226,38 @@ impl Session {
             .map(|card| card.name.as_str())
     }
 
+    pub(crate) fn dialogue_directory(&self) -> &Path {
+        &self.state.directory
+    }
+
+    pub(crate) fn dialogue_wsn_files(&self) -> Option<&crate::wsn::Files> {
+        self.state.wsn_files.as_deref()
+    }
+
+    pub(crate) fn dialogue_uses_wsn(&self) -> bool {
+        self.state.wsn_files.is_some() || self.state.foreign_card()
+    }
+
+    pub(crate) fn dialogue_party_name(&self) -> Option<&str> {
+        self.state.inn_state.party.name.as_deref()
+    }
+
+    pub(crate) fn dialogue_random_name(&self, unselected: bool) -> Option<&str> {
+        let except = if unselected {
+            self.state.selected
+        } else {
+            None
+        };
+        match self.state.random_party_member(except)? {
+            Selected::Party(slot) => self.member_name(usize::from(slot)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn dialogue_old_palette(&self) -> bool {
+        self.state.classic_compatibility.old_dialogue_palette
+    }
+
     pub fn selected_name(&self) -> Option<&str> {
         let selected = self.state.selected?;
         if self.state.classic && self.state.fighter_vanished(selected) {

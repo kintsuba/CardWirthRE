@@ -292,3 +292,96 @@ pub(super) fn expand_wsn_text(
             .map(|value| Cow::Owned(value.display())),
     })
 }
+
+use crate::dialogue_text::Substitution;
+
+fn display_wsn_value<'a>(
+    local: Tables<'a>,
+    scenario: Tables<'a>,
+    marker: char,
+    name: &str,
+) -> Option<Substitution<'a>> {
+    match marker {
+        '%' => {
+            let flag = local
+                .flags
+                .and_then(|flags| flags.get(name))
+                .or_else(|| scenario.flags?.get(name))?;
+            Some(Substitution {
+                value: Cow::Borrowed(flag.label()),
+                expand: flag.expand_label,
+            })
+        }
+        '$' => {
+            let step = local
+                .steps
+                .and_then(|steps| steps.get(name))
+                .or_else(|| scenario.steps?.get(name))?;
+            Some(Substitution {
+                value: Cow::Borrowed(step.label()),
+                expand: step.expand_label,
+            })
+        }
+        '@' => {
+            let value = local
+                .variants
+                .and_then(|vars| vars.get(name))
+                .or_else(|| scenario.variants?.get(name))?;
+            Some(Substitution {
+                value: Cow::Owned(value.display()),
+                expand: false,
+            })
+        }
+        _ => None,
+    }
+}
+
+impl event::Scene {
+    pub(crate) fn dialogue_variable(&self, marker: char, name: &str) -> Option<Substitution<'_>> {
+        display_wsn_value(
+            Tables::default(),
+            Tables {
+                variants: self.wsn_files.is_some().then_some(&self.wsn_variables),
+                flags: self.flags.as_ref().ok(),
+                steps: self.steps.as_ref().ok(),
+            },
+            marker,
+            name,
+        )
+    }
+}
+
+impl Session {
+    pub(crate) fn dialogue_variable(&self, marker: char, name: &str) -> Option<Substitution<'_>> {
+        let state = &self.state;
+        if state.wsn_files.is_some() || state.foreign_card() {
+            return display_wsn_value(
+                state.local_wsn_tables(),
+                if state.foreign_card() {
+                    Tables::default()
+                } else {
+                    state.scenario_wsn_tables()
+                },
+                marker,
+                name,
+            );
+        }
+        if marker == '$' {
+            if let Some(step) = state
+                .variables
+                .as_ref()
+                .and_then(|vars| vars.steps.get(name))
+            {
+                return Some(Substitution {
+                    value: if let Some(labels) = &step.labels {
+                        Cow::Borrowed(labels.get(step.value as usize)?)
+                    } else {
+                        Cow::Owned(step.value.to_string())
+                    },
+                    expand: step.expand_label,
+                });
+            }
+        }
+        display_wsn_value(Tables::default(), state.scenario_wsn_tables(), marker, name)
+    }
+}

@@ -13,6 +13,7 @@ from engine_test_client import ENGINE_ENV, ROOT
 SUITES = (
     "error_codes",
     "dialogue",
+    "dialogue_special_text",
     "coupon_roundtrip",
     "gossip_roundtrip",
     "inn_management",

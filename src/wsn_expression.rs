@@ -967,6 +967,7 @@ mod tests {
             ClassicStep {
                 value: 0,
                 labels: vec!["0".into(), "1".into(), "2".into()],
+                expand_label: false,
             },
         )]);
         let mut flags = HashMap::from([(
@@ -975,6 +976,7 @@ mod tests {
                 value: false,
                 on: "on".into(),
                 off: "off".into(),
+                expand_label: false,
             },
         )]);
         let mut assignment = Assignment {

@@ -790,6 +790,7 @@ mod tests {
                             value: false,
                             on: String::new(),
                             off: String::new(),
+                            expand_label: false,
                         },
                     )]),
                     steps: HashMap::new(),

@@ -1,4 +1,6 @@
 mod cards;
+mod dialogue_glyphs;
+mod dialogue_text;
 mod eb_retouch;
 mod eb_timeline;
 mod eb_wav;
@@ -874,11 +876,6 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         );
     };
     let replies = conversation.choices(&session.scene, (&session.inn_state, &session.status))?;
-    let choices: Vec<_> = replies
-        .entries
-        .into_iter()
-        .map(|(id, label, _)| json!({"id":id,"label":label}))
-        .collect();
     let speaker = conversation.speaker_slot();
     let selected_name = conversation
         .selected_slot()
@@ -897,11 +894,68 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         });
     let speaker_name = speaker.and_then(member_name);
     let wsn_path = session.scene.wsn_files.as_deref();
-    let format = if wsn_path.is_some() {
-        Format::Wsn
-    } else {
-        Format::Classic
+    let wsn = wsn_path.is_some();
+    let old_palette = session.scene.compatibility.old_dialogue_palette && !wsn;
+    let random = std::cell::OnceCell::new();
+    let unselected = std::cell::OnceCell::new();
+    let selected_slot = conversation.selected_slot();
+    let roster = session.inn_state.party.members.as_deref();
+    let random_name = |excluded| {
+        [false, true]
+            .into_iter()
+            .find_map(|all| {
+                let mut candidates = event::classic_member_candidates(&session.status, roster, all);
+                candidates.retain(|slot| Some(*slot) != excluded);
+                scenario_runtime::random_slot(&candidates)
+            })
+            .and_then(member_name)
     };
+    let name = |key| match key {
+        'm' => Some(selected_name.unwrap_or_default()),
+        'i' => speaker_name,
+        'y' => Some(session.inn_state.name.as_deref().unwrap_or("宿")),
+        't' => session.inn_state.party.name.as_deref(),
+        'c' => session
+            .scene
+            .wsn_selected_card
+            .as_ref()
+            .map(|card| card.name.as_str()),
+        'r' => *random.get_or_init(|| random_name(None)),
+        'u' => *unselected.get_or_init(|| random_name(selected_slot)),
+        _ => None,
+    };
+    let index = std::cell::OnceCell::new();
+    let glyph = |key| dialogue_glyph(&index, &session.directory, wsn_path, key);
+    let lookup = |mark, key: &str| session.scene.dialogue_variable(mark, key);
+    let spans = dialogue_text::render(
+        message,
+        dialogue_text::Options {
+            choice: false,
+            old_palette,
+            wsn,
+        },
+        name,
+        lookup,
+        glyph,
+    );
+    let choices: Vec<_> = replies
+        .entries
+        .into_iter()
+        .map(|(id, label, _)| {
+            let label = dialogue_text::plain(&dialogue_text::render(
+                &label,
+                dialogue_text::Options {
+                    choice: true,
+                    old_palette,
+                    wsn,
+                },
+                name,
+                lookup,
+                |_| None,
+            ));
+            json!({"id": id, "label": label})
+        })
+        .collect();
     let steps = session.scene.steps.as_ref().ok();
     let message = if wsn_path.is_some() && message.contains(['%', '$', '@']) {
         std::borrow::Cow::Owned(session.scene.expand_wsn_text(message))
@@ -911,8 +965,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     let selected_name = selected_name.unwrap_or_default();
     let mut result = json!({"title":title,"phase":"message","finished":false,
         "message":expand_selected_member(&message, selected_name),
-        "spans":message_spans(&message, format, Some(selected_name), speaker_name, session.inn_state.name.as_deref(),
-            session.scene.wsn_selected_card.as_ref().map(|card| card.name.as_str())),
+        "spans":spans,
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
     if let Some(choice) = replies.auto_advance {
         result["auto_advance_choice"] = json!(choice);
@@ -949,67 +1002,27 @@ fn expand_selected_member<'a>(text: &'a str, name: &str) -> std::borrow::Cow<'a,
     expanded.push_str(&text[start..]);
     std::borrow::Cow::Owned(expanded)
 }
-fn message_spans(
-    text: &str,
-    format: Format,
-    selected_name: Option<&str>,
-    speaker_name: Option<&str>,
-    inn_name: Option<&str>,
-    card_name: Option<&str>,
-) -> Vec<Value> {
-    let mut chars = text.chars().peekable();
-    let mut color = "white";
-    let mut buffer = String::new();
-    let mut spans = Vec::new();
-    while let Some(c) = chars.next() {
-        if c == '&' {
-            let next_color = match chars.peek().map(char::to_ascii_lowercase) {
-                Some('g') => Some("green"),
-                Some('w') => Some("white"),
-                Some('b') => Some("cyan"),
-                Some('y') => Some("yellow"),
-                Some('r') => Some("red"),
-                Some('p') if format != Format::Classic => Some("purple"),
-                Some('o') if format != Format::Classic => Some("orange"),
-                Some('l') if format != Format::Classic => Some("light_gray"),
-                Some('d') if format != Format::Classic => Some("dark_gray"),
-                _ => None,
-            };
-            if let Some(next_color) = next_color {
-                if !buffer.is_empty() {
-                    spans.push(json!({"color":color,"text":buffer}));
-                    buffer.clear();
-                }
-                chars.next();
-                color = next_color;
-                continue;
-            }
-        }
-        if c == '#' {
-            let replacement = match chars.peek().map(char::to_ascii_lowercase) {
-                Some('d') if format == Format::Next => Some("♦"),
-                Some('m') => selected_name,
-                Some('i') => speaker_name,
-                Some('c') => card_name,
-                Some('y') => Some(inn_name.unwrap_or("宿")),
-                _ => None,
-            };
-            if let Some(text) = replacement {
-                chars.next();
-                buffer.push_str(text);
-                continue;
-            }
-        }
-        buffer.push(c);
+fn dialogue_glyph(
+    index: &std::cell::OnceCell<dialogue_glyphs::DialogueGlyphs>,
+    directory: &Path,
+    files: Option<&wsn::Files>,
+    key: char,
+) -> Option<Vec<u8>> {
+    let index = index.get_or_init(|| match files {
+        Some(files) => dialogue_glyphs::DialogueGlyphs::from_wsn(files),
+        None => dialogue_glyphs::DialogueGlyphs::from_loose_scenario(directory),
+    });
+    match files {
+        Some(files) => index.image_from_wsn(files, key),
+        None => index.image(key),
     }
-    if !buffer.is_empty() {
-        spans.push(json!({"color":color,"text":buffer}));
-    }
-    spans
 }
 
 fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {
     result["title"] = json!(title);
+    let authored = result
+        .as_object_mut()
+        .and_then(|fields| fields.remove("_dialogue_source"));
     if let Some(text) = result["message"]
         .as_str()
         .filter(|_| result["phase"] == "message")
@@ -1030,18 +1043,72 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
         let selected = session
             .selected_name()
             .or_else(|| session.uses_classic_rules().then_some(""));
-        let spans = message_spans(
-            text,
-            Format::Next,
-            selected,
-            speaker_name,
-            session.inn_name(),
-            session.selected_card_name(),
+        let wsn = session.dialogue_uses_wsn();
+        let old_palette = session.dialogue_old_palette() && !wsn;
+        let random = std::cell::OnceCell::new();
+        let unselected = std::cell::OnceCell::new();
+        let named = |key| match key {
+            'm' => selected,
+            'i' => speaker_name,
+            'y' => Some(session.inn_name().unwrap_or("宿")),
+            't' => session.dialogue_party_name(),
+            'c' => session.selected_card_name(),
+            'r' => *random.get_or_init(|| session.dialogue_random_name(false)),
+            'u' => *unselected.get_or_init(|| session.dialogue_random_name(true)),
+            _ => None,
+        };
+        let lookup = |mark, key: &str| session.dialogue_variable(mark, key);
+        let index = std::cell::OnceCell::new();
+        let glyph = |key| {
+            dialogue_glyph(
+                &index,
+                session.dialogue_directory(),
+                session.dialogue_wsn_files(),
+                key,
+            )
+        };
+        let spans = dialogue_text::render(
+            authored.as_ref().and_then(Value::as_str).unwrap_or(text),
+            dialogue_text::Options {
+                choice: false,
+                old_palette,
+                wsn,
+            },
+            named,
+            lookup,
+            glyph,
         );
+        let labels: Vec<_> = result["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|choice| {
+                choice["label"].as_str().map(|label| {
+                    dialogue_text::plain(&dialogue_text::render(
+                        label,
+                        dialogue_text::Options {
+                            choice: true,
+                            old_palette,
+                            wsn,
+                        },
+                        named,
+                        lookup,
+                        |_| None,
+                    ))
+                })
+            })
+            .collect();
         if session.uses_classic_rules() {
             result["message"] = json!(expand_selected_member(text, selected.unwrap_or_default()));
         }
         result["spans"] = json!(spans);
+        if let Some(choices) = result["choices"].as_array_mut() {
+            for (choice, label) in choices.iter_mut().zip(labels) {
+                if let Some(label) = label {
+                    choice["label"] = json!(label);
+                }
+            }
+        }
     }
     result
 }
