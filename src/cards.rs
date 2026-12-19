@@ -2,6 +2,13 @@ use std::{fs, path::Path};
 
 use crate::event::{decode, read_field, read_i32, read_triggered, take, Conversation};
 
+#[derive(Clone, Copy)]
+pub struct CardPlacement {
+    pub x: i32,
+    pub y: i32,
+    pub scale: i32,
+}
+
 #[derive(Clone)]
 pub struct Card {
     pub name: String,
@@ -10,6 +17,7 @@ pub struct Card {
     pub flag: String,
     pub image_path: String,
     pub image: Vec<u8>,
+    pub placement: Option<CardPlacement>,
     pub click: Option<Conversation>,
 }
 
@@ -168,12 +176,12 @@ pub fn read_cards(input: &mut &[u8]) -> Result<Vec<Card>, String> {
     }
     let mut cards = Vec::new();
     for index in 0..count {
-        cards.push(read_card(input).map_err(|error| format!("menu card {index}: {error}"))?);
+        cards.push(read_card(input, spread == 1).map_err(|error| format!("menu card {index}: {error}"))?);
     }
     Ok(cards)
 }
 
-fn read_card(input: &mut &[u8]) -> Result<Card, String> {
+fn read_card(input: &mut &[u8], custom_position: bool) -> Result<Card, String> {
     take(input, 1, "menu card header")?;
     let image_size = usize::try_from(read_i32(input, "menu card embedded image")?)
         .map_err(|_| "invalid menu card embedded image length")?;
@@ -186,9 +194,9 @@ fn read_card(input: &mut &[u8]) -> Result<Card, String> {
     let click = read_triggered(input, 1)?;
 
     let flag = decode(read_field(input, "menu card flag")?)?;
-    read_i32(input, "menu card scale")?;
-    read_i32(input, "menu card left")?;
-    read_i32(input, "menu card top")?;
+    let scale = read_i32(input, "menu card scale")?;
+    let x = read_i32(input, "menu card left")?;
+    let y = read_i32(input, "menu card top")?;
     let path = read_field(input, "menu card image path")?;
     let image_path = if image_size == 0 {
         decode(path)?
@@ -202,6 +210,7 @@ fn read_card(input: &mut &[u8]) -> Result<Card, String> {
         flag,
         image_path,
         image,
+        placement: custom_position.then_some(CardPlacement { x, y, scale }),
         click,
     })
 }
@@ -260,6 +269,11 @@ mod tests {
         assert!(cards[0].image_path.is_empty());
         assert_eq!(cards[0].image, b"BM\0");
         assert!(cards[0].click.is_none());
+        let position = cards[0].placement.unwrap();
+        assert_eq!((position.x, position.y, position.scale), (-5, 10, 100));
+        let mut automatic = fixture(b"BM\0", false);
+        automatic[0] = 0;
+        assert!(read_cards(&mut automatic.as_slice()).unwrap()[0].placement.is_none());
     }
 
     #[test]

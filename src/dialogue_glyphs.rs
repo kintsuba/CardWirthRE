@@ -3,8 +3,9 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const MAX_GLYPH_BYTES: usize = 256 * 1024;
-const MAX_GLYPH_SIDE: u32 = 256;
+const MAX_GLYPH_BYTES: usize = 1536 * 1024;
+const MAX_GLYPH_SIDE: u32 = 1024;
+const MAX_GLYPH_PIXELS: u32 = 512 * 1024;
 const MAX_ENTRIES: usize = 16_384;
 const MAX_DEPTH: usize = 16;
 
@@ -12,6 +13,7 @@ const MAX_DEPTH: usize = 16;
 pub(crate) struct DialogueGlyphs {
     root: Option<PathBuf>,
     names: BTreeMap<char, String>,
+    doubled: BTreeMap<char, BTreeMap<String, String>>,
 }
 
 thread_local! {
@@ -26,11 +28,16 @@ pub(crate) fn reset_scenario_index() {
     SCENARIO_INDEX.with_borrow_mut(|slot| *slot = None);
 }
 
+pub(crate) struct GlyphImage {
+    pub bytes: Vec<u8>,
+    pub scale: u8,
+}
+
 pub(crate) fn resolve(
     directory: &Path,
     files: Option<&crate::wsn::Files>,
     key: char,
-) -> Option<Vec<u8>> {
+) -> Option<GlyphImage> {
     let path = files.map_or(directory, crate::wsn::Files::path);
     SCENARIO_INDEX
         .with_borrow_mut(|slot| {
@@ -42,19 +49,22 @@ pub(crate) fn resolve(
                 *slot = Some((path.to_path_buf(), index));
             }
             let (_, index) = slot.as_ref()?;
-            match files {
-                Some(files) => index.image_from_wsn(files, key),
-                None => index.image(key),
-            }
+            index.load(key, |name| {
+                if let Some(root) = &index.root {
+                    read_disk(root, name)
+                } else {
+                    files?.read(name, MAX_GLYPH_BYTES).ok()?
+                }
+            })
         })
-        .or_else(|| local_stock_image(key))
+        .or_else(|| local_stock_image(key).map(|bytes| GlyphImage { bytes, scale: 1 }))
 }
 
 fn key_char(key: char) -> char {
     key.to_ascii_lowercase()
 }
 
-fn name_key(name: &str) -> Option<char> {
+fn name_key(name: &str) -> Option<(char, bool)> {
     let file = name.rsplit('/').next()?;
     let (prefix, ext) = file.rsplit_once('.')?;
     if !ext.eq_ignore_ascii_case("bmp") {
@@ -64,13 +74,21 @@ fn name_key(name: &str) -> Option<char> {
     if !prefix.eq_ignore_ascii_case("font") {
         return None;
     }
+    let scaled_suffix = key
+        .get(key.len().saturating_sub(3)..)
+        .filter(|suffix| suffix.eq_ignore_ascii_case(".x2") || suffix.eq_ignore_ascii_case("@2x"));
+    let key = if scaled_suffix.is_some() {
+        &key[..key.len() - 3]
+    } else {
+        key
+    };
     let mut chars = key.chars();
     let glyph = chars.next()?;
     (chars.next().is_none()
         && !glyph.is_control()
         && glyph != '\\'
         && !matches!(glyph, '/' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
-    .then_some(key_char(glyph))
+    .then_some((key_char(glyph), scaled_suffix.is_some()))
 }
 
 fn shallow_first(a: &str, b: &str) -> std::cmp::Ordering {
@@ -137,28 +155,68 @@ impl DialogueGlyphs {
     }
 
     fn consider(&mut self, name: &str) {
-        let Some(key) = name_key(name) else { return };
-        if self
-            .names
+        let Some((key, doubled)) = name_key(name) else {
+            return;
+        };
+        if doubled {
+            let directory = relative_directory(name).to_owned();
+            let names = self.doubled.entry(key).or_default();
+            if names.get(&directory).is_none_or(|old| name < old.as_str()) {
+                names.insert(directory, name.to_owned());
+            }
+            return;
+        }
+        let names = &mut self.names;
+        if names
             .get(&key)
             .is_none_or(|old| shallow_first(name, old).is_lt())
         {
-            self.names.insert(key, name.to_owned());
+            names.insert(key, name.to_owned());
         }
     }
 
-    pub(crate) fn image_from_wsn(&self, files: &crate::wsn::Files, key: char) -> Option<Vec<u8>> {
-        if self.root.is_some() {
-            return self.image(key);
+    fn load(&self, key: char, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<GlyphImage> {
+        let key = key_char(key);
+        let base = self.names.get(&key);
+        let sidecar = self.doubled.get(&key).and_then(|sides| {
+            if let Some(base) = base {
+                sides.get(relative_directory(base))
+            } else {
+                sides.values().min_by(|a, b| shallow_first(a, b))
+            }
+        });
+        if let Some(sidecar) = sidecar {
+            if let Some(bytes) = read(sidecar).and_then(bmp) {
+                return Some(GlyphImage { bytes, scale: 2 });
+            }
         }
-        let name = self.names.get(&key_char(key))?;
-        bmp(files.read(name, MAX_GLYPH_BYTES).ok()??)
+        Some(GlyphImage {
+            bytes: bmp(read(base?)?)?,
+            scale: 1,
+        })
     }
 
-    pub(crate) fn image(&self, key: char) -> Option<Vec<u8>> {
-        let root = self.root.as_ref()?;
-        bmp(read_disk(root, self.names.get(&key_char(key))?)?)
+    #[cfg(test)]
+    fn image_from_wsn(&self, files: &crate::wsn::Files, key: char) -> Option<Vec<u8>> {
+        self.load(key, |name| files.read(name, MAX_GLYPH_BYTES).ok()?)
+            .map(|image| image.bytes)
     }
+
+    #[cfg(test)]
+    fn image(&self, key: char) -> Option<Vec<u8>> {
+        self.load(key, |name| read_disk(self.root.as_ref()?, name))
+            .map(|image| image.bytes)
+    }
+}
+
+fn relative_directory(name: &str) -> &str {
+    name.rsplit_once('/').map_or("", |(directory, _)| directory)
+}
+
+fn valid_dimensions(width: u32, height: u32) -> bool {
+    (1..=MAX_GLYPH_SIDE).contains(&width)
+        && (1..=MAX_GLYPH_SIDE).contains(&height)
+        && width * height <= MAX_GLYPH_PIXELS
 }
 
 fn read_disk(root: &Path, name: &str) -> Option<Vec<u8>> {
@@ -197,8 +255,7 @@ fn png(bytes: Vec<u8>) -> Option<Vec<u8>> {
     }
     let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
     let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-    ((1..=MAX_GLYPH_SIDE).contains(&width) && (1..=MAX_GLYPH_SIDE).contains(&height))
-        .then_some(bytes)
+    valid_dimensions(width, height).then_some(bytes)
 }
 
 fn bmp(bytes: Vec<u8>) -> Option<Vec<u8>> {
@@ -233,8 +290,7 @@ fn bmp(bytes: Vec<u8>) -> Option<Vec<u8>> {
         _ => return None,
     };
     let offset = u32_at(10)? as usize;
-    if !(1..=MAX_GLYPH_SIDE).contains(&width)
-        || !(1..=MAX_GLYPH_SIDE).contains(&height)
+    if !valid_dimensions(width, height)
         || planes != 1
         || !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32)
         || offset >= bytes.len()
@@ -300,7 +356,7 @@ mod tests {
     #[test]
     fn loose_and_packed_wsn_glyphs_use_scenario_scope() {
         use std::io::Write;
-        use zip::{write::SimpleFileOptions, ZipWriter};
+        use zip::{ZipWriter, write::SimpleFileOptions};
 
         let root = std::env::temp_dir().join(format!("cardwirth-glyph-{}", std::process::id()));
         fs::create_dir(&root).unwrap();

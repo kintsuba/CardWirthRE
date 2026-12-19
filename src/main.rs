@@ -785,6 +785,11 @@ fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
                 if !card.image.is_empty() {
                     view["image"] = json!(card.image);
                 }
+                if let Some(placement) = card.placement {
+                    view["x"] = json!(placement.x);
+                    view["y"] = json!(placement.y);
+                    view["scale"] = json!(if placement.scale > 0 { placement.scale.min(1000) } else { 100 });
+                }
                 view
             })
             .collect())

@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::borrow::Cow;
 
 #[derive(Clone)]
@@ -18,20 +18,20 @@ pub(crate) fn render<'a>(
     options: Options,
     mut named: impl FnMut(char) -> Option<&'a str>,
     mut variable: impl FnMut(char, &str) -> Option<Substitution<'a>>,
-    mut glyph: impl FnMut(char) -> Option<Vec<u8>>,
+    mut glyph: impl FnMut(char) -> Option<crate::dialogue_glyphs::GlyphImage>,
 ) -> Vec<Value> {
     if options.choice && options.old_palette {
         return vec![json!({"color": "white", "text": text})];
     }
     let mut spans = Vec::new();
     let mut glyph_count = 0;
-    let mut glyph_budget: usize = 512 * 1024;
+    let mut glyph_budget: usize = 2 * 1024 * 1024;
     let mut bounded_glyph = |key| {
         if glyph_count >= 32 || glyph_budget == 0 {
             return None;
         }
         let image = glyph(key)?;
-        glyph_budget = glyph_budget.checked_sub(image.len())?;
+        glyph_budget = glyph_budget.checked_sub(image.bytes.len())?;
         glyph_count += 1;
         Some(image)
     };
@@ -72,7 +72,7 @@ fn parse<'a>(
     depth: usize,
     named: &mut impl FnMut(char) -> Option<&'a str>,
     variable: &mut impl FnMut(char, &str) -> Option<Substitution<'a>>,
-    glyph: &mut impl FnMut(char) -> Option<Vec<u8>>,
+    glyph: &mut impl FnMut(char) -> Option<crate::dialogue_glyphs::GlyphImage>,
     color: &mut &'static str,
     buffer: &mut String,
     spans: &mut Vec<Value>,
@@ -162,7 +162,12 @@ fn parse<'a>(
                         let fallback = crate::dialogue_glyphs::stock(key)
                             .map(str::to_owned)
                             .unwrap_or_else(|| format!("#{key}"));
-                        spans.push(json!({"color":color, "text":fallback, "glyph_image":image}));
+                        let mut span =
+                            json!({"color": color, "text": fallback, "glyph_image": image.bytes});
+                        if image.scale > 1 {
+                            span["glyph_scale"] = json!(image.scale);
+                        }
+                        spans.push(span);
                         text = &text[key.len_utf8()..];
                         continue;
                     }

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node as Xml};
 use zip::ZipArchive;
 
-use crate::cards::Card;
+use crate::cards::{Card, CardPlacement};
 use crate::event::{
     self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
     StepComparison,
@@ -561,11 +561,28 @@ pub(crate) fn open_area(
     let stamp = event::conversation_stamp(xml.as_bytes());
     let mut entry = triggered(root)?.unwrap_or_else(|| event::conversation(Vec::new(), Vec::new()));
     entry.set_source(event::ConversationSource::Entry(stamp));
-    let cards = elements(child(root, "MenuCards"))
+    let menu = child(root, "MenuCards");
+    let custom_position = menu.and_then(|node| node.attribute("spreadtype")) == Some("Custom");
+    let cards = elements(menu)
         .enumerate()
         .map(|(id, card)| {
             let property = property(card, "MenuCard")?;
             let image_path = image_path(property);
+            let placement = if custom_position {
+                let location = child(property, "Location");
+                let scale = child(property, "Size").and_then(|node| node.attribute("scale"));
+                match (location.and_then(|node| node.attribute("left")),
+                    location.and_then(|node| node.attribute("top"))) {
+                    (Some(x), Some(y)) => Some(CardPlacement {
+                        x: number(x, "menu card left")?,
+                        y: number(y, "menu card top")?,
+                        scale: number(scale.unwrap_or("100").trim_end_matches('%'), "menu card scale")?,
+                    }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             Ok(Card {
                 name: text(property, "Name").to_owned(),
                 expand_variables: bool_value(
@@ -577,6 +594,7 @@ pub(crate) fn open_area(
                 description: display_text(text(property, "Description")),
                 flag: text(property, "Flag").to_owned(),
                 image: image(files, &image_path)?,
+                placement,
                 image_path,
                 click: triggered(card)?.map(|mut event| {
                     event.set_source(crate::event::ConversationSource::Menu(id, stamp));
