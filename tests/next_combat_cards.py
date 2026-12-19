@@ -1609,7 +1609,9 @@ def verify_interaction_checkpoint(folder):
     _, _, entered = engine_requests(resume, CHOOSE, click)
     order["hand_index"] = next(i for i, card in enumerate(entered["battle_hands"][0])
                                if card["name"] == ATTACK)
-    _, _, _, selected, suspended = engine_requests(resume, CHOOSE, click, order, suspend)
+    # Keep the second member from defeating an enemy before the saved card is used.
+    exchange_second = dict(command="set_battle_action", member_slot=1, hand_index=0)
+    _, _, _, _, selected, suspended = engine_requests(resume, CHOOSE, click, exchange_second, order, suspend)
     assert selected["can_save"] and suspended["phase"] == "suspended"
     restored, usage = engine_requests(resume, dict(command="start_battle_round"))
     for key in ("battle_hands", "battle_orders", "battle", "members", "skill_members"):
