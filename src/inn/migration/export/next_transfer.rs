@@ -343,13 +343,13 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     if inn.checkpoint.is_some() {
         return Err("冒険を終えてから書き出してください。".into());
     }
-    let out = build(&state, dst)?;
+    let out = build(&state, dst).map_err(|error| format!("NEXT transfer blocked: {error}"))?;
     let mut report = Report::default();
     let (version, restored) = classic::read(&out, &mut report, dst)?;
     Inn::encode(&restored, None)?;
     if version != 10 || !report.warnings.is_empty() || normalized(&restored)? != normalized(&state)?
     {
-        return Err("Classic形式への変換で宿データに差異が出るため、書き出しを中止しました。称号、登録情報、最大生命力の補正などが引き継げない可能性があります。".into());
+        return Err("NEXT transfer blocked: Classic形式への変換で宿データに差異が出るため、書き出しを中止しました。称号、登録情報、最大生命力の補正などが引き継げない可能性があります。".into());
     }
     publish(dst, &out, "Environment.wyd")?;
     Ok(json!({

@@ -9,6 +9,9 @@ pub(crate) fn attach(response: &mut Value, message: &str) {
 }
 
 fn classify(message: &str) -> (&'static str, Value) {
+    if let Some(reason) = message.strip_prefix("NEXT transfer blocked: ") {
+        return ("inn.next_transfer_blocked", json!({"name": reason}));
+    }
     if let Some(name) = message.strip_prefix("unsupported binary inn card: ") {
         return ("inn.export_card", json!({"name": name}));
     }

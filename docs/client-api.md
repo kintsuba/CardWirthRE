@@ -886,7 +886,7 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 {"version":1,"command":"export_next_transfer_inn","inn_path":"C:/REIWA/Inn/a.json","revision":"…","destination_path":"C:/Transfer/風の宿"}
 ```
 
-成功時は `format: "ClassicTransfer"`、`target: "CardWirthNext"`、Classicの `version: 10` と `files`（出力ファイル数）を返します。対象は、移行元の冒険者情報を持つカードなしの宿です。パーティ・待機中の冒険者・アルバム、単一の埋め込み非圧縮24ビットBMP顔画像、資金、ゴシップ、済印を扱います。カード、Pyの保存変数、取り込み時の保留データや、別形式へ変換すると変わる記録があれば出力しません。NEXTから移行した宿で共有化済みのカードを、個人用バックパックに戻す機能はありません。
+成功時は `format: "ClassicTransfer"`、`target: "CardWirthNext"`、Classicの `version: 10` と `files`（出力ファイル数）を返します。対象は、移行元の冒険者情報を持つカードなしの宿です。パーティ・待機中の冒険者・アルバム、単一の埋め込み非圧縮24ビットBMP顔画像、資金、ゴシップ、済印を扱います。カード、Pyの保存変数、取り込み時の保留データや、別形式へ変換すると変わる記録があれば出力しません。NEXTから移行した宿で共有化済みのカードを、個人用バックパックに戻す機能はありません。出力制限に当たる場合は `inn.next_transfer_blocked` と `error_args.name` の理由を返します。
 
 ### inspect_inn_import と import_inn
 

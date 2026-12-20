@@ -93,7 +93,8 @@ def run(root):
     with_card = root / "with-card.json"
     card_save = import_into(py, with_card)
     rejected = export(with_card, card_save["revision"], refused)
-    assert "カード置き場" in rejected["error"] and not refused.exists(), rejected
+    assert rejected["error_code"] == "inn.next_transfer_blocked", rejected
+    assert "カード置き場" in rejected["error_args"]["name"] and not refused.exists(), rejected
     for change in (
         lambda s: s.update(shared_money=1_000_000),
         lambda s: s.update(gossips=["😀"]),
