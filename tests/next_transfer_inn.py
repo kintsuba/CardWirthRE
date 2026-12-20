@@ -49,22 +49,26 @@ def run(root):
     write("Party/two/Party.xml", party.format("東の隊", 90, "<Member>two</Member>"))
     write("Album/senior.xml", person.format("先輩").replace("Adventurer>", "Album>"))
     original = root / "original.json"
-    def import_into(src, target):
+    def import_into(src, target, allow_partial=False):
         preview = result("inspect_inn_import", source_path=str(src))
-        assert not preview["warnings"], preview
-        return result("import_inn", source_path=str(src), inn_path=str(target), revision=preview["revision"])
+        assert not preview["warnings"] or allow_partial, preview
+        return result("import_inn", source_path=str(src), inn_path=str(target),
+                      revision=preview["revision"], allow_partial=allow_partial)
 
     imported = import_into(py, original)
     original_data = original.read_bytes()
     dest = root / "風の宿"
-    def export(source=original, revision=imported["revision"], target=dest):
+    def export(source=original, revision=imported["revision"], target=dest, **options):
         return request("export_next_transfer_inn", inn_path=str(source), revision=revision,
-                       destination_path=str(target))
+                       destination_path=str(target), **options)
 
     assert "error" in export(revision="stale") and not dest.exists()
     assert "error" in export(target=root / "違う名前")
+    assert export(preview_only=True)["result"]["omissions"] == [] and not dest.exists()
+    assert "error" in export(preview_only="true") and not dest.exists()
     reply = export()
-    assert reply.get("result") == dict(format="ClassicTransfer", target="CardWirthNext", version=10, files=8), reply
+    assert reply.get("result") == dict(format="ClassicTransfer", target="CardWirthNext",
+                                      version=10, files=8, omissions=[]), reply
     listed = {p.name: p.read_bytes() for p in dest.iterdir()}
     assert listed["Environment.wyd"].startswith(b"\x0f\0\0\0DATAVERSION_10\0")
     assert "error" in export() and listed == {p.name: p.read_bytes() for p in dest.iterdir()}
@@ -88,11 +92,51 @@ def run(root):
     negative_parent = root / "errors"
     negative_parent.mkdir()
     refused = negative_parent / dest.name
+    environment = py / "Environment.xml"
+    environment.write_text(environment.read_text(encoding="utf-8").replace(
+        "</Environment>", """<SavedVariables>
+<Variables scenario="塔" author="作者"><Flags><Flag name="到達" value="True"/></Flags></Variables>
+<Variables scenario="城" author="別"><Variants><Variant name="特殊" type="Unknown" value="x"/></Variants></Variables>
+</SavedVariables></Environment>"""), encoding="utf-8")
+    write("PartyRecord/old.xml", """<PartyRecord><Property><Name>保存した編成</Name><Money>10</Money>
+<SuspendLevelUp>False</SuspendLevelUp><Members><Member name="リサ">one</Member></Members></Property>
+<BackpackRecord><CardRecord name="薬" desc="" author="" scenario="" uselimit="3"/></BackpackRecord>
+</PartyRecord>""")
+    compatible = root / "with-py-extensions.json"
+    saved = import_into(py, compatible, allow_partial=True)
+    compatible_data = compatible.read_bytes()
+    found = export(compatible, saved["revision"], refused, preview_only=True)
+    assert "result" in found and not refused.exists(), found
+    expected = {"py_saved_variables": 1, "py_archived_variables": 1, "py_party_records": 1}
+    assert {o["kind"]: o["count"] for o in found["result"]["omissions"]} == expected
+    assert all(o["detail"] for o in found["result"]["omissions"])
+    assert "error" in export(compatible, saved["revision"], refused) and not refused.exists()
+    assert "error" in export(compatible, "stale", refused, allow_py_omissions=True) and not refused.exists()
+    written = export(compatible, saved["revision"], refused, allow_py_omissions=True)
+    assert written == found and compatible.read_bytes() == compatible_data
+    assert {p.name: p.read_bytes() for p in refused.iterdir()} == listed
+    blocked_parent = root / "blocked"
+    blocked_parent.mkdir()
+    refused = blocked_parent / dest.name
+    unknown = py / "unknown.xml"
+    write("unknown.xml", "<Unsupported><Money>20</Money></Unsupported>")
+    unclassified = root / "unclassified.json"
+    unknown_save = import_into(py, unclassified, allow_partial=True)
+    for option in (dict(preview_only=True), dict(allow_py_omissions=True)):
+        denied = export(unclassified, unknown_save["revision"], refused, **option)
+        assert "unknown.xml" in denied["error"] and not refused.exists(), denied
+    unknown.unlink()
+    write("PartyRecord/extra.xml", "<PartyRecord><Unexpected/></PartyRecord>")
+    ambiguous = root / "ambiguous.json"
+    rejected_save = import_into(py, ambiguous, allow_partial=True)
+    assert "PartyRecord/extra.xml" in export(ambiguous, rejected_save["revision"], refused,
+                                            allow_py_omissions=True)["error"]
+    (py / "PartyRecord/extra.xml").unlink()
     write("ItemCard/medicine.xml", """<ItemCard><Property><Id>2</Id><Name>試験薬</Name>
 <UseLimit max="3">2</UseLimit></Property></ItemCard>""")
     with_card = root / "with-card.json"
-    card_save = import_into(py, with_card)
-    rejected = export(with_card, card_save["revision"], refused)
+    card_save = import_into(py, with_card, allow_partial=True)
+    rejected = export(with_card, card_save["revision"], refused, allow_py_omissions=True)
     assert rejected["error_code"] == "inn.next_transfer_blocked", rejected
     assert "カード置き場" in rejected["error_args"]["name"] and not refused.exists(), rejected
     for change in (

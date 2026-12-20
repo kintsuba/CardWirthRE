@@ -886,7 +886,9 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 {"version":1,"command":"export_next_transfer_inn","inn_path":"C:/REIWA/Inn/a.json","revision":"…","destination_path":"C:/Transfer/風の宿"}
 ```
 
-成功時は `format: "ClassicTransfer"`、`target: "CardWirthNext"`、Classicの `version: 10` と `files`（出力ファイル数）を返します。対象は、移行元の冒険者情報を持つカードなしの宿です。パーティ・待機中の冒険者・アルバム、単一の埋め込み非圧縮24ビットBMP顔画像、資金、ゴシップ、済印を扱います。カード、Pyの保存変数、取り込み時の保留データや、別形式へ変換すると変わる記録があれば出力しません。NEXTから移行した宿で共有化済みのカードを、個人用バックパックに戻す機能はありません。出力制限に当たる場合は `inn.next_transfer_blocked` と `error_args.name` の理由を返します。
+成功時は `format: "ClassicTransfer"`、`target: "CardWirthNext"`、Classicの `version: 10`、`files`（出力ファイル数）、`omissions`（引き継げないと確認したPy固有データの一覧。なければ空配列）を返します。対象は、移行元の冒険者情報を持つカードなしの宿です。パーティ・待機中の冒険者・アルバム、単一の埋め込み非圧縮24ビットBMP顔画像、資金、ゴシップ、済印を扱います。
+
+`preview_only: true` は同じ宿リビジョン・出力先名で事前に確認し、フォルダーには書き込みません。`omissions` は `kind`（`py_saved_variables` / `py_archived_variables` / `py_party_records`）、`count`（記録の件数）、`detail`（表示名）を含みます。書き出し時は、除外項目が空でない場合のみ確認後に `allow_py_omissions: true` を指定してください。いずれのオプションも省略時は `false` です。カード・種類を特定できない保留記録・別形式への変換で差異が出る記録があれば、同意ありでも出力しません。元データの変更はありません。出力制限に当たる場合は `inn.next_transfer_blocked` と `error_args.name` の理由を返します。
 
 ### inspect_inn_import と import_inn
 

@@ -180,12 +180,151 @@ fn normalized(s: &InnState) -> Result<Value, String> {
     Ok(data)
 }
 
-fn build(s: &InnState, dst: &Path) -> Result<Files, String> {
-    if !s.import_archive.is_empty() || !s.wsn_scenario_variables.is_empty() {
-        return Err(
-            "取り込み時に保留したデータ、またはPyの保存変数がある宿は書き出せません。".into(),
-        );
+// Classify only records with a proven Py archive key and a known XML structure.
+fn plain_elements(node: roxmltree::Node<'_, '_>, allowed: &[&str]) -> bool {
+    node.children().all(|child| {
+        if child.is_element() {
+            child.tag_name().namespace().is_none() && allowed.contains(&child.tag_name().name())
+        } else {
+            child.is_comment() || child.text().is_some_and(|s| s.trim().is_empty())
+        }
+    })
+}
+
+fn attributes(node: roxmltree::Node<'_, '_>, allowed: &[&str]) -> bool {
+    node.attributes()
+        .all(|attr| attr.namespace().is_none() && allowed.contains(&attr.name()))
+}
+
+fn text_only(node: roxmltree::Node<'_, '_>, attrs: &[&str]) -> bool {
+    attributes(node, attrs)
+        && node
+            .children()
+            .all(|child| child.is_text() || child.is_comment())
+}
+
+fn archive_category(key: &str, value: &str) -> Option<usize> {
+    let doc = roxmltree::Document::parse(value).ok()?;
+    let root = doc.root_element();
+    if root.tag_name().namespace().is_some() {
+        return None;
     }
+    let first = key.split('/').next()?;
+    let filename = key.strip_prefix("PartyRecord/");
+    if first == "PartyRecord"
+        && filename.is_some_and(|name| !name.contains('/') && name.ends_with(".xml"))
+        && root.has_tag_name("PartyRecord")
+        && attributes(root, &[])
+        && plain_elements(root, &["Property", "BackpackRecord"])
+    {
+        let mut properties = 0;
+        let mut backpacks = 0;
+        for group in root.children().filter(roxmltree::Node::is_element) {
+            if !attributes(group, &[]) {
+                return None;
+            }
+            if group.has_tag_name("Property") {
+                properties += 1;
+                if !plain_elements(group, &["Name", "Money", "SuspendLevelUp", "Members"]) {
+                    return None;
+                }
+                for field in group.children().filter(roxmltree::Node::is_element) {
+                    if field.has_tag_name("Members") {
+                        if !attributes(field, &[])
+                            || !plain_elements(field, &["Member"])
+                            || !field
+                                .children()
+                                .filter(roxmltree::Node::is_element)
+                                .all(|m| text_only(m, &["name"]))
+                        {
+                            return None;
+                        }
+                    } else if !text_only(field, &[]) {
+                        return None;
+                    }
+                }
+            } else {
+                backpacks += 1;
+                if !plain_elements(group, &["CardRecord"])
+                    || !group
+                        .children()
+                        .filter(roxmltree::Node::is_element)
+                        .all(|r| {
+                            attributes(r, &["name", "desc", "author", "scenario", "uselimit"])
+                                && plain_elements(r, &[])
+                        })
+                {
+                    return None;
+                }
+            }
+        }
+        return (properties == 1 && backpacks <= 1).then_some(2);
+    }
+    let variable_key = key
+        .strip_prefix("Environment.xml 変数")
+        .and_then(|s| s.split_once(' '))
+        .is_some_and(|(i, _)| i.parse::<usize>().is_ok_and(|i| i > 0));
+    if variable_key
+        && root.has_tag_name("Variables")
+        && attributes(root, &["scenario", "author"])
+        && plain_elements(root, &["Flags", "Steps", "Variants"])
+        && root
+            .children()
+            .filter(roxmltree::Node::is_element)
+            .all(|group| {
+                let field = match group.tag_name().name() {
+                    "Flags" => "Flag",
+                    "Steps" => "Step",
+                    _ => "Variant",
+                };
+                attributes(group, &[])
+                    && plain_elements(group, &[field])
+                    && group
+                        .children()
+                        .filter(roxmltree::Node::is_element)
+                        .all(|node| {
+                            attributes(node, &["name", "value", "type"])
+                                && plain_elements(node, &[])
+                        })
+            })
+    {
+        return Some(1);
+    }
+    None
+}
+
+fn omit_py_data(state: &mut InnState) -> Result<Vec<Value>, String> {
+    const LABELS: [(&str, &str); 3] = [
+        ("py_saved_variables", "Pyのシナリオ保存変数"),
+        (
+            "py_archived_variables",
+            "取り込み時に保留したPyのシナリオ保存変数",
+        ),
+        ("py_party_records", "Pyのパーティ編成記録"),
+    ];
+    let mut counts = [0; 3];
+    counts[0] = state
+        .wsn_scenario_variables
+        .values()
+        .map(BTreeMap::len)
+        .sum();
+    for (key, value) in &state.import_archive {
+        let category = archive_category(key, value).ok_or_else(|| {
+            format!("取り込み時に保留した記録のうち、移行対象外と確認できないものがあります: {key}")
+        })?;
+        counts[category] += 1;
+    }
+    state.wsn_scenario_variables.clear();
+    state.import_archive.clear();
+    Ok(LABELS
+        .into_iter()
+        .zip(counts)
+        .filter(|(_, count)| *count > 0)
+        .map(|((kind, detail), count)| json!({"kind":kind,"detail":detail,"count":count}))
+        .collect())
+}
+
+fn build(s: &InnState, dst: &Path) -> Result<Files, String> {
     if !s.storage.is_empty()
         || !s.party.backpack.is_empty()
         || s.waiting_parties
@@ -332,7 +471,14 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
             .as_str()
             .ok_or("missing destination_path")?,
     );
-    let (inn, state) = Inn::open(src, None)?;
+    let boolean_option = |name: &str| match req.get(name) {
+        None | Some(Value::Bool(false)) => Ok(false),
+        Some(Value::Bool(true)) => Ok(true),
+        Some(_) => Err(format!("{name} must be a boolean")),
+    };
+    let preview_only = boolean_option("preview_only")?;
+    let allow_py_omissions = boolean_option("allow_py_omissions")?;
+    let (inn, mut state) = Inn::open(src, None)?;
     let source = inn
         .original
         .as_ref()
@@ -343,6 +489,11 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     if inn.checkpoint.is_some() {
         return Err("冒険を終えてから書き出してください。".into());
     }
+    let omissions =
+        omit_py_data(&mut state).map_err(|error| format!("NEXT transfer blocked: {error}"))?;
+    if !preview_only && !allow_py_omissions && !omissions.is_empty() {
+        return Err("NEXT transfer blocked: NEXTに引き継げないPy固有データがあります。書き出し前に除外される項目を確認してください。".into());
+    }
     let out = build(&state, dst).map_err(|error| format!("NEXT transfer blocked: {error}"))?;
     let mut report = Report::default();
     let (version, restored) = classic::read(&out, &mut report, dst)?;
@@ -351,11 +502,14 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     {
         return Err("NEXT transfer blocked: Classic形式への変換で宿データに差異が出るため、書き出しを中止しました。称号、登録情報、最大生命力の補正などが引き継げない可能性があります。".into());
     }
-    publish(dst, &out, "Environment.wyd")?;
+    if !preview_only {
+        publish(dst, &out, "Environment.wyd")?;
+    }
     Ok(json!({
         "format": "ClassicTransfer",
         "target": "CardWirthNext",
         "version": version,
-        "files": out.len()
+        "files": out.len(),
+        "omissions": omissions
     }))
 }
