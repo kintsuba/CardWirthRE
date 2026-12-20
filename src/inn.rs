@@ -104,7 +104,11 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     }
     if command == "inn_delete" {
         let _lock = inn.lock_current()?;
-        fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        if let Some(expected) = request.get("snapshot_revisions") {
+            snapshot::delete_with_inn(&inn, expected)?;
+        } else {
+            fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
         return Ok(management_view(&state, original, has_checkpoint));
     }
     if let Some(checkpoint) = inn.checkpoint() {
@@ -313,6 +317,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "supports_inn_snapshots": true,
         "supports_inn_album": true,
         "supports_inn_snapshot_slots": true,
+        "supports_snapshot_delete": true,
         "supports_inn_edit_sessions": true,
         "supports_revisioned_discard": true,
         "supports_shared_storage": true,

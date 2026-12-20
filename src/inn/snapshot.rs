@@ -92,6 +92,40 @@ pub(super) fn manage(
     }
 }
 
+// Caller holds the inn lock. Validate the full set before removing any file.
+pub(super) fn delete_with_inn(inn: &Inn, expected: &Value) -> Result<(), String> {
+    let mut revisions = json!({});
+    let mut saves = Vec::new();
+    for number in 1..=MAX_SLOT {
+        let path = slot_path(inn, number);
+        if let Some(data) = read_slot(&path)? {
+            revisions[number.to_string()] = json!(data.token(number, true));
+            saves.push((path, data.bytes));
+        }
+    }
+    if expected != &revisions {
+        return Err("inn snapshot was changed by another session".into());
+    }
+    // Keep the primary save until last. Recover already removed slots on I/O errors.
+    for (index, path) in saves
+        .iter()
+        .map(|(path, _)| path)
+        .chain(std::iter::once(&inn.path))
+        .enumerate()
+    {
+        if let Err(error) = fs::remove_file(path) {
+            let mut message = format!("{}: {error}", path.display());
+            for (removed, bytes) in &saves[..index] {
+                if let Err(failure) = File::create_new(removed).and_then(|mut f| f.write_all(bytes)) {
+                    message.push_str(&format!("; {}: {failure}", removed.display()));
+                }
+            }
+            return Err(message);
+        }
+    }
+    Ok(())
+}
+
 fn slot_path(inn: &Inn, number: u8) -> PathBuf {
     // Slot 1 stays in its original place and retains the original save format.
     if number == 1 {

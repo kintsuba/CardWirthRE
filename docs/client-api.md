@@ -799,12 +799,12 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### inn_delete
 
-削除する宿の `inn_path` と `revision` を渡します。成功応答には削除前の宿情報が入ります。
+削除する宿の `inn_path` と `revision` を渡します。`supports_snapshot_delete: true` の宿では、手動セーブも削除する場合に `inn_snapshot_list` の全使用枠を枠番号から `snapshot_revision` へのオブジェクト `snapshot_revisions` として渡します（空なら `{}`）。省略時は従来どおり宿本体だけを削除します。枠の増減・更新、読み取り不能、宿の更新があれば削除前に拒否します。破損していても版を取得できる枠は削除対象です。成功応答には削除前の宿情報が入ります。
 
 送信
 
 ```json
-{"version":1,"command":"inn_delete","inn_path":"copy.json","revision":"303653db5ad62b90"}
+{"version":1,"command":"inn_delete","inn_path":"copy.json","revision":"303653db5ad62b90","snapshot_revisions":{}}
 ```
 
 応答

@@ -23,7 +23,7 @@ def check_management(directory):
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
-                         supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True,
+                         supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True, supports_snapshot_delete=True,
                          supports_inn_edit_sessions=True, supports_revisioned_discard=True, supports_inn_album=True, waiting_parties=[],
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
@@ -674,6 +674,37 @@ def check_snapshot(path, view, directory):
     path.write_bytes(initial)
 
 
+def check_delete_slots(directory):
+    path = directory / "削除確認.json"
+    request = inn_requests(path)
+    state = request("inn_create", name="削除確認")["result"]
+    assert state["supports_snapshot_delete"]
+    revision = state["revision"]
+
+    def delete(tokens):
+        return request("inn_delete", revision=revision, snapshot_revisions=tokens)
+
+    tokens = {}
+    for slot in (1, 100):
+        saved = request("inn_save_snapshot", slot=slot, revision=revision,
+                        snapshot_revision=None)["result"]
+        assert "error" in delete(tokens)
+        tokens[str(slot)] = saved["snapshot_revision"]
+    first = path.with_name(f".{path.name}.manual-save")
+    last = path.with_name(f".{path.name}.manual-save-100")
+    last.write_bytes(b"broken")
+    assert "error" in delete(tokens) and first.exists() and path.exists()
+    blocked = path.with_name(f".{path.name}.manual-save-02")
+    blocked.mkdir()
+    assert "error" in delete(tokens) and first.exists()
+    blocked.rmdir()
+    slots = request("inn_snapshot_list")["result"]["slots"]
+    assert "result" in delete({str(s["slot"]): s["snapshot_revision"] for s in slots})
+    assert not any(p.exists() for p in (first, last, path))
+    revision = request("inn_create", name="空")["result"]["revision"]
+    assert "result" in delete({}) and not path.exists()
+
+
 def check_snapshot_slots(directory):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -976,5 +1007,6 @@ if __name__ == "__main__":
         check_inventory(Path(folder))
         check_formation_funds(Path(folder))
         check_edit_adventures(Path(folder))
+        check_delete_slots(Path(folder))
         check_snapshot_slots(Path(folder))
     print("Inn creation, registration, enlistment, reordering, restart, and concurrent writes passed")
