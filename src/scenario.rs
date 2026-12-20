@@ -170,6 +170,12 @@ pub struct Flag {
     pub value: bool,
     pub on: String,
     pub off: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) expand_label: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl Flag {
@@ -232,7 +238,18 @@ fn read_next_defaults(input: &mut &[u8]) -> Result<NextVariables, String> {
         let value = take(input, 1, "flag default")?[0] != 0;
         let on = text(input, "on label")?;
         let off = text(input, "off label")?;
-        if flags.insert(name, Flag { value, on, off }).is_some() {
+        if flags
+            .insert(
+                name,
+                Flag {
+                    value,
+                    on,
+                    off,
+                    expand_label: false,
+                },
+            )
+            .is_some()
+        {
             return Err("duplicate NEXT flag name".into());
         }
     }
@@ -243,6 +260,8 @@ fn read_next_defaults(input: &mut &[u8]) -> Result<NextVariables, String> {
 pub(crate) struct ClassicStep {
     pub value: i32,
     pub(crate) labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) expand_label: bool,
 }
 
 impl ClassicStep {
@@ -317,7 +336,11 @@ fn read_steps(input: &mut &[u8]) -> Result<HashMap<String, ClassicStep>, String>
             .collect::<Result<Vec<_>, String>>()?;
         steps.insert(
             name.trim_end_matches('\0').to_owned(),
-            ClassicStep { value, labels },
+            ClassicStep {
+                value,
+                labels,
+                expand_label: false,
+            },
         );
     }
     Ok(steps)
@@ -346,6 +369,7 @@ fn read_flags(input: &mut &[u8]) -> Result<HashMap<String, Flag>, String> {
                 value: *value != 0,
                 on,
                 off,
+                expand_label: false,
             },
         );
     }

@@ -49,6 +49,7 @@ mod next_checkpoint;
 mod scene_view;
 mod session;
 mod variable_scope;
+pub(crate) use variable_scope::virtual_dialogue_step;
 mod wsn_content;
 mod wsn_coupon;
 mod wsn_keycode;
@@ -217,6 +218,7 @@ enum Action {
         sound: Option<EffectSound>,
         check: Option<EffectCheck>,
         attribute: EffectAttribute,
+        visual: Option<event_effect::EffectVisual>,
     },
     EventEffect(EventEffect),
     ChangeArea(u32),
@@ -563,6 +565,9 @@ struct EventState {
     embedded_sounds: Vec<Value>,
     movements: Vec<Value>,
     visual_playback: Option<Vec<Value>>,
+    yield_waits: bool,
+    capture_stage: bool,
+    captures: crate::jpdc::Captures,
     waits_ms: Vec<u64>,
     backgrounds: Vec<Rc<BackgroundCell>>,
     moved_menu_cards: HashMap<usize, MenuPosition>,
@@ -796,6 +801,7 @@ mod tests {
                             value: false,
                             on: String::new(),
                             off: String::new(),
+                            expand_label: false,
                         },
                     )]),
                     steps: HashMap::new(),
@@ -805,6 +811,9 @@ mod tests {
                 embedded_sounds: Vec::new(),
                 movements: Vec::new(),
                 visual_playback: None,
+                yield_waits: false,
+                capture_stage: false,
+                captures: Default::default(),
                 waits_ms: Vec::new(),
                 backgrounds: Vec::new(),
                 moved_menu_cards: HashMap::new(),
@@ -885,6 +894,9 @@ mod tests {
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
             visual_playback: None,
+            yield_waits: false,
+            capture_stage: false,
+            captures: Default::default(),
             waits_ms: Vec::new(),
             backgrounds: Vec::new(),
             moved_menu_cards: HashMap::new(),

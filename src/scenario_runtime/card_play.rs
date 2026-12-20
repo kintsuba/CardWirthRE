@@ -1,3 +1,4 @@
+use super::event_cards::{PartyRemovalReason, PocketRemoval};
 use super::*;
 
 #[derive(Clone)]
@@ -32,6 +33,7 @@ pub(crate) struct CombatCard {
     pub(super) premium: bool,
     pub(super) rarity: Option<u8>,
     pub(super) owner_enhancements: [i32; 3],
+    pub(super) authored_by: Option<[String; 2]>,
 }
 
 #[derive(Clone)]
@@ -470,20 +472,13 @@ impl CardActivation {
         self.charge = Some((slot, index, item));
     }
 
-    pub(super) fn item_removed(&mut self, member: usize, index: usize) {
-        self.pocket_card_removed(member, index, true);
-    }
-
-    pub(super) fn pocket_card_removed(&mut self, member: usize, index: usize, item: bool) {
-        if let Some((slot, card_index, charged_item)) = self.charge {
-            if slot == member && charged_item == item {
-                self.charge = match card_index.cmp(&index) {
-                    std::cmp::Ordering::Equal => None,
-                    std::cmp::Ordering::Greater => Some((slot, card_index - 1, item)),
-                    std::cmp::Ordering::Less => self.charge,
-                };
-            }
-        }
+    pub(super) fn pocket_card_removed(
+        &mut self,
+        member: usize,
+        removal: PocketRemoval,
+        reason: PartyRemovalReason,
+    ) {
+        self.charge = reason.charge_after(removal, member, self.charge);
     }
 }
 
@@ -952,20 +947,21 @@ impl EventState {
                 let status = self.card_status(target)?;
                 let hp = status.hp();
                 let was_alive = status.matches_life_status(LifeStatus::Alive);
+                let result = self.apply_target_effect(
+                    target,
+                    card.effect.motions.as_deref().unwrap(),
+                    check,
+                    card.effect.attribute.unwrap(),
+                    level,
+                    aptitude,
+                )?;
+                self.record_effect_visual(card.effect.visual, target, &result);
+                let outcome = result.display_outcome();
                 let AppliedEffect {
                     changed: success,
                     absorbed,
                     ..
-                } = self
-                    .apply_target_effect(
-                        target,
-                        card.effect.motions.as_deref().unwrap(),
-                        check,
-                        card.effect.attribute.unwrap(),
-                        level,
-                        aptitude,
-                    )?
-                    .unwrap_or_default();
+                } = result.applied();
                 let vanished = self.fighter_vanished(target);
                 if vanished {
                     if card.prior_selection == Some(target) {
@@ -997,7 +993,12 @@ impl EventState {
                     }
                 }
                 card.damage += target_damage;
-                card.outcomes.push(json!({"target": battle_round::fighter_view(target), "hp_recovered": target_healed, "damage": target_damage}));
+                card.outcomes.push(json!({
+                    "target": battle_round::fighter_view(target),
+                    "hp_recovered": target_healed,
+                    "damage": target_damage,
+                    "outcome": outcome,
+                }));
                 card.finish_target(target);
                 let suppress_death = card.effect.keycodes.iter().any(|code| code == "逃走");
                 let wsn = self.wsn_files.is_some();
@@ -1173,6 +1174,7 @@ impl SkillDefinition {
     pub(super) fn cast_card(&self, data: std::sync::Arc<[u8]>, owner_level: u8) -> CombatCard {
         let uses = Some(u32::from(skill_use_limit(owner_level, self.level)));
         CombatCard {
+            authored_by: None,
             selection: CardSelection {
                 wsn: None,
                 effect: self.effect.clone(),
@@ -1407,6 +1409,7 @@ pub(super) struct CardEffect {
     pub(super) effect_sound: Option<EffectSound>,
     pub(super) keycodes: Vec<String>,
     pub(super) self_heal: Option<u32>,
+    pub(super) visual: Option<event_effect::EffectVisual>,
 }
 
 impl CardEffect {

@@ -1,6 +1,43 @@
 //! Effect events used by Classic and WSN scenarios.
 
 use super::companions::Companion;
+
+#[derive(Clone, Copy)]
+pub(super) enum EffectVisual {
+    Reverse,
+    Horizontal,
+    Vertical,
+}
+
+impl EffectVisual {
+    // Classic and NEXT share this encoding (CWXEditor cwl.d, toCardVisual).
+    pub(super) fn from_binary(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::Reverse),
+            2 => Some(Self::Horizontal),
+            3 => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_wsn(value: &str) -> Option<Self> {
+        match value {
+            "Reverse" => Some(Self::Reverse),
+            "Horizontal" => Some(Self::Horizontal),
+            "Vertical" => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Reverse => "reverse",
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+}
+
 use super::*;
 use std::collections::{HashSet, VecDeque};
 
@@ -172,6 +209,7 @@ enum Scope {
 #[derive(Clone)]
 pub(crate) struct EventEffect {
     scope: Scope,
+    visual: Option<EffectVisual>,
     motions: Vec<AttributedMotion>,
     sound: Option<String>,
     check: Option<EffectCheck>,
@@ -243,6 +281,7 @@ pub(crate) fn read_classic_effect(
         scope,
         motions,
         sound,
+        visual: EffectVisual::from_binary(visual),
         check,
         attribute,
         coupon: String::new(),
@@ -303,6 +342,7 @@ pub(crate) fn read_wsn_effect(
     Ok(Some(EventEffect {
         scope,
         motions,
+        visual: EffectVisual::from_wsn(effect.attribute("visual").unwrap_or_default()),
         sound: effect
             .attribute("sound")
             .filter(|sound| !sound.is_empty())
@@ -384,6 +424,7 @@ impl EventEffect {
         party_beasts: &mut PartyBeasts,
         sounds: &mut Vec<String>,
         compatibility: event::ClassicCompatibility,
+        mut visual_events: Option<&mut Vec<Value>>,
     ) -> Result<Vec<u8>, String> {
         let mut vanished = Vec::new();
         for slot in self.party_targets(selected, status, members.as_deref()) {
@@ -414,6 +455,13 @@ impl EventEffect {
             if profile.blocks_effect(self.attribute, status) {
                 if !self.check.is_some_and(|check| !check.resistance) {
                     sounds.extend(self.sound.iter().cloned());
+                    if let (Some(events), Some(visual)) = (&mut visual_events, self.visual) {
+                        events.push(effect_visual_view(
+                            visual,
+                            Selected::Party(slot),
+                            "no_effect",
+                        ));
+                    }
                 }
                 continue;
             }
@@ -423,13 +471,17 @@ impl EventEffect {
                 EffectOutcome::Applied => false,
             };
             sounds.extend(self.sound.iter().cloned());
+            let mut changed = false;
             for motion in &self.motions {
                 if !can_apply_motion(&motion.motion, status) {
                     continue;
                 }
                 match motion.against(profile, resisted, 0, 6) {
                     Some(CharacterMotion::Summon(cards)) => {
-                        add_summons(party_beasts.entry(slot).or_default(), cards, status, true);
+                        let beasts = party_beasts.entry(slot).or_default();
+                        let before = beasts.len();
+                        add_summons(beasts, cards, status, true);
+                        changed |= before != beasts.len();
                     }
                     Some(CharacterMotion::VanishTarget) => {
                         status.vanish(compatibility.cancel_before_redisposition);
@@ -437,11 +489,12 @@ impl EventEffect {
                             *selected = None;
                         }
                         vanished.push(slot);
+                        changed = true;
                         break;
                     }
                     Some(CharacterMotion::DismissSummons) => {
                         if let Some(beasts) = party_beasts.get_mut(&slot) {
-                            dismiss_summons(beasts);
+                            changed |= dismiss_summons(beasts);
                         }
                     }
                     Some(
@@ -453,6 +506,7 @@ impl EventEffect {
                                 member,
                                 matches!(motion, CharacterMotion::RestoreSkills),
                             )?;
+                            changed = true;
                         }
                     }
                     Some(
@@ -462,17 +516,28 @@ impl EventEffect {
                     )
                     | None => {}
                     Some(motion) => {
-                        motion.apply_status(
+                        let (applied, _) = motion.apply_status(
                             status,
                             profile.defense(status, &bonuses),
                             resisted,
                             compatibility,
                         );
+                        changed |= applied;
                         if let Some(beasts) = party_beasts.get_mut(&slot) {
                             dismiss_unconscious_summons(beasts, status);
                         }
                     }
                 }
+            }
+            if let (Some(events), Some(visual)) = (&mut visual_events, self.visual) {
+                let outcome = if resisted {
+                    "resisted"
+                } else if changed {
+                    "applied"
+                } else {
+                    "no_effect"
+                };
+                events.push(effect_visual_view(visual, Selected::Party(slot), outcome));
             }
         }
         Ok(vanished)
@@ -825,7 +890,8 @@ impl EventState {
             0,
             6,
         )?;
-        if let (Some(_), Some(sound)) = (&result, &effect.sound) {
+        self.record_effect_visual(effect.visual, target, &result);
+        if let Some(sound) = effect.sound.as_ref().filter(|_| result.plays_event_sound()) {
             self.play_sound(sound);
         }
         if let Selected::Party(slot) = target {
@@ -834,7 +900,7 @@ impl EventState {
                 self.recover_vanished_card_owner(slot, status.vanish_pending)?;
             }
         }
-        Ok(result.is_some_and(|result| result.passed))
+        Ok(result.passed())
     }
 
     pub(super) fn vanish_fighter(&mut self, fighter: Selected) -> Result<(), String> {
@@ -888,6 +954,102 @@ pub(super) struct AppliedEffect {
     pub(super) changed: bool,
     pub(super) absorbed: u32,
     pub(super) passed: bool,
+    resisted: bool,
+}
+
+pub(super) enum TargetEffect {
+    Avoided,
+    Ineffective { plays_event_sound: bool },
+    Resolved(AppliedEffect),
+}
+
+impl TargetEffect {
+    pub(super) fn display_outcome(&self) -> &'static str {
+        match self {
+            Self::Avoided
+            | Self::Ineffective {
+                plays_event_sound: false,
+            } => "avoided",
+            Self::Ineffective { .. } => "no_effect",
+            Self::Resolved(effect) if effect.resisted => "resisted",
+            Self::Resolved(effect) if effect.changed => "applied",
+            Self::Resolved(_) => "no_effect",
+        }
+    }
+
+    pub(super) fn applied(self) -> AppliedEffect {
+        match self {
+            Self::Resolved(effect) => effect,
+            _ => AppliedEffect::default(),
+        }
+    }
+
+    fn plays_event_sound(&self) -> bool {
+        match self {
+            Self::Avoided => false,
+            Self::Ineffective { plays_event_sound } => *plays_event_sound,
+            Self::Resolved(_) => true,
+        }
+    }
+
+    fn passed(&self) -> bool {
+        matches!(self, Self::Resolved(effect) if effect.passed)
+    }
+}
+
+#[cfg(test)]
+mod display_outcome_tests {
+    use super::{AppliedEffect, TargetEffect};
+
+    #[test]
+    fn labels_follow_resolution_without_changing_sound_or_success() {
+        let cases = [
+            (TargetEffect::Avoided, "avoided", false, false),
+            (
+                TargetEffect::Ineffective {
+                    plays_event_sound: false,
+                },
+                "avoided",
+                false,
+                false,
+            ),
+            (
+                TargetEffect::Ineffective {
+                    plays_event_sound: true,
+                },
+                "no_effect",
+                true,
+                false,
+            ),
+            (
+                TargetEffect::Resolved(AppliedEffect {
+                    changed: true,
+                    passed: true,
+                    resisted: true,
+                    absorbed: 0,
+                }),
+                "resisted",
+                true,
+                true,
+            ),
+            (
+                TargetEffect::Resolved(AppliedEffect {
+                    changed: false,
+                    passed: true,
+                    resisted: false,
+                    absorbed: 0,
+                }),
+                "no_effect",
+                true,
+                true,
+            ),
+        ];
+        for (effect, outcome, sound, passed) in cases {
+            assert_eq!(effect.display_outcome(), outcome);
+            assert_eq!(effect.plays_event_sound(), sound);
+            assert_eq!(effect.passed(), passed);
+        }
+    }
 }
 
 impl EffectTarget {
@@ -1194,13 +1356,45 @@ pub(super) fn condition_motion(action: u8, amount: i32) -> CharacterMotion {
     })
 }
 
+fn effect_visual_view(visual: EffectVisual, target: Selected, outcome: &'static str) -> Value {
+    json!({
+        "kind": "card_effect",
+        "style": visual.as_str(),
+        "outcome": outcome,
+        "target": battle_round::fighter_view(target),
+    })
+}
+
 impl EventState {
+    pub(super) fn record_effect_visual(
+        &mut self,
+        visual: Option<EffectVisual>,
+        target: Selected,
+        result: &TargetEffect,
+    ) {
+        if let Some(visual) = visual.filter(|_| result.plays_event_sound()) {
+            self.record_card_effect(visual, target, result.display_outcome());
+        }
+    }
+
+    pub(super) fn record_card_effect(
+        &mut self,
+        visual: EffectVisual,
+        target: Selected,
+        outcome: &'static str,
+    ) {
+        if let Some(playback) = &mut self.visual_playback {
+            playback.push(effect_visual_view(visual, target, outcome));
+        }
+    }
+
     pub(super) fn apply_character_effect(
         &mut self,
         target: EffectTarget,
         motions: &[AttributedMotion],
         check: Option<EffectCheck>,
         attribute: EffectAttribute,
+        visual: Option<EffectVisual>,
     ) -> Result<bool, String> {
         let selected_enemy = if let Some(Selected::Enemy(index)) = self.selected {
             let battle = self.battle.clone().ok_or("no NEXT battle")?;
@@ -1250,7 +1444,8 @@ impl EventState {
                 }
                 play_sound = true;
             }
-            self.apply_target_effect(fighter, motions, check, attribute, 0, 6)?;
+            let result = self.apply_target_effect(fighter, motions, check, attribute, 0, 6)?;
+            self.record_effect_visual(visual, fighter, &result);
             if let Selected::Party(slot) = fighter {
                 if self.status[usize::from(slot)].vanished {
                     self.recover_vanished_card_owner(slot, false)?;
@@ -1277,7 +1472,7 @@ impl EventState {
         attribute: EffectAttribute,
         caster_level: i32,
         aptitude: i32,
-    ) -> Result<Option<AppliedEffect>, String> {
+    ) -> Result<TargetEffect, String> {
         let bonuses = self.defense_cards(target)?;
         let classic = self.classic;
         let compatibility = self.classic_compatibility;
@@ -1311,10 +1506,13 @@ impl EventState {
             }
         };
         if profile.blocks_effect(attribute, status) {
-            return Ok((!check.is_some_and(|check| !check.resistance)).then(AppliedEffect::default));
+            // Preserve the same outward signal as the original avoidance branch.
+            return Ok(TargetEffect::Ineffective {
+                plays_event_sound: !check.is_some_and(|check| !check.resistance),
+            });
         }
         let resisted = match checked_effect(check, profile, status, &bonuses) {
-            EffectOutcome::Avoided => return Ok(None),
+            EffectOutcome::Avoided => return Ok(TargetEffect::Avoided),
             EffectOutcome::Resisted => true,
             EffectOutcome::Applied => false,
         };
@@ -1410,10 +1608,11 @@ impl EventState {
                         | CharacterMotion::LevelRatio { action: 1 | 2, .. }
                 )
             });
-        Ok(Some(AppliedEffect {
+        Ok(TargetEffect::Resolved(AppliedEffect {
             changed,
             absorbed,
             passed,
+            resisted,
         }))
     }
 }

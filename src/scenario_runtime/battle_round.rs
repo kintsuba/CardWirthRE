@@ -1,3 +1,4 @@
+use super::event_cards::{PocketKind, PocketRemoval};
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -515,18 +516,13 @@ impl BattleRound {
     pub(super) fn push_action(&mut self, log: Value) {
         self.actions.push(log);
     }
-    pub(super) fn remove_item(&mut self, deck: &mut BattleDeck, member: usize, index: usize) {
-        self.remove_party_pocket_card(deck, member, index, true);
-    }
-
     pub(super) fn remove_party_pocket_card(
         &mut self,
         deck: &mut BattleDeck,
         member: usize,
-        index: usize,
-        item: bool,
+        removal: PocketRemoval,
     ) {
-        let removed = deck.remove_pocket_card(index, item);
+        let removed = deck.remove_pocket_card(removal);
         if let Some(order @ Some(_)) = self.orders.get_mut(member) {
             let action = order.as_mut().unwrap();
             match removed.binary_search(&action.hand_index) {
@@ -539,31 +535,20 @@ impl BattleRound {
         }
     }
 
-    pub(super) fn remove_cast_item(&mut self, cast: &mut CastState, actor: Selected, index: usize) {
-        cast.item_cards.remove(index);
-        cast.items.remove(index);
-        for (index, card) in cast.items.iter_mut().enumerate() {
-            if let BattleCard::Item { slot, .. } = card {
-                *slot = index as u32;
-            }
-        }
-        self.remove_cast_pocket_card(cast, actor, index, true);
-    }
-
     pub(super) fn remove_cast_pocket_card(
         &mut self,
         cast: &mut CastState,
         actor: Selected,
-        index: usize,
-        item: bool,
+        removal: PocketRemoval,
     ) {
-        let removed = cast.deck.remove_pocket_card(index, item);
+        removal.remove_from_cast(cast);
+        let removed = cast.deck.remove_pocket_card(removal);
         if let Some(queue) = &mut self.queue {
             queue.retain_mut(|action| {
                 if action.actor != actor || matches!(action.card, BattleCard::Beast { .. }) {
                     return true;
                 }
-                if !action.card.keep_after_pocket_removal(index, item) {
+                if !action.card.keep_after_pocket_removal(removal) {
                     self.enhancements.remove(&actor);
                     return false;
                 }
@@ -1014,18 +999,49 @@ impl EventState {
                 if definition.recycle {
                     view["recycle"] = json!(true);
                 }
+                match item {
+                    EquippedItem::Next(item) => {
+                        inventory::write_hand_details(&mut view, "item", &item.next_wid, None, None)
+                    }
+                    EquippedItem::Classic(item) => {
+                        let wsn_description =
+                            item.wsn.as_ref().and_then(|_| read_stored_item(item).ok());
+                        inventory::write_hand_details(
+                            &mut view,
+                            "item",
+                            &item.classic_wid,
+                            item.wsn.as_ref(),
+                            wsn_description
+                                .as_ref()
+                                .map(|card| card.description.as_str()),
+                        );
+                    }
+                }
             }
-        } else if let BattleCard::Skill { slot, .. } = card {
+        }
+        if let BattleCard::Skill { slot, .. } = card {
             if let Some(skill) = self
                 .inn_state
                 .party
                 .members
                 .as_ref()
-                .and_then(|members| members.get(member))
-                .and_then(|owner| owner.skills.get(*slot as usize))
-                .and_then(|card| read_owned_skill(card).ok())
+                .and_then(|party| party.get(member))
+                .and_then(|member| member.skills.get(*slot as usize))
             {
-                view["max_uses"] = json!(skill_use_limit(self.status[member].level, skill.level));
+                let definition = read_owned_skill(skill).ok();
+                if let Some(skill) = &definition {
+                    view["max_uses"] = json!(skill_use_limit(self.status[member].level, skill.level));
+                }
+                let wsn_description = skill.wsn.as_ref().and(definition);
+                inventory::write_hand_details(
+                    &mut view,
+                    "skill",
+                    &skill.wid,
+                    skill.wsn.as_ref(),
+                    wsn_description
+                        .as_ref()
+                        .map(|definition| definition.description.as_str()),
+                );
             }
         }
         if let Ok(target) = self.battle_card_target(member, card) {
@@ -1712,6 +1728,7 @@ impl EventState {
         }
         if matches!(card, BattleCard::Action(0)) {
             deck.discard_hand = true;
+            self.record_card_effect(event_effect::EffectVisual::Reverse, action.actor, "applied");
         }
         if let (BattleCard::Action(id @ 1..=4), Some(target)) = (card, action.target) {
             log["target"] = fighter_view(target);
@@ -1750,6 +1767,16 @@ impl EventState {
                         defender.defense(status, &bonuses),
                         false,
                     ));
+                }
+                if !immune && !defended {
+                    // The default action cards specify horizontal for the three
+                    // attacks, and vertical for the fourth action (feint).
+                    let visual = if *id == 4 {
+                        event_effect::EffectVisual::Vertical
+                    } else {
+                        event_effect::EffectVisual::Horizontal
+                    };
+                    self.record_card_effect(visual, target, "applied");
                 }
             } else {
                 log["effect"] = json!("target_inactive");
@@ -1917,20 +1944,17 @@ impl BattleCard {
         !matches!(self, Self::Action(id) if !(-1..=7).contains(id))
     }
 
-    fn keep_after_pocket_removal(&mut self, index: usize, item: bool) -> bool {
-        let slot = match self {
-            Self::Item { slot, .. } if item => slot,
-            Self::Skill { slot, .. } if !item => slot,
+    fn keep_after_pocket_removal(&mut self, removal: PocketRemoval) -> bool {
+        let (slot, kind) = match self {
+            Self::Item { slot, .. } => (slot, PocketKind::Item),
+            Self::Skill { slot, .. } => (slot, PocketKind::Skill),
             _ => return true,
         };
-        match (*slot as usize).cmp(&index) {
-            std::cmp::Ordering::Equal => false,
-            std::cmp::Ordering::Greater => {
-                *slot -= 1;
-                true
-            }
-            std::cmp::Ordering::Less => true,
-        }
+        let Some(index) = removal.rebase(kind, *slot as usize) else {
+            return false;
+        };
+        *slot = index as u32;
+        true
     }
 
     pub(super) fn action_name(id: i8) -> &'static str {
@@ -2007,11 +2031,11 @@ impl BattleDeck {
                 .is_none_or(BattleCard::valid_checkpoint)
     }
 
-    fn remove_pocket_card(&mut self, index: usize, item: bool) -> Vec<usize> {
+    fn remove_pocket_card(&mut self, removal: PocketRemoval) -> Vec<usize> {
         let mut removed = Vec::new();
         let mut hand_index = 0;
         self.hand.retain_mut(|card| {
-            let keep = card.keep_after_pocket_removal(index, item);
+            let keep = card.keep_after_pocket_removal(removal);
             if !keep {
                 removed.push(hand_index);
             }
@@ -2019,7 +2043,7 @@ impl BattleDeck {
             keep
         });
         self.talon
-            .retain_mut(|card| card.keep_after_pocket_removal(index, item));
+            .retain_mut(|card| card.keep_after_pocket_removal(removal));
         removed
     }
 
@@ -2180,12 +2204,23 @@ impl EventState {
             if !enemy.image.is_empty() {
                 view["image"] = json!(enemy.image);
             }
-            let status = self
-                .enemy_states
-                .get(&id)
-                .map_or(&enemy.initial_status, |state| &state.status);
+            let cast = self.enemy_states.get(&id).or(enemy.classic_state.as_ref());
+            // NEXT can show the battle before it initializes the deck. Read an exposed
+            // enemy's initial pocket without seeding the live state or dealing cards.
+            let preview = if cast.is_none()
+                && enemy.initial_status.condition_turns(TimedCondition::FaceUp) > 0
+            {
+                find_wid(&self.directory, enemy.cast_id, Header::Cast)
+                    .ok()
+                    .and_then(|wid| read_next_cast_state(&wid.bytes[wid.offset..]).ok())
+                    .map(|(_, cast)| cast)
+            } else {
+                None
+            };
+            let cast = cast.or(preview.as_ref());
+            let status = cast.map_or(&enemy.initial_status, |state| &state.status);
             let turns = status.condition_turns(TimedCondition::FaceUp);
-            let reversed = self.fighter_reversed(Selected::Enemy(id));
+            let reversed = cast.is_some_and(|state| state.coupons.contains_key("：Ｒ"));
             if reversed {
                 view["reversed"] = json!(true);
             }
@@ -2206,6 +2241,11 @@ impl EventState {
             status.write_status_icons(&mut view);
             if turns > 0 {
                 status.write_life_view(&mut view);
+                if !reversed {
+                    if let Some(cast) = cast {
+                        view["owned_cards"] = json!(inventory::enemy_owned_cards(cast));
+                    }
+                }
             }
             enemies.push(view);
         }
@@ -2395,11 +2435,11 @@ mod tests {
             })],
             ..BattleRound::default()
         };
-        round.remove_party_pocket_card(&mut deck, 0, 0, false);
+        round.remove_party_pocket_card(&mut deck, 0, PocketRemoval::skill(0));
         assert_eq!(round.orders[0].as_ref().unwrap().hand_index, 1);
         assert!(deck.hand == [BattleCard::Action(1), skill(0)]);
         assert!(deck.talon == [skill(0)]);
-        round.remove_party_pocket_card(&mut deck, 0, 0, false);
+        round.remove_party_pocket_card(&mut deck, 0, PocketRemoval::skill(0));
         assert!(round.orders[0].is_none());
         assert!(deck.hand == [BattleCard::Action(1)]);
         assert!(deck.talon.is_empty());
@@ -2427,6 +2467,7 @@ mod tests {
             items: cards.clone(),
             item_cards: ["木札", "傷薬"]
                 .map(|name| CombatCard {
+                    authored_by: None,
                     selection: CardSelection {
                         wsn: None,
                         effect: effect.clone(),
@@ -2463,7 +2504,7 @@ mod tests {
             ),
             ..BattleRound::default()
         };
-        round.remove_cast_item(&mut cast, actor, 0);
+        round.remove_cast_pocket_card(&mut cast, actor, PocketRemoval::item(0));
         let queued = &round.queue.as_ref().unwrap()[0];
         assert_eq!(queued.index, 0);
         assert!(
@@ -2472,7 +2513,7 @@ mod tests {
         assert!(queued.card == cast.deck.hand[0]);
         assert_eq!(cast.card(&queued.card).unwrap().selection.name, "傷薬");
 
-        round.remove_cast_item(&mut cast, actor, 0);
+        round.remove_cast_pocket_card(&mut cast, actor, PocketRemoval::item(0));
         assert!(round.queue.unwrap().is_empty());
         assert!(cast.deck.hand.is_empty());
         assert!(cast.item_cards.is_empty());

@@ -16,6 +16,8 @@ use crate::{wsn, AreaSession};
 
 const LEGACY_WSN_VERSION: u32 = 1;
 const VERSION: u32 = 2;
+const CAPTURE_VERSION: u32 = 3;
+const ORDERED_CAPTURE_VERSION: u32 = 4;
 
 #[derive(Deserialize, Serialize)]
 struct SkillUses {
@@ -55,6 +57,8 @@ struct Checkpoint {
     selection: Option<Selected>,
     background: Vec<Rc<BackgroundCell>>,
     party_visible: bool,
+    #[serde(default)]
+    visual_playback: bool,
     info_cards: Vec<InfoCard>,
     fighters: WsnFighters,
     flags: HashMap<String, Flag>,
@@ -73,6 +77,8 @@ struct Checkpoint {
     source_revision: Option<u64>,
     #[serde(default)]
     area_selection: Option<Selected>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    captures: Option<crate::jpdc::SavedCaptures>,
 }
 
 pub(crate) fn format(value: &Value) -> Format {
@@ -139,6 +145,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         .as_ref()
         .map(|_| battle_source_revision(&path, scene.wsn_files.is_some()))
         .transpose()?;
+    let captures = scene.captures.checkpoint(&path)?;
     let checkpoint = Checkpoint {
         format: if scene.wsn_files.is_some() {
             "wsn"
@@ -146,7 +153,16 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
             "classic"
         }
         .into(),
-        version: VERSION,
+        version: if captures
+            .as_ref()
+            .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+        {
+            ORDERED_CAPTURE_VERSION
+        } else if captures.is_some() {
+            CAPTURE_VERSION
+        } else {
+            VERSION
+        },
         path,
         area: scene.area_id,
         inn_state: inn_state.clone(),
@@ -173,6 +189,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         selection,
         background: scene.backgrounds.clone(),
         party_visible: scene.party_visible,
+        visual_playback: scene.visual_playback,
         info_cards: scene.info_cards.clone(),
         fighters: WsnFighters::capture(scene)?,
         flags: scene.flags.clone()?,
@@ -189,17 +206,18 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         battle,
         source_revision,
         selected_card: scene.wsn_selected_card.clone(),
+        captures,
     };
     inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
 }
 
-pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
+pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSession, Value), String> {
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved area adventure")?;
     let format = format(value);
     let version = value["version"].as_u64();
-    if version != Some(u64::from(VERSION))
+    if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
         && !(format == Format::Wsn && version == Some(u64::from(LEGACY_WSN_VERSION)))
     {
         return Err("unsupported area checkpoint version".into());
@@ -208,6 +226,16 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         .map_err(|error| format!("invalid area checkpoint: {error}"))?;
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the checkpoint".into());
+    }
+    if matches!(saved.version, CAPTURE_VERSION | ORDERED_CAPTURE_VERSION)
+        != saved.captures.is_some()
+        || (saved.version == ORDERED_CAPTURE_VERSION)
+            != saved
+                .captures
+                .as_ref()
+                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+    {
+        return Err("invalid JPDC area checkpoint version".into());
     }
     if saved.battle.is_some()
         && saved.source_revision
@@ -282,7 +310,11 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
     scene.wsn_selected_card = saved.selected_card;
     scene.backgrounds = saved.background;
     scene.party_visible = saved.party_visible;
+    scene.visual_playback = saved.visual_playback || enable_visual_playback;
     scene.info_cards = saved.info_cards;
+    if let Some(captures) = saved.captures.take() {
+        scene.captures = captures.restore(&saved.path)?;
+    }
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     saved
         .fighters
@@ -350,6 +382,7 @@ pub(crate) fn resume(inn: Inn) -> Result<(AreaSession, Value), String> {
         battle: None,
         terminal: false,
         wiped_inn: None,
+        wait_area_budget: 64,
         music: saved.music,
     };
     let mut result = if let Some((battle, result)) = runtime {

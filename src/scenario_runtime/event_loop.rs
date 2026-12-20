@@ -46,8 +46,11 @@ pub(super) struct Choice {
     pub(super) next: Option<Rc<Node>>,
 }
 
+pub(super) const NEXT_EVENT_ACTION_LIMIT: usize = 16_384;
+
 #[derive(Clone)]
 pub(super) struct Pending {
+    pub(super) next_message_actions: usize,
     pub(super) input: PendingInput,
     pub(super) frames: Vec<Frame>,
     pub(super) checkpoint_view: Option<Value>,
@@ -58,12 +61,23 @@ pub(super) enum PendingInput {
     Message(Vec<Choice>),
     SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
+    Wait(crate::script_wait::ScriptWait, crate::script_wait::Work),
+    Capture(DeferredCapture, crate::script_wait::Work),
+}
+
+#[derive(Clone)]
+pub(super) struct DeferredCapture {
+    pub(super) plan: crate::jpdc::Plan,
+    pub(super) backgrounds: Vec<Rc<BackgroundCell>>,
+    pub(super) redisplay: bool,
 }
 
 pub(super) enum Outcome {
     Message(Vec<Choice>, Value),
     SkillLearning(SkillLearning),
     MemberSelection(Vec<u8>, Rc<Node>),
+    Wait(crate::script_wait::ScriptWait),
+    Capture(DeferredCapture),
     AreaChange(u32),
     ClassicAreaChange(i32),
     BattleStart(u32),
@@ -74,20 +88,116 @@ pub(super) enum Outcome {
 }
 
 impl EventState {
-    pub(super) fn walk(&mut self, frames: &mut Vec<Frame>, area: &Area) -> Result<Outcome, String> {
+    fn defer_background_capture(
+        &mut self,
+        cells: &[Rc<BackgroundCell>],
+        classic: bool,
+        reveal_only: bool,
+    ) -> Result<Option<DeferredCapture>, String> {
+        if !self.capture_stage && !self.captures.playback {
+            return Ok(None);
+        }
+        let paths = cells
+            .iter()
+            .filter_map(|cell| {
+                let enabled = |name: &str| {
+                    self.variables
+                        .as_ref()
+                        .and_then(|v| v.flags.get(name))
+                        .is_none_or(|flag| flag.value)
+                };
+                if reveal_only {
+                    cell.capture_recipe_on_reveal(enabled)
+                } else {
+                    cell.capture_recipe_path(enabled)
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut capture = if self.capture_stage {
+            crate::jpdc::Plan::read(
+                &self.directory,
+                self.wsn_files.as_deref(),
+                paths.iter().copied(),
+                self.classic_compatibility.jpdc_before_1_30,
+                self.captures.playback && self.captures.blend_capture,
+            )?
+        } else {
+            None
+        };
+        let playback = if self.captures.playback {
+            crate::jpdc::Plan::read_playback(
+                &self.directory,
+                self.wsn_files.as_deref(),
+                &paths,
+                &self.captures,
+                if capture
+                    .as_ref()
+                    .is_some_and(crate::jpdc::Plan::is_initial_timeline_capture)
+                {
+                    capture.take()
+                } else {
+                    None
+                },
+            )?
+        } else {
+            None
+        };
+        if capture.is_some() && playback.is_some() {
+            return Err(
+                "mixed JPDC and timed JPY1 in one background change is not supported".into(),
+            );
+        }
+        let Some(mut plan) = capture.or(playback) else {
+            return Ok(None);
+        };
+        if !plan.needs_client() {
+            plan.install_white(&mut self.captures)?;
+            return Ok(None);
+        }
+        let mut backgrounds = self.backgrounds.clone();
+        if reveal_only {
+            plan.allow_legacy_redisplay_fallback();
+        }
+        if !reveal_only {
+            compose_background(&mut backgrounds, cells, !classic);
+        }
+        Ok(Some(DeferredCapture {
+            plan,
+            backgrounds,
+            redisplay: classic,
+        }))
+    }
+
+    pub(super) fn walk(
+        &mut self,
+        frames: &mut Vec<Frame>,
+        area: &Area,
+        continuing: &mut crate::script_wait::Work,
+    ) -> Result<Outcome, String> {
         let wsn = self.wsn_files.is_some()
             || self
                 .card_activation
                 .as_ref()
                 .is_some_and(|card| card.wsn_scope.is_some());
-        let mut visited = 0;
-        let mut packages = event::ClassicPackageWork::default();
+        let mut legacy_work = crate::script_wait::Work::default();
+        let is_next = !self.classic && !wsn;
+        let work = if is_next || self.yield_waits || self.capture_stage || self.captures.playback {
+            continuing
+        } else {
+            &mut legacy_work
+        };
         while let Some((frame, callers)) = frames.split_last_mut() {
             self.scenario_ignition = frame.scenario_ignition;
             let has_caller = !callers.is_empty();
+            if is_next {
+                // Older checkpoints may carry NEXT's former cumulative jump count.
+                frame.depth = callers.len();
+            }
             if frame.depth >= 64 {
                 return Err(if self.classic && !wsn {
                     "classic event exceeds supported call depth"
+                } else if is_next {
+                    "NEXT event exceeds supported call depth"
                 } else {
                     "NEXT event jumps exceed supported depth"
                 }
@@ -125,12 +235,14 @@ impl EventState {
                 frames.pop();
                 continue;
             };
-            visited += 1;
-            if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
+            work.actions += 1;
+            if wsn && work.actions > crate::wsn::EVENT_ACTION_LIMIT {
                 return Err("WSN event exceeds supported action count".into());
             }
             if self.classic && !wsn {
-                event::check_classic_work(visited)?;
+                event::check_classic_work(work.actions)?;
+            } else if is_next && work.actions > NEXT_EVENT_ACTION_LIMIT {
+                return Err("NEXT event exceeds supported action count".into());
             }
             frame.next = Some(Continuation::Children(node.clone()));
             match &node.action {
@@ -156,6 +268,9 @@ impl EventState {
                 Action::Wait(value) => {
                     // NEXT v7 uses tenths of a second or negative milliseconds.
                     let millis = u64::from(value.unsigned_abs()) * if *value < 0 { 1 } else { 100 };
+                    if self.yield_waits && millis > 0 {
+                        return Ok(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
+                    }
                     self.waits_ms.push(millis);
                     if self.visual_playback.is_some() {
                         self.record_visual_event(
@@ -164,7 +279,13 @@ impl EventState {
                         )?;
                     }
                 }
-                Action::ClassicWait(value) => self.waits_ms.push(event::classic_wait_ms(*value)),
+                Action::ClassicWait(value) => {
+                    let millis = event::classic_wait_ms(*value);
+                    if self.yield_waits && millis > 0 {
+                        return Ok(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
+                    }
+                    self.waits_ms.push(millis);
+                }
                 Action::ElapseTime => {
                     self.elapse_party_time();
                     if !self.status.is_empty() && self.party_defeated() {
@@ -277,6 +398,9 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, result)?;
                 }
                 Action::ChangeBackground(cells) => {
+                    if let Some(capture) = self.defer_background_capture(cells, false, false)? {
+                        return Ok(Outcome::Capture(capture));
+                    }
                     compose_background(&mut self.backgrounds, cells, true);
                 }
                 Action::ChangeWsnBackground(cells) => {
@@ -285,6 +409,9 @@ impl EventState {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
+                    if let Some(capture) = self.defer_background_capture(&cells, true, false)? {
+                        return Ok(Outcome::Capture(capture));
+                    }
                     compose_background(&mut self.backgrounds, &cells, false);
                     self.redisplay_classic()?;
                 }
@@ -311,10 +438,26 @@ impl EventState {
                     return Err(format!("unsupported WSN event content: {kind}"))
                 }
                 Action::ChangeClassicBackground(cells) => {
+                    if let Some(capture) = self.defer_background_capture(cells, true, false)? {
+                        return Ok(Outcome::Capture(capture));
+                    }
                     compose_background(&mut self.backgrounds, cells, false);
                     self.redisplay_classic()?;
                 }
-                Action::RedisplayClassic => self.redisplay_classic()?,
+                Action::RedisplayClassic => {
+                    if self.classic
+                        && self.wsn_files.is_none()
+                        && self.captures.playback
+                        && self.captures.blend_capture
+                    {
+                        let cells = self.backgrounds.clone();
+                        if let Ok(Some(capture)) = self.defer_background_capture(&cells, true, true)
+                        {
+                            return Ok(Outcome::Capture(capture));
+                        }
+                    }
+                    self.redisplay_classic()?;
+                }
                 Action::ChangeClassicFlag(name, value) => {
                     if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = value.unwrap_or(!flag.value);
@@ -427,8 +570,9 @@ impl EventState {
                     sound,
                     check,
                     attribute,
+                    visual,
                 } => {
-                    if self.apply_character_effect(*target, motions, *check, *attribute)? {
+                    if self.apply_character_effect(*target, motions, *check, *attribute, *visual)? {
                         if let Some(sound) = sound {
                             self.play_effect_sound(sound);
                         }
@@ -921,7 +1065,7 @@ impl EventState {
                     let returns = *call && (!classic || !node.children.is_empty());
                     let target_frame = Frame {
                         next: Some(Continuation::Node(start)),
-                        depth: frame.depth + usize::from(returns || (!classic && !wsn)),
+                        depth: frame.depth + usize::from(returns),
                         ..frame.clone()
                     };
                     if returns {
@@ -934,9 +1078,10 @@ impl EventState {
                     let package = match &self.wsn_files {
                         Some(_) if self.foreign_card() => None,
                         Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => self
-                            .classic_packages
-                            .load(&self.directory, *id, &mut packages)?,
+                        None => {
+                            self.classic_packages
+                                .load(&self.directory, *id, &mut work.packages)?
+                        }
                     };
                     if let Some(package) = package {
                         let returns = (*call || has_caller) && !node.children.is_empty();
@@ -959,7 +1104,7 @@ impl EventState {
                     let wid = find_wid(&self.directory, *id, Header::Package)?;
                     let roots = package(&wid).map_err(|error| at(&wid.path, error))?;
                     let target_frame = Frame {
-                        depth: frame.depth + 1,
+                        depth: frame.depth + usize::from(*call),
                         package_path: Some(Rc::from(wid.path.as_path())),
                         checkpoint_source: Some(next_checkpoint::FrameSource::Package(*id)),
                         ..Frame::entry(roots)
@@ -1116,6 +1261,7 @@ impl EventState {
         layout: event::MessageLayout,
     ) -> Result<Option<Outcome>, String> {
         let wsn = self.wsn_files.is_some() || self.foreign_card();
+        let authored_text = text;
         let text = if wsn {
             self.expand_event_wsn_text(text)
         } else if text.contains(['%', '$']) {
@@ -1146,6 +1292,7 @@ impl EventState {
             "phase": "message",
             "finished": false,
             "message": text,
+            "_dialogue_source": authored_text,
             "portrait": "",
             "choices": choices,
             "selection_columns": columns.max(1),

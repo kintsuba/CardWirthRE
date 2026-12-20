@@ -209,6 +209,38 @@ impl BackgroundCell {
         }
     }
 
+    pub(crate) fn capture_recipe_path(
+        &self,
+        flag_enabled: impl FnOnce(&str) -> bool,
+    ) -> Option<&str> {
+        if !self.is_visible(flag_enabled) {
+            return None;
+        }
+        self.effect_recipe_path()
+    }
+
+    pub(crate) fn capture_recipe_on_reveal(
+        &self,
+        flag_enabled: impl FnOnce(&str) -> bool,
+    ) -> Option<&str> {
+        if self.classic_visible != Some(false) || self.flag.is_empty() || !flag_enabled(&self.flag)
+        {
+            return None;
+        }
+        self.effect_recipe_path()
+    }
+
+    fn effect_recipe_path(&self) -> Option<&str> {
+        let path = match &self.layer.as_ref()?.content {
+            BackgroundContent::Image(path) => path,
+            _ => return None,
+        };
+        Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jpdc") || ext.eq_ignore_ascii_case("jpy1"))
+            .then_some(path)
+    }
+
     fn is_effect_booster(&self) -> bool {
         let path = match self.layer.as_ref().map(|layer| &layer.content) {
             Some(BackgroundContent::Image(path))

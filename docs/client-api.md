@@ -46,6 +46,24 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 - すべての要求に整数の `version: 1` と文字列の `command` を指定します。成功時は `result`、失敗時は文字列の `error` がトップレベルに入ります。どちらにも `version` が付きます。
 - `start` で始めた冒険は子プロセス内に保持されます。続く `choose` や `click` には同じプロセスを使います。終了するときは標準入力を閉じて子プロセスの終了を待ちます。
 
+- 失敗時は診断用の `error` を維持し、表示用の識別子 `error_code` と引数オブジェクト `error_args` を追加します。旧版では両方とも省略されます。未分類は `engine.unknown` です。未認識のコードでも失敗として扱い、クライアントで操作に応じた文言を表示してください。作品一覧や手動保存点の各要素にある `error` にも同じ項目が付きます。
+- `scenario.missing_resource` と `scenario.unsupported_content` は `error_args.name` にファイル名または命令名を文字列で返します。他のコードは空オブジェクトです。例として壊れた ZIP の検査結果を示します。
+
+```json
+{"version":1,"error":"input is not a supported ZIP or WSN archive","error_code":"scenario.invalid_archive","error_args":{}}
+```
+
+| 分類 | error_code |
+| --- | --- |
+| engine | `engine.unknown`、`engine.unknown_command`、`engine.version` |
+| scenario | `scenario.invalid_archive`、`scenario.invalid_cab`、`scenario.invalid_lzh`、`scenario.unsupported_compression`、`scenario.unsupported_input`、`scenario.archive_limit`、`scenario.expanded_limit`、`scenario.entry_limit`、`scenario.archive_contents`、`scenario.unsafe_entry`、`scenario.long_path`、`scenario.empty`、`scenario.source_changed`、`scenario.destination_changed`、`scenario.destination_missing`、`scenario.nested_destination`、`scenario.duplicates`、`scenario.missing_resource`、`scenario.unsupported_content`、`scenario.invalid` |
+| inn | `inn.exists`、`inn.missing`、`inn.conflict`、`inn.committed_conflict`、`inn.invalid`、`inn.unsupported`、`inn.edit_missing`、`inn.edit_exists` |
+| snapshot | `snapshot.conflict`、`snapshot.name`、`snapshot.missing`、`snapshot.suspended` |
+| party | `party.full`、`party.empty`、`party.member`、`party.money` |
+| inventory | `inventory.skill_full`、`inventory.item_full`、`inventory.beast_full`、`inventory.bound`、`inventory.learned`、`inventory.missing` |
+| adventure | `adventure.no_save`、`adventure.save_version`、`adventure.inactive`、`adventure.not_in_area` |
+| battle | `battle.target` |
+
 ## シナリオを開いて遊ぶ
 
 クラシック、NEXT、WSNで共通の呼び出し方です。応答例はNEXTの検証用シナリオから採取しました。パスや表示内容、応答に現れる項目はシナリオと進行状況に応じて変わります。WSNでは一部のイベント命令に対応します。
@@ -211,10 +229,21 @@ WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `
 | --- | --- |
 | トップレベルに `error` がある | エラーを知らせる。画面遷移の判定は成功した応答に対して行う |
 | `result.finished` が `true` | 冒険が終了したので冒険中の操作を閉じる |
-| `phase` が `"message"` | 本文と `choices` を表示し、選択時に `choose` を送る。色付き表示には `spans` の `text` と `color` を使う |
+| `phase` が `"message"` | 本文と `choices` を表示し、選択時に `choose` を送る。色付き表示には `spans` の `text` と `color` を使う。`&L` / `&D` に対応する色は `light_gray` / `dark_gray` |
 | `phase` が `"member_selection"` または `"skill_learning"` | `choices` を表示し、選択時に `choose` を送る |
 | `phase` が `"area"` | `cards` に含まれるカードを表示し、操作時に `click` を送る |
 | その他の `phase` | その状態に対応するUIを表示する。未実装ならユーザーに知らせる |
+
+メニュー札に `x`・`y`・`scale` があれば、シナリオ画面の左上を原点とする座標と倍率（100が等倍）です。座標は負になることがあり、札の画面外に出る部分は切り取ります。Classic・WSN の自動配置ではこれらの項目を返しません。
+
+会話表示の追加仕様：
+- `spans` の `text` は表示・読み上げ用です。シナリオやスキンの画像文字には `glyph_image`（BMPまたはPNGのバイト配列）を任意で添えます。未対応クライアントや画像が壊れている場合は `text`（代替記号または元の記法）を表示できます。内蔵文字の代替記号はそのまま `text` に入ります。
+- 画像文字に `glyph_scale: 2` があれば、画像は2倍解像度です。描画寸法は画像のピクセル寸法をこの値で割ります。省略時は1倍として扱います。大きなユーザー文字も1文字分だけ進み、絵は会話の表示範囲で切り取ります。
+- 画像文字は作品の同梱画像を優先し、なければ実行ファイル横の `ClassicFont` または `CARDWIRTH_CLASSIC_FONT` で指定したフォルダーから標準ファイル名（例：`#F` → `FLY.png`、なければ `FLY.bmp`）を探します。外部素材は利用者が置くもので、この機能では配布しません。
+- 選択肢の `label` には、対応するメンバ名・宿名・パーティ名・変数値を展開します。選択肢には会話の色指定を適用しません。選択肢IDは変更されません。
+- 会話本文では、作品同梱の `font_*.bmp` が同じ名前用コード（例：`font_y.bmp` と `#Y`）より優先されます。選択肢では従来の名前展開を使い、画像文字を適用しません。
+- Pyのステップ・フラグは `spchars` が有効なときのみ値を一段展開します。無効な値の `&` と `#` は普通の文字です。従来の `message` は互換用、表示には `spans` を優先してください。
+- NEXTとPyの会話・選択肢では、同名の実ステップがなければ `$??Player1$`〜`$??Player6$` をパーティ枠の名前、`$??SelectedPlayer$` を選択中のパーティ枠番号（1〜6、該当なしは0）に展開します。欠員枠の名前は空文字です。
 
 `id` には直前の応答に入っていた値を使います。配列中の順番や表示ラベルからIDを算出すると、非表示カードや選択肢の出入りがある場合に違う項目を選ぶ可能性があります。
 
@@ -300,7 +329,7 @@ REIWA 独自拡張として、作者は WSN の `<Talk type="Message" monospace=
 応答
 
 ```json
-{"error":"not in area","version":1}
+{"error":"not in area","error_code":"adventure.not_in_area","error_args":{},"version":1}
 ```
 
 ### 戦闘
@@ -308,6 +337,7 @@ REIWA 独自拡張として、作者は WSN の `<Talk type="Message" monospace=
 Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は戦闘の行動を入力できる場面です。戦闘中のイベントで別の `phase` が返ったら、その場面の `choices` などに従います。戦闘が継続中ならイベント中も `battle` が入ります。
 
 - `battle.name` は戦闘名、`battle.enemies` は表示中の敵です。敵の `id` は配列内での位置と一致するとは限りません。通常のアクションカードの対象にできる敵は `targetable: true` です。 `reversed: true` の敵は対象外です。負傷段階 `injury` は常に `healthy`、`injured`、`heavy`、`unconscious` のいずれかです。暴露中の例は `{"id":0,"name":"番兵","injury":"injured","face_up_turns":3,"hp":12,"max_hp":16,"level":1}` です。暴露中に限り `hp` と `max_hp` が入ります。対応する画像がある場合は `image` に埋め込み画像のバイト配列が入ります。 `portrait_slot` が整数の場合は隊列の顔画像を使います。
+- 表示中かつ反転していない暴露中の敵に限り、`battle.enemies[].owned_cards` から技能・道具・召喚獣の所有カードを閲覧できます。所有カードがなければ空配列、暴露されていない場合はキー自体がありません。各札には `kind`（`skill`、`item`、`beast`）、その種類内での `index`、`name`、`description` があり、回数・出典などは判明するものだけを使えます。配られた手札や選択中の行動ではなく、行動選択には使用できません。
 - `skill_members` と `battle_hands`、 `battle_orders` の添字は、いずれも0始まりの隊列位置です。 `skill_members` には味方の `name`、 `hp`、 `max_hp`、 `active` が入ります。消滅した冒険者は `vanished: true` です。行動できない冒険者の手札は空です。
 - `battle.enemies[]` と `skill_members[]` に状態があるとき、`status_effects` に公開用の識別子を配列で返します。省略時は空として扱います。例として、暴露されていない敵にも `{"id":0,"name":"番兵","injury":"injured","status_effects":["sleep","poison","defense_down"]}` のように状態の種類を表示できます。強度や残りターン、HP はこの配列に含めません。
   - 中毒は `poison`、麻痺と石化は排他的に `paralysis` または `petrified`。精神状態は `sleep`、`confuse`、`overheat`、`brave`、`panic` のいずれかです。
@@ -326,6 +356,91 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 ```
 
 進行に応じて `battle_actions` に実行したカードの `card` と、 `side`（`party`、`enemy`、`companion`）・`id` を持つ `actor` が入ります。 `battle_result` は `victory` または `defeat`、 `battle_escape` は `success` または `failure` です。結果は戦闘画面以外の応答にも入ります。終端の `battle_defeat` や `game_over` が表示された時点では宿に書き込みません。物理的な全滅で保存済みのパーティがあると、終端応答に `can_accept_defeat: true` が入ります。確認後に同じ接続へ `{"version":1,"command":"accept_defeat"}` を送ると、アルバムに対象の冒険者を記録し、パーティと所持金・持ち物を失います。金庫・待機中の冒険者・手動セーブ枠には移しません。成功応答は `{"finished":true,"phase":"defeat_accepted","inn_saved":true}` です。同じ接続で開始・再開した宿だけを対象とし、他の書き込みがあれば拒否します。手動編集モードでは作業中の宿にのみ保存します。結果を受け入れず接続を閉じた場合、従来どおり宿は変わりません。
+
+戦闘や探索中のカード使用結果（`battle_actions[]`、`item_used`、`skill_used`）では、通常の効果処理を行った `targets[]` に任意の `outcome` が入ります。`applied` は適用あり、`avoided` は回避扱い、`resisted` は抵抗（軽減されたダメージを含む）、`no_effect` はそれ以外の効果なしです。回避扱いの無効は理由を区別せず `avoided` として通知します。状態変化にはHPの増減がないことがあります。効果を適用する前に対象から外れたカードは報告されません。古いエンジンではこの値がありません。視覚効果の作者指定は、次の再生用通知に含まれます。
+
+開始時に `visual_playback: true` を指定すると、`visual_events[]` に `{"kind":"card_effect","style":"reverse","outcome":"applied","target":{"side":"party","id":0}}` のような通知が入ります。対象の `id` はパーティなら枠番号、敵なら配置番号、同行キャストならキャストIDです。作者が指定した `reverse`（反転）、`horizontal`（横揺れ）、`vertical`（縦揺れ）のみを通知し、演出なし・未対応値・回避した場合の通知はありません。状態変化がなくても、抵抗や効果なしのときに演出することがあります。開始時のオプションは中断後も引き継ぎます。以前の保存データも `resume` に `visual_playback: true` を指定すると、再開後に発生する演出を通知します。再生済みの通知は保存・再送しません。この通知にはシーンのスナップショットを含まないため、クライアントは表示中の対象札で再生します。
+
+### シナリオの待機を表示する
+
+`start` または `resume` に `yield_waits: true` を付けると、Classic・NEXT・Py の正の待機時間で進行がいったん止まります。選択肢や次のイベントはまだ実行しません。指定のない接続では従来どおり `waits_ms` をまとめて返し、待機の前後もまとめて処理します。
+
+```json
+{"phase":"wait","finished":false,"can_save":false,"wait_id":12,"wait_ms":300}
+```
+
+背景や札は応答時点の状態です。探索中の `scene_cards` は表示専用です。クライアントが画面を表示してから `wait_ms` ミリ秒待ち、同じ接続に次を送ると続きが進みます。
+
+```json
+{"version":1,"command":"ack_wait","wait_id":12}
+```
+
+次の応答がまた `wait` なら、その新しい ID に対して同じ手順を繰り返します。ID が違う場合、またはすでに進めた ID ならエラーになり、進行しません。待機中は選択・セーブ・中断保存できません。保存せずに接続を閉じると、冒険を通常どおり破棄して宿に戻れます。既存の中断データは変更しません。NEXT の負の Wait 値は従来どおり絶対値のミリ秒です。クリック待ちや EffectBooster の待機指定はこの機能の対象外です。
+
+### EffectBooster の静止画像
+
+冒険を開始・再開した接続で、背景レイヤーの `image_path` が `.jptx` または `.jpy1` のときに使います。
+
+```json
+{"version":1,"command":"effect_booster_image","path":"back/map.jptx","mask":true}
+```
+
+成功時の `result` は `{"width":80,"height":16,"png":[137,80,78,71,...]}` です。`png` は PNG を構成するバイトの配列、幅と高さは生成画像のピクセル数です。描画位置と表示サイズは背景レイヤーに従ってください。`mask` の既定値は `false` です。画像は必要になった時だけ取得し、同じ冒険内ではパスとマスク指定ごとに結果を再利用できます。この命令で冒険は進まず、ファイルの作成・書き換えや画面の撮影は行いません。
+
+日本語の JPTX と、静止画像を重ねる JPY1 に対応します（画像素材のデコード・JPTX の描画は Windows）。参照先は開始したシナリオの素材、またはエンジンに同梱された `ClassicTable` に限ります。待機・一時アニメーションと一部の画像加工は未対応です。JPDC は以下の手順で取得します。対応外の命令や不明な素材は通常の `error` 応答となります。成功時の PNG はおよそ 2 MiB までで、入力・ピクセル・入れ子にも上限があります。
+
+### JPY1 の一時描画・待機
+
+`start` / `resume` に `effect_booster_playback: true` を指定すると、対応するイベントの背景変更を JPY1 の描画順に停止・再開できます。`yield_waits` と `capture_stage` はそれぞれ独立した設定です。従来クライアントはこの指定なしで従来の挙動を維持します。
+
+```json
+{"phase":"effect_booster_playback","finished":false,"can_save":false,"effect_booster_frame_id":21,"effect_booster_wait_ms":1000,"effect_booster_wait_requires_click":false,"effect_booster_overlay":{"x":0,"y":0,"width":74,"height":94,"png_b64":"..."}}
+```
+
+既存の背景・カード状態の上に、透過 PNG を 632 × 420 の論理座標で表示します。PNG はその時点の一時描画全体です（前フレームに加算しません）。`effect_booster_clear_overlay: true` は一時描画を消します。描画と待機が終わったら以下を送ります。クリック待ちでは実際のプレイヤー入力を待ち、`effect_booster_clicked: true` も送ってください。時間待ちはクライアントで待ち、ゼロの場合は描画後にすぐ通知できます。
+
+```json
+{"version":1,"command":"ack_effect_booster_frame","effect_booster_frame_id":21}
+```
+
+ID は一回限りです。`choose` や `ack_wait` では進みません。最後の通知後に背景を確定し、後続のシナリオ処理に進みます。次に JPDC が来る場合は、この確定済み背景をキャプチャしてください。途中の保存・再開はできません。同一背景変更に混在する動的 JPY1 と JPDC は、後述の冒頭の取得を除いて、対象外です。初期背景の読み込みや背景セルの部分置換に専用の再生境界は追加していません。
+
+`animespeed` が正なら移動先までの途中位置も、この同じ描画フレームとして順に返します。速度は 1 ステップあたりの論理座標の距離です。1–7ms の短い待機はまとめ、8ms 以上は各ステップ、負数は各表示ステップでクリックを待ちます。範囲外や過剰な演出は安全な上限で止めます。
+
+シナリオ内（アーカイブを含む）の対応 WAV（モノラル／ステレオ PCM・32bit float）は、読み込み位置に音声専用フレームを返します。1音 1MiB、背景変更あたり合計 4MiB を上限とし、外部 URL や任意パスは渡しません。`dirtype=5` は実行ファイル脇の `ClassicAudio` に同名 WAV がある場合に限ります。未配布のスキン効果音や OGG の代替を補いません。
+
+```json
+{"phase":"effect_booster_playback","finished":false,"can_save":false,"effect_booster_frame_id":22,"effect_booster_wait_ms":0,"effect_booster_wait_requires_click":false,"effect_booster_sound":{"wav_b64":"..."}}
+```
+
+音声専用フレームに描画や消去の指定がなければ、直前の一時描画を残します。音声は同じ ID で一度だけ再生開始し、再生完了を待たずに ACK します（後続の作者指定の待機は別に処理します）。
+
+### JPY1 の暫定合成（暗く／加算）
+
+`effect_booster_playback: true` に加え、`start` / `resume` で `effect_booster_blend_capture: true` を指定すると、背景変更内の一時描画で `paintmode=1`（画素ごとの最小値）・`paintmode=2`（飽和加算）に対応します。背景が必要なときだけ、一度 `phase: "capture_stage"`、`capture_kind: "effect_booster_backdrop"`、`capture_mode: 1`、`capture_paths: []` を返します。元の背景とカードが置かれたゲーム領域の 632 × 420 不透明 RGBA を、既存の `ack_capture` で返してください。ダイアログや UI、前の一時描画は含めません。旧クライアントには追加のキャプチャ要求を送りません。
+
+取得後は通常の `effect_booster_playback` と同じです。ただし、音声専用や待機のみの応答にも `effect_booster_backdrop: true` を付けます。この間だけ取得したゲーム領域を下地にし、元の画面は変えず、現在の一時描画との差分のみを不透明ピクセルで重ねます。フラグのない応答に切り替わったら下地を破棄します。音の順序・待機・クリップは維持し、完了後は通常の背景へ戻ります。下地の取得は背景変更ごとに一度だけです。下地取得だけなら JPDC の別名・エポック・保存内容は作られません。`capture_stage: true` を併用すると、背景変更前の画面を取得する JPDC と、`animation=1/2/3` の描画を挟む複数の JPDC を、同じ下地から順番に処理します。同じ JPDC ファイルを繰り返し参照しても、その都度、取得位置の画面から切り抜きます。モード 2 は、その時点の一時描画を含みます。1.30 未満のモード 1 は下地だけ、モード 3 は白を使用します。追加の画面取得通信はなく、生成画像・別名は演出完了時にまとめて反映されます。同じ名前には最後の画像を反映し、レシピ内の画像キャッシュはそれぞれの取得時点の画像を保持します。同じ背景変更に含まれる後続の JPY1 と、そこから参照される子 JPY1 も処理します。子レシピは親の一時描画とキャッシュを共有し、取得の既定モードは子レシピ内で判定します。画像の参照順ごとの取得結果を内部に保ち、演出完了後の描画や別プロセスでの再開でも、それぞれの位置に同じ画像を使います。この情報を保存する場合だけ中断データは v4 になり、旧エンジンは元の中断データを変えずに再開を拒否します。従来の v2・v3 データは読み込めます。単独の JPDC と一時描画付き JPY1 を同じ背景変更で混在させる形式は未対応です。取得・再生の最中は保存できません。一時表示だけに使う、保存先を持たない拡大画像は 2048 px/辺、合計 2 Mi ピクセルまでです。素材のデコードと永続画像の上限は変更していません。
+Classic の再描画命令では、フラグが変わって初めて表示される演出素材だけを処理します。すでに見えている演出は再生しません。素材が対応外の場合は従来の再描画とし、取得画像は保存しません。
+
+### JPDC でゲーム画面の一部を使う
+
+`start` または `resume` に `capture_stage: true` を指定すると、イベント命令による背景変更で使用する JPDC を処理します。静止 JPY1 内の JPDC も対象です。クライアントは背景変更**前**の応答を使い、ゲーム領域だけを 632 × 420 の RGBA に描画します。ダイアログ、ウィンドウ枠、他のアプリやデスクトップを含めてはいけません。
+
+```json
+{"phase":"capture_stage","finished":false,"can_save":false,"capture_id":12,"capture_mode":2,"capture_paths":["Material/1.jpdc","Material/2.jpdc"]}
+```
+
+同じ背景変更にある複数の切り抜きは、一度の応答で処理されます。`capture_mode` は使用する画面レイヤーの指定です。1 は選択表示を外した通常のゲーム画面、2 は対応している一時描画も含む画面です。一時描画を含む JPY1 の内部の取得は、前述の冒頭の取得だけに対応します。3 は白一色で、RE 内で生成します。省略時は直接と JPY1 の `[init]` で 2、静止 JPY1 の名前付き部分で 1 です。1.30 未満の互換モードと明示されない限り、作者が明示した 1 は 2 として処理します。
+
+```json
+{"version":1,"command":"ack_capture","capture_id":12,"width":632,"height":420,"rgba_b64":"..."}
+```
+
+`rgba_b64` は左上から行順に並べた、事前乗算していない RGBA 4 バイトの標準 Base64 です。古い ID、不正なサイズ・形式は拒否し、シナリオを進めません。応答後の `effect_booster_epoch` が変われば、キャッシュ済みの JPDC・JPY1 と `effect_booster_aliases` の画像を作り直してください。JPDC のパスと `effect_booster_aliases` の素材は `effect_booster_image` で取得します。大文字小文字を区別しない相対パスです。画像が同名の配布素材として存在していても、一時素材を優先します。
+
+元のシナリオや BMP ファイルには書き込みません。画面取得や一時描画を処理中は中断保存できませんが、処理が完了した会話・行動選択などの保存可能な場面では、仮の画像と別名も中断データに含めます。保存せずに終了すれば仮の画像は失われます。
+
+仮の画像を含む場合だけ冒険中断データが v3 になり、再開には `capture_stage: true` が必要です。EffectBooster の一時描画を有効にした冒険では `effect_booster_playback: true` も必要です。古いエンジンや機能を宣言しないクライアント、元のシナリオのイベント・演出データが変更された場合は再開を拒否し、中断データを上書きしません。再開時は新しいセッションとして画像キャッシュを空にして、応答の `effect_booster_aliases` から取り直してください。開始時背景や背景セルの部分置換には専用の処理境界を設けていません。
 
 ### 冒険中のキャンプ
 
@@ -765,7 +880,7 @@ Classicの場合、format は Classic、version は10または11です。NEXTの
 
 応答は inn_get と同じです。移行した冒険者の members と adventurers には任意の description（解説）と portrait_image（先頭の顔画像のバイト配列）があります。除外したカードなどの元XML、Classicの除外した個別ファイルのデータと残数は import_archive に保存します。元の素材すべてを再現するバックアップではありません。
 
-Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ、区切りを判別できない所有カード、必要なファイルの欠落はエラーです。Classicの宿名はフォルダー名から取得します。1.20とNEXTの宿は未対応です。
+Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ、区切りを判別できない所有カード、必要なファイルの欠落はエラーです。Classicの宿名はフォルダー名から取得します。Classic 1.20の宿は未対応です。
 
 冒険中の .wsl、未知の版、破損した宿、重複所属、リンク、確認後の読み込み対象の変更、同意不足、出力先の重複はエラーです。XMLとMaterialの合計上限は128 MiB、5万ファイルです。Yado.dbの並び順には依存せず、各組の隊列はParty.xmlの順、宿や荷物袋のカードはファイル名順です。
 
@@ -920,3 +1035,11 @@ python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); fr
 `list` → `start` → `choose` → `click` の送信例を順に入力すると、冒頭の会話から帰宿まで進みます。`Scenario` に他のシナリオがある場合は「NEXT技能使用」を選んでください。宿の例は未使用のパスから始め、応答の `revision` を使い回します。
 
 このページの例を更新する際は、実プロセスから要求と応答を採取し、挙動が変わったコマンドの説明も同じ変更に含めてください。
+
+### 冒険者と所持札の詳細
+
+宿・冒険の既存メンバー表示には、取得できる範囲で `members[].details` が加わります。宿の待機中メンバーでは `adventurers[].details` です。冒険中に隠れている、または消滅した冒険者には付けません。
+
+現在の冒険セッションで本人の所持札も見る場合は、`{"version":1,"command":"inspect_member","member_slot":0}` を送ります。宿では `{"version":1,"command":"inn_inspect_member","inn_path":"inn.json","member_slot":0}` か、登録済み冒険者の `adventurer_id` を指定します。指定できるのは本人のパーティ枠または宿に登録された冒険者だけです。敵や同行キャストは取得できません。これらの操作では宿・シナリオを書き換えません。
+
+応答は `{"details":{"name":"...","level":2,"titles":[]},"cards":[]}` です。`details` の `ep`、`sex`、`age`、`aptitude`、`portrait`、`conditions` は判明している場合のみ返します。既存のセーブに記録されていない自己紹介は補いません。称号の内部値や非表示クーポン、状態異常の残りターン数・強度はこの詳細には含めません。カードは `inn_inventory.pockets` と同じ形で、元の札の記録にある場合のみ `scenario` と `author` を返します。端末上の素材・シナリオのパスは出典にしません。

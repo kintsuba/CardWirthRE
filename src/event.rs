@@ -25,6 +25,12 @@ pub struct Conversation {
     member_selection: Option<Vec<u8>>,
     skill_learning: Option<scenario_runtime::SkillLearning>,
     pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>)>,
+    pending_capture: Option<Box<PendingCapture>>,
+    pending_wait: Option<(
+        crate::script_wait::ScriptWait,
+        Option<usize>,
+        crate::script_wait::Work,
+    )>,
     pub bgm: Vec<String>,
     pub sounds: Vec<String>,
     pub(crate) audio: Vec<crate::wsn_audio::Audio>,
@@ -32,6 +38,14 @@ pub struct Conversation {
     completion: Option<bool>,
     pub(crate) game_over: bool,
     pub(crate) area_change: Option<i32>,
+}
+
+#[derive(Clone)]
+struct PendingCapture {
+    plan: crate::jpdc::Plan,
+    backgrounds: Vec<Rc<BackgroundCell>>,
+    next: Option<usize>,
+    work: crate::script_wait::Work,
 }
 
 #[derive(Clone)]
@@ -89,6 +103,8 @@ impl Conversation {
             && !self.ends_scenario()
             && self.area_change.is_none()
             && self.pending_effect.is_none()
+            && self.pending_wait.is_none()
+            && self.pending_capture.is_none()
             && self.current.is_none_or(|_| {
                 self.awaits_choice()
                     && self.tree.source.is_some()
@@ -213,6 +229,11 @@ pub(crate) struct Scene {
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
     pub(crate) backgrounds: Vec<Rc<BackgroundCell>>,
     pub(crate) party_visible: bool,
+    pub(crate) visual_playback: bool,
+    pub(crate) yield_waits: bool,
+    pub(crate) capture_stage: bool,
+    pub(crate) captures: crate::jpdc::Captures,
+    pub(crate) visual_events: Vec<serde_json::Value>,
     pub(crate) companions: scenario_runtime::Companions,
     pub(crate) party_beasts: scenario_runtime::PartyBeasts,
     pub(crate) info_cards: Vec<scenario_runtime::InfoCard>,
@@ -224,6 +245,8 @@ pub(crate) struct ClassicCompatibility {
     pub(crate) cancel_before_redisposition: bool,
     pub(crate) keep_companions: bool,
     pub(crate) engine_1_20_or_earlier: bool,
+    pub(crate) jpdc_before_1_30: bool,
+    pub(crate) old_dialogue_palette: bool,
 }
 
 impl ClassicCompatibility {
@@ -249,6 +272,8 @@ impl ClassicCompatibility {
                         if let Ok(version) = value.parse::<f32>() {
                             rules.keep_companions = version <= 1.50;
                             rules.engine_1_20_or_earlier = version <= 1.20;
+                            rules.jpdc_before_1_30 = version < 1.30;
+                            rules.old_dialogue_palette = version < 1.30;
                         }
                     } else if key
                         .trim()
@@ -310,6 +335,11 @@ impl Scene {
             steps: Ok(HashMap::new()),
             backgrounds: Vec::new(),
             party_visible: true,
+            visual_playback: false,
+            yield_waits: false,
+            capture_stage: false,
+            captures: Default::default(),
+            visual_events: Vec::new(),
             companions: scenario_runtime::Companions::default(),
             party_beasts: scenario_runtime::PartyBeasts::new(),
             info_cards: Vec::new(),
@@ -1232,7 +1262,11 @@ impl Conversation {
     }
 
     pub(crate) fn awaits_choice(&self) -> bool {
-        self.member_selection.is_some() || self.skill_learning.is_some() || self.message().is_some()
+        self.pending_wait.is_some()
+            || self.pending_capture.is_some()
+            || self.member_selection.is_some()
+            || self.skill_learning.is_some()
+            || self.message().is_some()
     }
 
     pub(crate) fn choices(
@@ -1252,6 +1286,186 @@ impl Conversation {
         )
     }
 
+    pub(crate) fn pending_capture(&self) -> Option<&crate::jpdc::Plan> {
+        self.pending_capture.as_ref().map(|capture| &capture.plan)
+    }
+
+    pub(crate) fn acknowledge_capture(
+        &mut self,
+        frame: (u64, u64, u64, &str),
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        let mut capture = self
+            .pending_capture
+            .clone()
+            .ok_or("no pending JPDC capture")?;
+        if capture.plan.awaits_backdrop() {
+            if capture.plan.acknowledge_backdrop(
+                frame,
+                directory,
+                scene.wsn_files.as_deref(),
+                &mut scene.captures,
+            )? {
+                self.pending_capture = Some(capture);
+                return Ok(());
+            }
+        } else {
+            let (id, w, h, rgba) = frame;
+            capture
+                .plan
+                .acknowledge(id, w, h, rgba, &mut scene.captures)?;
+        }
+        scene.backgrounds = capture.backgrounds;
+        scene.redisplay(inn_state, status, self.selected_slot());
+        self.seek_with_work(
+            capture.next,
+            inn_state,
+            status,
+            directory,
+            scene,
+            capture.work,
+        )
+    }
+
+    pub(crate) fn acknowledge_effect_booster(
+        &mut self,
+        id: u64,
+        clicked: bool,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        let capture = self
+            .pending_capture
+            .as_mut()
+            .ok_or("no pending EffectBooster frame")?;
+        if !capture.plan.acknowledge_playback(id, clicked)? {
+            return Ok(());
+        }
+        let mut capture = self.pending_capture.take().unwrap();
+        capture.plan.commit_ordered_images(&mut scene.captures);
+        scene.backgrounds = capture.backgrounds;
+        scene.redisplay(inn_state, status, self.selected_slot());
+        self.seek_with_work(
+            capture.next,
+            inn_state,
+            status,
+            directory,
+            scene,
+            capture.work,
+        )
+    }
+
+    fn defer_jpdc_background(
+        &mut self,
+        directory: &Path,
+        scene: &mut Scene,
+        cells: &[Rc<BackgroundCell>],
+        next: Option<usize>,
+        work: &crate::script_wait::Work,
+        reveal_only: bool,
+    ) -> Result<bool, String> {
+        if !scene.capture_stage && !scene.captures.playback {
+            return Ok(false);
+        }
+        let paths = cells
+            .iter()
+            .filter_map(|cell| {
+                let enabled = |name: &str| {
+                    scene
+                        .flags
+                        .as_ref()
+                        .ok()
+                        .and_then(|flags| flags.get(name))
+                        .is_none_or(|flag| flag.value)
+                };
+                if reveal_only {
+                    cell.capture_recipe_on_reveal(enabled)
+                } else {
+                    cell.capture_recipe_path(enabled)
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut capture = if scene.capture_stage {
+            crate::jpdc::Plan::read(
+                directory,
+                scene.wsn_files.as_deref(),
+                paths.iter().copied(),
+                scene.compatibility.jpdc_before_1_30,
+                scene.captures.playback && scene.captures.blend_capture,
+            )?
+        } else {
+            None
+        };
+        let playback = if scene.captures.playback {
+            crate::jpdc::Plan::read_playback(
+                directory,
+                scene.wsn_files.as_deref(),
+                &paths,
+                &scene.captures,
+                if capture
+                    .as_ref()
+                    .is_some_and(crate::jpdc::Plan::is_initial_timeline_capture)
+                {
+                    capture.take()
+                } else {
+                    None
+                },
+            )?
+        } else {
+            None
+        };
+        if capture.is_some() && playback.is_some() {
+            return Err(
+                "mixed JPDC and timed JPY1 in one background change is not supported".into(),
+            );
+        }
+        let Some(mut plan) = capture.or(playback) else {
+            return Ok(false);
+        };
+        if !plan.needs_client() {
+            plan.install_white(&mut scene.captures)?;
+            return Ok(false);
+        }
+        let mut backgrounds = scene.backgrounds.clone();
+        if reveal_only {
+            plan.allow_legacy_redisplay_fallback();
+        }
+        if !reveal_only {
+            scenario_runtime::compose_background(&mut backgrounds, cells, false);
+        }
+        self.pending_capture = Some(Box::new(PendingCapture {
+            plan,
+            backgrounds,
+            next,
+            work: work.clone(),
+        }));
+        Ok(true)
+    }
+
+    pub(crate) fn pending_wait(&self) -> Option<crate::script_wait::ScriptWait> {
+        self.pending_wait.as_ref().map(|entry| entry.0)
+    }
+
+    pub(crate) fn acknowledge_wait(
+        &mut self,
+        id: u64,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+    ) -> Result<(), String> {
+        let (wait, next, work) = self.pending_wait.clone().ok_or("no pending wait")?;
+        if wait.id != id {
+            return Err("stale or unknown wait ID".into());
+        }
+        self.seek_with_work(next, inn_state, status, directory, scene, work)
+    }
+
     pub fn choose(
         &mut self,
         choice: usize,
@@ -1260,6 +1474,9 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
+        if self.pending_wait.is_some() || self.pending_capture.is_some() {
+            return Err("scenario is waiting for acknowledgement".into());
+        }
         if let Some(learning) = &mut self.skill_learning {
             let members = inn_state
                 .party
@@ -1308,12 +1525,33 @@ impl Conversation {
 
     fn seek(
         &mut self,
-        mut next: Option<usize>,
+        next: Option<usize>,
         inn_state: &mut InnState,
         status: &mut [MemberStatus],
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
+        self.seek_with_work(
+            next,
+            inn_state,
+            status,
+            directory,
+            scene,
+            Default::default(),
+        )
+    }
+
+    fn seek_with_work(
+        &mut self,
+        mut next: Option<usize>,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+        mut work: crate::script_wait::Work,
+    ) -> Result<(), String> {
+        self.pending_wait = None;
+        self.pending_capture = None;
         self.bgm.clear();
         self.sounds.clear();
         self.audio.clear();
@@ -1324,9 +1562,6 @@ impl Conversation {
         self.member_selection = None;
         self.skill_learning = None;
         let wsn = scene.wsn_files.is_some();
-        let mut visited = 0;
-        let mut packages = ClassicPackageWork::default();
-
         loop {
             let Some(id) = next else {
                 let Some(return_to) = self.returns.pop() else {
@@ -1337,12 +1572,12 @@ impl Conversation {
                 next = Some(return_to.next);
                 continue;
             };
-            visited += 1;
-            if wsn && visited > crate::wsn::EVENT_ACTION_LIMIT {
+            work.actions += 1;
+            if wsn && work.actions > crate::wsn::EVENT_ACTION_LIMIT {
                 return Err("WSN event exceeds supported action count".into());
             }
             if !wsn {
-                check_classic_work(visited)?;
+                check_classic_work(work.actions)?;
             }
             let tree = Arc::clone(&self.tree);
             let node = &tree.nodes[id];
@@ -1413,7 +1648,15 @@ impl Conversation {
                     &mut self.sounds,
                     &mut self.audio,
                 ),
-                Kind::Wait(tenths) => self.waits_ms.push(classic_wait_ms(*tenths)),
+                Kind::Wait(tenths) => {
+                    let millis = classic_wait_ms(*tenths);
+                    if scene.yield_waits && millis > 0 {
+                        self.pending_wait =
+                            Some((crate::script_wait::ScriptWait::new(millis), next, work));
+                        return Ok(());
+                    }
+                    self.waits_ms.push(millis);
+                }
                 Kind::ElapseTime => {
                     inn_state
                         .party
@@ -1727,7 +1970,9 @@ impl Conversation {
                 Kind::Package { id, call } => {
                     let package = match &scene.wsn_files {
                         Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => scene.classic_packages.load(directory, *id, &mut packages)?,
+                        None => scene
+                            .classic_packages
+                            .load(directory, *id, &mut work.packages)?,
                     };
                     if let Some(package) = package {
                         // Reboot gives package links a continuation inside an active call.
@@ -1738,6 +1983,9 @@ impl Conversation {
                     }
                 }
                 Kind::ChangeBackground(cells) => {
+                    if self.defer_jpdc_background(directory, scene, cells, next, &work, false)? {
+                        return Ok(());
+                    }
                     scenario_runtime::compose_background(&mut scene.backgrounds, cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
@@ -1747,6 +1995,9 @@ impl Conversation {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
+                    if self.defer_jpdc_background(directory, scene, &cells, next, &work, false)? {
+                        return Ok(());
+                    }
                     scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
                 }
@@ -1769,7 +2020,21 @@ impl Conversation {
                         scene.redisplay(inn_state, status, self.selected_slot());
                     }
                 }
-                Kind::Redisplay => scene.redisplay(inn_state, status, self.selected_slot()),
+                Kind::Redisplay => {
+                    if scene.wsn_files.is_none()
+                        && scene.captures.playback
+                        && scene.captures.blend_capture
+                    {
+                        let cells = scene.backgrounds.clone();
+                        if self
+                            .defer_jpdc_background(directory, scene, &cells, next, &work, true)
+                            .unwrap_or(false)
+                        {
+                            return Ok(());
+                        }
+                    }
+                    scene.redisplay(inn_state, status, self.selected_slot());
+                }
                 Kind::PartyVisibility(visible) => scene.party_visible = *visible,
                 Kind::BranchMoney(amount) => {
                     next = self.boolean_child(
@@ -1890,6 +2155,7 @@ impl Conversation {
                         &mut scene.party_beasts,
                         &mut self.sounds,
                         scene.compatibility,
+                        scene.visual_playback.then_some(&mut scene.visual_events),
                     )?;
                     if scene.wsn_files.is_some() {
                         self.audio.extend(
@@ -2508,10 +2774,52 @@ impl Party {
             .get_mut("members")
             .and_then(serde_json::Value::as_array_mut)
         {
-            for (member, status) in members.iter_mut().zip(status) {
+            let party = self.members.as_deref().unwrap_or_default();
+            for ((member, actual), status) in members.iter_mut().zip(party).zip(status) {
                 if status.vanished {
                     *member = serde_json::json!({"vanished": true});
+                } else {
+                    member["details"] = crate::inn::member_details(actual, Some(status));
                 }
+            }
+        }
+    }
+
+    pub(crate) fn hide_inspector_profiles(view: &mut serde_json::Value) {
+        if let Some(members) = view
+            .get_mut("members")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for member in members {
+                if let Some(member) = member.as_object_mut() {
+                    member.remove("details");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn write_inspector_conditions(
+        &self,
+        view: &mut serde_json::Value,
+        status: &[MemberStatus],
+    ) {
+        let Some(rows) = view
+            .get_mut("members")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            return;
+        };
+        for ((row, member), status) in rows
+            .iter_mut()
+            .zip(self.members.as_deref().unwrap_or_default())
+            .zip(status)
+        {
+            if status.vanished {
+                if let Some(object) = row.as_object_mut() {
+                    object.remove("details");
+                }
+            } else {
+                row["details"] = crate::inn::member_details(member, Some(status));
             }
         }
     }
@@ -2573,6 +2881,7 @@ impl Party {
                     .map(|member| {
                         let mut view = json!({
                             "name": member.name, "coupons": member.coupons,
+                            "details": crate::inn::member_details(member, None),
                         });
                         if !member.items.is_empty() {
                             view["items"] = json!(member
@@ -2814,6 +3123,8 @@ fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
         member_selection: None,
         skill_learning: None,
         pending_effect: None,
+        pending_capture: None,
+        pending_wait: None,
         bgm: Vec::new(),
         sounds: Vec::new(),
         audio: Vec::new(),
@@ -2845,7 +3156,7 @@ struct ClassicPackageStore {
     nodes: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ClassicPackageWork {
     loads: usize,
     bytes: usize,

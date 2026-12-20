@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node as Xml};
 use zip::ZipArchive;
 
-use crate::cards::Card;
+use crate::cards::{Card, CardPlacement};
 use crate::event::{
     self, Conversation, DialogueLine, DialogueSpeaker, Kind, Node, Scene, StepChange,
     StepComparison,
@@ -111,6 +111,29 @@ impl Files {
         })
     }
 
+    pub(crate) fn glyph_directory(&self) -> Option<&Path> {
+        match &self.source {
+            Source::Directory { root, .. } => Some(root),
+            Source::Archive { .. } => None,
+        }
+    }
+
+    pub(crate) fn visit_archive_glyph_names(&self, mut visit: impl FnMut(&str)) {
+        if let Source::Archive {
+            entries, prefix, ..
+        } = &self.source
+        {
+            for name in entries
+                .keys()
+                .filter_map(|name| name.strip_prefix(prefix.as_str()))
+            {
+                if safe_path(name) {
+                    visit(name);
+                }
+            }
+        }
+    }
+
     pub(crate) fn canonicalize_path(&mut self) -> Result<(), String> {
         self.path = self
             .path
@@ -137,7 +160,7 @@ impl Files {
         String::from_utf8(bytes).map_err(|err| format!("{name}: {err}"))
     }
 
-    fn read(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn read(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
         if !safe_path(name) {
             return Err(format!("invalid WSN resource path: {name}"));
         }
@@ -487,6 +510,10 @@ pub(crate) fn flags(root: Xml<'_, '_>) -> Result<HashMap<String, Flag>, String> 
                     value,
                     on: text(flag, "True").to_owned(),
                     off: text(flag, "False").to_owned(),
+                    expand_label: bool_value(
+                        flag.attribute("spchars").unwrap_or("False"),
+                        "flag spchars",
+                    )?,
                 },
             ))
         })
@@ -506,7 +533,17 @@ pub(crate) fn steps(root: Xml<'_, '_>) -> Result<HashMap<String, ClassicStep>, S
                 labels.push(String::new());
             }
             let value = value.clamp(0, labels.len() as i32 - 1);
-            Ok((text(step, "Name").to_owned(), ClassicStep { value, labels }))
+            Ok((
+                text(step, "Name").to_owned(),
+                ClassicStep {
+                    value,
+                    labels,
+                    expand_label: bool_value(
+                        step.attribute("spchars").unwrap_or("False"),
+                        "step spchars",
+                    )?,
+                },
+            ))
         })
         .collect()
 }
@@ -524,11 +561,28 @@ pub(crate) fn open_area(
     let stamp = event::conversation_stamp(xml.as_bytes());
     let mut entry = triggered(root)?.unwrap_or_else(|| event::conversation(Vec::new(), Vec::new()));
     entry.set_source(event::ConversationSource::Entry(stamp));
-    let cards = elements(child(root, "MenuCards"))
+    let menu = child(root, "MenuCards");
+    let custom_position = menu.and_then(|node| node.attribute("spreadtype")) == Some("Custom");
+    let cards = elements(menu)
         .enumerate()
         .map(|(id, card)| {
             let property = property(card, "MenuCard")?;
             let image_path = image_path(property);
+            let placement = if custom_position {
+                let location = child(property, "Location");
+                let scale = child(property, "Size").and_then(|node| node.attribute("scale"));
+                match (location.and_then(|node| node.attribute("left")),
+                    location.and_then(|node| node.attribute("top"))) {
+                    (Some(x), Some(y)) => Some(CardPlacement {
+                        x: number(x, "menu card left")?,
+                        y: number(y, "menu card top")?,
+                        scale: number(scale.unwrap_or("100").trim_end_matches('%'), "menu card scale")?,
+                    }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             Ok(Card {
                 name: text(property, "Name").to_owned(),
                 expand_variables: bool_value(
@@ -540,6 +594,7 @@ pub(crate) fn open_area(
                 description: display_text(text(property, "Description")),
                 flag: text(property, "Flag").to_owned(),
                 image: image(files, &image_path)?,
+                placement,
                 image_path,
                 click: triggered(card)?.map(|mut event| {
                     event.set_source(crate::event::ConversationSource::Menu(id, stamp));
@@ -654,6 +709,11 @@ impl Background {
 
     fn load(&self, files: &Files) -> Result<std::rc::Rc<BackgroundCell>, String> {
         let content = match &self.content {
+            CellContent::Image(path) if crate::scenario_runtime::is_effect_booster_path(path) => {
+                // EffectBooster files are recipes, not raster bytes. The client requests
+                // the static image for visible layers through the bounded rendering API.
+                BackgroundContent::Image(path.clone())
+            }
             CellContent::Image(path) => {
                 let data = image(files, path)?;
                 if data.is_empty() {

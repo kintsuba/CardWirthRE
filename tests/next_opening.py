@@ -24,6 +24,18 @@ def engine_requests(*requests):
     return [reply["result"] for reply in replies]
 
 
+def check_dialogue_gray_colors(folder):
+    write_summary(folder, 70000, "会話の文字色")
+    write_next_area(folder, next_message("手前&L（冬の荒地、か。）\n&d暗い&W通常&?未定義"))
+    [view] = engine_requests(dict(command="start", path=str(folder / "Summary.wsm"), party_size=2))
+    assert view["spans"] == [
+        {"color": "white", "text": "手前"},
+        {"color": "light_gray", "text": "（冬の荒地、か。）\n"},
+        {"color": "dark_gray", "text": "暗い"},
+        {"color": "white", "text": "通常&?未定義"},
+    ], view
+
+
 def check_opt_in_progress_events(folder):
     write_summary(folder, 70000, "進行通知")
     move = lambda destination: next_node(5, payload=compact(destination))
@@ -1382,7 +1394,9 @@ def check_battle_hand_fixture(folder):
     assert len(first) == len(second) == 5
     for hand in (first, second):
         assert [card["id"] for card in hand[:2]] == [0, 2]
-    assert second[2] == {"kind": "skill", "slot": 0, "name": "旅の手当て", "target": "none", "max_uses": 5}, second
+    assert {k: v for k, v in second[2].items() if k not in ("description", "scenario", "author")} == {
+        "kind": "skill", "slot": 0, "name": "旅の手当て", "target": "none", "max_uses": 5,
+    }
 
 
 def write_battle_round_fixture(folder, *, ending="victory", enemy_asleep=False):
@@ -2616,10 +2630,82 @@ def check_rated_dialogue(folder):
     ]
 
 
+def check_ordered_menu_movement_checkpoint(root):
+    """Hidden cards move internally but are never sent to the presenter early."""
+    from inn_management import inn_requests
+
+    folder = root / "scenario"
+    write_summary(folder, 70000, "Ordered NEXT card movement")
+    summary = folder / "Summary.wsm"
+    flag = next_text("show-hidden")
+    summary.write_bytes(summary.read_bytes()[:-4] + b"\0\1" + flag + b"\0\0\0")
+
+    def move(mode, dx, child):
+        return next_node(77, children=[child],
+                         payload=next_text("group") + bytes([mode, 1, 1])
+                         + compact(dx * 2) + b"\0")
+
+    def coords(cards):
+        return {card["id"]: (card["x"], card["y"]) for card in cards}
+
+    reveal = next_node(16, children=[next_message("Revealed")], payload=flag + b"\1")
+    movement = move(0, 20, move(1, 30, next_message("Moved", move(0, 10, reveal))))
+    write_next_area(folder, next_message("Opening", movement), [
+        next_menu("Visible", next_message("Visible click"), 100, group="group"),
+        next_menu("Hidden", next_message("Hidden click"), 250, group="group", flag="show-hidden"),
+        next_menu("Static", next_message("Static click"), 400),
+    ], auto_arrange=False)
+    inn_path = root / "inn.json"
+    inn = inn_requests(inn_path)
+    created = inn("inn_create", name="Movement verifier", initial_shared_money=0)["result"]
+    inn("inn_add_member", revision=created["revision"], name="Verifier")["result"]
+    request = dict(inn_path=str(inn_path), visual_playback=True)
+    opened, moved, suspended = engine_requests(
+        dict(command="start", path=str(summary), **request), CHOOSE, dict(command="suspend"))
+    assert opened["message"] == "Opening"
+    assert moved["message"] == "Moved" and moved["can_save"]
+    assert suspended["phase"] == "suspended"
+    assert coords(opened["scene_cards"]) == {0: (100, 140), 2: (400, 140)}
+    steps = moved["visual_events"]
+    assert [step["animation"] for step in steps] == ["slide", "flip"], steps
+    for step, start, end in zip(steps, (100, 120), (120, 150)):
+        assert step["cards"] == [{"id": 0, "from": {"x": start, "y": 140},
+                                  "to": {"x": end, "y": 140}}]
+        assert coords(step["scene"]["cards"]) == {0: (end, 140), 2: (400, 140)}
+    assert coords(moved["scene_cards"]) == {0: (150, 140), 2: (400, 140)}
+    restored, revealed = engine_requests(dict(command="resume", **request), CHOOSE)
+    assert restored["message"] == moved["message"]
+    assert coords(restored["scene_cards"]) == coords(moved["scene_cards"])
+    assert not restored.get("visual_events") and not restored.get("movements")
+    assert revealed["message"] == "Revealed"
+    assert coords(revealed["scene_cards"]) == {0: (160, 140), 1: (310, 140), 2: (400, 140)}
+
+    legacy_path = root / "legacy.json"
+    legacy = inn_requests(legacy_path)
+    state = legacy("inn_create", name="Legacy verifier", initial_shared_money=0)["result"]
+    legacy("inn_add_member", revision=state["revision"], name="Verifier")["result"]
+    legacy_inn = dict(inn_path=str(legacy_path))
+    _, moved, suspended = engine_requests(
+        dict(command="start", path=str(summary), **legacy_inn), CHOOSE, dict(command="suspend"))
+    assert "visual_events" not in moved and suspended["phase"] == "suspended"
+    saved = legacy_path.read_bytes()
+    restored, revealed = engine_requests(
+        dict(command="resume", visual_playback=True, **legacy_inn), CHOOSE)
+    assert restored["message"] == "Moved"
+    assert not restored.get("visual_events") and not restored.get("movements")
+    assert legacy_path.read_bytes() == saved
+    future, = revealed["visual_events"]
+    assert future["animation"] == "slide"
+    assert future["cards"] == [{"id": 0, "from": {"x": 150, "y": 140},
+                                "to": {"x": 160, "y": 140}}]
+    assert coords(revealed["scene_cards"]) == {0: (160, 140), 1: (310, 140), 2: (400, 140)}
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         check_menu_visibility_with_missing_flag(Path(folder) / "menu-undefined-flag")
         check_unselected_coupon_retains_target(Path(folder) / "selected-coupon")
+        check_dialogue_gray_colors(Path(folder) / "dialogue-colors")
         with tempfile.TemporaryDirectory() as progress:
             check_opt_in_progress_events(Path(progress) / "scenario")
         check_area_lookup_with_corrupt_wid(Path(folder) / "wid-lookup")
@@ -2628,6 +2714,7 @@ if __name__ == "__main__":
         check_cast_and_background_fixture(Path(folder) / "cast-and-background")
         check_menu_controls_fixture(Path(folder) / "menu-controls")
         check_scene_assets_fixture(Path(folder) / "scene-assets")
+        check_ordered_menu_movement_checkpoint(Path(folder) / "ordered-menu-checkpoint")
         check_item_overflow_probe(write_item_overflow_probe(Path(folder) / "item-overflow"))
         check_variable_fixture(Path(folder) / "variables")
         check_event_fixture(Path(folder) / "events")

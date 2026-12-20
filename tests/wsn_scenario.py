@@ -90,7 +90,7 @@ EXPLORATION = r"""<Area><Property><Id>9</Id><Name>塔の奥</Name></Property>
 </TextCell></BgImages></Change>
 <Reverse type="Flag" flag="開門"/><Redisplay/>
 <Get type="Money" value="50"/>
-<Effect targetm="Party" resisttype="Unfail" effecttype="None" sound="足音.wav">
+<Effect targetm="Party" resisttype="Unfail" effecttype="None" sound="足音.wav" visual="Vertical">
 <Motions><Motion type="NoEffect" element="All"/></Motions></Effect>
 <Branch type="Coupon" targets="Selected" coupon="：探索中"><Contents>
 <ContentsLine>
@@ -208,7 +208,8 @@ def check(root):
         assert json.loads(save.read_bytes())["completion_stamps"] == ["風待ちの塔"]
 
         explore_save = root / f"{source.stem}-exploration.json"
-        start = dict(command="start", path=str(source), inn_path=str(explore_save), member_levels=[2])
+        start = dict(command="start", path=str(source), inn_path=str(explore_save), member_levels=[2],
+                     visual_playback=True)
         approach = (
             dict(command="choose", id=0),
             dict(command="click", id=0),
@@ -219,6 +220,23 @@ def check(root):
         )
         result = dialogue["result"]
         assert result["speaker_slot"] == 0
+        assert [event for event in result["visual_events"] if event["kind"] == "card_effect"] == [
+            dict(kind="card_effect", style="vertical", outcome="no_effect",
+                 target=dict(side="party", id=0))
+        ], result
+        assert not [event for event in guard["result"]["visual_events"] if event["kind"] == "card_effect"]
+        if source.suffix == ".xml":
+            legacy_inn = str(root / f"{source.stem}-legacy-visual.json")
+            legacy_start = dict(start, inn_path=legacy_inn, visual_playback=False)
+            *_, suspended = engine_requests(legacy_start, *approach[:-1], dict(command="suspend"))
+            assert suspended["result"]["phase"] == "suspended", suspended
+            saved = Path(legacy_inn).read_bytes()
+            restored, future = engine_requests(
+                dict(command="resume", inn_path=legacy_inn, visual_playback=True), approach[-1],
+            )
+            assert not restored["result"].get("visual_events")
+            assert future["result"]["visual_events"] == result["visual_events"]
+            assert Path(legacy_inn).read_bytes() == saved
         assert result["spans"] == [{"text": "見つけた。\n到着。", "color": "orange"}]
         assert result["sounds"] == ["足音.wav"]
         assert [layer["image_bytes"] for layer in result["background_layers"]] == [list(ART)]

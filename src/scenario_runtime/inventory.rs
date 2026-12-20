@@ -55,6 +55,24 @@ fn card_view(
     metadata: Metadata,
     movable: bool,
 ) -> Value {
+    let (art, description, fields, next) = authored_fields(data);
+    let mut view = json!({"kind":kind,"index":index,"name":name,"quantity":quantity,
+        "description":description,"remaining_uses":metadata.uses,"movable":movable,
+        "rarity":match metadata.rarity { Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None }});
+    if metadata.recycle {
+        view["recycle"] = json!(true);
+    }
+    if kind == "skill" {
+        view["skill_level"] = json!(metadata.level);
+    }
+    if !art.is_empty() && art.len() <= 1024 * 1024 {
+        view["image"] = json!(art);
+    }
+    write_binary_origin(&mut view, data, kind, fields, next);
+    view
+}
+
+fn authored_fields(data: &[u8]) -> (&[u8], String, &[u8], bool) {
     let next = data.starts_with(&[0x80, 7]);
     let mut fields = data.get(if next { 3 } else { 1 }..).unwrap_or_default();
     let art = read_i32(&mut fields, "card image length")
@@ -73,20 +91,66 @@ fn card_view(
     }
     .unwrap_or_default()
     .replace("\r\n", "\n");
-    let description = description.strip_prefix("TEXT\n").unwrap_or(&description);
-    let mut view = json!({"kind":kind,"index":index,"name":name,"quantity":quantity,
-        "description":description,"remaining_uses":metadata.uses,"movable":movable,
-        "rarity":match metadata.rarity { Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None }});
-    if metadata.recycle {
-        view["recycle"] = json!(true);
+    let description = description
+        .strip_prefix("TEXT\n")
+        .unwrap_or(&description)
+        .to_owned();
+    (art, description, fields, next)
+}
+
+fn write_binary_origin(view: &mut Value, data: &[u8], kind: &str, mut fields: &[u8], next: bool) {
+    if next {
+        let origin = (|| -> Result<(String, String), String> {
+            next_binary::read_card_effect(&mut fields, 0)?;
+            take(&mut fields, 2, "card rarity/options")?;
+            Ok((
+                text(&mut fields, "card scenario")?,
+                text(&mut fields, "card author")?,
+            ))
+        })();
+        if let Ok((scenario, author)) = origin {
+            add_origin(view, &scenario, &author);
+        }
+    } else if !data.is_empty() {
+        let kind = match kind {
+            "skill" => 5,
+            "beast" => 6,
+            _ => 3,
+        };
+        if let Ok(card) = classic_binary::read_card(&mut &data[..], kind, 1) {
+            if let Some([scenario, author]) = card.authored_by {
+                add_origin(view, &scenario, &author);
+            }
+        }
     }
-    if kind == "skill" {
-        view["skill_level"] = json!(metadata.level);
+}
+
+pub(super) fn write_hand_details(
+    view: &mut Value,
+    kind: &str,
+    data: &[u8],
+    wsn: Option<&event::WsnItem>,
+    wsn_description: Option<&str>,
+) {
+    let (_, description, fields, next) = authored_fields(data);
+    let description = wsn_description.unwrap_or(&description);
+    let description = description.strip_prefix("TEXT\n").unwrap_or(description);
+    if !description.trim().is_empty() {
+        view["description"] = json!(description);
     }
-    if !art.is_empty() && art.len() <= 1024 * 1024 {
-        view["image"] = json!(art);
+    if let Some([scenario, author]) = wsn.and_then(|item| item.scenario.as_ref()) {
+        add_origin(view, scenario, author);
+    } else if !data.is_empty() {
+        write_binary_origin(view, data, kind, fields, next);
     }
-    view
+}
+
+fn add_origin(view: &mut Value, scenario: &str, author: &str) {
+    for (key, value) in [("scenario", scenario), ("author", author)] {
+        if !value.trim().is_empty() {
+            view[key] = json!(value);
+        }
+    }
 }
 
 fn stored_item_view(item: &BackpackItem, index: usize, quantity: u32) -> Value {
@@ -103,9 +167,7 @@ fn stored_item_view(item: &BackpackItem, index: usize, quantity: u32) -> Value {
         if let Ok(card) = read_stored_item(item) {
             view["description"] = json!(card.description);
         }
-        if !wsn.image.is_empty() {
-            view["image"] = json!(wsn.image);
-        }
+        wsn_image(&mut view, Some(wsn));
     }
     view
 }
@@ -127,8 +189,13 @@ fn wsn_beast_view(item: &BackpackItem, index: usize, level: u8) -> Value {
 }
 
 fn wsn_image(view: &mut Value, wsn: Option<&event::WsnItem>) {
-    if let Some(wsn) = wsn.filter(|wsn| !wsn.image.is_empty()) {
-        view["image"] = json!(wsn.image);
+    if let Some(wsn) = wsn {
+        if !wsn.image.is_empty() && wsn.image.len() <= 1024 * 1024 {
+            view["image"] = json!(wsn.image);
+        }
+        if let Some([scenario, author]) = &wsn.scenario {
+            add_origin(view, scenario, author);
+        }
     }
 }
 
@@ -195,95 +262,129 @@ pub(crate) fn stock_view(cards: &[BackpackCard]) -> Vec<Value> {
 
 pub(crate) fn view(party: &Party) -> Value {
     let backpack = stock_view(&party.backpack);
-    let pockets: Vec<_> = party
-        .members
-        .iter()
-        .flatten()
-        .map(|member| {
-            let skills = member.skills.iter().enumerate().map(|(index, skill)| {
-                let definition = read_owned_skill(skill).ok();
-                let limit = definition
-                    .as_ref()
-                    .map(|def| skill_use_limit(member.level, def.level));
-                let mut view = card_view(
-                    "skill",
-                    index,
-                    &skill.name,
-                    1,
-                    &skill.wid,
-                    Metadata::skill(
-                        definition.as_ref(),
-                        skill.remaining_uses.or(limit).map(u32::from),
-                    ),
-                    !skill.learned,
-                );
-                if let Some(limit) = limit {
-                    view["max_uses"] = json!(limit);
-                }
-                if skill.wsn.is_some() {
-                    view["description"] =
-                        json!(definition.as_ref().map(|skill| &skill.description));
-                    wsn_image(&mut view, skill.wsn.as_ref());
-                }
-                view
-            });
-            let items = member.items.iter().enumerate().map(|(index, item)| {
-                let data = match item {
-                    EquippedItem::Classic(item) => return stored_item_view(item, index, 1),
-                    EquippedItem::Next(item) => &item.next_wid,
-                };
-                card_view(
-                    "item",
-                    index,
-                    item.name(),
-                    1,
-                    data,
-                    Metadata::item(ItemUse::for_equipped(item), item.remaining_uses()),
-                    true,
-                )
-            });
-            let beasts = member
-                .classic_attachments
-                .iter()
-                .map(|data| {
-                    classic_binary::read_classic_attachment(data, member.level)
-                        .map(|card| (data, card))
-                })
-                .chain(member.next_attachments.iter().map(|data| {
-                    read_beast_record(&mut data.as_ref(), 0).map(|(_, card)| (data, card))
-                }))
-                .enumerate()
-                .filter_map(|(index, parsed)| {
-                    let (data, card) = parsed.ok()?;
-                    Some(card_view(
-                        "beast",
-                        index,
-                        &card.selection.name,
-                        1,
-                        data,
-                        Metadata::beast(Some(&card)),
-                        true,
-                    ))
-                });
-            let wsn_beasts = member
-                .wsn_attachments
-                .iter()
-                .enumerate()
-                .map(|(index, beast)| {
-                    wsn_beast_view(
-                        beast,
-                        index + member.classic_attachments.len() + member.next_attachments.len(),
-                        member.level,
-                    )
-                });
-            skills
-                .chain(items)
-                .chain(beasts)
-                .chain(wsn_beasts)
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let pockets: Vec<_> = party.members.iter().flatten().map(member_pocket).collect();
     json!({"backpack": backpack, "pockets": pockets})
+}
+
+/// The owned cards are independent of the round's dealt hand and planned action.
+pub(super) fn enemy_owned_cards(cast: &CastState) -> Vec<Value> {
+    [
+        ("skill", &cast.skill_cards),
+        ("item", &cast.item_cards),
+        ("beast", &cast.beasts),
+    ]
+    .into_iter()
+    .flat_map(|(kind, pocket)| {
+        pocket.iter().enumerate().map(move |(index, card)| {
+            let description = card.description.replace("\r\n", "\n");
+            let description = description.strip_prefix("TEXT\n").unwrap_or(&description);
+            let mut view = json!({
+                "kind": kind, "index": index, "name": card.selection.name, "quantity": 1,
+                "description": description, "remaining_uses": card.uses, "movable": false,
+                "max_uses": card.limit,
+                "recycle": card.selection.effect.keycodes.iter().any(|key| key == RECYCLE_KEYCODE),
+                "rarity": match card.rarity {
+                    Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None
+                },
+            });
+            if kind == "skill" {
+                view["skill_level"] = json!(card.selection.level);
+            }
+            let origin = card.authored_by.as_ref().or_else(|| {
+                card.selection.wsn.as_ref().and_then(|scope| scope.scenario.as_ref())
+            });
+            if let Some([scenario, author]) = origin {
+                add_origin(&mut view, scenario, author);
+            }
+            view
+        })
+    })
+    .collect()
+}
+
+pub(crate) fn member_pocket(member: &event::Member) -> Vec<Value> {
+    let skills = member.skills.iter().enumerate().map(|(index, skill)| {
+        let definition = read_owned_skill(skill).ok();
+        let limit = definition
+            .as_ref()
+            .map(|def| skill_use_limit(member.level, def.level));
+        let mut view = card_view(
+            "skill",
+            index,
+            &skill.name,
+            1,
+            &skill.wid,
+            Metadata::skill(
+                definition.as_ref(),
+                skill.remaining_uses.or(limit).map(u32::from),
+            ),
+            !skill.learned,
+        );
+        if let Some(limit) = limit {
+            view["max_uses"] = json!(limit);
+        }
+        if skill.wsn.is_some() {
+            view["description"] = json!(definition.as_ref().map(|skill| &skill.description));
+            wsn_image(&mut view, skill.wsn.as_ref());
+        }
+        view
+    });
+    let items = member.items.iter().enumerate().map(|(index, item)| {
+        let data = match item {
+            EquippedItem::Classic(item) => return stored_item_view(item, index, 1),
+            EquippedItem::Next(item) => &item.next_wid,
+        };
+        card_view(
+            "item",
+            index,
+            item.name(),
+            1,
+            data,
+            Metadata::item(ItemUse::for_equipped(item), item.remaining_uses()),
+            true,
+        )
+    });
+    let beasts = member
+        .classic_attachments
+        .iter()
+        .map(|data| {
+            classic_binary::read_classic_attachment(data, member.level).map(|card| (data, card))
+        })
+        .chain(
+            member
+                .next_attachments
+                .iter()
+                .map(|data| read_beast_record(&mut data.as_ref(), 0).map(|(_, card)| (data, card))),
+        )
+        .enumerate()
+        .filter_map(|(index, parsed)| {
+            let (data, card) = parsed.ok()?;
+            Some(card_view(
+                "beast",
+                index,
+                &card.selection.name,
+                1,
+                data,
+                Metadata::beast(Some(&card)),
+                true,
+            ))
+        });
+    let wsn_beasts = member
+        .wsn_attachments
+        .iter()
+        .enumerate()
+        .map(|(index, beast)| {
+            wsn_beast_view(
+                beast,
+                index + member.classic_attachments.len() + member.next_attachments.len(),
+                member.level,
+            )
+        });
+    skills
+        .chain(items)
+        .chain(beasts)
+        .chain(wsn_beasts)
+        .collect::<Vec<_>>()
 }
 
 /// Move whole or partial stacks without decoding/rebuilding cards, which would

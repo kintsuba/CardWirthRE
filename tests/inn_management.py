@@ -49,7 +49,7 @@ def check_management(directory):
 
     order = list(reversed(range(6)))
     reordered = request("inn_reorder", order=order, revision=state["revision"])["result"]
-    assert reordered["members"] == [dict(name=name, level=1) for name in reversed(names)]
+    assert [{k: v for k, v in row.items() if k != "details"} for row in reordered["members"]] == [dict(name=name, level=1) for name in reversed(names)]
     assert request("inn_get")["result"] == reordered
     assert "changed by another session" in request("inn_reorder", order=order,
                                                    revision=state["revision"])["error"]
@@ -108,7 +108,7 @@ def check_existing_inn(directory):
     }), encoding="utf-8")
     legacy = request("inn_get")["result"]
     assert legacy["name"] is None
-    assert legacy["members"] == [{"name": None, "level": 2}]
+    assert [{k: v for k, v in row.items() if k != "details"} for row in legacy["members"]] == [{"name": None, "level": 2}]
     assert legacy["adventurers"] == []
     assert legacy["money"] == 500
     assert legacy["shared_money"] == 0
@@ -187,7 +187,7 @@ def check_adventurer_registration(directory):
     registered = request("inn_register_adventurer", name=" ニナ ", profile=profile,
                          revision=empty["revision"])["result"]
     adventurer, = registered["adventurers"]
-    assert adventurer == dict(id=1, name="ニナ", level=2, profile=profile)
+    assert {k: v for k, v in adventurer.items() if k != "details"} == dict(id=1, name="ニナ", level=2, profile=profile)
     assert registered["members"] == []
     assert request("inn_get")["result"] == registered
     assert "changed by another session" in request("inn_enlist_adventurer", adventurer_id=1,
@@ -196,7 +196,7 @@ def check_adventurer_registration(directory):
     other_profile = dict(sex="男性", age="若者", aptitude="標準型", traits=[], portrait=None)
     populated = request("inn_register_adventurer", name="ニナ", profile=other_profile,
                         revision=registered["revision"])["result"]
-    assert populated["adventurers"][1] == dict(id=2, name="ニナ", level=1, profile=other_profile)
+    assert {k: v for k, v in populated["adventurers"][1].items() if k != "details"} == dict(id=2, name="ニナ", level=1, profile=other_profile)
     enlisted = request("inn_enlist_adventurer", adventurer_id=1,
                        revision=populated["revision"])["result"]
     assert enlisted["members"] == [adventurer]
@@ -342,7 +342,7 @@ def check_inventory(directory):
     assert request("inn_inventory")["result"] == updated
     waiting = request("inn_dismiss_adventurer", member_slot=1, revision=updated["revision"])["result"]
     adventurer, = waiting["adventurers"]
-    assert adventurer == dict(id=1, name="ロアン", level=1, profile=None)
+    assert {k: v for k, v in adventurer.items() if k != "details"} == dict(id=1, name="ロアン", level=1, profile=None)
     assert request("inn_get")["result"] == waiting
     reenlisted = request("inn_enlist_adventurer", adventurer_id=adventurer["id"],
                         revision=waiting["revision"])["result"]

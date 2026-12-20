@@ -3,6 +3,52 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{Member, MemberAptitudes};
+use serde_json::{json, Value};
+
+/// Player-facing profile. Never return scenario flags, coupon scores or aptitudes.
+pub(crate) fn details(member: &Member, status: Option<&crate::skill::MemberStatus>) -> Value {
+    let mut details = json!({
+        "name": member.name,
+        "level": status.map_or(member.level, |status| status.level),
+        "titles": member.coupons.keys().filter(|name| {
+            !name.trim().is_empty() && !name.starts_with(['＿', '＠', '：', '_', '@', ':'])
+        }).collect::<Vec<_>>(),
+    });
+    if let Some(ep) = member.coupons.get("＠ＥＰ") {
+        details["ep"] = json!(ep);
+    }
+    if let Some(profile) = member
+        .registration
+        .as_ref()
+        .and_then(|entry| entry.profile.as_ref())
+    {
+        details["sex"] = json!(profile.sex);
+        details["age"] = json!(profile.age);
+        details["aptitude"] = json!(profile.aptitude);
+        if let Some(portrait) = &profile.portrait {
+            details["portrait"] = json!(portrait);
+        }
+    } else {
+        for (key, choices) in [("age", AGES.as_slice()), ("aptitude", APTITUDES.as_slice())] {
+            if let Some(entry) = choices
+                .iter()
+                .find(|entry| member.coupons.contains_key(&format!("＿{}", entry.0)))
+            {
+                details[key] = json!(entry.0);
+            }
+        }
+        for (coupon, label) in [("＿♂", "男性"), ("＿♀", "女性")] {
+            if member.coupons.contains_key(coupon) {
+                details["sex"] = json!(label);
+                break;
+            }
+        }
+    }
+    if let Some(status) = status {
+        details["conditions"] = json!(status.public_conditions());
+    }
+    details
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

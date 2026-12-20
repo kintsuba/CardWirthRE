@@ -1,10 +1,20 @@
 mod cards;
+mod dialogue_glyphs;
+mod dialogue_text;
+mod eb_retouch;
+mod eb_timeline;
+mod eb_wav;
+mod effect_booster;
+mod error_code;
 mod event;
 mod event_commands;
 mod inn;
+mod jpdc;
+mod jptx;
 mod scenario;
 mod scenario_import;
 mod scenario_runtime;
+mod script_wait;
 mod skill;
 mod wsn;
 mod wsn_audio;
@@ -50,7 +60,11 @@ fn scan(directory: &Path) -> Result<Value, String> {
                     "description":summary.description, "author":summary.author,
                     "level_min":level_min, "level_max":level_max, "has_image":summary.has_image})
             }
-            Err(reason) => json!({"path":path,"error":reason}),
+            Err(reason) => {
+                let mut item = json!({"path":path});
+                error_code::attach(&mut item, &reason);
+                item
+            }
         })
         .collect();
     Ok(json!({"scenarios":scenarios}))
@@ -79,12 +93,15 @@ struct AreaSession {
     battle: Option<scenario_runtime::Session>,
     terminal: bool,
     wiped_inn: Option<Result<inn::InnState, String>>,
+    wait_area_budget: usize,
     music: String,
 }
 
 impl AreaSession {
     fn apply_runtime_state(&mut self, state: scenario_runtime::AreaState) {
+        let visual_events = std::mem::take(&mut self.scene.visual_events);
         self.scene = state.scene;
+        self.scene.visual_events = visual_events;
         self.inn_state = state.inn_state;
         self.status = state.status;
         self.conversation.set_selection(state.selected);
@@ -107,6 +124,11 @@ fn open_event(
     wsn_files: Option<wsn::Files>,
     mut inn_state: inn::InnState,
     inn: Option<inn::Inn>,
+    visual_playback: bool,
+    yield_waits: bool,
+    capture_stage: bool,
+    effect_booster_playback: bool,
+    effect_booster_blend_capture: bool,
 ) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
@@ -116,6 +138,11 @@ fn open_event(
         .canonicalize()
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     let mut scene = event::Scene::new(summary.flags);
+    scene.visual_playback = visual_playback;
+    scene.yield_waits = yield_waits;
+    scene.capture_stage = capture_stage;
+    scene.captures.playback = effect_booster_playback;
+    scene.captures.blend_capture = effect_booster_blend_capture;
     if let Some(mut files) = wsn_files {
         files.canonicalize_path()?;
         scene.wsn_variables = wsn::read_variables(&files)?;
@@ -156,6 +183,7 @@ fn open_event(
         battle: None,
         terminal: false,
         wiped_inn: None,
+        wait_area_budget: 64,
         music: String::new(),
     })
 }
@@ -223,6 +251,7 @@ fn visible_cards(session: &AreaSession) -> Result<Vec<(usize, &cards::Card)>, St
 
 fn view(session: &AreaSession) -> Result<Value, String> {
     let mut result = area_view(session)?;
+    session.scene.captures.write_epoch(&mut result);
     if !session.conversation.ends_scenario() {
         result["companions"] = json!(session.scene.companions);
         if !session.conversation.game_over {
@@ -253,6 +282,9 @@ fn view(session: &AreaSession) -> Result<Value, String> {
             .write_classic_view(&mut result, &session.status);
     }
     result["sounds"] = json!(session.conversation.sounds);
+    if !session.scene.party_visible {
+        event::Party::hide_inspector_profiles(&mut result);
+    }
     if !session.conversation.audio.is_empty() {
         result["audio"] = json!(session.conversation.audio);
     }
@@ -383,6 +415,13 @@ fn advance_area_with_budget(
                     .flatten()
                     .filter_map(Value::as_u64),
             );
+            session.scene.visual_events.extend(
+                result["visual_events"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
             session.apply_runtime_state(runtime.into_area_state());
             session.resume_effect()?;
             if session.conversation.area_change.is_some() {
@@ -477,6 +516,15 @@ fn advance_area_with_budget(
         scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
     let mut result = view(session)?;
+    if matches!(
+        result["phase"].as_str(),
+        Some("wait" | "capture_stage" | "effect_booster_playback")
+    ) {
+        session.wait_area_budget = *area_budget;
+    }
+    if session.scene.visual_playback {
+        result["visual_events"] = json!(std::mem::take(&mut session.scene.visual_events));
+    }
     session.conversation.audio.clear();
     prepend_classic_signals(&mut result, "audio", &Value::Array(audio));
     if !waits.is_empty() {
@@ -545,6 +593,11 @@ fn finish_area_action_with_budget(
     area_budget: &mut usize,
 ) -> Result<Value, String> {
     let mut result = next_view(&session.title, result, &battle);
+    prepend_classic_signals(
+        &mut result,
+        "visual_events",
+        &json!(std::mem::take(&mut session.scene.visual_events)),
+    );
     if result["finished"] == true {
         if session
             .inn
@@ -577,6 +630,15 @@ fn finish_area_action_with_budget(
         return Ok(result);
     }
     if result["phase"] != "area" {
+        if matches!(
+            result["phase"].as_str(),
+            Some("wait" | "capture_stage" | "effect_booster_playback")
+        ) {
+            session.wait_area_budget = *area_budget;
+            if result["battle"].is_null() {
+                result["scene_cards"] = json!(visible_cards_view(session)?);
+            }
+        }
         session.battle = Some(battle);
         result["can_save"] = json!(wsn_checkpoint::can_save(session));
         return Ok(result);
@@ -622,6 +684,7 @@ fn finish_area_action_with_budget(
         }
     }
     prepend_classic_signals(&mut next, "waits_ms", &result["waits_ms"]);
+    prepend_classic_signals(&mut next, "visual_events", &result["visual_events"]);
     Ok(next)
 }
 
@@ -709,9 +772,53 @@ fn area_card_action(
     finish_area_action(session, zone, result, true)
 }
 
+fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
+    Ok(visible_cards(session)?
+            .into_iter()
+            .map(|(id, card)| {
+                let label = if card.expand_variables {
+                    session.scene.expand_wsn_text(&card.name).into()
+                } else {
+                    std::borrow::Cow::Borrowed(card.name.as_str())
+                };
+                let mut view = json!({"id":id,"label":label,"description":card.description,"image_path":card.image_path});
+                if !card.image.is_empty() {
+                    view["image"] = json!(card.image);
+                }
+                if let Some(placement) = card.placement {
+                    view["x"] = json!(placement.x);
+                    view["y"] = json!(placement.y);
+                    view["scale"] = json!(if placement.scale > 0 { placement.scale.min(1000) } else { 100 });
+                }
+                view
+            })
+            .collect())
+}
+
+fn clear_effect_booster_after_playback(mut view: Value) -> Value {
+    if view["phase"] != "effect_booster_playback" {
+        view["effect_booster_clear_overlay"] = true.into();
+    }
+    view
+}
+
 fn area_view(session: &AreaSession) -> Result<Value, String> {
     let title = &session.title;
     let conversation = &session.conversation;
+    if let Some(plan) = conversation.pending_capture() {
+        let mut view = plan.view();
+        view["title"] = json!(title);
+        view["bgm"] = json!(conversation.bgm);
+        view["scene_cards"] = json!(visible_cards_view(session)?);
+        return Ok(view);
+    }
+    if let Some(wait) = conversation.pending_wait() {
+        let mut view = wait.view();
+        view["title"] = json!(title);
+        view["bgm"] = json!(conversation.bgm);
+        view["scene_cards"] = json!(visible_cards_view(session)?);
+        return Ok(view);
+    }
     if conversation.game_over {
         return Ok(json!({
             "title": title, "phase": "game_over", "finished": true,
@@ -754,21 +861,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         if conversation.ends_scenario() {
             return Ok(json!({"title":title,"finished":true,"bgm":conversation.bgm}));
         }
-        let cards: Vec<_> = visible_cards(session)?
-            .into_iter()
-            .map(|(id, card)| {
-                let label = if card.expand_variables {
-                    session.scene.expand_wsn_text(&card.name).into()
-                } else {
-                    std::borrow::Cow::Borrowed(card.name.as_str())
-                };
-                let mut view = json!({"id":id,"label":label,"description":card.description,"image_path":card.image_path});
-                if !card.image.is_empty() {
-                    view["image"] = json!(card.image);
-                }
-                view
-            })
-            .collect();
+        let cards = visible_cards_view(session)?;
         let has_skill = session
             .inn_state
             .party
@@ -788,11 +881,6 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         );
     };
     let replies = conversation.choices(&session.scene, (&session.inn_state, &session.status))?;
-    let choices: Vec<_> = replies
-        .entries
-        .into_iter()
-        .map(|(id, label, _)| json!({"id":id,"label":label}))
-        .collect();
     let speaker = conversation.speaker_slot();
     let selected_name = conversation
         .selected_slot()
@@ -811,11 +899,76 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         });
     let speaker_name = speaker.and_then(member_name);
     let wsn_path = session.scene.wsn_files.as_deref();
-    let format = if wsn_path.is_some() {
-        Format::Wsn
-    } else {
-        Format::Classic
+    let wsn = wsn_path.is_some();
+    let old_palette = session.scene.compatibility.old_dialogue_palette && !wsn;
+    let random = std::cell::OnceCell::new();
+    let unselected = std::cell::OnceCell::new();
+    let selected_slot = conversation.selected_slot();
+    let roster = session.inn_state.party.members.as_deref();
+    let random_name = |excluded| {
+        [false, true]
+            .into_iter()
+            .find_map(|all| {
+                let mut candidates = event::classic_member_candidates(&session.status, roster, all);
+                candidates.retain(|slot| Some(*slot) != excluded);
+                scenario_runtime::random_slot(&candidates)
+            })
+            .and_then(member_name)
     };
+    let name = |key| match key {
+        'm' => Some(selected_name.unwrap_or_default()),
+        'i' => speaker_name,
+        'y' => Some(session.inn_state.name.as_deref().unwrap_or("宿")),
+        't' => session.inn_state.party.name.as_deref(),
+        'c' => session
+            .scene
+            .wsn_selected_card
+            .as_ref()
+            .map(|card| card.name.as_str()),
+        'r' => *random.get_or_init(|| random_name(None)),
+        'u' => *unselected.get_or_init(|| random_name(selected_slot)),
+        _ => None,
+    };
+    let glyph = |key| dialogue_glyphs::resolve(&session.directory, wsn_path, key);
+    let lookup = |mark, key: &str| {
+        session.scene.dialogue_variable(mark, key).or_else(|| {
+            if !wsn || mark != '$' {
+                return None;
+            }
+            scenario_runtime::virtual_dialogue_step(key, selected_slot, |index| {
+                u8::try_from(index).ok().and_then(member_name)
+            })
+        })
+    };
+    let spans = dialogue_text::render(
+        message,
+        dialogue_text::Options {
+            choice: false,
+            old_palette,
+            wsn,
+        },
+        name,
+        lookup,
+        glyph,
+    );
+    let choices: Vec<_> = replies
+        .entries
+        .into_iter()
+        .map(|(id, label, _)| {
+            let label = dialogue_text::plain(&dialogue_text::render(
+                &label,
+                dialogue_text::Options {
+                    choice: true,
+                    old_palette,
+                    wsn,
+                },
+                name,
+                lookup,
+                |_| None,
+            ));
+            json!({"id": id, "label": label})
+        })
+        .collect();
     let steps = session.scene.steps.as_ref().ok();
     let message = if wsn_path.is_some() && message.contains(['%', '$', '@']) {
         std::borrow::Cow::Owned(session.scene.expand_wsn_text(message))
@@ -825,8 +978,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     let selected_name = selected_name.unwrap_or_default();
     let mut result = json!({"title":title,"phase":"message","finished":false,
         "message":expand_selected_member(&message, selected_name),
-        "spans":message_spans(&message, format, Some(selected_name), speaker_name, session.inn_state.name.as_deref(),
-            session.scene.wsn_selected_card.as_ref().map(|card| card.name.as_str())),
+        "spans":spans,
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
     if let Some(choice) = replies.auto_advance {
         result["auto_advance_choice"] = json!(choice);
@@ -863,65 +1015,11 @@ fn expand_selected_member<'a>(text: &'a str, name: &str) -> std::borrow::Cow<'a,
     expanded.push_str(&text[start..]);
     std::borrow::Cow::Owned(expanded)
 }
-fn message_spans(
-    text: &str,
-    format: Format,
-    selected_name: Option<&str>,
-    speaker_name: Option<&str>,
-    inn_name: Option<&str>,
-    card_name: Option<&str>,
-) -> Vec<Value> {
-    let mut chars = text.chars().peekable();
-    let mut color = "white";
-    let mut buffer = String::new();
-    let mut spans = Vec::new();
-    while let Some(c) = chars.next() {
-        if c == '&' {
-            let next_color = match chars.peek().map(char::to_ascii_lowercase) {
-                Some('g') => Some("green"),
-                Some('w') => Some("white"),
-                Some('b') => Some("cyan"),
-                Some('y') => Some("yellow"),
-                Some('r') => Some("red"),
-                Some('p') if format != Format::Classic => Some("purple"),
-                Some('o') if format != Format::Classic => Some("orange"),
-                _ => None,
-            };
-            if let Some(next_color) = next_color {
-                if !buffer.is_empty() {
-                    spans.push(json!({"color":color,"text":buffer}));
-                    buffer.clear();
-                }
-                chars.next();
-                color = next_color;
-                continue;
-            }
-        }
-        if c == '#' {
-            let replacement = match chars.peek().map(char::to_ascii_lowercase) {
-                Some('d') if format == Format::Next => Some("♦"),
-                Some('m') => selected_name,
-                Some('i') => speaker_name,
-                Some('c') => card_name,
-                Some('y') => Some(inn_name.unwrap_or("宿")),
-                _ => None,
-            };
-            if let Some(text) = replacement {
-                chars.next();
-                buffer.push_str(text);
-                continue;
-            }
-        }
-        buffer.push(c);
-    }
-    if !buffer.is_empty() {
-        spans.push(json!({"color":color,"text":buffer}));
-    }
-    spans
-}
-
 fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {
     result["title"] = json!(title);
+    let authored = result
+        .as_object_mut()
+        .and_then(|fields| fields.remove("_dialogue_source"));
     if let Some(text) = result["message"]
         .as_str()
         .filter(|_| result["phase"] == "message")
@@ -942,18 +1040,70 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
         let selected = session
             .selected_name()
             .or_else(|| session.uses_classic_rules().then_some(""));
-        let spans = message_spans(
-            text,
-            Format::Next,
-            selected,
-            speaker_name,
-            session.inn_name(),
-            session.selected_card_name(),
+        let wsn = session.dialogue_uses_wsn();
+        let old_palette = session.dialogue_old_palette() && !wsn;
+        let random = std::cell::OnceCell::new();
+        let unselected = std::cell::OnceCell::new();
+        let named = |key| match key {
+            'm' => selected,
+            'i' => speaker_name,
+            'y' => Some(session.inn_name().unwrap_or("宿")),
+            't' => session.dialogue_party_name(),
+            'c' => session.selected_card_name(),
+            'r' => *random.get_or_init(|| session.dialogue_random_name(false)),
+            'u' => *unselected.get_or_init(|| session.dialogue_random_name(true)),
+            _ => None,
+        };
+        let lookup = |mark, key: &str| session.dialogue_variable(mark, key);
+        let glyph = |key| {
+            dialogue_glyphs::resolve(
+                session.dialogue_directory(),
+                session.dialogue_wsn_files(),
+                key,
+            )
+        };
+        let spans = dialogue_text::render(
+            authored.as_ref().and_then(Value::as_str).unwrap_or(text),
+            dialogue_text::Options {
+                choice: false,
+                old_palette,
+                wsn,
+            },
+            named,
+            lookup,
+            glyph,
         );
+        let labels: Vec<_> = result["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|choice| {
+                choice["label"].as_str().map(|label| {
+                    dialogue_text::plain(&dialogue_text::render(
+                        label,
+                        dialogue_text::Options {
+                            choice: true,
+                            old_palette,
+                            wsn,
+                        },
+                        named,
+                        lookup,
+                        |_| None,
+                    ))
+                })
+            })
+            .collect();
         if session.uses_classic_rules() {
             result["message"] = json!(expand_selected_member(text, selected.unwrap_or_default()));
         }
         result["spans"] = json!(spans);
+        if let Some(choices) = result["choices"].as_array_mut() {
+            for (choice, label) in choices.iter_mut().zip(labels) {
+                if let Some(label) = label {
+                    choice["label"] = json!(label);
+                }
+            }
+        }
     }
     result
 }
@@ -988,6 +1138,9 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         return Err("unsupported protocol version".into());
     }
     if let Some(command) = req["command"].as_str() {
+        if matches!(command, "start" | "preview" | "resume") {
+            dialogue_glyphs::reset_scenario_index();
+        }
         if inn::edit::is_session_command(command) {
             return inn::edit::manage(command, &req, |path| {
                 adventuring_inn(session.as_ref(), path)
@@ -1007,6 +1160,56 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some(command @ ("inspect_scenario_import" | "import_scenario")) => {
             scenario_import::handle(command, &req)
         }
+        Some("effect_booster_image") => {
+            let path = req["path"]
+                .as_str()
+                .ok_or("missing EffectBooster resource path")?;
+            let mask = req["mask"].as_bool().unwrap_or(false);
+            let (summary, files, captures) = match session.as_ref().ok_or("no active adventure")? {
+                Session::Next { session, .. } => (session.summary_path(), None, session.captures()),
+                Session::Area(session) => (
+                    session.summary_path.as_path(),
+                    session.scene.wsn_files.as_deref(),
+                    session
+                        .battle
+                        .as_ref()
+                        .map_or(&session.scene.captures, |active| active.captures()),
+                ),
+            };
+            let (width, height, png) =
+                effect_booster::render(summary, files, path, mask, captures)?;
+            Ok(json!({"width": width, "height": height, "png": png}))
+        }
+        Some("inspect_member") => {
+            let slot = req["member_slot"]
+                .as_u64()
+                .and_then(|slot| usize::try_from(slot).ok())
+                .ok_or("missing or invalid member_slot")?;
+            match session.as_ref().ok_or("no active session")? {
+                Session::Next { session, .. } => session.inspect_member(slot),
+                Session::Area(session) => {
+                    if let Some(battle) = &session.battle {
+                        return battle.inspect_member(slot);
+                    }
+                    if session.terminal || !session.scene.party_visible {
+                        return Err("adventurer is not visible".into());
+                    }
+                    let status = session
+                        .status
+                        .get(slot)
+                        .filter(|status| !status.vanished)
+                        .ok_or("adventurer is not visible")?;
+                    let member = session
+                        .inn_state
+                        .party
+                        .members
+                        .as_ref()
+                        .and_then(|members| members.get(slot))
+                        .ok_or("unknown party member")?;
+                    Ok(inn::inspect_member_view(member, Some(status)))
+                }
+            }
+        }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             if !wsn::is_path(path)
@@ -1021,6 +1224,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         Some(
             command @ ("inn_get"
             | "inn_inventory"
+            | "inn_inspect_member"
             | "inn_album"
             | "inn_snapshot_list"
             | "inn_snapshot_status"
@@ -1097,12 +1301,40 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 inn.discard_checkpoint(expected)?;
                 return Ok(json!({"adventure_discarded": true}));
             }
+            let enable_visual_playback = req["visual_playback"] == true;
+            // Older clients must not silently show bundled placeholder pixels
+            // instead of captures from a newer checkpoint.
+            if let Some(saved) = inn.checkpoint().and_then(|value| value.get("captures")) {
+                if !saved.is_null() && req["capture_stage"] != true {
+                    return Err("this JPDC checkpoint requires capture_stage capability".into());
+                }
+                if saved["playback"] == true && req["effect_booster_playback"] != true {
+                    return Err(
+                        "this JPDC checkpoint requires effect_booster_playback capability".into(),
+                    );
+                }
+            }
             if inn.checkpoint().is_some_and(wsn_checkpoint::is_area) {
-                let (opened, result) = wsn_checkpoint::resume(inn)?;
+                let (mut opened, result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
+                opened.scene.yield_waits = req["yield_waits"] == true;
+                opened.scene.capture_stage = req["capture_stage"] == true;
+                opened.scene.captures.playback = req["effect_booster_playback"] == true;
+                opened.scene.captures.blend_capture = req["effect_booster_blend_capture"] == true;
+                if let Some(battle) = &mut opened.battle {
+                    battle.set_yield_waits(opened.scene.yield_waits);
+                    battle.set_capture_stage(opened.scene.capture_stage);
+                    battle.set_effect_booster_playback(opened.scene.captures.playback);
+                    battle.set_effect_booster_blend_capture(opened.scene.captures.blend_capture);
+                }
                 *session = Some(Session::Area(opened));
                 return Ok(result);
             }
-            let (opened, title, mut result) = scenario_runtime::resume_next(inn)?;
+            let (mut opened, title, mut result) =
+                scenario_runtime::resume_next(inn, enable_visual_playback)?;
+            opened.set_yield_waits(req["yield_waits"] == true);
+            opened.set_capture_stage(req["capture_stage"] == true);
+            opened.set_effect_booster_playback(req["effect_booster_playback"] == true);
+            opened.set_effect_booster_blend_capture(req["effect_booster_blend_capture"] == true);
             result["scenario_path"] = json!(opened.summary_path());
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
@@ -1257,6 +1489,10 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     member_levels,
                     (inn, inn_state),
                     req["visual_playback"].as_bool().unwrap_or(false),
+                    command == "start" && req["yield_waits"] == true,
+                    command == "start" && req["capture_stage"] == true,
+                    command == "start" && req["effect_booster_playback"] == true,
+                    command == "start" && req["effect_booster_blend_capture"] == true,
                 )?;
                 let result = next_view(&summary.title, result, &opened);
                 if command == "start" {
@@ -1301,7 +1537,18 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                     );
                 }
             }
-            let mut opened = open_event(path, summary, wsn_files, inn_state, inn)?;
+            let mut opened = open_event(
+                path,
+                summary,
+                wsn_files,
+                inn_state,
+                inn,
+                req["visual_playback"].as_bool().unwrap_or(false),
+                command == "start" && req["yield_waits"] == true,
+                command == "start" && req["capture_stage"] == true,
+                command == "start" && req["effect_booster_playback"] == true,
+                command == "start" && req["effect_booster_blend_capture"] == true,
+            )?;
             let mut result = advance_area(&mut opened)?;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {
                 Format::Wsn.label()
@@ -1443,6 +1690,108 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             result["sounds"] = json!([]);
             Ok(result)
         }
+        Some("ack_effect_booster_frame") => {
+            let id = req["effect_booster_frame_id"]
+                .as_u64()
+                .ok_or("invalid EffectBooster frame ID")?;
+            let session = match session.as_mut().ok_or("no active session")? {
+                Session::Next { title, session } => {
+                    let result = session
+                        .acknowledge_effect_booster(id, req["effect_booster_clicked"] == true)?;
+                    return Ok(clear_effect_booster_after_playback(next_view(
+                        title, result, session,
+                    )));
+                }
+                Session::Area(session) => session,
+            };
+            let mut budget = session.wait_area_budget;
+            if let Some(mut battle) = session.battle.clone() {
+                let result =
+                    battle.acknowledge_effect_booster(id, req["effect_booster_clicked"] == true)?;
+                return finish_area_action_with_budget(session, battle, result, true, &mut budget)
+                    .map(clear_effect_booster_after_playback);
+            }
+            let mut updated = session.clone();
+            updated.conversation.acknowledge_effect_booster(
+                id,
+                req["effect_booster_clicked"] == true,
+                &mut updated.inn_state,
+                &mut updated.status,
+                &updated.directory,
+                &mut updated.scene,
+            )?;
+            let result = advance_area_with_budget(&mut updated, &mut budget)?;
+            *session = updated;
+            Ok(clear_effect_booster_after_playback(result))
+        }
+        Some("ack_capture") => {
+            let id = req["capture_id"]
+                .as_u64()
+                .ok_or("invalid JPDC capture ID")?;
+            let w = req["width"].as_u64().ok_or("missing stage width")?;
+            let h = req["height"].as_u64().ok_or("missing stage height")?;
+            let encoded = req["rgba_b64"]
+                .as_str()
+                .ok_or("missing logical stage payload")?;
+            let frame = (id, w, h, encoded);
+            let session = match session.as_mut().ok_or("no active session")? {
+                Session::Next { title, session } => {
+                    let result = session.acknowledge_capture(frame)?;
+                    return Ok(next_view(title, result, session));
+                }
+                Session::Area(session) => session,
+            };
+            if let Some(mut battle) = session.battle.clone() {
+                let result = battle.acknowledge_capture(frame)?;
+                let mut budget = session.wait_area_budget;
+                return finish_area_action_with_budget(session, battle, result, true, &mut budget);
+            }
+            let mut updated = session.clone();
+            let mut budget = session.wait_area_budget;
+            updated.conversation.acknowledge_capture(
+                frame,
+                &mut updated.inn_state,
+                &mut updated.status,
+                &updated.directory,
+                &mut updated.scene,
+            )?;
+            let result = advance_area_with_budget(&mut updated, &mut budget)?;
+            *session = updated;
+            Ok(result)
+        }
+        Some("ack_wait") => {
+            let wait_id = req["wait_id"].as_u64().ok_or("invalid wait ID")?;
+            match session.as_mut().ok_or("no active session")? {
+                Session::Next { title, session } => {
+                    let result = session.acknowledge_wait(wait_id)?;
+                    Ok(next_view(title, result, session))
+                }
+                Session::Area(session) => {
+                    let mut area_budget = session.wait_area_budget;
+                    if let Some(mut battle) = session.battle.clone() {
+                        let result = battle.acknowledge_wait(wait_id)?;
+                        return finish_area_action_with_budget(
+                            session,
+                            battle,
+                            result,
+                            true,
+                            &mut area_budget,
+                        );
+                    }
+                    let mut updated = session.clone();
+                    updated.conversation.acknowledge_wait(
+                        wait_id,
+                        &mut updated.inn_state,
+                        &mut updated.status,
+                        &updated.directory,
+                        &mut updated.scene,
+                    )?;
+                    let result = advance_area_with_budget(&mut updated, &mut area_budget)?;
+                    *session = updated;
+                    Ok(result)
+                }
+            }
+        }
         Some(command @ ("choose" | "click")) => {
             let session = session.as_mut().ok_or("no active session")?;
             let id = req["id"]
@@ -1536,7 +1885,11 @@ fn main() -> io::Result<()> {
                 }
                 json!({"version":1,"result":result})
             }
-            Err(error) => json!({"version":1,"error":error}),
+            Err(error) => {
+                let mut failure = json!({"version":1});
+                error_code::attach(&mut failure, &error);
+                failure
+            }
         };
         writeln!(output, "{reply}")?;
         output.flush()?;

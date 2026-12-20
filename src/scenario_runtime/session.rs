@@ -11,6 +11,10 @@ pub fn open_next(
     member_levels: Option<Vec<u8>>,
     (inn, mut inn_state): (Option<Inn>, InnState),
     visual_playback: bool,
+    yield_waits: bool,
+    capture_stage: bool,
+    effect_booster_playback: bool,
+    effect_booster_blend_capture: bool,
 ) -> Result<(Session, Value), String> {
     let party = &mut inn_state.party;
     let saved_size = party.members.as_ref().map(|members| members.len() as u8);
@@ -101,6 +105,10 @@ pub fn open_next(
     );
     state.party_beasts = party_beasts;
     state.visual_playback = visual_playback.then(Vec::new);
+    state.yield_waits = yield_waits;
+    state.capture_stage = capture_stage;
+    state.captures.playback = effect_booster_playback;
+    state.captures.blend_capture = effect_booster_blend_capture;
     let next_source = inn
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
@@ -121,6 +129,27 @@ pub fn open_next(
 impl Session {
     pub(crate) fn summary_path(&self) -> &Path {
         &self.state.summary
+    }
+
+    pub(crate) fn inspect_member(&self, slot: usize) -> Result<Value, String> {
+        if self.finished || !self.state.party_visible {
+            return Err("adventurer is not visible".into());
+        }
+        let status = self
+            .state
+            .status
+            .get(slot)
+            .filter(|status| !status.vanished)
+            .ok_or("adventurer is not visible")?;
+        let member = self
+            .state
+            .inn_state
+            .party
+            .members
+            .as_ref()
+            .and_then(|members| members.get(slot))
+            .ok_or("unknown party member")?;
+        Ok(crate::inn::inspect_member_view(member, Some(status)))
     }
 
     pub(crate) fn camp_inventory_party(&self) -> Result<&Party, String> {
@@ -198,6 +227,38 @@ impl Session {
             .map(|card| card.name.as_str())
     }
 
+    pub(crate) fn dialogue_directory(&self) -> &Path {
+        &self.state.directory
+    }
+
+    pub(crate) fn dialogue_wsn_files(&self) -> Option<&crate::wsn::Files> {
+        self.state.wsn_files.as_deref()
+    }
+
+    pub(crate) fn dialogue_uses_wsn(&self) -> bool {
+        self.state.wsn_files.is_some() || self.state.foreign_card()
+    }
+
+    pub(crate) fn dialogue_party_name(&self) -> Option<&str> {
+        self.state.inn_state.party.name.as_deref()
+    }
+
+    pub(crate) fn dialogue_random_name(&self, unselected: bool) -> Option<&str> {
+        let except = if unselected {
+            self.state.selected
+        } else {
+            None
+        };
+        match self.state.random_party_member(except)? {
+            Selected::Party(slot) => self.member_name(usize::from(slot)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn dialogue_old_palette(&self) -> bool {
+        self.state.classic_compatibility.old_dialogue_palette
+    }
+
     pub fn selected_name(&self) -> Option<&str> {
         let selected = self.state.selected?;
         if self.state.classic && self.state.fighter_vanished(selected) {
@@ -256,11 +317,120 @@ impl Session {
         self.advance(state, vec![Frame::entry(card.click.clone())])
     }
 
+    pub(crate) fn set_yield_waits(&mut self, enabled: bool) {
+        self.state.yield_waits = enabled;
+    }
+
+    pub(crate) fn set_capture_stage(&mut self, enabled: bool) {
+        self.state.capture_stage = enabled;
+    }
+
+    pub(crate) fn set_effect_booster_playback(&mut self, enabled: bool) {
+        self.state.captures.playback = enabled;
+    }
+
+    pub(crate) fn set_effect_booster_blend_capture(&mut self, enabled: bool) {
+        self.state.captures.blend_capture = enabled;
+    }
+
+    pub(crate) fn captures(&self) -> &crate::jpdc::Captures {
+        &self.state.captures
+    }
+
+    pub(crate) fn acknowledge_capture(
+        &mut self,
+        frame: (u64, u64, u64, &str),
+    ) -> Result<Value, String> {
+        let mut pending = self.pending.clone().ok_or("no pending JPDC capture")?;
+        let PendingInput::Capture(capture, work) = &mut pending.input else {
+            return Err("no pending JPDC capture".into());
+        };
+        let was_backdrop = capture.plan.awaits_backdrop();
+        if was_backdrop
+            && capture.plan.acknowledge_backdrop(
+                frame,
+                &self.state.directory,
+                self.state.wsn_files.as_deref(),
+                &mut self.state.captures,
+            )?
+        {
+            let mut view = pending
+                .checkpoint_view
+                .clone()
+                .ok_or("no EffectBooster stage snapshot")?;
+            self.state.captures.write_epoch(&mut view);
+            pending.checkpoint_view = Some(view.clone());
+            view.as_object_mut()
+                .unwrap()
+                .extend(capture.plan.view().as_object().unwrap().clone());
+            self.pending = Some(pending);
+            return Ok(view);
+        }
+        let mut state = self.state.clone();
+        let (id, w, h, pixels) = frame;
+        if !was_backdrop {
+            capture
+                .plan
+                .acknowledge(id, w, h, pixels, &mut state.captures)?;
+        }
+        state.backgrounds = capture.backgrounds.clone();
+        if capture.redisplay {
+            state.redisplay_classic()?;
+        }
+        self.advance_with_work(state, pending.frames, work.clone())
+    }
+
+    pub(crate) fn acknowledge_effect_booster(
+        &mut self,
+        id: u64,
+        clicked: bool,
+    ) -> Result<Value, String> {
+        let mut pending = self
+            .pending
+            .clone()
+            .ok_or("no pending EffectBooster frame")?;
+        let PendingInput::Capture(capture, work) = &mut pending.input else {
+            return Err("no pending EffectBooster frame".into());
+        };
+        if !capture.plan.acknowledge_playback(id, clicked)? {
+            let mut view = pending
+                .checkpoint_view
+                .clone()
+                .ok_or("no EffectBooster stage snapshot")?;
+            view.as_object_mut()
+                .unwrap()
+                .extend(capture.plan.view().as_object().unwrap().clone());
+            self.pending = Some(pending);
+            return Ok(view);
+        }
+        let mut state = self.state.clone();
+        capture.plan.commit_ordered_images(&mut state.captures);
+        state.backgrounds = capture.backgrounds.clone();
+        if capture.redisplay {
+            state.redisplay_classic()?;
+        }
+        self.advance_with_work(state, pending.frames, work.clone())
+    }
+
+    pub(crate) fn acknowledge_wait(&mut self, id: u64) -> Result<Value, String> {
+        let pending = self.pending.as_ref().ok_or("no pending wait")?;
+        let PendingInput::Wait(wait, work) = &pending.input else {
+            return Err("no pending wait".into());
+        };
+        if wait.id != id {
+            return Err("stale or unknown wait ID".into());
+        }
+        self.advance_with_work(self.state.clone(), pending.frames.clone(), work.clone())
+    }
+
     pub fn choose(&mut self, id: usize) -> Result<Value, String> {
         let pending = self.pending.as_ref().ok_or("no pending choice")?;
         let mut state = self.state.clone();
         let mut frames = pending.frames.clone();
         match &pending.input {
+            PendingInput::Wait(..) | PendingInput::Capture(..) => {
+                return Err("scenario is waiting for acknowledgement".into())
+            }
             PendingInput::Message(choices) => {
                 let choice = choices
                     .iter()
@@ -305,18 +475,30 @@ impl Session {
                 frames.last_mut().unwrap().next = state.boolean_branch(node, confirmed)?;
             }
         }
-        self.advance(state, frames)
+        let work = crate::script_wait::Work {
+            actions: pending.next_message_actions,
+            ..Default::default()
+        };
+        self.advance_with_work(state, frames, work)
     }
 
     pub(super) fn advance(
         &mut self,
+        state: EventState,
+        frames: Vec<Frame>,
+    ) -> Result<Value, String> {
+        self.advance_with_work(state, frames, Default::default())
+    }
+
+    fn advance_with_work(
+        &mut self,
         mut state: EventState,
         mut frames: Vec<Frame>,
+        mut work: crate::script_wait::Work,
     ) -> Result<Value, String> {
         let mut area = self.area.clone();
-        let mut scene_changes = 0;
         let (mut pending, mut view, finished) = loop {
-            match state.walk(&mut frames, &area).map_err(|error| {
+            match state.walk(&mut frames, &area, &mut work).map_err(|error| {
                 let path = frames
                     .last()
                     .and_then(|frame| frame.package_path.as_deref())
@@ -370,17 +552,61 @@ impl Session {
                     } else {
                         Battle::load(&state.directory, id)?
                     };
-                    scene_changes += 1;
-                    if scene_changes > 64 {
+                    work.scene_changes += 1;
+                    if work.scene_changes > 64 {
                         return Err("too many event scene changes".into());
                     }
                     state.enter_battle(battle);
                     frames = vec![Frame::entry(opening)];
                 }
-                Outcome::Message(choices, view) => {
-                    let input = PendingInput::Message(choices);
+                Outcome::Capture(capture) => {
+                    let mut view = capture.plan.view();
+                    view["bgm"] = json!(state.bgm);
+                    view["sounds"] = json!(state.sounds);
+                    if state.battle.is_none() && !state.classic {
+                        view["scene_cards"] = json!(state.area_cards_view(&area)?);
+                    }
                     break (
                         Some(Pending {
+                            next_message_actions: 0,
+                            input: PendingInput::Capture(capture, work),
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
+                }
+                Outcome::Wait(wait) => {
+                    let mut view = wait.view();
+                    view["bgm"] = json!(state.bgm);
+                    view["sounds"] = json!(state.sounds);
+                    if state.battle.is_none() && !state.classic {
+                        view["scene_cards"] = json!(state.area_cards_view(&area)?);
+                    }
+                    break (
+                        Some(Pending {
+                            next_message_actions: 0,
+                            input: PendingInput::Wait(wait, work),
+                            frames,
+                            checkpoint_view: None,
+                        }),
+                        view,
+                        false,
+                    );
+                }
+                Outcome::Message(choices, view) => {
+                    let input = PendingInput::Message(choices);
+                    // Synthesized Continue is a presentation boundary, not a new event.
+                    let next_message_actions =
+                        if !state.classic && view.get("auto_advance_choice").is_some() {
+                            work.actions
+                        } else {
+                            0
+                        };
+                    break (
+                        Some(Pending {
+                            next_message_actions,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -410,6 +636,7 @@ impl Session {
                     let input = PendingInput::MemberSelection(candidates, node);
                     break (
                         Some(Pending {
+                            next_message_actions: 0,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -425,6 +652,7 @@ impl Session {
                     let input = PendingInput::SkillLearning(learning);
                     break (
                         Some(Pending {
+                            next_message_actions: 0,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -563,8 +791,8 @@ impl Session {
                     );
                 }
             }
-            scene_changes += 1;
-            if scene_changes > 64 {
+            work.scene_changes += 1;
+            if work.scene_changes > 64 {
                 return Err(at(&area.path, "NEXT scene changes exceed supported depth"));
             }
         };
@@ -599,6 +827,7 @@ impl Session {
             }
         }
         view["party_visible"] = json!(state.party_visible);
+        state.captures.write_epoch(&mut view);
         state.write_background_view(&mut view);
         if let Some(battle) = state.battle.clone().filter(|_| !finished) {
             view["battle"] = state
@@ -663,6 +892,13 @@ impl Session {
                 }
             } else {
                 state.inn_state.party.write_view(&mut view);
+                state
+                    .inn_state
+                    .party
+                    .write_inspector_conditions(&mut view, &state.status);
+            }
+            if !state.party_visible {
+                Party::hide_inspector_profiles(&mut view);
             }
         }
         if !finished
@@ -721,7 +957,38 @@ impl Session {
         state.sounds.clear();
         if state.classic || self.next_source.is_some() {
             if let Some(pending) = &mut pending {
-                pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
+                if !matches!(
+                    pending.input,
+                    PendingInput::Wait(..) | PendingInput::Capture(..)
+                ) {
+                    pending.checkpoint_view = Some(next_checkpoint::checkpoint_view(&view));
+                }
+            }
+        }
+        if let Some(pending) = &mut pending {
+            if matches!(&pending.input, PendingInput::Capture(capture, _) if capture.plan.is_playback() || capture.plan.awaits_backdrop())
+            {
+                let mut snapshot = view.clone();
+                let object = snapshot.as_object_mut().unwrap();
+                for key in [
+                    "bgm",
+                    "sounds",
+                    "audio",
+                    "embedded_sounds",
+                    "visual_events",
+                    "movements",
+                    "waits_ms",
+                    "effect_booster_overlay",
+                    "effect_booster_sound",
+                    "effect_booster_clear_overlay",
+                    "capture_kind",
+                    "capture_id",
+                    "capture_mode",
+                    "capture_paths",
+                ] {
+                    object.remove(key);
+                }
+                pending.checkpoint_view = Some(snapshot);
             }
         }
         self.state = state;
@@ -821,6 +1088,9 @@ impl EventState {
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
             visual_playback: None,
+            yield_waits: false,
+            capture_stage: false,
+            captures: Default::default(),
             waits_ms: Vec::new(),
             backgrounds,
             moved_menu_cards: HashMap::new(),

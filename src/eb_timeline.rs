@@ -1,0 +1,396 @@
+//! Bounded, acknowledged JPY1 temporary drawing. The scenario only resumes after the last frame.
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{json, Value};
+
+use crate::effect_booster::Image;
+use crate::jpdc::{HEIGHT, WIDTH};
+
+type Result<T> = std::result::Result<T, String>;
+const FRAME_LIMIT: usize = 128;
+const PNG_LIMIT: usize = 8 * 1024 * 1024;
+const MAX_MOTION_STEPS: usize = 2048;
+const DRAW_PIXEL_LIMIT: u32 = 32 * 1024 * 1024;
+const MAX_WAV_TOTAL: usize = 4 * 1024 * 1024;
+
+struct Frame {
+    id: u64,
+    wait_ms: u32,
+    click: bool,
+    overlay: Option<Value>,
+    wav_b64: Option<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Plan {
+    frames: Rc<Vec<Frame>>,
+    index: usize,
+    use_backdrop: bool,
+}
+
+impl Plan {
+    pub(crate) fn view(&self) -> Value {
+        let frame = &self.frames[self.index];
+        let mut view = json!({
+            "phase":"effect_booster_playback", "finished":false, "can_save":false,
+            "effect_booster_frame_id":frame.id,
+            "effect_booster_wait_ms":frame.wait_ms,
+            "effect_booster_wait_requires_click":frame.click,
+        });
+        match &frame.overlay {
+            Some(Value::Null) => view["effect_booster_clear_overlay"] = true.into(),
+            Some(overlay) => view["effect_booster_overlay"] = overlay.clone(),
+            None => {}
+        }
+        if let Some(wav) = &frame.wav_b64 {
+            view["effect_booster_sound"] = json!({"wav_b64":wav});
+        }
+        if self.use_backdrop {
+            view["effect_booster_backdrop"] = true.into();
+        }
+        view
+    }
+
+    pub(crate) fn acknowledge(&mut self, id: u64, clicked: bool) -> Result<bool> {
+        let frame = &self.frames[self.index];
+        if frame.id != id {
+            return Err("stale or unknown EffectBooster frame ID".into());
+        }
+        if frame.click && !clicked {
+            return Err("EffectBooster frame requires explicit click acknowledgement".into());
+        }
+        if self.index + 1 == self.frames.len() {
+            return Ok(true);
+        }
+        self.index += 1;
+        Ok(false)
+    }
+}
+
+pub(crate) struct Builder {
+    backdrop: Option<Image>,
+    permanent: Image,
+    transient: Option<Image>,
+    frames: Vec<Frame>,
+    last_position: [i32; 2],
+    encoded: usize,
+    audio_bytes: usize,
+    remaining_draw_pixels: u32,
+}
+
+impl Builder {
+    pub(crate) fn new(backdrop: Option<Image>) -> Self {
+        Self {
+            permanent: backdrop.clone().unwrap_or_else(|| Image {
+                w: WIDTH,
+                h: HEIGHT,
+                rgba: vec![0; (WIDTH * HEIGHT * 4) as usize],
+            }),
+            backdrop,
+            transient: None,
+            frames: Vec::new(),
+            last_position: [0, 0],
+            encoded: 0,
+            audio_bytes: 0,
+            remaining_draw_pixels: DRAW_PIXEL_LIMIT,
+        }
+    }
+
+    pub(crate) fn has_backdrop(&self) -> bool {
+        self.backdrop.is_some()
+    }
+
+    pub(crate) fn capture_pixels(&self) -> Result<(&[u8], &[u8])> {
+        let backdrop = self
+            .backdrop
+            .as_ref()
+            .ok_or("missing JPDC logical backdrop")?;
+        Ok((
+            &backdrop.rgba,
+            &self.transient.as_ref().unwrap_or(&self.permanent).rgba,
+        ))
+    }
+
+    pub(crate) fn finish(self) -> Option<Plan> {
+        (!self.frames.is_empty()).then(|| Plan {
+            frames: Rc::new(self.frames),
+            index: 0,
+            use_backdrop: self.backdrop.is_some(),
+        })
+    }
+
+    pub(crate) fn new_recipe(&mut self, carry_temporal: bool) {
+        // Positions are recipe-local; the temporal canvas itself belongs to the background change.
+        self.last_position = [0, 0];
+        if let Some(transient) = self.transient.take() {
+            if self.backdrop.is_none() || carry_temporal {
+                self.permanent = transient;
+            }
+        }
+    }
+
+    pub(crate) fn sound(&mut self, wav: &[u8]) -> Result<()> {
+        self.audio_bytes = self
+            .audio_bytes
+            .checked_add(wav.len())
+            .filter(|bytes| *bytes <= MAX_WAV_TOTAL)
+            .ok_or("EffectBooster timeline WAV byte limit exceeded")?;
+        // A sound-only frame retains the last shown overlay without recoding its PNG.
+        self.push(0, None, Some(base64(wav)))
+    }
+
+    pub(crate) fn add(&mut self, command: Draw<'_>) -> Result<()> {
+        let Draw {
+            animation,
+            wait,
+            image,
+            position,
+            movement,
+            default,
+            clip,
+            speed,
+            paint,
+        } = command;
+        if animation == 4 {
+            return if wait != 0 { self.record(wait) } else { Ok(()) };
+        }
+        let mut goal = position.unwrap_or(if movement.is_some() {
+            self.last_position
+        } else {
+            default
+        });
+        if let Some([dx, dy]) = movement {
+            goal = [goal[0].saturating_add(dx), goal[1].saturating_add(dy)];
+        }
+        let clip = clip.unwrap_or([0, 0, WIDTH as i32, HEIGHT as i32]);
+        if speed == 0 {
+            self.draw(animation, image, goal, clip, paint)?;
+            return self.record(wait);
+        }
+        let mut current = self.last_position;
+        let mut subframes = 0;
+        for _ in 0..MAX_MOTION_STEPS {
+            if current == goal {
+                self.last_position = current;
+                return Ok(());
+            }
+            current = motion_step(current, goal, speed);
+            if !(1..8).contains(&wait) {
+                self.draw(animation, image, current, clip, paint)?;
+                self.record(wait)?;
+            } else if subframes >= 8 {
+                self.draw(animation, image, current, clip, paint)?;
+                self.record(wait * 8)?;
+                subframes %= 8;
+            } else {
+                // Reboot accumulates intermediate positions for animation=1, but
+                // modes 2/3 only replace their transient layer on published frames.
+                if animation == 1 {
+                    self.draw(animation, image, current, clip, paint)?;
+                }
+                subframes += 1;
+            }
+        }
+        if current == goal {
+            self.last_position = current;
+            Ok(())
+        } else {
+            Err("EffectBooster speed movement step limit exceeded".into())
+        }
+    }
+
+    fn draw(
+        &mut self,
+        animation: i32,
+        image: Option<&Image>,
+        [x, y]: [i32; 2],
+        clip: [i32; 4],
+        paint: i32,
+    ) -> Result<()> {
+        self.transient = None;
+        let Some((clipped, cx, cy)) = image.and_then(|image| clip_image(image, x, y, clip)) else {
+            return Ok(());
+        };
+        self.remaining_draw_pixels = self
+            .remaining_draw_pixels
+            .checked_sub(clipped.w * clipped.h)
+            .ok_or("EffectBooster temporary drawing pixel budget exceeded")?;
+        if animation == 1 {
+            self.permanent.blit(&clipped, cx, cy, paint);
+        } else {
+            let mut transient = self.permanent.clone();
+            transient.blit(&clipped, cx, cy, paint);
+            self.transient = Some(transient);
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, wait: i32) -> Result<()> {
+        let canvas = self.transient.as_ref().unwrap_or(&self.permanent);
+        // Publish only the resulting changed pixels on top of the unchanged client scene.
+        // Sending the entire captured stage in every frame would duplicate unrelated pixels.
+        let delta;
+        let canvas = if let Some(backdrop) = &self.backdrop {
+            delta = Image {
+                w: WIDTH,
+                h: HEIGHT,
+                rgba: canvas
+                    .rgba
+                    .chunks_exact(4)
+                    .zip(backdrop.rgba.chunks_exact(4))
+                    .flat_map(|(pixel, prior)| {
+                        if pixel == prior {
+                            [0; 4]
+                        } else {
+                            [pixel[0], pixel[1], pixel[2], pixel[3]]
+                        }
+                    })
+                    .collect(),
+            };
+            &delta
+        } else {
+            canvas
+        };
+        let mut bounds = [WIDTH as i32, HEIGHT as i32, -1, -1];
+        for (i, _) in canvas
+            .rgba
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, p)| p[3] > 0)
+        {
+            let (x, y) = (i as i32 % WIDTH as i32, i as i32 / WIDTH as i32);
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        let overlay = if bounds[2] < bounds[0] {
+            Value::Null
+        } else {
+            let [x, y, r, b] = bounds;
+            let (image, _, _) = clip_image(canvas, 0, 0, [x, y, r - x + 1, b - y + 1]).unwrap();
+            let png = image.png()?;
+            self.encoded = self
+                .encoded
+                .checked_add(png.len())
+                .filter(|n| *n <= PNG_LIMIT)
+                .ok_or("EffectBooster timeline exceeds total encoded image limit")?;
+            json!({ "x":x, "y":y, "width":image.w, "height":image.h, "png_b64": base64(&png) })
+        };
+        self.push(wait, Some(overlay), None)
+    }
+
+    fn push(&mut self, wait: i32, overlay: Option<Value>, wav_b64: Option<String>) -> Result<()> {
+        if self.frames.len() >= FRAME_LIMIT || wait > 60_000 {
+            return Err("EffectBooster timeline frame or delay limit exceeded".into());
+        }
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.frames.push(Frame {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            wait_ms: wait.max(0) as u32,
+            click: wait < 0,
+            overlay,
+            wav_b64,
+        });
+        Ok(())
+    }
+}
+
+pub(crate) struct Draw<'a> {
+    pub(crate) animation: i32,
+    pub(crate) wait: i32,
+    pub(crate) image: Option<&'a Image>,
+    pub(crate) position: Option<[i32; 2]>,
+    pub(crate) movement: Option<[i32; 2]>,
+    pub(crate) default: [i32; 2],
+    pub(crate) clip: Option<[i32; 4]>,
+    pub(crate) speed: u8,
+    pub(crate) paint: i32,
+}
+
+fn motion_step(start: [i32; 2], goal: [i32; 2], speed: u8) -> [i32; 2] {
+    let difference = [
+        f64::from(goal[0]) - f64::from(start[0]),
+        f64::from(goal[1]) - f64::from(start[1]),
+    ];
+    let distance = difference[0].hypot(difference[1]);
+    if distance <= f64::from(speed) {
+        return goal;
+    }
+    let scale = f64::from(speed) / distance;
+    std::array::from_fn(|axis| {
+        let target = i64::from(start[axis]) + (difference[axis] * scale).round_ties_even() as i64;
+        target.clamp(
+            i64::from(start[axis].min(goal[axis])),
+            i64::from(start[axis].max(goal[axis])),
+        ) as i32
+    })
+}
+
+fn clip_image(
+    image: &Image,
+    x: i32,
+    y: i32,
+    [cx, cy, cw, ch]: [i32; 4],
+) -> Option<(Image, i32, i32)> {
+    let (left, top) = (x.max(cx).max(0), y.max(cy).max(0));
+    let (right, bottom) = (
+        x.saturating_add(image.w as i32)
+            .min(cx.saturating_add(cw))
+            .min(WIDTH as i32),
+        y.saturating_add(image.h as i32)
+            .min(cy.saturating_add(ch))
+            .min(HEIGHT as i32),
+    );
+    if left >= right || top >= bottom {
+        return None;
+    }
+    let (w, h) = ((right - left) as u32, (bottom - top) as u32);
+    Some((
+        image.map(w, h, |xx, yy| {
+            ((left - x) as u32 + xx, (top - y) as u32 + yy)
+        }),
+        left,
+        top,
+    ))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for b in bytes.chunks(3) {
+        let (x, y, z) = (b[0], *b.get(1).unwrap_or(&0), *b.get(2).unwrap_or(&0));
+        for a in [x >> 2, (x & 3) << 4 | y >> 4] {
+            out.push(CHARS[a as usize] as char);
+        }
+        out.push(if b.len() >= 2 {
+            CHARS[((y & 15) << 2 | z >> 6) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if b.len() >= 3 {
+            CHARS[(z & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    #[test]
+    fn speed_is_distance_and_snaps_to_the_goal() {
+        assert_eq!(motion_step([0, 0], [6, 8], 5), [3, 4]);
+        assert_eq!(motion_step([3, 4], [6, 8], 5), [6, 8]);
+        assert_eq!(motion_step([6, 8], [3, -2], 5), [5, 3]);
+        assert_eq!(
+            motion_step([i32::MIN, 0], [i32::MAX, 0], 255),
+            [i32::MIN + 255, 0]
+        );
+    }
+}

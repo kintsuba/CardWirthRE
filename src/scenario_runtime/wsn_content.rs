@@ -378,6 +378,7 @@ pub(super) fn read_card(
         statuses(Some(node)).any(|name| name == "Unconscious")
     });
     let effect = CardEffect {
+        visual: event_effect::EffectVisual::from_wsn(text(props, "VisualEffect")),
         target: match text(props, "Target") {
             "" | "None" => 0,
             "User" => 1,
@@ -424,6 +425,7 @@ pub(super) fn read_card(
         self_heal: None,
     };
     Ok(CombatCard {
+        authored_by: None,
         selection: CardSelection {
             wsn: Some(WsnCardScope {
                 scenario,

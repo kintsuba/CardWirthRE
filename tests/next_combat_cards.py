@@ -37,14 +37,14 @@ def life_motion(action, value, mode=1):
     return bytes([0, 8, 4, 0, 0, 0, 0, action, mode]) + number(value)
 
 
-def effect(scope, motion, *children):
-    return next_node(11, children=children, payload=bytes([0, scope, 4, 2, 0, 0, 0, 1]) + motion)
+def effect(scope, motion, *children, visual=0):
+    return next_node(11, children=children, payload=bytes([0, scope, 4, 2, 0, 0, visual, 1]) + motion)
 
 
-def card(folder, kind, card_id, name, target, motion, *, uses=1, all_targets=False, events=(), keycodes=()):
+def card(folder, kind, card_id, name, target, motion, *, uses=1, all_targets=False, events=(), keycodes=(), visual=0):
     body = (bytes([128, 7, kind]) + number(0) + next_text(name) + compact(card_id)
             + next_text("TEXT\r\n戦闘カードの確認用です。")
-            + bytes([0, 2, 0, all_targets, target, 4, 2, 0, 0, 1]) + motion + bytes(5)
+            + bytes([0, 2, 0, all_targets, target, 4, 2, 0, visual, 1]) + motion + bytes(5)
             + compact(len(keycodes)) + b"".join(map(next_text, keycodes))
             + bytes(2) + next_text(folder.name) + next_text("令和版CardWirth")
             + compact(len(events)) + b"".join(map(tree, events)))
@@ -123,13 +123,13 @@ def verify_companion_fixture(summary):
 
 def write_fixture(folder):
     write_summary(folder, 70000, "仲間への回復、全体攻撃、使用時・死亡時イベント、召喚獣、逃走を確認します。")
-    (folder / "Item1.wid").write_bytes(card(folder, 3, 1, HEAL, 2, life_motion(0, 0, 2)))
+    (folder / "Item1.wid").write_bytes(card(folder, 3, 1, HEAL, 2, life_motion(0, 0, 2), visual=1))
     (folder / "Item2.wid").write_bytes(card(
-        folder, 3, 2, ATTACK, 3, life_motion(1, 500), all_targets=True,
+        folder, 3, 2, ATTACK, 3, life_motion(1, 500), all_targets=True, visual=2,
         events=[next_message("攻撃カードの使用時イベントです。")], keycodes=["訓練攻撃"],
     ))
     pending = next_message("全員が負傷しています。傷薬で仲間一人を治し、一斉攻撃のカードを戦闘で使ってください。")
-    pending = effect(2, life_motion(1, 8), pending)
+    pending = effect(2, life_motion(1, 8), pending, visual=3)
     for item_id in (2, 1):
         pending = next_node(27, children=[pending], payload=bytes([item_id, 1, 2]))
     write_next_area(folder, pending, [
@@ -159,7 +159,7 @@ def write_fixture(folder):
 
 
 def verify_fixture(summary):
-    start = dict(command="start", path=str(summary), party_size=2, member_levels=[2, 2],
+    start = dict(command="start", path=str(summary), visual_playback=True, party_size=2, member_levels=[2, 2],
                  member_names=["先頭", "二人目"])
     use = dict(command="use_item", member_slot=0, item_index=0)
     enter = dict(command="click", id=0)
@@ -172,10 +172,28 @@ def verify_fixture(summary):
     assert "invalid card target" in replies[2]["error"], replies
     results = [reply["result"] for reply in replies if "result" in reply]
     ready, healed, combat = results[1:4]
+    def visuals(view):
+        return [event for event in view.get("visual_events", []) if event["kind"] == "card_effect"]
+
+    assert visuals(results[0]) == [
+        dict(kind="card_effect", style="vertical", outcome="applied", target=dict(side="party", id=id))
+        for id in (0, 1)
+    ], results[0]
+    assert visuals(healed) == [
+        dict(kind="card_effect", style="reverse", outcome="applied", target=dict(side="party", id=1))
+    ], healed
+    assert not visuals(ready) and not visuals(combat)
     assert ready["members"][0]["items"][0]["target"] == "ally", ready
     assert healed["skill_members"][0]["hp"] == ready["skill_members"][0]["hp"], healed
     assert healed["skill_members"][1]["hp"] == healed["skill_members"][1]["max_hp"], healed
-    assert combat["battle_hands"][0][1]["name"] == ATTACK, combat
+    recovered, = healed["item_used"]["targets"]
+    assert recovered["target"] == dict(side="party", id=1)
+    assert recovered["outcome"] == "applied" and recovered["hp_recovered"] > 0, recovered
+    hand = combat["battle_hands"][0][1]
+    assert hand["name"] == ATTACK, combat
+    assert hand["description"] == "戦闘カードの確認用です。"
+    assert hand["scenario"] == summary.parent.name and hand["author"] == "令和版CardWirth"
+    assert "image" not in hand
     assert all(bytes(enemy["image"]) == classic_image()[4:] and "hp" not in enemy
                for enemy in combat["battle"]["enemies"]), combat
     assert len(results) == len(replies) - 1, [r["error"] for r in replies if "error" in r]
@@ -188,8 +206,24 @@ def verify_fixture(summary):
     won = results[-2]
     assert won["battle_result"] == "victory", won
     assert not won["members"][0].get("items"), won
-    assert any(action["card"]["name"] == ATTACK and len(action["targets"]) == 2
-               for result in results for action in result.get("battle_actions", [])), results
+    attacks = [action for result in results for action in result.get("battle_actions", [])
+               if action["card"]["name"] == ATTACK]
+    attack, = attacks
+    assert [entry["target"] for entry in attack["targets"]] == [
+        dict(side="enemy", id=0), dict(side="enemy", id=1),
+    ]
+    assert all(entry["outcome"] == "applied" and entry["damage"] > 0
+               for entry in attack["targets"]), attack
+    def enemy_visuals(result):
+        return [event for event in visuals(result) if event["target"]["side"] == "enemy"]
+
+    assert [event for result in results[6:] for event in enemy_visuals(result)] == [
+        dict(kind="card_effect", style="horizontal", outcome="applied", target=dict(side="enemy", id=id))
+        for id in (0, 1)
+    ], results[6:]
+    assert [len(enemy_visuals(result)) for result in results[6:11]] == [0, 0, 0, 1, 1], results[6:11]
+    no_playback, = engine_requests(dict(start, visual_playback=False))
+    assert "visual_events" not in no_playback, no_playback
 
     *_, after_round, escape, arrival, area = engine_requests(
         start, CHOOSE, dict(enter, id=1), CHOOSE, exchange_first, exchange_second,
@@ -198,6 +232,10 @@ def verify_fixture(summary):
     )
     logged = [action["card"]["name"] for action in after_round["battle_actions"]]
     assert logged.count(BEAST) == 2 and logged.count(ENEMY_ITEM) == 1, logged
+    assert sorted(
+        event["target"]["id"] for event in visuals(after_round)
+        if event["style"] == "reverse" and event["target"]["side"] == "party"
+    ) == [0, 1], after_round
     assert escape["message"] == "逃走イベントです。", escape
     assert arrival["message"] == "逃走イベントで訓練場を出ました。", arrival
     assert area["phase"] == "area" and "battle" not in area, area
@@ -243,6 +281,22 @@ def classic_combat_menu(name, action, x, image):
     return (b"\0" + image + field(name) + number(40000) + field("")
             + number(1) + classic_event(1, action) + field("") + number(100)
             + number(x) + number(140) + field(""))
+
+
+def verify_classic_effect_visual(folder):
+    write_summary(folder, 40000, "Classic card visual regression.")
+    damage = bytes([0, 8, 5, 0, 0, 0, 0, 1, 1]) + number(2)
+    action = classic_effect(2, [damage], classic_message("Classic effect follows."),
+                            visual=1)
+    write_classic_area(folder, action, [])
+    first, area = engine_requests(dict(command="start", path=str(folder / "Summary.wsm"),
+                                       member_levels=[2], visual_playback=True), CHOOSE)
+    assert first["message"] == "Classic effect follows.", first
+    assert first["visual_events"] == [
+        dict(kind="card_effect", style="reverse", outcome="applied",
+             target=dict(side="party", id=0))
+    ], first
+    assert not area["visual_events"], area
 
 
 def write_classic_fixture(folder, *, check_packages=False):
@@ -1563,7 +1617,9 @@ def verify_interaction_checkpoint(folder):
     _, _, entered = engine_requests(resume, CHOOSE, click)
     order["hand_index"] = next(i for i, card in enumerate(entered["battle_hands"][0])
                                if card["name"] == ATTACK)
-    _, _, _, selected, suspended = engine_requests(resume, CHOOSE, click, order, suspend)
+    # Keep the second member from defeating an enemy before the saved card is used.
+    exchange_second = dict(command="set_battle_action", member_slot=1, hand_index=0)
+    _, _, _, _, selected, suspended = engine_requests(resume, CHOOSE, click, exchange_second, order, suspend)
     assert selected["can_save"] and suspended["phase"] == "suspended"
     restored, usage = engine_requests(resume, dict(command="start_battle_round"))
     for key in ("battle_hands", "battle_orders", "battle", "members", "skill_members"):
@@ -1778,6 +1834,7 @@ if __name__ == "__main__":
             verify_fixture(write_fixture(Path(folder) / TITLE))
             verify_companion_fixture(write_companion_fixture(Path(folder) / COMPANION_TITLE))
             verify_classic_fixture(write_classic_fixture(Path(folder) / CLASSIC_TITLE, check_packages=True))
+            verify_classic_effect_visual(Path(folder) / "Classic Effect")
             verify_classic_item_grant(Path(folder) / "クラシック道具配布")
             verify_classic_information_cards(Path(folder) / "クラシック情報カード")
             verify_classic_branch_fixture(write_classic_branch_fixture(Path(folder) / "クラシック分岐"))

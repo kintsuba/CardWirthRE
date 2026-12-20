@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const VERSION: u32 = 2;
+const CAPTURE_VERSION: u32 = 3;
+const ORDERED_CAPTURE_VERSION: u32 = 4;
 
 // Keep scenario card records, so resuming uses the same bounded binary
 // parsers as normal play and does not deserialize an executable event tree.
@@ -478,13 +480,25 @@ enum SavedInput {
 
 #[derive(Deserialize, Serialize)]
 struct SavedPending {
+    #[serde(default, skip_serializing_if = "actions_zero")]
+    next_message_actions: usize,
     frames: Vec<SavedFrame>,
     input: SavedInput,
     view: Value,
 }
 
+fn actions_zero(actions: &usize) -> bool {
+    *actions == 0
+}
+
 impl SavedPending {
     fn capture(state: &EventState, area: &Area, pending: &Pending) -> Result<Self, String> {
+        if matches!(
+            pending.input,
+            PendingInput::Wait(..) | PendingInput::Capture(..)
+        ) {
+            return Err("cannot suspend during an active presentation boundary".into());
+        }
         let frames = pending
             .frames
             .iter()
@@ -533,8 +547,12 @@ impl SavedPending {
                 index_node(&last.roots, node).ok_or("missing NEXT member selection node")?,
             ),
             PendingInput::SkillLearning(learning) => SavedInput::Skill(learning.clone()),
+            PendingInput::Wait(..) | PendingInput::Capture(..) => {
+                unreachable!("presentation boundaries are not checkpointed")
+            }
         };
         Ok(Self {
+            next_message_actions: pending.next_message_actions,
             frames,
             input,
             view: pending
@@ -629,11 +647,18 @@ impl SavedPending {
             PendingInput::Message(_) => "message",
             PendingInput::MemberSelection(..) => "member_selection",
             PendingInput::SkillLearning(_) => "skill_learning",
+            PendingInput::Wait(..) | PendingInput::Capture(..) => {
+                unreachable!("presentation boundaries are not checkpointed")
+            }
         };
         if self.view["phase"] != expected {
             return Err("invalid NEXT interaction display phase".into());
         }
+        if self.next_message_actions > super::event_loop::NEXT_EVENT_ACTION_LIMIT {
+            return Err("invalid NEXT checkpoint action count".into());
+        }
         Ok(Pending {
+            next_message_actions: self.next_message_actions,
             input,
             frames,
             checkpoint_view: Some(checkpoint_view(&self.view)),
@@ -657,6 +682,8 @@ pub(super) fn checkpoint_view(view: &Value) -> Value {
             "movements",
             "inn_saved",
             "can_accept_defeat",
+            "effect_booster_epoch",
+            "effect_booster_aliases",
         ] {
             fields.remove(key);
         }
@@ -761,6 +788,8 @@ struct Checkpoint {
     activation: Option<card_play::SavedActivation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_card: Option<WsnSelectedCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    captures: Option<crate::jpdc::SavedCaptures>,
 }
 
 impl Session {
@@ -782,7 +811,10 @@ impl Session {
                 .as_ref()
                 .is_none_or(|card| card.next_source.is_some() && pending.is_some())
             && if let Some(pending) = pending {
-                pending.frames.iter().all(|frame| {
+                !matches!(
+                    pending.input,
+                    PendingInput::Wait(..) | PendingInput::Capture(..)
+                ) && pending.frames.iter().all(|frame| {
                     FrameSource::capture(area, state, frame).is_some()
                         && !matches!(frame.next, Some(Continuation::Effect(_)))
                 })
@@ -817,8 +849,18 @@ impl Session {
             .inn
             .as_mut()
             .ok_or("saving an adventure requires inn_path")?;
+        let captures = state.captures.checkpoint(&state.summary)?;
         let checkpoint = Checkpoint {
-            version: VERSION,
+            version: if captures
+                .as_ref()
+                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+            {
+                ORDERED_CAPTURE_VERSION
+            } else if captures.is_some() {
+                CAPTURE_VERSION
+            } else {
+                VERSION
+            },
             summary: state
                 .summary
                 .canonicalize()
@@ -892,17 +934,22 @@ impl Session {
                 .map(|card| card_play::SavedActivation::capture(state, card))
                 .transpose()?,
             selected_card: state.wsn_selected_card.clone(),
+            captures,
         };
         inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
     }
 }
 
-pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> {
+pub(crate) fn resume_next(
+    inn: Inn,
+    enable_visual_playback: bool,
+) -> Result<(Session, String, Value), String> {
     // Check the checkpoint version before decoding fields of this version.
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved NEXT adventure")?;
-    if !matches!(value["version"].as_u64(), Some(1 | 2)) {
+    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
+    {
         return Err("unsupported NEXT checkpoint version".into());
     }
     let mut checkpoint: Checkpoint = serde_json::from_value(value.clone())
@@ -910,8 +957,20 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
     if !checkpoint.summary.is_absolute() {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
     }
+    if matches!(
+        checkpoint.version,
+        CAPTURE_VERSION | ORDERED_CAPTURE_VERSION
+    ) != checkpoint.captures.is_some()
+        || (checkpoint.version == ORDERED_CAPTURE_VERSION)
+            != checkpoint
+                .captures
+                .as_ref()
+                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+    {
+        return Err("invalid JPDC NEXT checkpoint version".into());
+    }
     let next_source = source_revision(&checkpoint.summary)?;
-    if checkpoint.version == VERSION && checkpoint.source_revision != Some(next_source) {
+    if checkpoint.version >= VERSION && checkpoint.source_revision != Some(next_source) {
         return Err("NEXT scenario records have changed since the adventure was suspended".into());
     }
     let summary = scenario::inspect(&checkpoint.summary)?;
@@ -1005,7 +1064,10 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
         }
         state.battle_round = aftermath;
     }
-    state.visual_playback = checkpoint.visual_playback.then(Vec::new);
+    state.visual_playback = (checkpoint.visual_playback || enable_visual_playback).then(Vec::new);
+    if let Some(captures) = checkpoint.captures.take() {
+        state.captures = captures.restore(&checkpoint.summary)?;
+    }
     state.selected = match checkpoint.selected {
         Some(Selected::Party(slot)) if usize::from(slot) < party_size => checkpoint.selected,
         Some(Selected::Enemy(index))
@@ -1056,6 +1118,7 @@ pub(crate) fn resume_next(inn: Inn) -> Result<(Session, String, Value), String> 
             .clone()
             .ok_or("missing NEXT interaction view")?;
         view["can_save"] = json!(!session.state.restrictions.save());
+        session.state.captures.write_epoch(&mut view);
         if !checkpoint.music.is_empty() {
             view["bgm"] = json!([checkpoint.music]);
         }

@@ -111,8 +111,9 @@ pub(super) fn read_next_cast_card(
     let description = text(input, "NEXT cast card description")?.replace("\r\n", "\n");
     let effect = read_card_effect(input, 0)?;
     let rarity = take(input, 2, "NEXT cast card rarity and options")?[0];
-    text(input, "NEXT cast card scenario")?;
-    text(input, "NEXT cast card author")?;
+    let scenario = text(input, "NEXT cast card scenario")?;
+    let author = text(input, "NEXT cast card author")?;
+    let authored_by = (!scenario.is_empty() || !author.is_empty()).then_some([scenario, author]);
     let events = read_card_events(input)?;
     byte(input, "NEXT cast card hold flag")?;
     let first = number(input, "NEXT cast card parameter")?;
@@ -146,6 +147,7 @@ pub(super) fn read_next_cast_card(
         _ => return Err("unsupported NEXT cast card kind".into()),
     };
     Ok(CombatCard {
+        authored_by,
         description,
         selection: CardSelection {
             wsn: None,
@@ -438,7 +440,26 @@ fn tree_at_depth(input: &mut &[u8], embedded_depth: u8) -> Result<Roots, String>
     let count = count
         .checked_sub(0x0700_0000)
         .ok_or("unsupported NEXT event root version")?;
-    (0..count).map(|_| node(input, embedded_depth)).collect()
+    read_roots(input, embedded_depth, count, MAX_EVENT_TREE_NODES)
+}
+
+// WID encodes an ordinary sequential event as nested single-child nodes.
+// Bound total structural work instead of rejecting a long sequence as recursion.
+const MAX_EVENT_TREE_NODES: usize = 16_384;
+const EVENT_TREE_BUDGET_ERROR: &str = "NEXT event tree exceeds supported node count";
+
+fn read_roots(
+    input: &mut &[u8],
+    embedded_depth: u8,
+    count: u32,
+    mut remaining_nodes: usize,
+) -> Result<Roots, String> {
+    if count as usize > remaining_nodes {
+        return Err(EVENT_TREE_BUDGET_ERROR.into());
+    }
+    (0..count)
+        .map(|_| node(input, embedded_depth, &mut remaining_nodes))
+        .collect()
 }
 
 pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
@@ -583,6 +604,7 @@ pub(super) fn read_beast_record(
     Ok((
         id,
         CombatCard {
+            authored_by: None,
             description,
             selection: CardSelection {
                 wsn: None,
@@ -626,16 +648,18 @@ pub(super) fn read_card_effect(
         .try_into()
         .unwrap();
     let success_rate = signed_number(input, "NEXT card success rate")?;
-    byte(input, "NEXT card visual")?;
+    let visual = event_effect::EffectVisual::from_binary(byte(input, "NEXT card visual")?);
     let motions = read_motions(input, embedded_depth)?;
     let mut self_heal = match (options, motions.as_slice()) {
         // Non-spell, single target (user), untyped effect, guaranteed success.
         (
             [0, 0, 1, 4, 2],
-            [Some(AttributedMotion {
-                element: MotionElement::All,
-                motion: CharacterMotion::Heal(amount),
-            })],
+            [
+                Some(AttributedMotion {
+                    element: MotionElement::All,
+                    motion: CharacterMotion::Heal(amount),
+                }),
+            ],
         ) => Some(*amount),
         _ => None,
     };
@@ -670,11 +694,16 @@ pub(super) fn read_card_effect(
         effect_sound,
         keycodes,
         self_heal,
+        visual,
     })
 }
 
 // CWXEditor core/cwx/cwl.d readContent: node properties follow the children.
-fn node(input: &mut &[u8], embedded_depth: u8) -> Result<Rc<Node>, String> {
+fn node(
+    input: &mut &[u8],
+    embedded_depth: u8,
+    remaining_nodes: &mut usize,
+) -> Result<Rc<Node>, String> {
     struct PendingNode {
         opcode: u8,
         name: String,
@@ -700,9 +729,9 @@ fn node(input: &mut &[u8], embedded_depth: u8) -> Result<Rc<Node>, String> {
             continue;
         }
 
-        if pending.len() >= 128 {
-            return Err("NEXT content tree exceeds supported depth".into());
-        }
+        *remaining_nodes = remaining_nodes
+            .checked_sub(1)
+            .ok_or(EVENT_TREE_BUDGET_ERROR)?;
         let opcode = byte(input, "NEXT content opcode")?;
         let name = decode(read_field(input, "NEXT content name")?)?;
         let count = u32::from_le_bytes(take(input, 4, "NEXT child count")?.try_into().unwrap());
@@ -1079,7 +1108,7 @@ fn read_effect(input: &mut &[u8], embedded_depth: u8) -> Result<Action, String> 
     let options = take(input, 3, "NEXT effect options")?;
     let success_rate = signed_number(input, "NEXT effect success rate")?;
     let sound = read_effect_sound(input)?;
-    byte(input, "NEXT effect visual")?;
+    let visual = event_effect::EffectVisual::from_binary(byte(input, "NEXT effect visual")?);
     let motions = read_motions(input, embedded_depth)?;
     if matches!(options, [0..=3, 0..=4, 0..=2]) && !motions.is_empty() {
         if let Some(motions) = motions.into_iter().collect() {
@@ -1095,6 +1124,7 @@ fn read_effect(input: &mut &[u8], embedded_depth: u8) -> Result<Action, String> 
                 sound,
                 check,
                 attribute: EffectAttribute::ALL[options[1] as usize],
+                visual,
             });
         }
     }
@@ -1523,23 +1553,34 @@ mod tests {
     }
 
     #[test]
-    fn reads_deep_content_without_exceeding_the_depth_limit() {
+    fn parses_long_next_event_chain_and_bounds_all_roots() {
         let header = |children: u32| {
             let mut bytes = vec![0];
             bytes.extend(0_u32.to_le_bytes());
             bytes.extend((70_000 + children).to_le_bytes());
             bytes
         };
-        let mut bytes = header(1).repeat(127);
+        // A long opening sequence and its short sibling root share one input budget.
+        let mut bytes = header(1).repeat(511);
+        bytes.extend(header(0));
         bytes.extend(header(0));
         let mut input = bytes.as_slice();
-        node(&mut input, 0).unwrap();
+        let roots = read_roots(&mut input, 0, 2, MAX_EVENT_TREE_NODES).unwrap();
         assert!(input.is_empty());
-
-        let too_deep = [header(1), bytes].concat();
+        let mut count = 1;
+        let mut node = &roots[0];
+        while let [child] = node.children.as_slice() {
+            count += 1;
+            node = child;
+        }
+        assert_eq!(count, 512);
+        assert!(roots[1].children.is_empty());
+        drop(roots);
         assert_eq!(
-            node(&mut too_deep.as_slice(), 0).err().as_deref(),
-            Some("NEXT content tree exceeds supported depth")
+            read_roots(&mut bytes.as_slice(), 0, 2, 512)
+                .err()
+                .as_deref(),
+            Some(EVENT_TREE_BUDGET_ERROR)
         );
     }
 
@@ -1584,6 +1625,9 @@ mod tests {
             embedded_sounds: Vec::new(),
             movements: Vec::new(),
             visual_playback: None,
+            yield_waits: false,
+            capture_stage: false,
+            captures: Default::default(),
             waits_ms: Vec::new(),
             backgrounds: Vec::new(),
             moved_menu_cards: HashMap::new(),
@@ -1601,13 +1645,54 @@ mod tests {
             backgrounds: Vec::new(),
             events: Vec::new(),
         };
-        let Outcome::Message(_, message) =
-            preview.walk(&mut vec![Frame::entry(nodes)], &area).unwrap()
+        let Outcome::Message(_, message) = preview
+            .walk(
+                &mut vec![Frame::entry(nodes)],
+                &area,
+                &mut Default::default(),
+            )
+            .unwrap()
         else {
             panic!("expected an opening message");
         };
         assert_eq!(message["message"], "a\nb");
         assert_eq!(message["choices"][0]["label"], "OK");
+        // Ordinary generated scenario event: many local links, but no caller frames.
+        let roots: Roots = (0..=80)
+            .map(|i| {
+                Rc::new(Node {
+                    name: i.to_string(),
+                    children: vec![],
+                    action: if i == 80 {
+                        Action::Start
+                    } else {
+                        Action::Local {
+                            target: (i + 1).to_string(),
+                            call: false,
+                            classic: false,
+                        }
+                    },
+                })
+            })
+            .collect();
+        for yield_waits in [false, true] {
+            preview.yield_waits = yield_waits;
+            let mut frame = Frame::entry(Rc::clone(&roots));
+            frame.depth = 63; // saved by an older engine after many tail transfers
+            let mut work = crate::script_wait::Work::default();
+            assert!(preview.walk(&mut vec![frame], &area, &mut work).is_ok());
+            assert_eq!(work.actions, 81);
+
+            // The same ordinary event must respect the current action budget in either mode.
+            work.actions = super::super::event_loop::NEXT_EVENT_ACTION_LIMIT;
+            let Err(error) =
+                preview.walk(&mut vec![Frame::entry(Rc::clone(&roots))], &area, &mut work)
+            else {
+                panic!("expected the action budget to be enforced");
+            };
+            assert_eq!(error, "NEXT event exceeds supported action count");
+        }
+
         for length in 0..bytes.len() {
             assert!(entry(&bytes[..length]).is_err());
         }

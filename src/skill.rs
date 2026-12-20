@@ -544,6 +544,43 @@ impl MemberStatus {
         }
     }
 
+    pub(crate) fn public_conditions(&self) -> Vec<&'static str> {
+        let mut labels = Vec::new();
+        for (condition, label) in [
+            (LifeStatus::Unconscious, "unconscious"),
+            (LifeStatus::HeavyInjured, "heavy_injured"),
+            (LifeStatus::Injured, "injured"),
+        ] {
+            if self.matches_life_status(condition) {
+                labels.push(label);
+                break;
+            }
+        }
+        for (condition, label) in [
+            (LifeStatus::Petrified, "petrified"),
+            (LifeStatus::Paralyzed, "paralyzed"),
+            (LifeStatus::Poisoned, "poisoned"),
+            (LifeStatus::Timed(TimedCondition::Bind), "bind"),
+            (LifeStatus::Timed(TimedCondition::Silence), "silence"),
+            (LifeStatus::Timed(TimedCondition::FaceUp), "face_up"),
+            (LifeStatus::Timed(TimedCondition::AntiMagic), "antimagic"),
+        ] {
+            if self.matches_life_status(condition) {
+                labels.push(label);
+            }
+        }
+        if let Some((kind, _)) = self.mentality {
+            labels.push(match kind {
+                Mentality::Sleep => "sleep",
+                Mentality::Confuse => "confuse",
+                Mentality::Overheat => "overheat",
+                Mentality::Brave => "brave",
+                Mentality::Panic => "panic",
+            });
+        }
+        labels
+    }
+
     pub(crate) fn restore_skill_uses(&self, member: &mut Member) -> Result<(), String> {
         for card in &mut member.skills {
             let skill = read_owned_skill(card)?;
