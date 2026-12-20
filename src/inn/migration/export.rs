@@ -1,6 +1,7 @@
 //! Write a new Py-Reboot inn from a saved, inactive adventure state.
 mod binary;
 mod managed_portraits;
+pub(crate) mod next_transfer;
 use super::*;
 use crate::event::{EquippedItem, SourceProfile, WsnItem};
 use crate::wsn_expression::Value as Variant;
@@ -426,17 +427,23 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     {
         return Err("書き出した宿の再読み込みで差異が見つかりました。".into());
     }
-    fs::create_dir(dst).map_err(|e| format!("{e}: cannot create Py export directory"))?;
-    // Publish Environment.xml last so incomplete output cannot be opened as an inn.
+    publish(dst, &out.files, "Environment.xml")?;
+    Ok(
+        json!({"format":"CardWirthPy","adventurers":out.people,"cards":out.cards,"files":out.files.len()}),
+    )
+}
+
+fn publish(dst: &Path, files: &Files, environment: &str) -> Result<(), String> {
+    fs::create_dir(dst).map_err(|e| format!("{e}: cannot create export directory"))?;
+    // Publish the environment record last so incomplete output cannot be opened as an inn.
     let mut created = Vec::new();
     let mut dirs = BTreeSet::new();
     let mut save = || -> io::Result<()> {
-        for key in out
-            .files
+        for key in files
             .keys()
-            .filter(|k| *k != "Environment.xml")
+            .filter(|k| *k != environment)
             .map(String::as_str)
-            .chain(["Environment.xml"])
+            .chain([environment])
         {
             let mut dir = dst.to_owned();
             for part in key
@@ -453,7 +460,7 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
             let path = dst.join(key);
             let mut file = File::create_new(&path)?;
             created.push(path);
-            file.write_all(&out.files[key])?;
+            file.write_all(&files[key])?;
         }
         Ok(())
     };
@@ -467,7 +474,5 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
         let _ = fs::remove_dir(dst);
         return Err(at(dst, e));
     }
-    Ok(
-        json!({"format":"CardWirthPy","adventurers":out.people,"cards":out.cards,"files":out.files.len()}),
-    )
+    Ok(())
 }

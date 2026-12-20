@@ -1155,6 +1155,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             req["directory"].as_str().ok_or("missing directory")?,
         )),
         Some("export_py_inn") => inn::migration::export::handle(&req),
+        Some("export_next_transfer_inn") => inn::migration::export::next_transfer::handle(&req),
         Some(command @ ("inspect_inn_import" | "import_inn")) => {
             inn::migration::handle(command, &req)
         }

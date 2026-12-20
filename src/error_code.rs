@@ -27,7 +27,7 @@ fn classify(message: &str) -> (&'static str, Value) {
         .map_or(message, |(_, reason)| reason);
     let code = match reason {
         "external portrait in Py export" => "inn.export_portrait",
-        "cannot create Py export directory" => "inn.export_destination",
+        "cannot create export directory" => "inn.export_destination",
         "取り込み時に保留したデータがあります。" => "inn.export_archive",
         "未対応のバイナリカードです。" | "カード固有の保存変数には未対応です。" | "カードの追加画像には未対応です。" => "inn.export_card",
         "unknown command" => "engine.unknown_command",

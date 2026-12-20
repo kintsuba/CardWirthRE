@@ -878,6 +878,16 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 
 絵柄、キーコード、使用時の能力値・対象・効果・持続時間、付帯召喚、召喚するカードを変換します。ファイル名だけの効果音はスキン側での解決に任せ、NEXTに内蔵されたWAV・OggはMaterialに保存します。カード内イベント、フォルダーを含む効果音の参照、未対応の形式や効果を検出すると宿全体の出力を中止します。カード名が判明しているバイナリカードの変換エラーでは、`inn.export_card` の `error_args.name` に名前を返します。
 
+### export_next_transfer_inn
+
+保存済みで冒険中ではない宿から、CardWirthNext 1.60の宿選択画面で読み込めるClassic移行用フォルダーを作ります。出力はNEXT独自形式ではありません。作成した宿フォルダーをNEXTの `Yado` にコピーして開くと、NEXT本体が変換します。出力先は未作成で、末尾のフォルダー名は宿と同じ名前にしてください。元の宿や既存フォルダーは上書きしません。
+
+```json
+{"version":1,"command":"export_next_transfer_inn","inn_path":"C:/REIWA/Inn/a.json","revision":"…","destination_path":"C:/Transfer/風の宿"}
+```
+
+成功時は `format: "ClassicTransfer"`、`target: "CardWirthNext"`、Classicの `version: 10` と `files`（出力ファイル数）を返します。対象は、移行元の冒険者情報を持つカードなしの宿です。パーティ・待機中の冒険者・アルバム、単一の埋め込み非圧縮24ビットBMP顔画像、資金、ゴシップ、済印を扱います。カード、Pyの保存変数、取り込み時の保留データや、別形式へ変換すると変わる記録があれば出力しません。NEXTから移行した宿で共有化済みのカードを、個人用バックパックに戻す機能はありません。
+
 ### inspect_inn_import と import_inn
 
 Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認した待機冒険者・パーティ・共有資金・所有カード・荷物袋・カード置場・済印・ゴシップ・アルバムに試験対応します。アルバムは顔画像・説明・称号・保存された能力値も引き継ぎます。未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。

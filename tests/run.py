@@ -23,6 +23,7 @@ SUITES = (
     "py_managed_portraits",
     "classic_inn_import",
     "next_inn_import",
+    "next_transfer_inn",
     "inspector",
     "enemy_owned_cards",
     "skill_roundtrip",
