@@ -306,7 +306,7 @@ fn omit_py_data(state: &mut InnState) -> Result<Vec<Value>, String> {
     counts[0] = state
         .wsn_scenario_variables
         .values()
-        .map(BTreeMap::len)
+        .map(|authors| authors.len().max(1))
         .sum();
     for (key, value) in &state.import_archive {
         let category = archive_category(key, value).ok_or_else(|| {

@@ -110,6 +110,16 @@ def run(root):
     expected = {"py_saved_variables": 1, "py_archived_variables": 1, "py_party_records": 1}
     assert {o["kind"]: o["count"] for o in found["result"]["omissions"]} == expected
     assert all(o["detail"] for o in found["result"]["omissions"])
+    empty_map = root / "empty-variables.json"
+    empty_data = json.loads(compatible_data)
+    empty_data["wsn_scenario_variables"]["空シナリオ"] = {}
+    empty_map.write_text(json.dumps(empty_data), encoding="utf-8")
+    empty_revision = result("inn_get", inn_path=str(empty_map))["revision"]
+    empty_preview = export(empty_map, empty_revision, refused, preview_only=True)
+    assert {o["kind"]: o["count"] for o in empty_preview["result"]["omissions"]} == {
+        **expected, "py_saved_variables": 2
+    } and not refused.exists()
+
     assert "error" in export(compatible, saved["revision"], refused) and not refused.exists()
     assert "error" in export(compatible, "stale", refused, allow_py_omissions=True) and not refused.exists()
     written = export(compatible, saved["revision"], refused, allow_py_omissions=True)
