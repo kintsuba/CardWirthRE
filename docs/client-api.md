@@ -863,6 +863,17 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 冒険を終えて宿の進行を保存するとき、取り消されていない恒久的な対象消去を宿からの削除と同じ保存で記録します。`＿消滅予約` のある冒険者、単なる戦闘不能、取り消された消去、冒険の中断・破棄、現役から待機への移動は記録しません。全滅を明示的に受け入れたときも記録します。加齢による永眠は対象外です。
 
+### export_py_inn
+
+保存済みの宿を試験的にPy-Reboot形式（dataVersion 1）で新しいフォルダーに書き出します。inn_get の revision と既存の親フォルダーを指定します。元の宿と手動セーブは変更しません。
+
+```json
+{"version":1,"command":"export_py_inn","inn_path":"C:/REIWA/Inn/a.json","revision":"…","destination_path":"C:/Transfer/風の宿"}
+{"version":1,"result":{"format":"CardWirthPy","adventurers":2,"cards":0,"files":6}}
+```
+
+adventurers は全パーティと待機中の合計、cards は所有カード・荷物袋・カード置場の合計、files は画像を含む出力数です。宿名、資金、済印、ゴシップ、対応する保存変数、アルバム、冒険者、パーティとXML形式のカードが対象です。手動セーブは含みません。カードの並び順やREIWAの内部IDは保持しません。冒険中、更新競合、既存の出力先、外部参照の顔画像、取り込み時の保留データ、バイナリ形式のカード、カード固有の保存変数、再読込時の警告や不一致などはエラーです。inn.export_portrait、inn.export_card、inn.export_archive、inn.export_destination はそれぞれ顔画像、カード、保留データ、出力先のエラーです。
+
 ### inspect_inn_import と import_inn
 
 Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認した待機冒険者・パーティ・共有資金・所有カード・荷物袋・済印に試験対応します。NEXTのアルバム、ゴシップ、移行元のカード置場など未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。

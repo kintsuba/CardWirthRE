@@ -1,6 +1,7 @@
 
 """Migration must never update the input or replace an existing inn."""
 import json
+import base64
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from engine_test_client import engine_requests
@@ -86,6 +87,42 @@ def run(root):
     assert "error" in create(partial,allow_partial=True) and old == out.read_bytes()
     bad.unlink()
     assert "result" in create(preview,inn_path=str(root/"complete.json"))
+    dest = root / "Py出力"
+    def export(source, rev):
+        return engine_requests(dict(command="export_py_inn", inn_path=str(source),
+                                    destination_path=str(dest), revision=rev))[0]
+
+    assert export(out, view["revision"])["error_code"] == "inn.export_archive" and not dest.exists()
+    full = root / "complete.json"
+    saved = json.loads(full.read_bytes())
+    saved["name"] = '宿<&>"'
+    pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    for who in [saved["party"]["members"][0], saved["adventurers"][0],
+                saved["waiting_parties"][0]["members"][0]]:
+        who["source_profile"]["portraits"] = [list(pixel)]
+    full.write_text(json.dumps(saved), encoding="utf-8")
+    original = full.read_bytes()
+    rev = engine_requests(dict(command="inn_get", inn_path=str(full)))[0]["result"]["revision"]
+    assert "error" in export(full, "stale") and not dest.exists()
+    result = export(full, rev)
+    assert result["result"]["cards"] == 7 and result["result"]["adventurers"] == 3, result
+    assert full.read_bytes() == original
+    content = (dest/"Environment.xml").read_bytes()
+    assert export(full, rev)["error_code"] == "inn.export_destination" and (dest/"Environment.xml").read_bytes() == content
+    again = engine_requests(dict(command="inspect_inn_import", source_path=str(dest)))[0]["result"]
+    assert not again["warnings"] and again["cards"] == 7 and again["album"] == 1
+    roundtrip = root / "roundtrip.json"
+    reply = engine_requests(dict(command="import_inn", source_path=str(dest),
+                                 inn_path=str(roundtrip), revision=again["revision"]))[0]
+    assert "result" in reply, reply
+    restored = json.loads(roundtrip.read_bytes())
+    for k in ("name", "shared_money", "gossips", "completion_stamps", "wsn_scenario_variables"):
+        assert restored[k] == saved[k], k
+    assert restored["party"]["money"] == 123 and len(restored["waiting_parties"]) == 1
+    assert restored["party"]["members"][0]["aptitudes"] == member["aptitudes"]
+    assert restored["party"]["members"][0]["source_profile"]["portraits"] == [list(pixel)]
+    inventory2 = engine_requests(dict(command="inn_inventory", inn_path=str(roundtrip)))[0]
+    assert inventory2["result"]["pockets"][0][0]["remaining_uses"] == 2
     write("Party/西/Party.xml",party.format("一"))
     assert "error" in inspect()
     src.rename(root/"renamed")

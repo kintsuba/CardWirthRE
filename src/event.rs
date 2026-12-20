@@ -459,7 +459,7 @@ impl InnateTraits {
 pub(crate) struct LifeAdjustment {
     level: u8,
     maximum: u32,
-    coefficient: f64,
+    pub(crate) coefficient: f64,
 }
 
 impl MemberAptitudes {

@@ -5,6 +5,7 @@ use roxmltree::Node;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 pub(crate) mod classic;
+pub(crate) mod export;
 mod py;
 
 const LIMIT: u64 = 128 * 1024 * 1024;

@@ -23,6 +23,10 @@ fn classify(message: &str) -> (&'static str, Value) {
         .rsplit_once(": ")
         .map_or(message, |(_, reason)| reason);
     let code = match reason {
+        "external portrait in Py export" => "inn.export_portrait",
+        "cannot create Py export directory" => "inn.export_destination",
+        "取り込み時に保留したデータがあります。" => "inn.export_archive",
+        "バイナリ形式のカードはPy形式に変換できません。" | "NEXTのバイナリカードには未対応です。" | "NEXTの所有カードには未対応です。" | "バイナリ形式の召喚獣カードには未対応です。" | "カード固有の保存変数には未対応です。" | "カードの追加画像には未対応です。" => "inn.export_card",
         "unknown command" => "engine.unknown_command",
         "unsupported protocol version" => "engine.version",
         "input is not a supported ZIP or WSN archive" => "scenario.invalid_archive",

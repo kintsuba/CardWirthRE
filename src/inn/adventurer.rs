@@ -65,7 +65,7 @@ pub(crate) struct Profile {
     age: String,
     aptitude: String,
     traits: Vec<String>,
-    portrait: Option<String>,
+    pub(super) portrait: Option<String>,
 }
 
 type Modifier = (&'static str, [i32; 6], [i32; 5]);

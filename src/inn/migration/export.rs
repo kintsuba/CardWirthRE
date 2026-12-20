@@ -1,0 +1,403 @@
+//! Write a new Py-Reboot inn from a saved, inactive adventure state.
+use super::*;
+use crate::event::{EquippedItem, SourceProfile, WsnItem};
+use crate::wsn_expression::Value as Variant;
+use std::fmt::Write as _;
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;")
+        .replace('\t', "&#9;")
+}
+fn boolean(v: bool) -> &'static str {
+    if v {
+        "True"
+    } else {
+        "False"
+    }
+}
+
+fn environment(s: &InnState) -> Result<String, String> {
+    let name = esc(s.name.as_deref().ok_or("宿名がありません。")?);
+    let active = if s.has_party() {
+        "Party/P000000/Party.xml"
+    } else {
+        ""
+    };
+    let mut xml = format!(
+        r#"<Environment dataVersion="1"><Property><Name>{name}</Name><Skin>Classic</Skin><Type>MedievalFantasy</Type><ImagePaths/><Cashbox>{}</Cashbox><NowSelectingParty autoload="True">{active}</NowSelectingParty></Property>"#,
+        s.shared_money
+    );
+    for (tag, values) in [
+        ("CompleteStamp", &s.completion_stamps),
+        ("Gossip", &s.gossips),
+    ] {
+        write!(xml, "<{tag}s>").unwrap();
+        for v in values {
+            write!(xml, "<{tag}>{}</{tag}>", esc(v)).unwrap();
+        }
+        write!(xml, "</{tag}s>").unwrap();
+    }
+    xml.push_str("<SavedVariables>");
+    for (title, authors) in &s.wsn_scenario_variables {
+        for (author, v) in authors {
+            write!(
+                xml,
+                r#"<Variables scenario="{}" author="{}"><Flags>"#,
+                esc(title),
+                esc(author)
+            )
+            .unwrap();
+            for (k, b) in &v.flags {
+                write!(xml, r#"<Flag name="{}" value="{}"/>"#, esc(k), boolean(*b)).unwrap();
+            }
+            xml.push_str("</Flags><Steps>");
+            for (k, n) in &v.steps {
+                write!(xml, r#"<Step name="{}" value="{n}"/>"#, esc(k)).unwrap();
+            }
+            xml.push_str("</Steps><Variants>");
+            for (k, x) in &v.variants {
+                let kind = match x {
+                    Variant::Text(_) => "String",
+                    Variant::Number(_) => "Number",
+                    Variant::Boolean(_) => "Boolean",
+                    _ => return Err("未対応の保存変数です。".into()),
+                };
+                write!(
+                    xml,
+                    r#"<Variant name="{}" type="{kind}" value="{}"/>"#,
+                    esc(k),
+                    esc(&x.display())
+                )
+                .unwrap();
+            }
+            xml.push_str("</Variants></Variables>");
+        }
+    }
+    xml.push_str("</SavedVariables></Environment>");
+    Ok(xml)
+}
+
+#[derive(Default)]
+struct Output {
+    files: Files,
+    bytes: usize,
+    people: usize,
+    cards: usize,
+}
+impl Output {
+    fn put(&mut self, key: String, data: Vec<u8>) -> Result<(), String> {
+        self.bytes += data.len();
+        if self.bytes > LIMIT as usize || self.files.len() >= 50000 {
+            return Err("宿の出力上限を超えています。".into());
+        }
+        if self.files.insert(key, data).is_some() {
+            return Err("出力ファイルが重複しています。".into());
+        }
+        Ok(())
+    }
+    fn image(&mut self, data: &[u8]) -> Result<String, String> {
+        let ext = if data.starts_with(b"BM") {
+            "bmp"
+        } else if data.starts_with(b"\x89PNG") {
+            "png"
+        } else if data.starts_with(b"GIF8") {
+            "gif"
+        } else if data.starts_with(&[255, 216]) {
+            "jpg"
+        } else {
+            return Err("未対応の画像形式です。".into());
+        };
+        let key = format!("Material/I{:06}.{ext}", self.files.len());
+        self.put(key.clone(), data.to_vec())?;
+        Ok(key)
+    }
+    fn profile(
+        &mut self,
+        name: &str,
+        level: u8,
+        source: Option<&SourceProfile>,
+        coupons: &BTreeMap<String, i32>,
+        profile: Option<&Profile>,
+    ) -> Result<String, String> {
+        if profile.is_some_and(|p| p.portrait.is_some()) {
+            return Err("external portrait in Py export".into());
+        }
+        let mut xml = format!(
+            "<Id>0</Id><Name>{}</Name><Level>{level}</Level><ImagePaths>",
+            esc(name)
+        );
+        if let Some(source) = source {
+            for image in &source.portraits {
+                write!(xml, "<ImagePath>{}</ImagePath>", self.image(image)?).unwrap();
+            }
+        }
+        write!(
+            xml,
+            "</ImagePaths><Description>{}</Description><Coupons>",
+            esc(source.map_or("", |s| &s.description))
+        )
+        .unwrap();
+        let mut remaining = coupons.clone();
+        if let Some(source) = source {
+            for (k, _) in &source.original_coupons {
+                if let Some(v) = remaining.remove(k) {
+                    write!(xml, r#"<Coupon value="{v}">{}</Coupon>"#, esc(k)).unwrap();
+                }
+            }
+        }
+        for (k, v) in remaining {
+            write!(xml, r#"<Coupon value="{v}">{}</Coupon>"#, esc(&k)).unwrap();
+        }
+        xml.push_str("</Coupons>");
+        Ok(xml)
+    }
+    fn card(
+        &mut self,
+        data: Option<&WsnItem>,
+        uses: Option<u32>,
+        tag: &str,
+    ) -> Result<String, String> {
+        let data = data.ok_or("バイナリ形式のカードはPy形式に変換できません。")?;
+        if !data.variables.is_empty() {
+            return Err("カード固有の保存変数には未対応です。".into());
+        }
+        let doc = crate::wsn::parse(&data.xml, "card")?;
+        let root = doc.root_element();
+        if !root.has_tag_name(tag) {
+            return Err("カード種別が一致しません。".into());
+        }
+        let p = child(root, "Property").ok_or("カードの情報がありません。")?;
+        let mut changes = Vec::new();
+        if let Some(n) = uses {
+            let node = child(p, "UseLimit")
+                .and_then(|x| x.first_child())
+                .filter(|x| x.is_text())
+                .ok_or("使用回数を更新できません。")?;
+            changes.push((node.range(), n.to_string()));
+        }
+        for node in root
+            .descendants()
+            .filter(|n| n.has_tag_name("ImagePath") && !n.text().unwrap_or_default().is_empty())
+        {
+            if data.image.is_empty() || node.text() != Some(crate::wsn::image_path(p).as_str()) {
+                return Err("カードの追加画像には未対応です。".into());
+            }
+            changes.push((
+                node.first_child().ok_or("画像がありません。")?.range(),
+                self.image(&data.image)?,
+            ));
+        }
+        let mut xml = data.xml.to_string();
+        changes.sort_by_key(|(r, _)| r.start);
+        for (range, value) in changes.into_iter().rev() {
+            xml.replace_range(range, &value);
+        }
+        self.cards += 1;
+        Ok(xml)
+    }
+    fn bag(&mut self, path: &str, cards: &[BackpackCard]) -> Result<(), String> {
+        for c in cards {
+            let (tag, data, uses, count) = match c {
+                BackpackCard::NextSkill(s) => ("SkillCard", s.wsn.as_ref(), None, 1),
+                BackpackCard::ClassicItem(i) => {
+                    ("ItemCard", i.wsn.as_ref(), i.remaining_uses, i.quantity)
+                }
+                BackpackCard::ClassicBeast(i) => {
+                    ("BeastCard", i.wsn.as_ref(), i.remaining_uses, i.quantity)
+                }
+                _ => return Err("NEXTのバイナリカードには未対応です。".into()),
+            };
+            for _ in 0..count {
+                let xml = self.card(data, uses, tag)?;
+                self.put(
+                    format!("{path}{tag}/C{:06}.xml", self.cards),
+                    xml.into_bytes(),
+                )?;
+            }
+        }
+        Ok(())
+    }
+    fn person(&mut self, m: &Member) -> Result<String, String> {
+        if !m.classic_attachments.is_empty() || !m.next_attachments.is_empty() {
+            return Err("バイナリ形式の召喚獣カードには未対応です。".into());
+        }
+        let p = self.profile(
+            m.name.as_deref().ok_or("冒険者名がありません。")?,
+            m.level,
+            m.source_profile.as_deref(),
+            &m.coupons,
+            m.registration.as_ref().and_then(|r| r.profile.as_ref()),
+        )?;
+        let a = m.aptitudes.as_ref().ok_or("能力値のない冒険者です。")?;
+        let hp = a.max_life(m.level)?;
+        let coeff = a.life.as_ref().map_or(1.0, |l| l.coefficient);
+        let [dex, agl, int, str, vit, min] = a.physical;
+        let [ag, ch, br, ca, tr] = a.mental;
+        let f = &a.innate;
+        let bit = |i: u8| boolean(f.flags & (1 << i) != 0);
+        let mut xml = format!(
+            r#"<Adventurer><Property>{p}<Life max="{hp}" coefficient="{coeff}">{hp}</Life>
+<Feature><NoEffect weapon="{}" magic="{}"/><Type undead="{}" automaton="{}" unholy="{}" constructure="{}"/><Resist fire="{}" ice="{}"/><Weakness fire="{}" ice="{}"/></Feature>
+<Ability><Physical dex="{dex}" agl="{agl}" int="{int}" str="{str}" vit="{vit}" min="{min}"/><Mental aggressive="{ag}" cheerful="{ch}" brave="{br}" cautious="{ca}" trickish="{tr}"/><Enhance avoid="{}" resist="{}" defense="{}"/></Ability>
+<Status><Mentality duration="0">Normal</Mentality><Paralyze>0</Paralyze><Poison>0</Poison><Bind duration="0"/><Silence duration="0"/><FaceUp duration="0"/><AntiMagic duration="0"/></Status>
+<Enhance><Action duration="0">0</Action><Avoid duration="0">0</Avoid><Resist duration="0">0</Resist><Defense duration="0">0</Defense></Enhance><Coefficient level="1" ep="10"/></Property><SkillCards>"#,
+            bit(0),
+            bit(1),
+            bit(2),
+            bit(3),
+            bit(4),
+            bit(5),
+            bit(6),
+            bit(7),
+            boolean(f.weaknesses & 1 != 0),
+            boolean(f.weaknesses & 2 != 0),
+            f.avoidance,
+            f.resistance,
+            f.defense
+        );
+        for s in &m.skills {
+            xml.push_str(&self.card(s.wsn.as_ref(), None, "SkillCard")?);
+        }
+        xml.push_str("</SkillCards><ItemCards>");
+        for item in &m.items {
+            let EquippedItem::Classic(i) = item else {
+                return Err("NEXTの所有カードには未対応です。".into());
+            };
+            if i.quantity != 1 {
+                return Err("複数枚の所有カードには未対応です。".into());
+            }
+            xml.push_str(&self.card(i.wsn.as_ref(), i.remaining_uses, "ItemCard")?);
+        }
+        xml.push_str("</ItemCards><BeastCards>");
+        for b in &m.wsn_attachments {
+            xml.push_str(&self.card(b.wsn.as_ref(), None, "BeastCard")?);
+        }
+        xml.push_str("</BeastCards></Adventurer>");
+        self.people += 1;
+        let id = format!("A{:06}", self.people);
+        self.put(format!("Adventurer/{id}.xml"), xml.into_bytes())?;
+        Ok(id)
+    }
+    fn build(s: &InnState) -> Result<Self, String> {
+        if !s.import_archive.is_empty() {
+            return Err("取り込み時に保留したデータがあります。".into());
+        }
+        if !s.has_party() && (s.party.money != 0 || !s.party.backpack.is_empty()) {
+            return Err("パーティ未編成の所持金か荷物袋があります。".into());
+        }
+        let mut out = Self::default();
+        out.put("Environment.xml".into(), environment(s)?.into_bytes())?;
+        out.bag("", &s.storage)?;
+        for m in &s.adventurers {
+            out.person(m)?;
+        }
+        for (i, a) in s.album.iter().enumerate() {
+            let p = out.profile(
+                &a.name,
+                a.level,
+                a.source_profile.as_deref(),
+                &a.coupons,
+                a.profile.as_ref(),
+            )?;
+            out.put(
+                format!("Album/R{i:06}.xml"),
+                format!("<Album><Property>{p}</Property></Album>").into_bytes(),
+            )?;
+        }
+        for (i, p) in std::iter::once(&s.party)
+            .chain(&s.waiting_parties)
+            .enumerate()
+        {
+            if i == 0 && !s.has_party() {
+                continue;
+            }
+            let path = format!("Party/P{i:06}/");
+            let mut xml=format!("<Party><Property><Name>{}</Name><Money>{}</Money><SuspendLevelUp>False</SuspendLevelUp><Members>",esc(p.name.as_deref().unwrap_or("パーティ")),p.money);
+            for m in p.members.as_ref().ok_or("メンバーがいません。")? {
+                write!(xml, "<Member>{}</Member>", out.person(m)?).unwrap();
+            }
+            xml.push_str("</Members></Property><Backpack/></Party>");
+            out.put(format!("{path}Party.xml"), xml.into_bytes())?;
+            out.bag(&path, &p.backpack)?;
+        }
+        Ok(out)
+    }
+}
+
+pub(crate) fn handle(req: &Value) -> Result<Value, String> {
+    let src = Path::new(req["inn_path"].as_str().ok_or("missing inn_path")?);
+    let dst = Path::new(
+        req["destination_path"]
+            .as_str()
+            .ok_or("missing destination_path")?,
+    );
+    let (inn, state) = Inn::open(src, None)?;
+    let bytes = inn.original.as_ref().ok_or("宿がありません。")?;
+    if req["revision"].as_str() != Some(&revision(bytes)) {
+        return Err("inn was changed by another session".into());
+    }
+    if inn.checkpoint.is_some() {
+        return Err("冒険中の宿は書き出せません。".into());
+    }
+    let out = Output::build(&state)?;
+    let mut report = Report::default();
+    let restored = py::read(&out.files, &mut report, dst)?;
+    Inn::encode(&restored, None)?;
+    if !report.warnings.is_empty()
+        || report.cards != out.cards
+        || restored.wsn_scenario_variables != state.wsn_scenario_variables
+        || restored.gossips != state.gossips
+        || restored.completion_stamps != state.completion_stamps
+    {
+        return Err("書き出した宿の再読み込みで差異が見つかりました。".into());
+    }
+    fs::create_dir(dst).map_err(|e| format!("{e}: cannot create Py export directory"))?;
+    // Publish Environment.xml last so incomplete output cannot be opened as an inn.
+    let mut created = Vec::new();
+    let mut dirs = BTreeSet::new();
+    let mut save = || -> io::Result<()> {
+        for key in out
+            .files
+            .keys()
+            .filter(|k| *k != "Environment.xml")
+            .map(String::as_str)
+            .chain(["Environment.xml"])
+        {
+            let mut dir = dst.to_owned();
+            for part in key
+                .rsplit_once('/')
+                .into_iter()
+                .flat_map(|(parent, _)| parent.split('/'))
+            {
+                dir.push(part);
+                if !dirs.contains(&dir) {
+                    fs::create_dir(&dir)?;
+                    dirs.insert(dir.clone());
+                }
+            }
+            let path = dst.join(key);
+            let mut file = File::create_new(&path)?;
+            created.push(path);
+            file.write_all(&out.files[key])?;
+        }
+        Ok(())
+    };
+    if let Err(e) = save() {
+        for path in created.iter().rev() {
+            let _ = fs::remove_file(path);
+        }
+        for dir in dirs.iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+        let _ = fs::remove_dir(dst);
+        return Err(at(dst, e));
+    }
+    Ok(
+        json!({"format":"CardWirthPy","adventurers":out.people,"cards":out.cards,"files":out.files.len()}),
+    )
+}
