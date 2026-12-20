@@ -62,6 +62,13 @@ def run(root):
         return request("export_next_transfer_inn", inn_path=str(source), revision=revision,
                        destination_path=str(target), **options)
 
+    def inspect(source=original, revision=imported["revision"], target=dest, **options):
+        return request("inspect_next_transfer_inn", inn_path=str(source), revision=revision,
+                       destination_path=str(target), **options)
+
+    inspection = inspect(preview_only=False, allow_py_omissions=True)
+    assert inspection["result"]["omissions"] == [] and not dest.exists(), inspection
+    assert "error" in inspect(revision="stale") and not dest.exists()
     assert "error" in export(revision="stale") and not dest.exists()
     assert "error" in export(target=root / "違う名前")
     assert export(preview_only=True)["result"]["omissions"] == [] and not dest.exists()
@@ -105,7 +112,7 @@ def run(root):
     compatible = root / "with-py-extensions.json"
     saved = import_into(py, compatible, allow_partial=True)
     compatible_data = compatible.read_bytes()
-    found = export(compatible, saved["revision"], refused, preview_only=True)
+    found = inspect(compatible, saved["revision"], refused)
     assert "result" in found and not refused.exists(), found
     expected = {"py_saved_variables": 1, "py_archived_variables": 1, "py_party_records": 1}
     assert {o["kind"]: o["count"] for o in found["result"]["omissions"]} == expected
@@ -115,7 +122,7 @@ def run(root):
     empty_data["wsn_scenario_variables"]["空シナリオ"] = {}
     empty_map.write_text(json.dumps(empty_data), encoding="utf-8")
     empty_revision = result("inn_get", inn_path=str(empty_map))["revision"]
-    empty_preview = export(empty_map, empty_revision, refused, preview_only=True)
+    empty_preview = inspect(empty_map, empty_revision, refused)
     assert {o["kind"]: o["count"] for o in empty_preview["result"]["omissions"]} == {
         **expected, "py_saved_variables": 2
     } and not refused.exists()

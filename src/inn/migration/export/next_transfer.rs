@@ -464,7 +464,7 @@ fn build(s: &InnState, dst: &Path) -> Result<Files, String> {
     Ok(out)
 }
 
-pub(crate) fn handle(req: &Value) -> Result<Value, String> {
+pub(crate) fn handle(req: &Value, inspect_only: bool) -> Result<Value, String> {
     let src = Path::new(req["inn_path"].as_str().ok_or("missing inn_path")?);
     let dst = Path::new(
         req["destination_path"]
@@ -476,7 +476,10 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
         Some(Value::Bool(true)) => Ok(true),
         Some(_) => Err(format!("{name} must be a boolean")),
     };
-    let preview_only = boolean_option("preview_only")?;
+    // Keep the legacy flag for existing clients. New clients use a distinct read-only command
+    // so an older engine cannot interpret a preview as an export.
+    let legacy_preview = boolean_option("preview_only")?;
+    let preview_only = inspect_only || legacy_preview;
     let allow_py_omissions = boolean_option("allow_py_omissions")?;
     let (inn, mut state) = Inn::open(src, None)?;
     let source = inn
