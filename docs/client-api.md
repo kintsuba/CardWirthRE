@@ -872,7 +872,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 {"version":1,"result":{"format":"CardWirthPy","adventurers":2,"cards":0,"files":6}}
 ```
 
-adventurers は全パーティと待機中の合計、cards は所有カード・荷物袋・カード置場の合計、files は画像を含む出力数です。宿名、資金、済印、ゴシップ、対応する保存変数、アルバム、冒険者、パーティとXML形式のカードが対象です。アルバムの身体・精神・修正能力は元データにある場合だけPyのAbilityに出力し、既に欠落した値は補いません。手動セーブは含みません。カードの並び順やREIWAの内部IDは保持しません。任意の include_managed_portraits は既定 false。true のとき、IWAが宿フォルダーの隣の Portraits に取り込んだ、内容のハッシュで識別される顔画像を出力先にコピーします。外部の任意パスや付属素材の参照は解決しません。冒険中、更新競合、既存の出力先、未対応・欠落した顔画像、取り込み時の保留データ、変換できないカード、カード固有の保存変数、再読込時の警告や不一致などはエラーです。inn.export_portrait、inn.export_card、inn.export_archive、inn.export_destination はそれぞれ顔画像、カード、保留データ、出力先のエラーです。
+adventurers は全パーティと待機中の合計、cards は所有カード・荷物袋・カード置場の合計、files は画像を含む出力数です。宿名、資金、済印、ゴシップ、対応する保存変数、アルバム、冒険者、パーティとXML形式のカードが対象です。アルバムの身体・精神・修正能力は元データにある場合だけPyのAbilityに出力し、既に欠落した値は補いません。Pyのアルバムにある小数の精神能力値は丸めずに保持します。手動セーブは含みません。カードの並び順やREIWAの内部IDは保持しません。任意の include_managed_portraits は既定 false。true のとき、IWAが宿フォルダーの隣の Portraits に取り込んだ、内容のハッシュで識別される顔画像を出力先にコピーします。外部の任意パスや付属素材の参照は解決しません。冒険中、更新競合、既存の出力先、未対応・欠落した顔画像、取り込み時の保留データ、変換できないカード、カード固有の保存変数、再読込時の警告や不一致などはエラーです。inn.export_portrait、inn.export_card、inn.export_archive、inn.export_destination はそれぞれ顔画像、カード、保留データ、出力先のエラーです。
 
 Classic・NEXTの技能カード、アイテムカード、召喚獣カードも、対応する効果をPyのXMLに変換します。所有カード、荷物袋、カード置場が対象です。アイテムは宿で記録した残り回数を優先し、技能は保存データ内の回数を出力します。Classicの宿から取り込んだ技能は荷物袋にも置けます。シナリオで習得した技能の移動制限は変わりません。
 
@@ -889,7 +889,7 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 
 成功時は `format: "ClassicTransfer"`、`target: "CardWirthNext"`、Classicの `version: 10`、`files`（出力ファイル数）、`omissions`（引き継げないと確認したPy固有データの一覧。なければ空配列）を返します。対象は、移行元の冒険者情報を持つカードなしの宿です。パーティ・待機中の冒険者・アルバム、単一の埋め込み非圧縮24ビットBMP顔画像、資金、ゴシップ、済印を扱います。
 
-`inspect_next_transfer_inn` は同じ宿リビジョン・出力先名で確認し、出力先には書き込みません。旧エンジンはこのコマンドを受理しないため、失敗時に書き出しコマンドへ切り替えないでください。旧クライアント用の `preview_only: true` は引き続き現行エンジンで受理しますが、新規クライアントは使わないでください。`omissions` は `kind`（`py_saved_variables` / `py_archived_variables` / `py_party_records`）、`count`（記録の件数）、`detail`（表示名）を含みます。書き出し時は、除外項目が空でない場合のみ確認後に `allow_py_omissions: true` を指定してください。`allow_py_omissions` の省略時は `false` です。カード・種類を特定できない保留記録・別形式への変換で差異が出る記録があれば、同意ありでも出力しません。元データの変更はありません。出力制限に当たる場合は `inn.next_transfer_blocked` と `error_args.name` の理由を返します。
+`inspect_next_transfer_inn` は同じ宿リビジョン・出力先名で確認し、出力先には書き込みません。旧エンジンはこのコマンドを受理しないため、失敗時に書き出しコマンドへ切り替えないでください。旧クライアント用の `preview_only: true` は引き続き現行エンジンで受理しますが、新規クライアントは使わないでください。`omissions` は `kind`（`py_saved_variables` / `py_archived_variables` / `py_party_records`）、`count`（記録の件数）、`detail`（表示名）を含みます。書き出し時は、除外項目が空でない場合のみ確認後に `allow_py_omissions: true` を指定してください。`allow_py_omissions` の省略時は `false` です。カード・種類を特定できない保留記録・小数のアルバム精神能力値など、Classic形式への変換で差異が出る記録があれば、同意ありでも出力しません。元データの変更はありません。出力制限に当たる場合は `inn.next_transfer_blocked` と `error_args.name` の理由を返します。
 
 ### inspect_inn_import と import_inn
 

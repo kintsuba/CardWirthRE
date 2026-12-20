@@ -465,15 +465,55 @@ struct AlbumEntry {
 #[serde(deny_unknown_fields)]
 struct AlbumAptitudes {
     physical: [i32; 6],
-    mental: [i32; 5],
+    // Py albums copy XML directly from adventurers; some mental ability values
+    // are written with a decimal point. Keep their exact value without f64 rounding.
+    mental: [serde_json::Number; 5],
     enhance: [i32; 3],
+}
+
+// Convert a JSON number to an i32 only if it denotes an exact integer.
+// For example, 1.00000000000000001 must not become 1 through f64 conversion.
+fn exact_album_integer(number: &serde_json::Number) -> Option<i32> {
+    if let Some(n) = number.as_i64() {
+        return n.try_into().ok();
+    }
+    let text = number.as_str();
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i64>().ok()?),
+        None => (text, 0),
+    };
+    let (digits, negative) = match mantissa.strip_prefix('-') {
+        Some(m) => (m, true),
+        None => (mantissa, false),
+    };
+    let (integer, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let meaningful = format!("{integer}{fraction}");
+    let meaningful = meaningful.trim_start_matches('0');
+    if meaningful.is_empty() {
+        return Some(0);
+    }
+    let trimmed = meaningful.trim_end_matches('0');
+    let places = exponent
+        .checked_sub(i64::try_from(fraction.len()).ok()?)?
+        .checked_add(i64::try_from(meaningful.len() - trimmed.len()).ok()?)?;
+    let places = usize::try_from(places).ok()?;
+    if trimmed.len().checked_add(places)? > 10 {
+        return None;
+    }
+    format!(
+        "{}{trimmed}{}",
+        if negative { "-" } else { "" },
+        "0".repeat(places)
+    )
+    .parse()
+    .ok()
 }
 
 impl From<&crate::event::MemberAptitudes> for AlbumAptitudes {
     fn from(a: &crate::event::MemberAptitudes) -> Self {
         Self {
             physical: a.physical,
-            mental: a.mental,
+            mental: a.mental.map(Into::into),
             enhance: [a.innate.avoidance, a.innate.resistance, a.innate.defense],
         }
     }

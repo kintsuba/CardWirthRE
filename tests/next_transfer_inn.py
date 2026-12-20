@@ -162,6 +162,7 @@ def run(root):
         lambda s: s["adventurers"][0]["coupons"].update(新規=3),
         lambda s: s["adventurers"][0]["source_profile"].update(portraits=[[1, 2, 3]]),
         lambda s: s["album"][0].pop("aptitudes"),
+        lambda s: s["album"][0]["aptitudes"]["mental"].__setitem__(0, 1.5),
     ):
         save = json.loads(original_data)
         change(save)

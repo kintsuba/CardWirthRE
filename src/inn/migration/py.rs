@@ -68,11 +68,31 @@ fn album_aptitudes(p: Xml<'_>) -> Result<Option<AlbumAptitudes>, String> {
             "Physical",
             ["dex", "agl", "int", "str", "vit", "min"],
         )?,
-        mental: group(
-            ability,
-            "Mental",
-            ["aggressive", "cheerful", "brave", "cautious", "trickish"],
-        )?,
+        mental: {
+            let element = required(ability, "Mental")?;
+            let mut values = std::array::from_fn(|_| serde_json::Number::from(0));
+            for (v, key) in
+                values
+                    .iter_mut()
+                    .zip(["aggressive", "cheerful", "brave", "cautious", "trickish"])
+            {
+                let raw = element
+                    .attribute(key)
+                    .ok_or_else(|| format!("Mental/{key} がありません。"))?
+                    .trim();
+                if let Ok(n) = raw.parse::<i32>() {
+                    *v = n.into();
+                    continue;
+                }
+                let number = raw
+                    .parse::<serde_json::Number>()
+                    .ok()
+                    .filter(|n| n.as_f64().is_some_and(f64::is_finite))
+                    .ok_or_else(|| format!("Mental/{key} の数値が不正です。"))?;
+                *v = exact_album_integer(&number).map_or(number, Into::into);
+            }
+            values
+        },
         enhance: group(ability, "Enhance", ["avoid", "resist", "defense"])?,
     }))
 }

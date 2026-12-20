@@ -90,7 +90,7 @@ fn album(mut data: &[u8], exact: bool) -> Result<AlbumEntry, String> {
     }
     let aptitudes = Some(AlbumAptitudes {
         physical: signed_words(&mut data)?,
-        mental: signed_words(&mut data)?,
+        mental: signed_words::<5>(&mut data)?.map(Into::into),
         enhance: signed_words(&mut data)?,
     });
     take(&mut data, 4, "アルバムの予約領域")?;

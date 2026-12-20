@@ -353,7 +353,7 @@ impl Output {
             )?;
             if let Some(stats) = &a.aptitudes {
                 let [dex, agl, int, str, vit, min] = stats.physical;
-                let [ag, ch, br, ca, tr] = stats.mental;
+                let [ag, ch, br, ca, tr] = &stats.mental;
                 let [avoid, resist, defense] = stats.enhance;
                 write!(
                     p,

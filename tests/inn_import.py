@@ -2,6 +2,8 @@
 """Migration must never update the input or replace an existing inn."""
 import json
 import base64
+from decimal import Decimal
+from xml.etree import ElementTree
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from engine_test_client import engine_requests
@@ -44,7 +46,7 @@ def run(root):
     write("Party/西/Party.xml", party.format("二"))
     write("Album/先輩.xml","""<Album><Property><Name>先輩</Name><Level>3</Level>
 <Ability><Physical dex="9" agl="8" int="7" str="6" vit="5" min="4"/>
-<Mental aggressive="-1" cheerful="2" brave="-3" cautious="4" trickish="-5"/>
+<Mental aggressive=" -1.0 " cheerful="2.125" brave="-3.00" cautious="4e0" trickish="-5.00000000000000001"/>
 <Enhance avoid="-6" resist="7" defense="-8"/></Ability></Property></Album>""")
     write("Album/旧記録.xml","<Album><Property><Name>旧記録</Name><Level>1</Level></Property></Album>")
     item = "<ItemCard><Property><Id>1</Id><Name>証</Name><UseLimit>0</UseLimit></Property></ItemCard>"
@@ -82,7 +84,9 @@ def run(root):
     assert view["shared_money"]==600 and view["money"]==123 and len(view["waiting_parties"])==1
     entries = {a["name"]: a for a in data["album"]}
     assert entries["先輩"]["aptitudes"] == dict(
-        physical=[9, 8, 7, 6, 5, 4], mental=[-1, 2, -3, 4, -5], enhance=[-6, 7, -8])
+        physical=[9, 8, 7, 6, 5, 4], mental=[-1, 2.125, -3, 4, -5], enhance=[-6, 7, -8])
+    exact = next(a for a in json.loads(out.read_bytes(), parse_float=Decimal)["album"] if a["name"] == "先輩")
+    assert exact["aptitudes"]["mental"] == [-1, Decimal("2.125"), -3, 4, Decimal("-5.00000000000000001")]
     assert "aptitudes" not in entries["旧記録"]
     assert len(data["storage"]) == 2
     assert len(data["party"]["backpack"]) == len(data["adventurers"]) == 1
@@ -108,7 +112,11 @@ def run(root):
     for who in [saved["party"]["members"][0], saved["adventurers"][0],
                 saved["waiting_parties"][0]["members"][0]]:
         who["source_profile"]["portraits"] = [list(pixel)]
-    full.write_text(json.dumps(saved), encoding="utf-8")
+    saved_json = json.dumps(saved)
+    assert '"mental": [-1, 2.125, -3, 4, -5.0]' in saved_json
+    saved_json = saved_json.replace('"mental": [-1, 2.125, -3, 4, -5.0]',
+                                    '"mental": [-1, 2.125, -3, 4, -5.00000000000000001]')
+    full.write_text(saved_json, encoding="utf-8")
     original = full.read_bytes()
     rev = engine_requests(dict(command="inn_get", inn_path=str(full)))[0]["result"]["revision"]
     assert "error" in export(full, "stale") and not dest.exists()
@@ -127,6 +135,12 @@ def run(root):
     for k in ("name", "shared_money", "gossips", "completion_stamps", "wsn_scenario_variables"):
         assert restored[k] == saved[k], k
     assert restored["album"] == saved["album"]
+    exported_albums = [ElementTree.parse(p) for p in (dest/"Album").glob("*.xml")]
+    ability = next(a.find("Property/Ability/Mental") for a in exported_albums
+                   if a.findtext("Property/Name") == "先輩")
+    assert ability.attrib == dict(aggressive="-1", cheerful="2.125", brave="-3", cautious="4",
+                                  trickish="-5.00000000000000001")
+    assert json.loads(roundtrip.read_bytes(), parse_float=Decimal)["album"] == json.loads(full.read_bytes(), parse_float=Decimal)["album"]
     assert restored["party"]["money"] == 123 and len(restored["waiting_parties"]) == 1
     assert restored["party"]["members"][0]["aptitudes"] == member["aptitudes"]
     assert restored["party"]["members"][0]["source_profile"]["portraits"] == [list(pixel)]

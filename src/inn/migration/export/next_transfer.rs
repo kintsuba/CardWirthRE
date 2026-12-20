@@ -443,10 +443,19 @@ fn build(s: &InnState, dst: &Path) -> Result<Files, String> {
         data.blob(portrait(p)?)?;
         data.b(&u16::from(a.level).to_le_bytes());
         data.b(&[0; 6]);
+        let mut mental = [0; 5];
+        for (value, number) in mental.iter_mut().zip(&stats.mental) {
+            *value = exact_album_integer(number).ok_or_else(|| {
+                format!(
+                    "アルバム「{}」の精神能力に、Classic形式で正確に保存できない数値があります。",
+                    a.name
+                )
+            })?;
+        }
         for n in stats
             .physical
             .into_iter()
-            .chain(stats.mental)
+            .chain(mental)
             .chain(stats.enhance)
         {
             data.b(&i16::try_from(n)
