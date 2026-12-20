@@ -37,8 +37,7 @@ pub(super) fn card(
             origin,
             next_wid: raw.into(),
             remaining_uses: if kind == 3 {
-                // Inline items already encode their remaining uses in the WID.
-                uses.filter(|v| *v > 0)
+                crate::scenario_runtime::inventory::next_inn_item_uses(raw, uses)?
             } else {
                 None
             },

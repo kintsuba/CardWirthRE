@@ -55,6 +55,30 @@ def run(root):
     for invalid in (stamps[:-1], stamps + b"\1" + original[len(env)-4:]):
         settings.write_bytes(env[:-6] + invalid)
         assert "error" in engine_requests(inspect)[0]
+    # Confirmed against NEXT 1.60-15: a CP932 string of CRLF-terminated
+    # gossips follows the completion stamps, before the card storage references.
+    gossips = next_text("街道の噂\r\n港の噂\r\n")
+    prefix = env[:-6] + stamps + gossips
+    headers = original[len(env):]
+    # Two storage references to the same WID with independent use counts;
+    # the WID also remains equipped and in the party backpack.
+    storage = number(2) + field("薬") + number(3) + b"\1" + field("薬") + number(1) + b"\1"
+    settings.write_bytes(prefix + storage + headers)
+    snapshot = settings.read_bytes()
+    preview, = engine_requests(inspect)
+    assert "result" in preview, preview
+    with_gossips = root / "gossips.json"
+    request = dict(create, inn_path=str(with_gossips), revision=preview["result"]["revision"])
+    created, = engine_requests(request)
+    assert "result" in created, (preview, created)
+    stored = json.loads(with_gossips.read_bytes())
+    assert len(stored["storage"]) == 2
+    assert stored["storage"][0].get("remaining_uses") is None  # full uses in the WID
+    assert stored["storage"][1]["remaining_uses"] == 1
+    assert stored["party"]["backpack"][0]["remaining_uses"] == 2
+    assert set(stored["gossips"]) == {"街道の噂", "港の噂"}
+    assert set(stored["completion_stamps"]) == {"交易都市リューン", "洞窟"}
+    assert settings.read_bytes() == snapshot
     settings.write_bytes(original)
     # One shared copy, two personal copies and the equipped item must stay distinct.
     marker = b"\0\2" + field("称号")

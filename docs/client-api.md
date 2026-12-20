@@ -880,7 +880,7 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 
 ### inspect_inn_import と import_inn
 
-Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認した待機冒険者・パーティ・共有資金・所有カード・荷物袋・済印に試験対応します。NEXTのアルバム、ゴシップ、移行元のカード置場など未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。
+Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認した待機冒険者・パーティ・共有資金・所有カード・荷物袋・カード置場・済印・ゴシップに試験対応します。NEXTのアルバムなど未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。
 
 ```json
 {"version":1,"command":"inspect_inn_import","source_path":"C:/Py/Yado/風の宿"}

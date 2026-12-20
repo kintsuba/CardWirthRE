@@ -870,6 +870,15 @@ pub(crate) fn recover_vanished_items(party: &mut Party, slot: usize) -> Result<(
     Ok(())
 }
 
+/// A NEXT inn reference repeats the WID's use count when it is unchanged.
+/// RE only stores an override when those counts differ.
+pub(crate) fn next_inn_item_uses(wid: &[u8], uses: Option<u32>) -> Result<Option<u32>, String> {
+    let Some(uses) = uses.filter(|uses| *uses > 0) else {
+        return Ok(None);
+    };
+    Ok((ItemUse::read(wid)?.initial_uses != Some(uses)).then_some(uses))
+}
+
 pub(crate) fn validate_item_uses(item: &NextCardStack) -> Result<(), String> {
     if let Some(remaining) = item.remaining_uses {
         let definition = ItemUse::read(&item.next_wid)?;

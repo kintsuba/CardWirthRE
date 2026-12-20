@@ -295,20 +295,23 @@ pub(super) fn read(
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .collect();
-        if take(&mut env, 5, "NEXT宿記録")? != [0; 5] {
-            return Err("NEXTのゴシップ・カード置場などを含む宿は未対応です。".into());
-        }
+        let gossips = crate::scenario_runtime::text(&mut env, "NEXTゴシップ")?;
+        state.gossips = gossips
+            .lines()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
     } else {
         state.completion_stamps = list(&mut env)?;
         string(&mut env)?;
         state.gossips = list(&mut env)?;
     }
+    // NEXT 1.60 retains the Classic storage reference records here.
+    // Its card headers and WIDs below still use their own format.
     let mut storage = vec![];
-    if !next {
-        for _ in 0..count(&mut env)? {
-            storage.push((string(&mut env)?, count(&mut env)?));
-            take(&mut env, 1, "カード置場")?;
-        }
+    for _ in 0..count(&mut env)? {
+        storage.push((string(&mut env)?, count(&mut env)?));
+        take(&mut env, 1, "カード置場")?;
     }
     for _ in 0..if next {
         crate::scenario_runtime::number(&mut env, "カード登録数")?
