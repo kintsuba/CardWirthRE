@@ -1,5 +1,6 @@
 //! Write a new Py-Reboot inn from a saved, inactive adventure state.
 mod binary;
+mod managed_portraits;
 use super::*;
 use crate::event::{EquippedItem, SourceProfile, WsnItem};
 use crate::wsn_expression::Value as Variant;
@@ -89,6 +90,7 @@ struct Output {
     bytes: usize,
     people: usize,
     cards: usize,
+    portrait_root: Option<PathBuf>,
 }
 impl Output {
     fn put(&mut self, key: String, data: Vec<u8>) -> Result<(), String> {
@@ -125,14 +127,24 @@ impl Output {
         coupons: &BTreeMap<String, i32>,
         profile: Option<&Profile>,
     ) -> Result<String, String> {
-        if profile.is_some_and(|p| p.portrait.is_some()) {
-            return Err("external portrait in Py export".into());
-        }
+        let managed = profile
+            .and_then(|p| p.portrait.as_deref())
+            .map(|key| managed_portraits::read(self.portrait_root.as_deref(), key, name))
+            .transpose()?;
         let mut xml = format!(
             "<Id>0</Id><Name>{}</Name><Level>{level}</Level><ImagePaths>",
             esc(name)
         );
-        if let Some(source) = source {
+        if let Some(image) = &managed {
+            if source.is_some_and(|s| {
+                !s.portraits.is_empty() && s.portraits.as_slice() != std::slice::from_ref(image)
+            }) {
+                return Err(format!(
+                    "「{name}」の顔画像に異なる元画像が残っています。: external portrait in Py export"
+                ));
+            }
+            write!(xml, "<ImagePath>{}</ImagePath>", self.image(image)?).unwrap();
+        } else if let Some(source) = source {
             for image in &source.portraits {
                 write!(xml, "<ImagePath>{}</ImagePath>", self.image(image)?).unwrap();
             }
@@ -314,14 +326,17 @@ impl Output {
         self.put(format!("Adventurer/{id}.xml"), xml.into_bytes())?;
         Ok(id)
     }
-    fn build(s: &InnState) -> Result<Self, String> {
+    fn build(s: &InnState, portrait_root: Option<PathBuf>) -> Result<Self, String> {
         if !s.import_archive.is_empty() {
             return Err("取り込み時に保留したデータがあります。".into());
         }
         if !s.has_party() && (s.party.money != 0 || !s.party.backpack.is_empty()) {
             return Err("パーティ未編成の所持金か荷物袋があります。".into());
         }
-        let mut out = Self::default();
+        let mut out = Self {
+            portrait_root,
+            ..Self::default()
+        };
         out.put("Environment.xml".into(), environment(s)?.into_bytes())?;
         out.bag("", &s.storage)?;
         for m in &s.adventurers {
@@ -385,7 +400,16 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     if inn.checkpoint.is_some() {
         return Err("冒険中の宿は書き出せません。".into());
     }
-    let out = Output::build(&state)?;
+    let portrait_root = match req.get("include_managed_portraits") {
+        None | Some(Value::Bool(false)) => None,
+        Some(Value::Bool(true)) => inn
+            .path
+            .parent()
+            .and_then(Path::parent)
+            .map(|parent| parent.join("Portraits")),
+        Some(_) => return Err("include_managed_portraits must be a boolean".into()),
+    };
+    let out = Output::build(&state, portrait_root)?;
     let mut report = Report::default();
     let restored = py::read(&out.files, &mut report, dst)?;
     Inn::encode(&restored, None)?;

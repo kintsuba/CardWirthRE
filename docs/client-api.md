@@ -868,11 +868,11 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 保存済みの宿を試験的にPy-Reboot形式（dataVersion 1）で新しいフォルダーに書き出します。inn_get の revision と既存の親フォルダーを指定します。元の宿と手動セーブは変更しません。
 
 ```json
-{"version":1,"command":"export_py_inn","inn_path":"C:/REIWA/Inn/a.json","revision":"…","destination_path":"C:/Transfer/風の宿"}
+{"version":1,"command":"export_py_inn","inn_path":"C:/REIWA/Inn/a.json","revision":"…","destination_path":"C:/Transfer/風の宿","include_managed_portraits":true}
 {"version":1,"result":{"format":"CardWirthPy","adventurers":2,"cards":0,"files":6}}
 ```
 
-adventurers は全パーティと待機中の合計、cards は所有カード・荷物袋・カード置場の合計、files は画像を含む出力数です。宿名、資金、済印、ゴシップ、対応する保存変数、アルバム、冒険者、パーティとXML形式のカードが対象です。アルバムの身体・精神・修正能力は元データにある場合だけPyのAbilityに出力し、既に欠落した値は補いません。手動セーブは含みません。カードの並び順やREIWAの内部IDは保持しません。冒険中、更新競合、既存の出力先、外部参照の顔画像、取り込み時の保留データ、変換できないカード、カード固有の保存変数、再読込時の警告や不一致などはエラーです。inn.export_portrait、inn.export_card、inn.export_archive、inn.export_destination はそれぞれ顔画像、カード、保留データ、出力先のエラーです。
+adventurers は全パーティと待機中の合計、cards は所有カード・荷物袋・カード置場の合計、files は画像を含む出力数です。宿名、資金、済印、ゴシップ、対応する保存変数、アルバム、冒険者、パーティとXML形式のカードが対象です。アルバムの身体・精神・修正能力は元データにある場合だけPyのAbilityに出力し、既に欠落した値は補いません。手動セーブは含みません。カードの並び順やREIWAの内部IDは保持しません。任意の include_managed_portraits は既定 false。true のとき、IWAが宿フォルダーの隣の Portraits に取り込んだ、内容のハッシュで識別される顔画像を出力先にコピーします。外部の任意パスや付属素材の参照は解決しません。冒険中、更新競合、既存の出力先、未対応・欠落した顔画像、取り込み時の保留データ、変換できないカード、カード固有の保存変数、再読込時の警告や不一致などはエラーです。inn.export_portrait、inn.export_card、inn.export_archive、inn.export_destination はそれぞれ顔画像、カード、保留データ、出力先のエラーです。
 
 Classic・NEXTの技能カード、アイテムカード、召喚獣カードも、対応する効果をPyのXMLに変換します。所有カード、荷物袋、カード置場が対象です。アイテムは宿で記録した残り回数を優先し、技能は保存データ内の回数を出力します。Classicの宿から取り込んだ技能は荷物袋にも置けます。シナリオで習得した技能の移動制限は変わりません。
 
@@ -880,7 +880,7 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 
 ### inspect_inn_import と import_inn
 
-Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認した待機冒険者・パーティ・共有資金・所有カード・荷物袋・カード置場・済印・ゴシップに試験対応します。NEXTのアルバムなど未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。
+Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認した待機冒険者・パーティ・共有資金・所有カード・荷物袋・カード置場・済印・ゴシップ・アルバムに試験対応します。アルバムは顔画像・説明・称号・保存された能力値も引き継ぎます。未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。
 
 ```json
 {"version":1,"command":"inspect_inn_import","source_path":"C:/Py/Yado/風の宿"}

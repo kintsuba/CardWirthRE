@@ -20,6 +20,7 @@ SUITES = (
     "gossip_roundtrip",
     "inn_management",
     "inn_import",
+    "py_managed_portraits",
     "classic_inn_import",
     "next_inn_import",
     "inspector",
