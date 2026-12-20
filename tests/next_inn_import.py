@@ -1,5 +1,7 @@
 """NEXT 1.60-15 inn records, without distributed assets."""
 import json
+import xml.etree.ElementTree as ET
+from coupon_roundtrip import next_message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -84,6 +86,52 @@ def run(root):
     assert "result" in result, result
     bag = json.loads(dest.read_bytes())["party"]["backpack"]
     assert len(bag) == 2 and bytes(bag[1]["next_wid"]) == skill
+    beast = card(src, 6, 2, "炎", 3, life_motion(1, 4), uses=2, keycodes=["炎", "火&水"])
+    summon = bytes([8, 8, 7, 0, 0, 0, 0]) + number(1) + beast
+    charm = card(src, 3, 3, "護符", 1, summon)
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 1, 8000, 0, "NONE", ""))
+        wav.writeframes(b"\x80" * 16)
+    audio = buf.getvalue()
+    offset = charm.index(summon) + len(summon) + 3
+    charm = charm[:offset] + b"\2" + bytes([len(audio)]) + audio + charm[offset+1:]
+    party.write_bytes(body.replace(marker, b"\3\5" + skill + b"\6" + beast + b"\3" + charm + marker[1:]))
+    preview, = engine_requests(inspect)
+    full = root / "full.json"
+    created, = engine_requests(dict(request, inn_path=str(full), allow_partial=True,
+                                    revision=preview["result"]["revision"]))
+    folder = root / "Py"
+    exported, = engine_requests(dict(command="export_py_inn", inn_path=str(full),
+                                      revision=created["result"]["revision"], destination_path=str(folder)))
+    assert exported["result"]["cards"] == 5, exported
+    checked, = engine_requests(dict(inspect, source_path=str(folder)))
+    assert checked["result"]["cards"] == 5 and not checked["result"]["warnings"], checked
+    path = folder/"Party/P000000"
+    skill_xml = ET.parse(next((path/"SkillCard").glob("*.xml")))
+    assert skill_xml.findtext("Property/Level") == "1" and skill_xml.findtext("Property/UseLimit") == "7"
+    assert skill_xml.find("Motions/Motion").attrib == dict(type="Heal", element="All", damagetype="Normal", value="2")
+    beast_xml = ET.parse(next((path/"BeastCard").glob("*.xml")))
+    assert beast_xml.findtext("Property/KeyCodes") == r"炎\n火&水"
+    assert beast_xml.findtext("Property/Attachment") == "False"
+    items = {x.findtext("Property/Name"): x for x in map(ET.parse, (path/"ItemCard").glob("*.xml"))}
+    assert (folder/items["護符"].findtext("Property/SoundPath")).read_bytes() == audio
+    assert items["薬"].findtext("Property/UseLimit") == "2"
+    assert items["護符"].findtext("Motions/Motion/Beasts/BeastCard/Property/Name") == "炎"
+    assert ET.parse(folder/"Adventurer/A000001.xml").findtext("ItemCards/ItemCard/Property/UseLimit") == "3"
+    # Never emit an incomplete card when its event cannot be translated.
+    special = card(src, 3, 1, "薬", 1, life_motion(0, 2), events=[next_message("発動")])
+    party.write_bytes(body.replace(item, special))
+    preview, = engine_requests(inspect)
+    special_path = root / "event.json"
+    created, = engine_requests(dict(create, inn_path=str(special_path), revision=preview["result"]["revision"]))
+    blocked = root / "blocked"
+    refused, = engine_requests(dict(command="export_py_inn", inn_path=str(special_path),
+                                     revision=created["result"]["revision"], destination_path=str(blocked)))
+    assert refused["error_code"] == "inn.export_card" and not blocked.exists(), refused
+    assert refused["error_args"]["name"] == "薬"
     party.write_bytes(body.replace(marker, b"\1\5" + item + marker[1:]))
     assert "error" in engine_requests(inspect)[0]
     for bad in (body[:-1], body[:-13] + number(123) + bytes(9), body + b"\1"):

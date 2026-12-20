@@ -3,6 +3,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import xml.etree.ElementTree as ET
+from next_combat_cards import classic_image
 from engine_test_client import engine_requests
 from dialogue import field, number
 from next_combat_cards import classic_combat_card, life_motion
@@ -62,6 +64,41 @@ def run(root,version):
     assert [inv[k][0]["remaining_uses"] for k in ("storage","backpack")]==[2,1],inv
     assert inv["pockets"][0][0]["remaining_uses"]==3
     assert original=={p.name:p.read_bytes() for p in src.iterdir()}
+    # Add a Classic skill with a real BMP (including trailing NUL bytes) and
+    # an attached beast, alongside the three independent uses of the same item.
+    skill = classic_combat_card(5, "技&術", 1, life_motion(0, 5), rarity=1, keycode="治療")
+    skill = skill.replace(field("（なし）"), field("システム・回避.wav"), 1)
+    image = classic_image()
+    skill = skill[:1] + image + skill[5:-4] + number(2) + number(6)
+    beast = classic_combat_card(6, "守護", 1, life_motion(0, 0, 2))
+    split = 5 + len(field("守護"))
+    beast = (b"\0" + beast[1:split] + number(50001) + beast[split+4:-4]
+             + number(4) + number(0) + b"\0")
+    old = original["薬.wid"] + bytes(8)
+    expanded = original["薬.wid"] + number(1) + skill + number(1) + beast
+    (src/"東.wpt").write_bytes(original["東.wpt"].replace(old, expanded))
+    extra = root / f"extra{version}.json"
+    inspection, = engine_requests(inspect)
+    assert inspection["result"]["cards"] == 8, inspection
+    created, = engine_requests(dict(create, revision=inspection["result"]["revision"], inn_path=str(extra)))
+    folder = root / f"Py{version}"
+    exported, = engine_requests(dict(command="export_py_inn", inn_path=str(extra),
+                                      revision=created["result"]["revision"], destination_path=str(folder)))
+    assert exported["result"]["cards"] == 8, exported
+    check, = engine_requests(dict(inspect, source_path=str(folder)))
+    assert check["result"]["cards"] == 8 and not check["result"]["warnings"], check
+    person = ET.parse(folder/"Adventurer/A000002.xml")
+    props = person.find("SkillCards/SkillCard/Property")
+    assert [props.findtext(k) for k in ("Name","Level","UseLimit","Premium","KeyCodes")] == ["技&術","2","6","Rare","治療"]
+    assert props.findtext("SoundPath") == "システム・回避.wav"
+    assert (folder/props.findtext("ImagePath")).read_bytes() == image[4:]
+    assert person.findtext("BeastCards/BeastCard/Property/Attachment") == "True"
+    assert person.findtext("ItemCards/ItemCard/Property/UseLimit") == "3"
+    for location, uses in [(folder, "2"), (folder/"Party/P000000", "1")]:
+        xml = ET.parse(next((location/"ItemCard").glob("*.xml")))
+        limit = xml.find("Property/UseLimit")
+        assert limit.text == uses and limit.get("max") == "3"
+    (src/"東.wpt").write_bytes(original["東.wpt"])
     for file in ("西.wpl","西.wpt"):
         (src/file).write_bytes(original[file][:-1]+b"\x01")
         assert "冒険" in engine_requests(inspect)[0]["error"]

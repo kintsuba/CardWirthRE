@@ -484,7 +484,9 @@ pub(crate) fn read_skill(bytes: &[u8]) -> Result<SkillDefinition, String> {
             name,
             description: card.description,
             keycodes: effect.keycodes.clone(),
-            backpack_compatible: false,
+            // Classic inn WIDs can be stored or equipped. Skills taught by
+            // scenario events still carry the separate learned flag.
+            backpack_compatible: true,
             premium: card.premium,
             rarity: card.rarity,
             level,
