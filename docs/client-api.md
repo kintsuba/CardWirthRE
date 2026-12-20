@@ -70,9 +70,9 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### list
 
-`directory`（文字列）の配下から `Summary.wsm`、`Summary.xml`、ZIP形式の `.wsn` を再帰的に検索します。`result.scenarios` の各要素には `path`、`title`、`start_area`、`format`（`"Classic"`、`"NEXT"`、`"WSN"`）が入ります。貼り紙を読めない作品の要素は `path` と `error` を返します。
+`directory`（文字列）の配下から `Summary.wsm`、`Summary.xml`、ZIP形式の `.wsn` を再帰的に検索します。`result.scenarios` の各要素には `path`、`title`、`start_area`、`format`（`"Classic"`、`"NEXT"`、`"WSN"`）が入ります。貼紙を読めない作品の要素は `path` と `error` を返します。
 
-成功した要素には貼り紙の `description` と `author`（文字列）、対象レベルの `level_min` と `level_max`（整数、範囲を取得できない場合は両方 `null`）、挿絵の有無を示す `has_image`（真偽値）も入ります。旧エンジンではこれらの項目は省略されます。
+成功した要素には貼紙の `description` と `author`（文字列）、対象レベルの `level_min` と `level_max`（整数、範囲を取得できない場合は両方 `null`）、挿絵の有無を示す `has_image`（真偽値）も入ります。旧エンジンではこれらの項目は省略されます。
 
 送信
 
@@ -94,7 +94,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### scenario_image
 
-`path`（文字列）に `list` が返したパスを渡します。`result.image` は貼り紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。ZIP 形式の WSN では UTF-8 と CP932 で収録された画像名を読み取れます。
+`path`（文字列）に `list` が返したパスを渡します。`result.image` は貼紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。ZIP 形式の WSN では UTF-8 と CP932 で収録された画像名を読み取れます。
 
 ```json
 {"version":1,"command":"scenario_image","path":"Scenario\\NEXT技能使用\\Summary.wsm"}
