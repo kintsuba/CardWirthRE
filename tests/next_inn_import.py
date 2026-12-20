@@ -42,6 +42,18 @@ def run(root):
     profile = data["party"]["members"][0]["source_profile"]
     assert profile["original_coupons"] == [["称号", 1]] * 2
     assert inventory["result"]["backpack"][0]["remaining_uses"] == 2, inventory
+    original = settings.read_bytes()
+    stamps = next_text("交易都市リューン\r\n洞窟\r\n")
+    settings.write_bytes(env[:-6] + stamps + original[len(env)-5:])
+    preview, = engine_requests(inspect)
+    stamped = root / "stamped.json"
+    request = dict(create, inn_path=str(stamped), revision=preview["result"]["revision"])
+    assert "result" in engine_requests(request)[0]
+    assert set(json.loads(stamped.read_bytes())["completion_stamps"]) == {"交易都市リューン", "洞窟"}
+    for invalid in (stamps[:-1], stamps + b"\1" + original[len(env)-4:]):
+        settings.write_bytes(env[:-6] + invalid)
+        assert "error" in engine_requests(inspect)[0]
+    settings.write_bytes(original)
     # One shared copy, two personal copies and the equipped item must stay distinct.
     marker = b"\0\2" + field("称号")
     assert body.count(marker) == 1

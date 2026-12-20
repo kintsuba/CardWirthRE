@@ -289,8 +289,14 @@ pub(super) fn read(
             .into(),
     );
     if next {
-        if take(&mut env, 6, "NEXT宿記録")? != [0; 6] {
-            return Err("NEXTの済印・ゴシップ・カード置場を含む宿は未対応です。".into());
+        let stamps = crate::scenario_runtime::text(&mut env, "NEXT済印")?;
+        state.completion_stamps = stamps
+            .lines()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if take(&mut env, 5, "NEXT宿記録")? != [0; 5] {
+            return Err("NEXTのゴシップ・カード置場などを含む宿は未対応です。".into());
         }
     } else {
         state.completion_stamps = list(&mut env)?;
