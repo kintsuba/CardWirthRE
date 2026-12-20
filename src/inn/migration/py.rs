@@ -40,6 +40,43 @@ fn raw<'a>(node: Xml<'a>) -> &'a str {
     &node.document().input_text()[node.range()]
 }
 
+fn album_aptitudes(p: Xml<'_>) -> Result<Option<AlbumAptitudes>, String> {
+    let Some(ability) = child(p, "Ability") else {
+        // Historical RE exports and third-party albums can omit the group.
+        return Ok(None);
+    };
+    fn group<const N: usize>(
+        ability: Xml<'_>,
+        tag: &str,
+        keys: [&str; N],
+    ) -> Result<[i32; N], String> {
+        let element = required(ability, tag)?;
+        let mut values = [0; N];
+        for (v, key) in values.iter_mut().zip(keys) {
+            *v = number(
+                element
+                    .attribute(key)
+                    .ok_or_else(|| format!("{tag}/{key} がありません。"))?,
+                key,
+            )?;
+        }
+        Ok(values)
+    }
+    Ok(Some(AlbumAptitudes {
+        physical: group(
+            ability,
+            "Physical",
+            ["dex", "agl", "int", "str", "vit", "min"],
+        )?,
+        mental: group(
+            ability,
+            "Mental",
+            ["aggressive", "cheerful", "brave", "cautious", "trickish"],
+        )?,
+        enhance: group(ability, "Enhance", ["avoid", "resist", "defense"])?,
+    }))
+}
+
 fn abilities(p: Xml<'_>, level: u8) -> Result<MemberAptitudes, String> {
     let a = required(p, "Ability")?;
     let stat = |group: &str, key: &str, default: &str| {
@@ -428,6 +465,7 @@ pub(super) fn read(files: &Files, report: &mut Report, root: &Path) -> Result<In
                 let p = required(n, "Property")?;
                 let source = profile(p, files, report, key)?;
                 state.album.push(AlbumEntry {
+                    aptitudes: album_aptitudes(p).map_err(|e| format!("{key}: {e}"))?,
                     name: name(p)?,
                     level: number(text(p, "Level"), "アルバムのレベル")?,
                     coupons: source.original_coupons.iter().cloned().collect(),

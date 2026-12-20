@@ -42,7 +42,11 @@ def run(root):
     party = """<Party><Property><Name>隊</Name><Money>123</Money><Members><Member>{}</Member></Members></Property></Party>"""
     write("Party/東/Party.xml", party.format("一"))
     write("Party/西/Party.xml", party.format("二"))
-    write("Album/先輩.xml","<Album><Property><Name>先輩</Name><Level>3</Level></Property></Album>")
+    write("Album/先輩.xml","""<Album><Property><Name>先輩</Name><Level>3</Level>
+<Ability><Physical dex="9" agl="8" int="7" str="6" vit="5" min="4"/>
+<Mental aggressive="-1" cheerful="2" brave="-3" cautious="4" trickish="-5"/>
+<Enhance avoid="-6" resist="7" defense="-8"/></Ability></Property></Album>""")
+    write("Album/旧記録.xml","<Album><Property><Name>旧記録</Name><Level>1</Level></Property></Album>")
     item = "<ItemCard><Property><Id>1</Id><Name>証</Name><UseLimit>0</UseLimit></Property></ItemCard>"
     write("SkillCard/技.xml", """<SkillCard><Property><Id>1</Id><Name>技</Name>
 <Target>None</Target><Level>1</Level><UseLimit max="1">1</UseLimit></Property></SkillCard>""")
@@ -52,7 +56,7 @@ def run(root):
     write("Party/東/ItemCard/証.xml", item)
     preview = inspect()["result"]
     assert not preview["warnings"] and preview["cards"] == 7, preview
-    assert (preview["adventurers"],preview["parties"],preview["album"]) == (3,2,1)
+    assert (preview["adventurers"],preview["parties"],preview["album"]) == (3,2,2)
     assert not out.exists()
     assert "error" in create(preview,inn_path=str(src / "inside.json"))
     assert not (src/"inside.json").exists()
@@ -76,6 +80,10 @@ def run(root):
     assert data["gossips"] == ["噂"] and data["completion_stamps"] == ["冒険"]
     assert data["wsn_scenario_variables"]["塔"]["作者"]["steps"]["進行"] == 3
     assert view["shared_money"]==600 and view["money"]==123 and len(view["waiting_parties"])==1
+    entries = {a["name"]: a for a in data["album"]}
+    assert entries["先輩"]["aptitudes"] == dict(
+        physical=[9, 8, 7, 6, 5, 4], mental=[-1, 2, -3, 4, -5], enhance=[-6, 7, -8])
+    assert "aptitudes" not in entries["旧記録"]
     assert len(data["storage"]) == 2
     assert len(data["party"]["backpack"]) == len(data["adventurers"]) == 1
     assert len(data["waiting_parties"][0]["backpack"]) == 1
@@ -110,7 +118,7 @@ def run(root):
     content = (dest/"Environment.xml").read_bytes()
     assert export(full, rev)["error_code"] == "inn.export_destination" and (dest/"Environment.xml").read_bytes() == content
     again = engine_requests(dict(command="inspect_inn_import", source_path=str(dest)))[0]["result"]
-    assert not again["warnings"] and again["cards"] == 7 and again["album"] == 1
+    assert not again["warnings"] and again["cards"] == 7 and again["album"] == 2
     roundtrip = root / "roundtrip.json"
     reply = engine_requests(dict(command="import_inn", source_path=str(dest),
                                  inn_path=str(roundtrip), revision=again["revision"]))[0]
@@ -118,6 +126,7 @@ def run(root):
     restored = json.loads(roundtrip.read_bytes())
     for k in ("name", "shared_money", "gossips", "completion_stamps", "wsn_scenario_variables"):
         assert restored[k] == saved[k], k
+    assert restored["album"] == saved["album"]
     assert restored["party"]["money"] == 123 and len(restored["waiting_parties"]) == 1
     assert restored["party"]["members"][0]["aptitudes"] == member["aptitudes"]
     assert restored["party"]["members"][0]["source_profile"]["portraits"] == [list(pixel)]

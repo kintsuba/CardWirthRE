@@ -78,13 +78,29 @@ fn album(mut data: &[u8]) -> Result<AlbumEntry, String> {
     if name.trim().is_empty() || !(1..=255).contains(&level) {
         return Err("アルバムの記録が不正です。".into());
     }
-    take(&mut data, 6 + 12 + 10 + 6 + 4, "アルバムの能力値")?;
+    take(&mut data, 6, "アルバムの予約領域")?;
+    fn signed_words<const N: usize>(data: &mut &[u8]) -> Result<[i32; N], String> {
+        let mut values = [0; N];
+        for v in &mut values {
+            *v = i32::from(i16::from_le_bytes(
+                take(data, 2, "アルバムの能力値")?.try_into().unwrap(),
+            ));
+        }
+        Ok(values)
+    }
+    let aptitudes = Some(AlbumAptitudes {
+        physical: signed_words(&mut data)?,
+        mental: signed_words(&mut data)?,
+        enhance: signed_words(&mut data)?,
+    });
+    take(&mut data, 4, "アルバムの予約領域")?;
     let description = string(&mut data)?.replace("\r\n", "\n");
     let mut original_coupons = Vec::new();
     for _ in 0..count(&mut data)? {
         original_coupons.push((string(&mut data)?, read_i32(&mut data, "称号点数")?));
     }
     Ok(AlbumEntry {
+        aptitudes,
         name,
         level: level as u8,
         profile: None,

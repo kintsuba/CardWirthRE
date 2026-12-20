@@ -328,13 +328,23 @@ impl Output {
             out.person(m)?;
         }
         for (i, a) in s.album.iter().enumerate() {
-            let p = out.profile(
+            let mut p = out.profile(
                 &a.name,
                 a.level,
                 a.source_profile.as_deref(),
                 &a.coupons,
                 a.profile.as_ref(),
             )?;
+            if let Some(stats) = &a.aptitudes {
+                let [dex, agl, int, str, vit, min] = stats.physical;
+                let [ag, ch, br, ca, tr] = stats.mental;
+                let [avoid, resist, defense] = stats.enhance;
+                write!(
+                    p,
+                    r#"<Ability><Physical dex="{dex}" agl="{agl}" int="{int}" str="{str}" vit="{vit}" min="{min}"/><Mental aggressive="{ag}" cheerful="{ch}" brave="{br}" cautious="{ca}" trickish="{tr}"/><Enhance avoid="{avoid}" resist="{resist}" defense="{defense}"/></Ability>"#
+                )
+                .unwrap();
+            }
             out.put(
                 format!("Album/R{i:06}.xml"),
                 format!("<Album><Property>{p}</Property></Album>").into_bytes(),
@@ -384,6 +394,11 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
         || restored.wsn_scenario_variables != state.wsn_scenario_variables
         || restored.gossips != state.gossips
         || restored.completion_stamps != state.completion_stamps
+        || !restored
+            .album
+            .iter()
+            .map(|a| &a.aptitudes)
+            .eq(state.album.iter().map(|a| &a.aptitudes))
     {
         return Err("書き出した宿の再読み込みで差異が見つかりました。".into());
     }

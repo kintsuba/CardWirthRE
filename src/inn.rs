@@ -456,6 +456,27 @@ struct AlbumEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     profile: Option<Profile>,
     coupons: BTreeMap<String, i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aptitudes: Option<AlbumAptitudes>,
+}
+
+// Py's Album/Property/Ability retains these three groups, not a live battle state.
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct AlbumAptitudes {
+    physical: [i32; 6],
+    mental: [i32; 5],
+    enhance: [i32; 3],
+}
+
+impl From<&crate::event::MemberAptitudes> for AlbumAptitudes {
+    fn from(a: &crate::event::MemberAptitudes) -> Self {
+        Self {
+            physical: a.physical,
+            mental: a.mental,
+            enhance: [a.innate.avoidance, a.innate.resistance, a.innate.defense],
+        }
+    }
 }
 
 impl InnState {
@@ -514,6 +535,7 @@ impl InnState {
                 coupons.insert("旅の中、帰らぬ人となる…".into(), 0);
                 Some(AlbumEntry {
                     source_profile: member.source_profile.clone(),
+                    aptitudes: member.aptitudes.as_ref().map(AlbumAptitudes::from),
                     name: member
                         .name
                         .clone()

@@ -34,7 +34,9 @@ def saved_inn(path):
     old = dict(format="reiwa-cardwirth-inn",version=7,name="全滅検証の宿",shared_money=327,
                gossips=["以前の噂"],completion_stamps=["以前の達成"],
                party=dict(money=111,backpack=[],members=[
-                   dict(name="入口の冒険者",level=2,coupons={"普通の称号":2}),
+                   dict(name="入口の冒険者",level=2,coupons={"普通の称号":2},
+                        aptitudes=dict(physical=[8,7,6,5,4,3],mental=[-1,2,0,-3,1],
+                                       innate=dict(flags=0,weaknesses=0,avoidance=1,resistance=-2,defense=3))),
                    dict(name="除外の冒険者",level=1,coupons={"＿消滅予約":0}),
                ]))
     path.write_text(json.dumps(old),encoding="utf-8")
@@ -70,6 +72,8 @@ def check(folder):
     assert disk["wsn_scenario_variables"]["全滅検証"]["テスト"]["flags"]["失敗時フラグ"] is True, disk
     assert disk["shared_money"] == 327 and disk["completion_stamps"] == ["以前の達成"],disk
     assert [x["name"] for x in disk["album"]] == ["入口の冒険者"],disk
+    assert disk["album"][0]["aptitudes"] == dict(
+        physical=[8,7,6,5,4,3],mental=[-1,2,0,-3,1],enhance=[1,-2,3])
 
     before = saved_inn(inn)
     with subprocess.Popen([ENGINE], stdin=subprocess.PIPE,stdout=subprocess.PIPE,

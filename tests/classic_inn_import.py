@@ -3,6 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import struct
 import xml.etree.ElementTree as ET
 from next_combat_cards import classic_image
 from engine_test_client import engine_requests
@@ -35,7 +36,9 @@ def fixture(src, version):
               +number(1)+field("薬")+number(1)+b"\x01"+number(310)+bytes(5))
     write("待機.wch",bytes(2)+field("待機")+bytes(4)+b"\x02\x00"+field("")+bytes(16))
     write("待機.wcp",bytes(5)+member("待機"))
-    write("記録.wrm",bytes(2)+field("記録")+bytes(4)+b"\x02\x00"+bytes(38)
+    album_stats = [8, 7, 6, 5, 4, 3, -4, 3, -2, 1, 0, -3, 2, -1]
+    write("記録.wrm",bytes(2)+field("記録")+bytes(4)+b"\x02\x00"+bytes(6)
+          +struct.pack("<14h", *album_stats)+bytes(4)
           +field("記録の説明")+number(1)+field("記録の称号")+number(2))
 
 
@@ -58,6 +61,8 @@ def run(root,version):
     assert saved["party"]["members"][0]["name"]=="リサ" and saved["waiting_parties"][0]["name"]=="西"
     assert saved["shared_money"]==1234 and saved["party"]["money"]==310
     assert saved["album"][0]["coupons"]=={"記録の称号":2}
+    assert saved["album"][0]["aptitudes"] == dict(
+        physical=[8, 7, 6, 5, 4, 3], mental=[-4, 3, -2, 1, 0], enhance=[-3, 2, -1])
     assert saved["adventurers"][0]["name"]=="待機"
     assert saved["adventurers"][0]["source_profile"]["description"]=="案内役"
     inv=inventory["result"]
@@ -87,6 +92,9 @@ def run(root,version):
     assert exported["result"]["cards"] == 8, exported
     check, = engine_requests(dict(inspect, source_path=str(folder)))
     assert check["result"]["cards"] == 8 and not check["result"]["warnings"], check
+    album = ET.parse(folder/"Album/R000000.xml")
+    assert album.find("Property/Ability/Mental").get("aggressive") == "-4"
+    assert album.find("Property/Ability/Enhance").attrib == {"avoid": "-3", "resist": "2", "defense": "-1"}
     person = ET.parse(folder/"Adventurer/A000002.xml")
     props = person.find("SkillCards/SkillCard/Property")
     assert [props.findtext(k) for k in ("Name","Level","UseLimit","Premium","KeyCodes")] == ["技&術","2","6","Rare","治療"]
