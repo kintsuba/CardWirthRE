@@ -70,7 +70,7 @@ pub(crate) fn owned(raw: &[u8], kind: u8, root: &Path) -> Result<BackpackCard, S
     Ok(card)
 }
 
-fn album(mut data: &[u8]) -> Result<AlbumEntry, String> {
+fn album(mut data: &[u8], exact: bool) -> Result<AlbumEntry, String> {
     take(&mut data, 2, "アルバム")?;
     let name = string(&mut data)?;
     let portrait = image(&mut data)?;
@@ -98,6 +98,9 @@ fn album(mut data: &[u8]) -> Result<AlbumEntry, String> {
     let mut original_coupons = Vec::new();
     for _ in 0..count(&mut data)? {
         original_coupons.push((string(&mut data)?, read_i32(&mut data, "称号点数")?));
+    }
+    if exact && !data.is_empty() {
+        return Err("アルバムに未対応の記録があります。".into());
     }
     Ok(AlbumEntry {
         aptitudes,
@@ -280,7 +283,6 @@ pub(super) fn read(
             "wpt" => {
                 records.get(&format!("{stem}.wpl"))?;
             }
-            "wrm" if next => return Err("NEXTのアルバムは未対応です。".into()),
             "wch" => {
                 records.get(&format!("{stem}.wcp"))?;
             }
@@ -395,7 +397,10 @@ pub(super) fn read(
                 register(&mut m, &mut state, report);
                 state.adventurers.push(m);
             }
-            "wrm" => state.album.push(album(data)?),
+            // NEXT 1.60-15 wraps the Classic field layout in its native record container.
+            "wrm" => state
+                .album
+                .push(album(data, next).map_err(|e| format!("{key}: {e}"))?),
             "wpt" => {
                 let mut personal = vec![];
                 let mut p = if next {

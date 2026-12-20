@@ -1,5 +1,6 @@
 """NEXT 1.60-15 inn records, without distributed assets."""
 import json
+import struct
 import xml.etree.ElementTree as ET
 from coupon_roundtrip import next_message
 from pathlib import Path
@@ -195,6 +196,30 @@ def run(root):
     wcp.write_bytes(waiting)
     (src / "隊.wpl").write_bytes(header + number(1000) + b"\1")
     assert "冒険" in engine_requests(inspect)[0]["error"]
+    (src / "隊.wpl").write_bytes(header + number(1000) + b"\0")
+    # NEXT 1.60-15 uses the Classic layout inside the normal NEXT container.
+    from next_combat_cards import classic_image
+    picture = classic_image()
+    album = src / "引退者.wrm"
+    record = (bytes(2) + field("引退者") + picture + struct.pack("<h", 4) + bytes(6)
+              + struct.pack("<14h", 9, 8, 7, 6, 5, 4, -3, -2, -1, 0, 1, -3, 0, 7)
+              + bytes(4) + field("TEXT\r\n紹介") + number(1) + field("称号") + number(2))
+    for damaged in (record[:-1], record + b"\1"):
+        album.write_bytes(damaged)
+        rejected, = engine_requests(inspect)
+        assert "error" in rejected and "引退者.wrm" in rejected["error"], rejected
+    album.write_bytes(record)
+    preview, = engine_requests(inspect)
+    assert preview["result"]["album"] == 1 and not preview["result"]["warnings"], preview
+    dest = root / "album.json"
+    imported, = engine_requests(dict(create, inn_path=str(dest), revision=preview["result"]["revision"]))
+    assert "result" in imported, imported
+    data, = engine_requests(dict(command="inn_album", inn_path=str(dest)))
+    entry, = data["result"]["entries"]
+    assert (entry["name"], entry["level"], entry["coupons"]) == ("引退者", 4, {"称号": 2})
+    assert entry["aptitudes"] == dict(physical=[9,8,7,6,5,4], mental=[-3,-2,-1,0,1], enhance=[-3,0,7])
+    assert bytes(entry["source_profile"]["portraits"][0]) == picture[4:]
+    assert entry["source_profile"]["description"] == "紹介" and album.read_bytes() == record
 
 
 if __name__ == "__main__":
