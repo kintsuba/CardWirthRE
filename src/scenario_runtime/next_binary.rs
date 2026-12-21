@@ -1383,7 +1383,19 @@ pub(crate) fn text(input: &mut &[u8], label: &str) -> Result<String, String> {
 
 impl Area {
     pub(super) fn load(directory: &Path, id: u32) -> Result<(Rc<Self>, Roots), String> {
-        let wid = find_wid(directory, id, Header::Area)?;
+        Self::read(id, find_wid(directory, id, Header::Area)?)
+    }
+
+    pub(super) fn load_optional(
+        directory: &Path,
+        id: u32,
+    ) -> Result<Option<(Rc<Self>, Roots)>, String> {
+        find_wid_optional(directory, id, Header::Area)?
+            .map(|wid| Self::read(id, wid))
+            .transpose()
+    }
+
+    fn read(id: u32, wid: Wid) -> Result<(Rc<Self>, Roots), String> {
         let mut layout = &wid.bytes[wid.offset..];
         let events = read_area_events(&mut layout).map_err(|error| at(&wid.path, error))?;
         let entry = numeric_event(&events, 1).unwrap_or_default();

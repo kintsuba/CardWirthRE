@@ -124,6 +124,46 @@ def check_area_lookup_with_corrupt_wid(folder):
     assert error == "no readable NEXT v7 area with ID 1", error
 
 
+def check_return_without_area_zero(folder):
+    write_summary(folder, 70000, "NEXT area 0 return")
+    summary = folder / "Summary.wsm"
+    inn = folder.parent / "no-area-zero.json"
+    move = lambda destination: next_node(5, payload=compact(destination))
+    click = dict(command="click", id=0)
+    start = dict(command="start", path=str(summary), party_size=2, inn_path=str(inn))
+
+    # The riverside module returns to the inn if there is no area zero.
+    write_next_area(folder, next_node(0), [next_menu("Return", move(0), 50)])
+    opened, ended = engine_requests(start, click)
+    assert opened["phase"] == "area"
+    assert ended["finished"] and ended["inn_saved"], ended
+    assert "completion_stamps" not in json.loads(inn.read_bytes())
+
+    # A real area zero takes precedence over the standalone return.
+    write_next_area(folder, next_message("Area zero exists"), area_id=0)
+    _, entered = engine_requests(start, click)
+    assert not entered["finished"] and entered["message"] == "Area zero exists", entered
+
+    area_zero = folder / "Area0.wid"
+    area_zero.write_bytes(b"\xff\x07" + next_text("Broken Area 0") + compact(0))
+    error = engine_replies(start, click)[-1]["error"]
+    assert "Area0.wid" in error, error
+    area_zero.unlink()
+
+    # Other missing destinations still report an error.
+    write_next_area(folder, next_node(0), [next_menu("Return", move(2), 50)])
+    error = engine_replies(start, click)[-1]["error"]
+    assert "no readable NEXT v7 area with ID 2" in error, error
+
+    # The fallback is only for an in-scenario transition, not opening a file.
+    write_next_area(folder, next_node(0), area_id=1)
+    old = summary.read_bytes()
+    index = old.index(number(70001))
+    summary.write_bytes(old[:index] + number(70000) + old[index + 4:])
+    error = engine_replies(start)[0]["error"]
+    assert "no readable NEXT v7 area with ID 0" in error, error
+
+
 def check_flag_branches(folder):
     write_summary(folder, 70000, "フラグ分岐を確認します。")
     summary = folder / "Summary.wsm"
@@ -2709,6 +2749,7 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as progress:
             check_opt_in_progress_events(Path(progress) / "scenario")
         check_area_lookup_with_corrupt_wid(Path(folder) / "wid-lookup")
+        check_return_without_area_zero(Path(folder) / "return-without-area-zero")
         check_flag_branches(Path(folder) / "flags")
         check_variable_comparison_fixture(Path(folder) / "variable-comparison")
         check_cast_and_background_fixture(Path(folder) / "cast-and-background")

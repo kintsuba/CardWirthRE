@@ -498,7 +498,7 @@ impl Session {
     ) -> Result<Value, String> {
         let mut area = self.area.clone();
         let (mut pending, mut view, finished) = loop {
-            match state.walk(&mut frames, &area, &mut work).map_err(|error| {
+            let outcome = state.walk(&mut frames, &area, &mut work).map_err(|error| {
                 let path = frames
                     .last()
                     .and_then(|frame| frame.package_path.as_deref())
@@ -509,11 +509,29 @@ impl Session {
                             .map_or(&area.path, |battle| &battle.path)
                     });
                 at(path, error)
-            })? {
+            })?;
+            let (outcome, zero_destination) = match outcome {
+                Outcome::AreaChange(0) if !state.classic => {
+                    // Standalone NEXT scenarios can use an undefined area 0 to return
+                    // to the inn without a completion stamp (e.g. the riverside module).
+                    let destination = Area::load_optional(&state.directory, 0)
+                        .map_err(|error| at(&area.path, error))?;
+                    if destination.is_some() {
+                        (Outcome::AreaChange(0), destination)
+                    } else {
+                        (Outcome::ScenarioEnd { complete: false }, None)
+                    }
+                }
+                outcome => (outcome, None),
+            };
+            match outcome {
                 Outcome::AreaChange(id) => {
                     state.leave_card_event(true)?;
-                    let (destination, entry) =
-                        Area::load(&state.directory, id).map_err(|error| at(&area.path, error))?;
+                    let (destination, entry) = match zero_destination {
+                        Some(destination) => destination,
+                        None => Area::load(&state.directory, id)
+                            .map_err(|error| at(&area.path, error))?,
+                    };
                     crate::record_area_entered(i64::from(id));
                     area = destination;
                     state.leave_battle();
