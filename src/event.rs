@@ -717,6 +717,7 @@ pub(crate) enum Kind {
     },
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     WsnBackground(Vec<crate::wsn::Background>),
+    WsnMoveBackground(crate::wsn::BackgroundMove),
     WsnReplaceBackground {
         name: String,
         cells: Vec<crate::wsn::Background>,
@@ -2003,6 +2004,11 @@ impl Conversation {
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
+                }
+                Kind::WsnMoveBackground(movement) => {
+                    if scenario_runtime::move_wsn_background(&mut scene.backgrounds, movement) {
+                        scene.redisplay(inn_state, status, self.selected_slot());
+                    }
                 }
                 Kind::WsnReplaceBackground {
                     name,

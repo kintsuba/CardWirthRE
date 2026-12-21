@@ -327,6 +327,36 @@ pub(crate) fn is_effect_booster_path(path: &str) -> bool {
     })
 }
 
+pub(crate) fn move_wsn_background(
+    backgrounds: &mut [Rc<BackgroundCell>],
+    movement: &crate::wsn::BackgroundMove,
+) -> bool {
+    if movement.name.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for cell in backgrounds {
+        if cell.name != movement.name
+            || (movement.ignore_effect_booster && cell.is_effect_booster())
+        {
+            continue;
+        }
+        let Some(layer) = Rc::make_mut(cell).layer.as_mut() else {
+            continue;
+        };
+        let signed = |v: i64| v.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+        let x = signed(movement.position[0].apply(layer.x.into()));
+        let y = signed(movement.position[1].apply(layer.y.into()));
+        let width = movement.size[0]
+            .apply(layer.width.into())
+            .clamp(0, u32::MAX.into()) as u32;
+        let height = signed(movement.size[1].apply(layer.height.into())).max(0);
+        changed |= (layer.x, layer.y, layer.width, layer.height) != (x, y, width, height);
+        (layer.x, layer.y, layer.width, layer.height) = (x, y, width, height);
+    }
+    changed
+}
+
 pub(crate) fn replace_wsn_background(
     backgrounds: &mut Vec<Rc<BackgroundCell>>,
     files: &crate::wsn::Files,

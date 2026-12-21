@@ -430,6 +430,11 @@ impl EventState {
                     compose_background(&mut self.backgrounds, &cells, false);
                     self.redisplay_classic()?;
                 }
+                Action::MoveWsnBackground(movement) => {
+                    if move_wsn_background(&mut self.backgrounds, movement) {
+                        self.redisplay_classic()?;
+                    }
+                }
                 Action::ReplaceWsnBackground {
                     name,
                     cells,

@@ -986,6 +986,33 @@ pub(crate) fn life_status(name: &str) -> Option<crate::skill::LifeStatus> {
     .and_then(|status| crate::skill::LifeStatus::read(status as u8).ok())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Adjustment {
+    Keep,
+    Absolute(i32),
+    Relative(i32),
+    Percentage(i32),
+}
+
+impl Adjustment {
+    pub(crate) fn apply(self, current: i64) -> i64 {
+        match self {
+            Self::Keep => current,
+            Self::Absolute(n) => i64::from(n),
+            Self::Relative(n) => current + i64::from(n),
+            Self::Percentage(n) => (current * i64::from(n) + 50).div_euclid(100),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct BackgroundMove {
+    pub name: String,
+    pub position: [Adjustment; 2],
+    pub size: [Adjustment; 2],
+    pub ignore_effect_booster: bool,
+}
+
 fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
     let tag = xml.tag_name().name();
     let attr = |name| xml.attribute(name).unwrap_or_default();
@@ -1171,6 +1198,32 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             )?,
         },
         ("End", "BadEnd") => Kind::BadEnd,
+        ("Move", "BgImage") => {
+            let adjustment = |mode: &str, field: &str| -> Result<Adjustment, String> {
+                let value = || number(xml.attribute(field).unwrap_or("0"), field);
+                Ok(match xml.attribute(mode).unwrap_or_default() {
+                    "Absolute" => Adjustment::Absolute(value()?),
+                    "Relative" => Adjustment::Relative(value()?),
+                    "Percentage" => Adjustment::Percentage(value()?),
+                    _ => Adjustment::Keep,
+                })
+            };
+            Kind::WsnMoveBackground(BackgroundMove {
+                name: attr("cellname").to_owned(),
+                position: [
+                    adjustment("positiontype", "x")?,
+                    adjustment("positiontype", "y")?,
+                ],
+                size: [
+                    adjustment("sizetype", "width")?,
+                    adjustment("sizetype", "height")?,
+                ],
+                ignore_effect_booster: bool_value(
+                    xml.attribute("ignoreeffectbooster").unwrap_or("False"),
+                    "background effect booster setting",
+                )?,
+            })
+        }
         ("Change" | "Lose" | "Replace", "BgImage") => {
             let name = attr("cellname");
             let cells: Vec<_> = if tag == "Change" || (tag == "Replace" && !name.is_empty()) {

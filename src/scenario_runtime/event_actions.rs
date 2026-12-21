@@ -135,6 +135,7 @@ fn convert_action(node: &event::Node) -> Action {
             call: *call,
         },
         Kind::WsnBackground(cells) => Action::ChangeWsnBackground(cells.clone()),
+        Kind::WsnMoveBackground(movement) => Action::MoveWsnBackground(movement.clone()),
         Kind::WsnReplaceBackground {
             name,
             cells,

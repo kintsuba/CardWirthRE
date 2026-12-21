@@ -753,6 +753,8 @@ def check_battle(root):
 <BgImage><ImagePath>skip.jpDc</ImagePath>
 <Location left="53" top="0"/><Size width="64" height="64"/></BgImage>
 </BgImages></Replace>
+<Move type="BgImage" cellname="イカスミ" positiontype="Relative" x="-56" y="7" sizetype="Absolute" width="101" height="30" ignoreeffectbooster="True"/>
+<Move type="BgImage" cellname="イカスミ" positiontype="Percentage" x="50" y="50" sizetype="Percentage" width="50" height="200" ignoreeffectbooster="True"/>
 <Set type="Variant" variant="進度"><Expression>VAR("進度") + 1</Expression></Set>
 <Replace type="BgImage" cellname="存在しない"><BgImages>
 <ColorCell><Location left="90" top="0"/><Size width="64" height="64"/></ColorCell>
@@ -851,7 +853,8 @@ def check_battle(root):
     assert round_end["result"]["message"] == "番兵が討伐の証を持っている。"
     assert round_end["result"]["speaker_enemy_id"] == 0
     layers = round_end["result"]["background_layers"]
-    assert [cell["x"] for cell in layers] == [0, 30, 51, 52, 54, 60, 65, 80]
+    assert [cell["x"] for cell in layers] == [0, 30, -2, 52, 54, 60, 65, 80]
+    assert (layers[2]["y"], layers[2]["width"], layers[2]["height"]) == (4, 51, 60)
     assert layers[2]["image_bytes"] == list(INNER_ART)
     assert layers[3]["kind"] == "color"
     assert layers[4]["kind"] == "text" and layers[4]["text"] == "3"
