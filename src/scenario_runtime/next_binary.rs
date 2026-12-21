@@ -544,9 +544,7 @@ pub(super) fn read_item_header(input: &mut &[u8]) -> Result<(String, u32, String
         .strip_prefix(Header::Item.marker())
         .ok_or("unsupported NEXT item header")?;
     let (name, id) = Header::Item.identity(input)?;
-    if name.is_empty() {
-        return Err("NEXT item name is empty".into());
-    }
+    // NEXT allows unnamed items used by events through their ID and keycodes.
     let description = text(input, "NEXT item description")?.replace("\r\n", "\n");
     Ok((name, id, description))
 }
@@ -1711,6 +1709,13 @@ mod tests {
         for length in 0..bytes.len() {
             assert!(entry(&bytes[..length]).is_err());
         }
+    }
+
+    #[test]
+    fn next_item_can_have_an_empty_name() {
+        let mut input = &b"\x80\x07\x03\0\0\0\0\x01\0\x4c\x01\0"[..];
+        let (name, id, description) = read_item_header(&mut input).unwrap();
+        assert_eq!((name, id, description), (String::new(), 76, String::new()));
     }
 
     #[test]
