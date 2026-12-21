@@ -1800,6 +1800,66 @@ def verify_linked_wsn_checkpoint(folder):
 
 
 
+def verify_selected_battle_dialogue(folder, *, classic):
+    """A selected enemy's dialogue still uses its own coupon/portrait after a wait."""
+    marker = "番人の目印"
+    special = "選ばれた番人の台詞"
+    ending = "番人は選択されたまま"
+    def dialogue(label, rows, child=None):
+        children = [] if child is None else [child]
+        if classic:
+            payload = b"\0" + number(len(rows)) + b"".join(
+                classic_multiline(value) for pair in rows for value in pair)
+            return node(40, label, children, payload)
+        payload = b"\0" + compact(len(rows)) + b"".join(
+            next_text(value) for pair in rows for value in pair)
+        return next_node(40, label, children, payload + b"\1")
+
+    repeat = dialogue("", [(marker, ending)])
+    line = dialogue("", [(marker, special), ("", "別の人物の台詞")], repeat)
+    write_summary(folder, 40000 if classic else 70000, "戦闘で選択したキャラクターの台詞")
+    if classic:
+        wait = node(10, "", [line], number(1))
+        grant = node(32, "○", [wait], field(marker) + number(1) + b"\0")
+        select = node(70, "", [grant], b"\2\0")
+        (folder / "Mate1.wid").write_bytes(classic_cast("番人", 1))
+        (folder / "Battle1.wid").write_bytes(
+            b"\1" + bytes(4) + field("戦闘台詞") + number(40001)
+            + number(1) + classic_event(4, select)
+            + b"\1" + number(1) + number(1) + number(0)
+            + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
+        )
+        write_classic_area(folder, node(0, "", []), [
+            classic_combat_menu("戦闘開始", node(2, "", [], number(1)), 250, number(0)),
+        ])
+    else:
+        wait = next_node(10, children=[line], payload=compact(2))
+        grant = next_node(32, "○", [wait], next_text(marker) + b"\2\0\0")
+        select = next_node(70, children=[grant], payload=b"\2\0")
+        (folder / "Mate1.wid").write_bytes(cast("番人", 1, False))
+        (folder / "Battle1.wid").write_bytes(
+            battle("戦闘台詞", 1, [event(select, ignition=4)], [enemy(1, 250)])
+        )
+        write_next_area(folder, next_node(0), [
+            next_menu("戦闘開始", next_node(2, payload=b"\1"), 250),
+        ])
+
+    from script_wait import Client
+
+    for yield_waits in (False, True):
+        with Client() as client:
+            client.result("start", path=str(folder / "Summary.wsm"),
+                          party_size=2, member_levels=[2, 3], yield_waits=yield_waits)
+            client.result("click", id=0)
+            first = client.result("start_battle_round")
+            if yield_waits:
+                first = client.result("ack_wait", wait_id=first["wait_id"])
+            second = client.result("choose", id=0)
+            for response, expected in ((first, special), (second, ending)):
+                assert response["message"] == expected, response
+                assert response["speaker_enemy_id"] == 0 and "speaker_slot" not in response, response
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path)
@@ -1834,6 +1894,8 @@ if __name__ == "__main__":
             verify_fixture(write_fixture(Path(folder) / TITLE))
             verify_companion_fixture(write_companion_fixture(Path(folder) / COMPANION_TITLE))
             verify_classic_fixture(write_classic_fixture(Path(folder) / CLASSIC_TITLE, check_packages=True))
+            verify_selected_battle_dialogue(Path(folder) / "Classic selected dialogue", classic=True)
+            verify_selected_battle_dialogue(Path(folder) / "NEXT selected dialogue", classic=False)
             verify_classic_effect_visual(Path(folder) / "Classic Effect")
             verify_classic_item_grant(Path(folder) / "クラシック道具配布")
             verify_classic_information_cards(Path(folder) / "クラシック情報カード")

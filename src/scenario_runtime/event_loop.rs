@@ -10,6 +10,16 @@ enum Portrait<'a> {
     Companion(u32),
 }
 
+impl From<Selected> for Portrait<'_> {
+    fn from(speaker: Selected) -> Self {
+        match speaker {
+            Selected::Party(slot) => Self::PartyMember(slot),
+            Selected::Enemy(index) => Self::Enemy(index),
+            Selected::Companion(id) => Self::Companion(id),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Frame {
     pub(super) roots: Roots,
@@ -1133,17 +1143,20 @@ impl EventState {
                     select_speaker,
                     layout,
                 } => {
-                    let slot = match speaker {
-                        DialogueSpeaker::Selected => self.selected_or_random()?,
+                    let speaker = match speaker {
+                        DialogueSpeaker::Selected => {
+                            // In battle, "selected" can be the enemy or a companion.
+                            // Only a missing selection falls back to a party member.
+                            self.selected =
+                                self.selected.or_else(|| self.random_party_member(None));
+                            self.selected
+                        }
                         DialogueSpeaker::Random | DialogueSpeaker::Unselected => {
                             let except = match speaker {
                                 DialogueSpeaker::Unselected => self.selected,
                                 _ => None,
                             };
-                            match self.random_party_member(except) {
-                                Some(Selected::Party(slot)) => Some(slot),
-                                _ => None,
-                            }
+                            self.random_party_member(except)
                         }
                         DialogueSpeaker::Rated { initial, weights } => {
                             event_commands::rated_speaker(
@@ -1152,20 +1165,22 @@ impl EventState {
                                 weights,
                                 |slot, coupon| self.has_coupon(slot, coupon),
                             )?
+                            .map(Selected::Party)
                         }
                     };
-                    if let Some(slot) = slot {
-                        let line = event_commands::dialogue_line(lines, |coupon| {
-                            self.has_coupon(slot, coupon)
+                    if let Some(speaker) = speaker {
+                        let line = event_commands::dialogue_line(lines, |coupon| match speaker {
+                            Selected::Party(slot) => self.has_coupon(slot, coupon),
+                            cast => self.fighter_has_coupon(cast, coupon),
                         })?;
                         if *select_speaker {
-                            self.selected = Some(Selected::Party(slot));
+                            self.selected = Some(speaker);
                         }
                         let Some(line) = line else { continue };
                         if let Some(outcome) = self.message(
                             &node,
                             &lines[line].text,
-                            Portrait::PartyMember(slot),
+                            Portrait::from(speaker),
                             *columns,
                             *layout,
                         )? {
@@ -1244,12 +1259,7 @@ impl EventState {
             "??Unselected" => self.random_party_member(self.selected),
             _ => return Portrait::Image(path),
         };
-        match speaker {
-            Some(Selected::Party(slot)) => Portrait::PartyMember(slot),
-            Some(Selected::Enemy(index)) => Portrait::Enemy(index),
-            Some(Selected::Companion(id)) => Portrait::Companion(id),
-            None => Portrait::Image(""),
-        }
+        speaker.map_or(Portrait::Image(""), Portrait::from)
     }
 
     fn message(
