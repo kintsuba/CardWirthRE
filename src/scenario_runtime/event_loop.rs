@@ -56,11 +56,10 @@ pub(super) struct Choice {
     pub(super) next: Option<Rc<Node>>,
 }
 
-pub(super) const NEXT_EVENT_ACTION_LIMIT: usize = 16_384;
-
 #[derive(Clone)]
 pub(super) struct Pending {
     pub(super) next_message_actions: usize,
+    pub(super) next_message_last_wait_actions: usize,
     pub(super) input: PendingInput,
     pub(super) frames: Vec<Frame>,
     pub(super) checkpoint_view: Option<Value>,
@@ -178,17 +177,21 @@ impl EventState {
         }))
     }
 
+    pub(super) fn is_wsn_event(&self) -> bool {
+        self.wsn_files.is_some()
+            || self
+                .card_activation
+                .as_ref()
+                .is_some_and(|card| card.wsn_scope.is_some())
+    }
+
     pub(super) fn walk(
         &mut self,
         frames: &mut Vec<Frame>,
         area: &Area,
         continuing: &mut crate::script_wait::Work,
     ) -> Result<Outcome, String> {
-        let wsn = self.wsn_files.is_some()
-            || self
-                .card_activation
-                .as_ref()
-                .is_some_and(|card| card.wsn_scope.is_some());
+        let wsn = self.is_wsn_event();
         let mut legacy_work = crate::script_wait::Work::default();
         let is_next = !self.classic && !wsn;
         let work = if is_next || self.yield_waits || self.capture_stage || self.captures.playback {
@@ -251,7 +254,9 @@ impl EventState {
             }
             if self.classic && !wsn {
                 event::check_classic_work(work.actions)?;
-            } else if is_next && work.actions > NEXT_EVENT_ACTION_LIMIT {
+            } else if is_next
+                && !crate::script_wait::valid_next_budget(work.actions, work.next_last_wait_actions)
+            {
                 return Err("NEXT event exceeds supported action count".into());
             }
             frame.next = Some(Continuation::Children(node.clone()));

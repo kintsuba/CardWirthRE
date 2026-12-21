@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from coupon_roundtrip import CHOOSE, compact, next_message, next_node, write_classic_area, write_next_area, write_summary
+from coupon_roundtrip import (CHOOSE, compact, next_message, next_node, next_text,
+                              write_classic_area, write_next_area, write_summary)
 from dialogue import field, message, node, number
 from engine_test_client import ENGINE, encode_request
 
@@ -210,6 +211,81 @@ def check_battle_wait(folder, format):
         assert resumed["battle"]["id"] == wait["battle"]["id"]
 
 
+def check_next_action_budget(folder):
+    """A long cutscene may yield repeatedly, but each segment and the event remain bounded."""
+    step = next_text("Frames")
+    slices = 160  # 160 * 128 no-ops exceeds the 16,384-action synchronous budget.
+
+    def build(name, delay, repeat_forever=False, first_wait=False):
+        case = folder / name
+        write_summary(case, 70000, "Bounded NEXT wait budget",
+                      next_steps=(step + b"\x02" + compact(slices + 1) + b"\x00",))
+        again = next_node(1, payload=next_text("Start"))
+        loop = next_node(41, children=[again], payload=step)
+        loop = next_node(10, children=[loop], payload=compact(delay))
+        for _ in range(128):
+            loop = next_node(0, children=[loop])
+        # Observable state changes detect both repeating and skipping an iteration.
+        loop = next_node(31, "Default", [loop], compact(1))
+        branches = [loop]
+        if first_wait:
+            step_once = next_node(41, children=[again], payload=step)
+            branches.append(next_node(10, "0", [step_once], compact(1)))
+        if not repeat_forever:
+            branches.append(next_message("Credits complete", name=str(slices)))
+        write_next_area(case, next_node(17, children=branches, payload=step))
+        return str(case / "Summary.wsm")
+
+    finite = build("finite", delay=1)  # Signed NEXT wait value -1: one millisecond.
+    inn = folder / "Inn.json"
+    inn.write_text(json.dumps({"format": "reiwa-cardwirth-inn", "version": 7,
+        "name": "Wait Inn", "party": {"members": [{"name": "Verifier",
+            "coupons": {}, "level": 3}], "money": 40, "backpack": []},
+        "adventurers": [], "gossips": [], "completion_stamps": [],
+        "last_adventurer_id": 0}), encoding="utf8")
+    with Client() as client:
+        view = client.result("start", path=finite, yield_waits=True, inn_path=str(inn))
+        initial_money = 40
+        for number in range(1, slices + 1):
+            assert view["phase"] == "wait" and view["wait_ms"] == 1, view
+            assert view["money"] == initial_money + number, view
+            view = client.result("ack_wait", wait_id=view["wait_id"])
+        assert view["message"] == "Credits complete" and view["money"] == initial_money + slices, view
+
+    def assert_action_limit(reply):
+        assert "NEXT event exceeds supported action count" in reply.get("error", ""), reply
+
+    with Client() as client:
+        assert_action_limit(client.send("start", path=finite, party_size=1))
+
+    # A previous positive wait cannot waive the limit on a later silent segment.
+    silent_segment = build("wait-then-silent", delay=0, first_wait=True)
+    with Client() as client:
+        view = client.result("start", path=silent_segment, yield_waits=True, party_size=1)
+        assert view["phase"] == "wait", view
+        assert_action_limit(client.send("ack_wait", wait_id=view["wait_id"]))
+
+    zero_wait = build("zero-wait", delay=0, repeat_forever=True)
+    with Client() as client:
+        assert_action_limit(client.send("start", path=zero_wait, yield_waits=True, party_size=1))
+
+    endless = build("positive-wait", delay=1, repeat_forever=True)
+    with Client() as client:
+        reply = client.send("start", path=endless, yield_waits=True, party_size=1)
+        for number in range(1, 1_100):
+            if "error" in reply:
+                # The expanded budget must permit the finite case and still stop
+                # this repeating event even though every iteration really yields.
+                assert number > slices, reply
+                assert_action_limit(reply)
+                break
+            view = reply["result"]
+            assert view["phase"] == "wait", view
+            reply = client.send("ack_wait", wait_id=view["wait_id"])
+        else:
+            raise AssertionError("endless NEXT wait loop was not stopped")
+
+
 def check_real(summary):
     with Client() as client:
         opened = client.result("start", path=str(summary), yield_waits=True)
@@ -234,6 +310,7 @@ if __name__ == "__main__":
         for fmt in ["Classic", "NEXT", "WSN"]:
             test_format(Path(folder) / fmt, fmt)
         check_classic_wait_in_package(Path(folder) / "Classic package")
+        check_next_action_budget(Path(folder) / "NEXT actions")
         for fmt in ["Classic", "NEXT"]:
             check_battle_wait(Path(folder) / f"battle-{fmt}", fmt)
             for waits in [False, True]:

@@ -1698,7 +1698,7 @@ mod tests {
             assert_eq!(work.actions, 81);
 
             // The same ordinary event must respect the current action budget in either mode.
-            work.actions = super::super::event_loop::NEXT_EVENT_ACTION_LIMIT;
+            work.actions = crate::script_wait::NEXT_EVENT_ACTION_LIMIT;
             let Err(error) =
                 preview.walk(&mut vec![Frame::entry(Rc::clone(&roots))], &area, &mut work)
             else {

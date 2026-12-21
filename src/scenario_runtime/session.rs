@@ -420,7 +420,13 @@ impl Session {
         if wait.id != id {
             return Err("stale or unknown wait ID".into());
         }
-        self.advance_with_work(self.state.clone(), pending.frames.clone(), work.clone())
+        let mut work = work.clone();
+        if !self.state.classic && !self.state.is_wsn_event() {
+            // Re-entering after an authored delay starts a new execution slice,
+            // but does not reset the cumulative event or scene-change limits.
+            work.next_last_wait_actions = work.actions;
+        }
+        self.advance_with_work(self.state.clone(), pending.frames.clone(), work)
     }
 
     pub fn choose(&mut self, id: usize) -> Result<Value, String> {
@@ -477,6 +483,7 @@ impl Session {
         }
         let work = crate::script_wait::Work {
             actions: pending.next_message_actions,
+            next_last_wait_actions: pending.next_message_last_wait_actions,
             ..Default::default()
         };
         self.advance_with_work(state, frames, work)
@@ -587,6 +594,7 @@ impl Session {
                     break (
                         Some(Pending {
                             next_message_actions: 0,
+                            next_message_last_wait_actions: 0,
                             input: PendingInput::Capture(capture, work),
                             frames,
                             checkpoint_view: None,
@@ -605,6 +613,7 @@ impl Session {
                     break (
                         Some(Pending {
                             next_message_actions: 0,
+                            next_message_last_wait_actions: 0,
                             input: PendingInput::Wait(wait, work),
                             frames,
                             checkpoint_view: None,
@@ -625,6 +634,11 @@ impl Session {
                     break (
                         Some(Pending {
                             next_message_actions,
+                            next_message_last_wait_actions: if next_message_actions == 0 {
+                                0
+                            } else {
+                                work.next_last_wait_actions
+                            },
                             input,
                             frames,
                             checkpoint_view: None,
@@ -655,6 +669,7 @@ impl Session {
                     break (
                         Some(Pending {
                             next_message_actions: 0,
+                            next_message_last_wait_actions: 0,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -671,6 +686,7 @@ impl Session {
                     break (
                         Some(Pending {
                             next_message_actions: 0,
+                            next_message_last_wait_actions: 0,
                             input,
                             frames,
                             checkpoint_view: None,
