@@ -2,6 +2,8 @@
 from base64 import b64decode
 from hashlib import sha256
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import sys
@@ -108,6 +110,14 @@ def run(root):
     registered = saved["party"]["members"][0]["registration"]
     saved["album"] = [dict(name="管理画像の記録", level=2, coupons={}, profile=registered["profile"])]
     inn.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+    custom = root / "別の顔画像"
+    portraits.rename(custom)
+    with patch.dict(os.environ, CARDWIRTH_MANAGED_PORTRAITS=str(custom)):
+        assert get_export(include_managed_portraits=False)["error_code"] == "inn.export_portrait"
+        custom_export = command("export_py_inn", revision=command("inn_get")["result"]["revision"],
+                                destination_path=str(root / "custom-py"), include_managed_portraits=True)
+        assert "result" in custom_export, custom_export
+    custom.rename(portraits)
     before = inn.read_bytes()
     reply = get_export(include_managed_portraits=True)
     assert "result" in reply and reply["result"]["adventurers"] == 1, reply

@@ -403,11 +403,15 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     }
     let portrait_root = match req.get("include_managed_portraits") {
         None | Some(Value::Bool(false)) => None,
-        Some(Value::Bool(true)) => inn
-            .path
-            .parent()
-            .and_then(Path::parent)
-            .map(|parent| parent.join("Portraits")),
+        Some(Value::Bool(true)) => std::env::var_os("CARDWIRTH_MANAGED_PORTRAITS")
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                inn.path
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(|parent| parent.join("Portraits"))
+            }),
         Some(_) => return Err("include_managed_portraits must be a boolean".into()),
     };
     let out = Output::build(&state, portrait_root)?;
