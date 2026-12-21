@@ -2696,6 +2696,15 @@ pub(crate) fn has_party_coupon(members: &[Member], slot: u8, coupon: &str) -> bo
 }
 
 impl Party {
+    pub(crate) fn display_name(&self, leader: Option<&str>) -> Option<std::borrow::Cow<'_, str>> {
+        use std::borrow::Cow;
+        if let Some(name) = self.name.as_deref().filter(|name| !name.is_empty()) {
+            return Some(Cow::Borrowed(name));
+        }
+        let leader = leader.filter(|name| !name.is_empty())?;
+        Some(Cow::Owned(format!("{leader}一行")))
+    }
+
     pub(crate) fn member_name(&self, slot: u8) -> Option<&str> {
         self.members
             .as_ref()?

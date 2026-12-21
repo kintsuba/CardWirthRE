@@ -239,8 +239,8 @@ impl Session {
         self.state.wsn_files.is_some() || self.state.foreign_card()
     }
 
-    pub(crate) fn dialogue_party_name(&self) -> Option<&str> {
-        self.state.inn_state.party.name.as_deref()
+    pub(crate) fn dialogue_party_name(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.state.inn_state.party.display_name(self.member_name(0))
     }
 
     pub(crate) fn dialogue_random_name(&self, unselected: bool) -> Option<&str> {

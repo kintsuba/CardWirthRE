@@ -915,11 +915,12 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
             })
             .and_then(member_name)
     };
+    let party_name = session.inn_state.party.display_name(member_name(0));
     let name = |key| match key {
         'm' => Some(selected_name.unwrap_or_default()),
         'i' => speaker_name,
         'y' => Some(session.inn_state.name.as_deref().unwrap_or("宿")),
-        't' => session.inn_state.party.name.as_deref(),
+        't' => party_name.as_deref(),
         'c' => session
             .scene
             .wsn_selected_card
@@ -1044,11 +1045,12 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
         let old_palette = session.dialogue_old_palette() && !wsn;
         let random = std::cell::OnceCell::new();
         let unselected = std::cell::OnceCell::new();
+        let party_name = session.dialogue_party_name();
         let named = |key| match key {
             'm' => selected,
             'i' => speaker_name,
             'y' => Some(session.inn_name().unwrap_or("宿")),
-            't' => session.dialogue_party_name(),
+            't' => party_name.as_deref(),
             'c' => session.selected_card_name(),
             'r' => *random.get_or_init(|| session.dialogue_random_name(false)),
             'u' => *unselected.get_or_init(|| session.dialogue_random_name(true)),

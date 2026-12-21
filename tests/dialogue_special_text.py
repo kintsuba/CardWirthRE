@@ -51,7 +51,7 @@ def check_next(folder):
     write_next_area(folder, next_message("#Fおしまい#F #2 #R #T",
         next_message("OK", name="宿：#Y"), next_message("No", name="別案")))
     view = start(folder / "Summary.wsm", party_size=1, member_names=["甲"])
-    assert "#F" not in joined(view) and "甲" in joined(view), view
+    assert "#F" not in joined(view) and joined(view).endswith("甲一行"), view
     assert any(s.get("glyph_image") == list(bmp()) for s in view["spans"]), view
     assert view["choices"][0]["label"] == "宿：A&R宿", view
     write_next_area(folder, next_message("#2" * 80))

@@ -480,18 +480,18 @@ pub(crate) struct ClassicBackgroundNames<'a> {
     random: Option<&'a str>,
     unselected: Option<&'a str>,
     inn: Option<&'a str>,
-    party: Option<&'a str>,
+    party: Option<Cow<'a, str>>,
     card: Option<&'a str>,
 }
 
 impl<'a> ClassicBackgroundNames<'a> {
-    pub(super) fn lookup(&self, key: &str) -> Option<&'a str> {
+    pub(super) fn lookup(&self, key: &str) -> Option<&str> {
         let value = match key.as_bytes()[0].to_ascii_lowercase() {
             b'm' => self.selected,
             b'r' => self.random,
             b'u' => self.unselected,
             b'y' => self.inn,
-            b't' => self.party,
+            b't' => self.party.as_deref(),
             b'c' => self.card,
             _ => return None,
         };
@@ -528,7 +528,7 @@ pub(crate) fn classic_background_names<'a>(
         random: has_marker(b'r').then(|| random(None)).flatten(),
         unselected: has_marker(b'u').then(|| random(selected_slot)).flatten(),
         inn: inn.name.as_deref(),
-        party: inn.party.name.as_deref(),
+        party: inn.party.display_name(inn.party.member_name(0)),
         card,
     }
 }
