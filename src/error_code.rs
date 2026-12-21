@@ -29,6 +29,10 @@ fn classify(message: &str) -> (&'static str, Value) {
         .rsplit_once(": ")
         .map_or(message, |(_, reason)| reason);
     let code = match reason {
+        "元のエンジンで冒険を終えて保存してください。"
+        | "冒険途中のパーティがあります。元のエンジンで冒険を終えて保存してください。"
+        | "冒険を終えてから宿を移行してください。"
+        | "冒険中のカードを含む宿は移行できません。" => "inn.import_in_progress",
         "external portrait in Py export" => "inn.export_portrait",
         "cannot create export directory" => "inn.export_destination",
         "取り込み時に保留したデータがあります。" => "inn.export_archive",

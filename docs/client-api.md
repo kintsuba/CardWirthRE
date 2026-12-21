@@ -895,6 +895,12 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 
 ### inspect_inn_import と import_inn
 
+冒険中のパーティを検出した場合は、事前確認・取り込みともに `error_code: "inn.import_in_progress"` を返します。元のエンジンで全パーティを帰宿させて保存するよう案内してください。
+
+```json
+{"version":1,"error":"元のエンジンで冒険を終えて保存してください。","error_code":"inn.import_in_progress","error_args":{}}
+```
+
 Py-Reboot（Environment.xml の dataVersion が1）、Classic（Environment.wyd の DATAVERSION_10・11）、NEXT（DATAVERSION_13）の宿フォルダーを事前確認します。Classic対応は検証用データで確認した試験機能です。NEXTは1.60-15で確認した待機冒険者・パーティ・共有資金・所有カード・荷物袋・カード置場・済印・ゴシップ・アルバムに試験対応します。アルバムは顔画像・説明・称号・保存された能力値も引き継ぎます。未対応の記録がある宿は拒否します。元の宿と出力先には書き込みません。
 
 ```json

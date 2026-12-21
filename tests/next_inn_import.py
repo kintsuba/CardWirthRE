@@ -236,7 +236,7 @@ def run(root):
     assert "error" in engine_requests(inspect)[0]
     wcp.write_bytes(waiting)
     (src / "隊.wpl").write_bytes(header + number(1000) + b"\1")
-    assert "冒険" in engine_requests(inspect)[0]["error"]
+    assert engine_requests(inspect)[0]["error_code"] == "inn.import_in_progress"
     (src / "隊.wpl").write_bytes(header + number(1000) + b"\0")
     # NEXT 1.60-15 uses the Classic layout inside the normal NEXT container.
     from next_combat_cards import classic_image

@@ -109,7 +109,7 @@ def run(root,version):
     (src/"東.wpt").write_bytes(original["東.wpt"])
     for file in ("西.wpl","西.wpt"):
         (src/file).write_bytes(original[file][:-1]+b"\x01")
-        assert "冒険" in engine_requests(inspect)[0]["error"]
+        assert engine_requests(inspect)[0]["error_code"] == "inn.import_in_progress"
         (src/file).write_bytes(original[file])
     (src/"東.wpt").write_bytes(original["東.wpt"][:-5])
     assert "error" in engine_requests(inspect)[0]

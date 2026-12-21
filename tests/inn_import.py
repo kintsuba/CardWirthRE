@@ -70,7 +70,8 @@ def run(root):
     assert "error" in create(partial,allow_partial="true")
     assert not out.exists()
     suspended = write("Party/西/Party.wsl","suspended")
-    assert "冒険" in inspect()["error"] and "error" in create(partial,allow_partial=True)
+    assert inspect()["error_code"] == "inn.import_in_progress"
+    assert create(partial, allow_partial=True)["error_code"] == "inn.import_in_progress"
     suspended.unlink()
     before = {p:p.read_bytes() for p in src.rglob("*") if p.is_file()}
     reply = create(partial,allow_partial=True)
