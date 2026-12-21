@@ -14,7 +14,8 @@ from next_combat_cards import cast, next_text, card, life_motion
 def run(root):
     src = root / "試験宿"
     src.mkdir()
-    env = field("DATAVERSION_13") + bytes(19 + 6)
+    settings_header = field("DATAVERSION_13") + bytes(18)
+    env = settings_header + bytes(3 + 4)  # Two stamp lists, gossips, storage count.
     header = bytes(2) + field("宿") + bytes(4) + field("アン\r\n") + field("隊")
     (src / "隊.wpl").write_bytes(header + number(1000) + b"\0")
     item = card(src, 3, 1, "薬", 1, life_motion(0, 2), uses=3)
@@ -59,7 +60,18 @@ def run(root):
     # Confirmed against NEXT 1.60-15: a CP932 string of CRLF-terminated
     # gossips follows the completion stamps, before the card storage references.
     gossips = next_text("街道の噂\r\n港の噂\r\n")
-    prefix = env[:-6] + stamps + gossips
+    converted = next_text("冒険済み\r\n")
+    settings.write_bytes(settings_header + converted + b"\0" + gossips + original[len(env)-4:])
+    preview, = engine_requests(inspect)
+    transfer = root / "transferred.json"
+    request = dict(create, inn_path=str(transfer), revision=preview["result"]["revision"])
+    assert "result" in engine_requests(request)[0]
+    transferred = json.loads(transfer.read_bytes())
+    assert transferred["completion_stamps"] == ["冒険済み"]
+    assert set(transferred["gossips"]) == {"街道の噂", "港の噂"}
+    settings.write_bytes(settings_header + converted[:-1])
+    assert "error" in engine_requests(inspect)[0]
+    prefix = settings_header + next_text("冒険済み\r\n洞窟\r\n") + stamps + gossips
     headers = original[len(env):]
     # Two storage references to the same WID with independent use counts;
     # the WID also remains equipped and in the party backpack.
@@ -78,8 +90,37 @@ def run(root):
     assert stored["storage"][1]["remaining_uses"] == 1
     assert stored["party"]["backpack"][0]["remaining_uses"] == 2
     assert set(stored["gossips"]) == {"街道の噂", "港の噂"}
-    assert set(stored["completion_stamps"]) == {"交易都市リューン", "洞窟"}
+    assert sorted(stored["completion_stamps"]) == sorted(["冒険済み", "交易都市リューン", "洞窟"])
     assert settings.read_bytes() == snapshot
+    # After NEXT converts the active party, records it has not rewritten
+    # can still be Classic. The storage and both parties share one WID.
+    from classic_inn_import import fixture
+    legacy = root / "Classic"
+    fixture(legacy, 10)
+    for name in ("西.wpl", "西.wpt", "待機.wch", "待機.wcp", "薬.wid"):
+        (src / name).write_bytes((legacy / name).read_bytes())
+    preview, = engine_requests(inspect)
+    view = preview["result"]
+    assert not view["warnings"] and view["cards"] == 7, view
+    mixed = root / "mixed.json"
+    created, inv = engine_requests(
+        dict(create, inn_path=str(mixed), revision=view["revision"]),
+        dict(command="inn_inventory", inn_path=str(mixed)))
+    assert "result" in created, created
+    state = json.loads(mixed.read_bytes())
+    assert state["adventurers"][0]["name"] == "待機"
+    assert state["waiting_parties"][0]["members"][0]["name"] == "ノア"
+    assert state["party"]["members"][0]["name"] == "アン"
+    assert [c["remaining_uses"] for c in inv["result"]["storage"]] == [3, 1]
+    assert inv["result"]["backpack"][0]["remaining_uses"] == 2
+    for name in ("西.wpt", "待機.wcp"):
+        path = src / name
+        path.write_bytes(path.read_bytes()[:-1])
+        assert "error" in engine_requests(inspect)[0]
+        path.write_bytes((legacy / name).read_bytes())
+    for name in ("西.wpl", "西.wpt", "待機.wch", "待機.wcp"):
+        (src / name).unlink()
+    (src / "薬.wid").write_bytes(item)
     settings.write_bytes(original)
     # One shared copy, two personal copies and the equipped item must stay distinct.
     marker = b"\0\2" + field("称号")

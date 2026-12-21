@@ -154,7 +154,8 @@ impl<'a> Records<'a> {
                 .ok_or_else(|| format!("{key} の登録がありません。"))?;
             // Each reference has its own use count, even when sharing the same WID.
             let convert = || -> Result<BackpackCard, String> {
-                if self.next {
+                // A converted inn can still reference a Classic WID (type byte 0).
+                if self.next && !data.starts_with(&[0]) {
                     let mut rest = data;
                     let card = next::card(&mut rest, kind, 1, self.root, Some(uses))?;
                     if !rest.is_empty() {
@@ -293,7 +294,7 @@ pub(super) fn read(
     take(
         &mut env,
         if next {
-            19
+            18
         } else {
             29 + usize::from(version == 11)
         },
@@ -307,12 +308,14 @@ pub(super) fn read(
             .into(),
     );
     if next {
-        let stamps = crate::scenario_runtime::text(&mut env, "NEXT済印")?;
-        state.completion_stamps = stamps
-            .lines()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
+        // NEXT 1.60-15 preserves converted Classic stamps in the first list.
+        // Its length is not a settings byte, even when the list is empty.
+        for label in ["NEXT移行済印", "NEXT済印"] {
+            let stamps = crate::scenario_runtime::text(&mut env, label)?;
+            state
+                .completion_stamps
+                .extend(stamps.lines().filter(|s| !s.is_empty()).map(str::to_owned));
+        }
         let gossips = crate::scenario_runtime::text(&mut env, "NEXTゴシップ")?;
         state.gossips = gossips
             .lines()
@@ -372,7 +375,9 @@ pub(super) fn read(
                 let name = string(&mut h)?;
                 let portrait = image(&mut h)?;
                 let mut personal = vec![];
-                let mut m = if next {
+                // NEXT rewrites records independently. Untouched standby characters
+                // and unselected parties can still have their Classic headers.
+                let mut m = if next && !data.starts_with(&[0; 5]) {
                     next::member(&mut data, root, &mut personal, portrait)
                 } else {
                     take(&mut data, 5, "冒険者データ")?;
@@ -403,7 +408,7 @@ pub(super) fn read(
                 .push(album(data, next).map_err(|e| format!("{key}: {e}"))?),
             "wpt" => {
                 let mut personal = vec![];
-                let mut p = if next {
+                let mut p = if next && !matches!(data, [31..=36, 0, 0, 0, 5, ..]) {
                     next::party(
                         data,
                         root,
