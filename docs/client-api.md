@@ -286,7 +286,7 @@ WSN の文字セルの `text` にはコモン変数（`@名前@`）、フラグ�
 {"kind":"text","text":"ﾉ","font":"游明朝 Demibold","font_size":999,"rgba":[255,255,255,255],"style":1,"x":55,"y":-417,"width":890,"height":813,"mask":false,"foreground":false}
 ```
 
-WSNの会話でシナリオ内の画像を表示する場合、`portrait` に相対パスを、`portrait_image` に画像のバイト値（0〜255）の配列を返します。画像がないときは `portrait_image` を省略します。冒険者の台詞には `speaker_slot` が入ります。WSN の会話で画像指定が `??Random` で終わる場合も、行動可能な冒険者を優先して話者を選びます。話者を選べたときは `portrait` が空になり、`spans` の `#I` は話者名に展開されます。
+WSNの会話でシナリオ内の画像を表示する場合、`portrait` に相対パスを、`portrait_image` に画像のバイト値（0〜255）の配列を返します。画像がないときは `portrait_image` を省略します。冒険者の台詞には `speaker_slot` が入ります。Classic のエリア会話でも画像指定の末尾が `??Selected`（選択中、未選択なら選んで保持）、`??Random`（ランダム）、`??Unselected`（選択外）のときは `portrait` が空になり、話者のパーティ内の位置を 0 始まりで `speaker_slot` に返します。選択外の候補がいない場合、その台詞を飛ばします。WSN の会話で画像指定が `??Random` で終わる場合も、行動可能な冒険者を優先して話者を選びます。話者を選べたときは `portrait` が空になり、`spans` の `#I` は話者名に展開されます。
 
 WSN の会話でカードを選択しているとき、`spans` の `#c` はそのカードの名前に展開されます。
 

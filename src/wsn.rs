@@ -1131,13 +1131,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 attr("path").replace('\\', "/")
             };
             let text = display_text(text(xml, "Text"));
-            if portrait.ends_with("??Random") {
-                Kind::WsnRandomMessage(text)
-            } else if portrait.ends_with("??Selected") {
-                Kind::WsnSelectedMessage(text)
-            } else {
-                Kind::Message(text, portrait)
-            }
+            crate::event::message_kind(text, portrait)
         }
         ("Talk", "Dialog") => {
             let speaker = match attr("targetm") {

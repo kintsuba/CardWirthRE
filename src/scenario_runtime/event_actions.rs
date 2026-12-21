@@ -44,18 +44,6 @@ fn convert_action(node: &event::Node) -> Action {
         Kind::BadEnd => Action::BadEnd,
         Kind::BranchIsBattle => Action::BranchIsBattle,
         Kind::BreakEffect => Action::BreakEffect,
-        Kind::WsnRandomMessage(text) => Action::Message {
-            text: text.clone(),
-            portrait: "??Random".into(),
-            columns: node.selection_columns,
-            layout: node.message_layout,
-        },
-        Kind::WsnSelectedMessage(text) => Action::Message {
-            text: text.clone(),
-            portrait: "??Selected".into(),
-            columns: node.selection_columns,
-            layout: node.message_layout,
-        },
         Kind::Message(text, portrait) => Action::Message {
             text: text.clone(),
             portrait: portrait.clone(),

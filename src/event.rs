@@ -174,11 +174,7 @@ impl ConversationPause {
             (Kind::Dialogue(_, lines), None, Some((slot, line))) => {
                 slot_valid(slot) && line < lines.len()
             }
-            (
-                Kind::Message(..) | Kind::WsnRandomMessage(_) | Kind::WsnSelectedMessage(_),
-                None,
-                None,
-            ) => true,
+            (Kind::Message(..), None, None) => true,
             _ => false,
         };
         let valid = if let Some(learning) = &self.skill_learning {
@@ -773,8 +769,6 @@ pub(crate) enum Kind {
         scope: u8,
     },
     Message(String, String),
-    WsnRandomMessage(String),
-    WsnSelectedMessage(String),
     Dialogue(DialogueSpeaker, Vec<DialogueLine>),
     End {
         complete: bool,
@@ -1171,8 +1165,10 @@ impl Conversation {
     pub fn message(&self) -> Option<(&str, &str)> {
         let node = &self.tree.nodes[self.current?];
         match &node.kind {
-            Kind::Message(text, portrait) => Some((text, portrait)),
-            Kind::WsnRandomMessage(text) | Kind::WsnSelectedMessage(text) => Some((text, "")),
+            Kind::Message(text, portrait) => match portrait.as_str() {
+                "??Selected" | "??Random" | "??Unselected" => Some((text, "")),
+                _ => Some((text, portrait)),
+            },
             Kind::Dialogue(_, lines) => {
                 let (_, line) = self.dialogue_line?;
                 Some((&lines[line].text, ""))
@@ -1583,22 +1579,29 @@ impl Conversation {
             let node = &tree.nodes[id];
             next = self.child(node, scene, (inn_state, status), |_| true)?;
             match &node.kind {
-                Kind::Message(text, _)
-                | Kind::WsnRandomMessage(text)
-                | Kind::WsnSelectedMessage(text)
+                Kind::Message(text, portrait)
                     if self.shows_message(node, text, scene, (inn_state, status))? =>
                 {
-                    if matches!(node.kind, Kind::WsnRandomMessage(_)) {
-                        self.message_speaker =
-                            classic_random_member(status, inn_state.party.members.as_deref());
-                    } else if matches!(node.kind, Kind::WsnSelectedMessage(_)) {
-                        if self.selected.is_none() {
-                            self.selected =
-                                classic_random_member(status, inn_state.party.members.as_deref())
+                    let members = inn_state.party.members.as_deref();
+                    self.message_speaker = match portrait.as_str() {
+                        "??Selected" => {
+                            if self.selected.is_none() {
+                                self.selected = classic_random_member(status, members)
                                     .map(scenario_runtime::Selected::Party);
+                            }
+                            self.selected_slot()
                         }
-                        self.message_speaker = self.selected_slot();
-                    }
+                        "??Random" => classic_random_member(status, members),
+                        "??Unselected" => {
+                            let Some(slot) =
+                                classic_random_member_except(status, members, self.selected_slot())
+                            else {
+                                continue;
+                            };
+                            Some(slot)
+                        }
+                        _ => None,
+                    };
                     self.current = Some(id);
                     return Ok(());
                 }
@@ -2320,10 +2323,7 @@ impl Conversation {
                         next = self.boolean_child(node, found, scene, (inn_state, status))?;
                     }
                 }
-                Kind::Start
-                | Kind::Message(_, _)
-                | Kind::WsnRandomMessage(_)
-                | Kind::WsnSelectedMessage(_) => (),
+                Kind::Start | Kind::Message(_, _) => (),
                 Kind::ChangeArea(id) => {
                     self.area_change = Some(*id);
                     return Ok(());
@@ -2629,12 +2629,32 @@ pub(crate) fn change_wsn_party_coupons(
     }
 }
 
+pub(crate) fn message_kind(text: String, portrait: String) -> Kind {
+    // Classic and WSN may prefix a special portrait with a material directory.
+    for token in ["??Selected", "??Random", "??Unselected"] {
+        if portrait.ends_with(token) {
+            return Kind::Message(text, token.into());
+        }
+    }
+    Kind::Message(text, portrait)
+}
+
 pub(crate) fn classic_random_member(
     status: &[MemberStatus],
     members: Option<&[Member]>,
 ) -> Option<u8> {
+    classic_random_member_except(status, members, None)
+}
+
+fn classic_random_member_except(
+    status: &[MemberStatus],
+    members: Option<&[Member]>,
+    except: Option<u8>,
+) -> Option<u8> {
     [false, true].into_iter().find_map(|all| {
-        scenario_runtime::random_slot(&classic_member_candidates(status, members, all))
+        let mut slots = classic_member_candidates(status, members, all);
+        slots.retain(|&slot| Some(slot) != except);
+        scenario_runtime::random_slot(&slots)
     })
 }
 
@@ -3740,7 +3760,7 @@ fn read_node_properties(
         6 => {
             let portrait = decode(read_field(input, "message portrait")?)?;
             let text = decode(read_field(input, "message text")?)?.replace("\r\n", "\n");
-            Kind::Message(text, portrait)
+            message_kind(text, portrait)
         }
         _ => {
             read_unsupported(input, opcode)?;

@@ -52,6 +52,28 @@ def click_card(name, flag, text):
             + number(0) * 2 + field(""))
 
 
+def check_message_portraits(directory):
+    from coupon_roundtrip import CHOOSE, write_classic_area, write_summary
+    from next_opening import engine_requests
+
+    tail = message("", "終了")
+    for portrait in reversed(["??Selected", "素材/??Unselected", "??Random", "??Selected"]):
+        tail = node(6, "", [tail], field(portrait) + field("#I"))
+    write_summary(directory, 40000, "メッセージの話者")
+    write_classic_area(directory, tail)
+    start = dict(command="start", path=str(directory / "Summary.wsm"), member_levels=[2, 2])
+    first, other, random, again, end = engine_requests(start, *([CHOOSE] * 4))
+    assert {first["speaker_slot"], other["speaker_slot"]} == {0, 1}
+    assert random["speaker_slot"] in (0, 1)
+    assert again["speaker_slot"] == first["speaker_slot"]
+    assert all(r["portrait"] == "" for r in (first, other, random, again))
+    assert "speaker_slot" not in end and end["message"] == "終了"
+    start["member_levels"] = [2]
+    first, random, again, end = engine_requests(start, *([CHOOSE] * 3))
+    assert first["speaker_slot"] == random["speaker_slot"] == again["speaker_slot"] == 0
+    assert end["message"] == "終了"
+
+
 def check_character_dialogue(directory):
     from coupon_roundtrip import CHOOSE, write_classic_area, write_summary
     from next_opening import engine_requests
@@ -571,6 +593,7 @@ def main():
             assert "秘密の扉" not in run.stdout
             assert run.stdout.count("エリアのカード") == 2
             assert "おかえりなさい。" in run.stdout
+        check_message_portraits(directory / "message-portraits")
         check_character_dialogue(directory / "character-dialogue")
         check_classic_scene(directory / "classic-scene")
         check_classic_names_and_coupons(directory / "classic-background-names")
