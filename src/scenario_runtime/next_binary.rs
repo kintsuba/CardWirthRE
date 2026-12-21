@@ -1378,7 +1378,8 @@ pub(crate) fn signed_number(input: &mut &[u8], label: &str) -> Result<i32, Strin
 
 pub(crate) fn text(input: &mut &[u8], label: &str) -> Result<String, String> {
     let len = number(input, label)? as usize;
-    decode(take(input, len, label)?)
+    let bytes = take(input, len, label)?;
+    decode(bytes.strip_suffix(&[0]).unwrap_or(bytes))
 }
 
 impl Area {
@@ -1709,6 +1710,23 @@ mod tests {
 
         for length in 0..bytes.len() {
             assert!(entry(&bytes[..length]).is_err());
+        }
+    }
+
+    #[test]
+    fn next_local_targets_match_start_names_with_optional_nul() {
+        for opcode in [1, 52] {
+            for bytes in [&b"\x03abc"[..], &b"\x04abc\0"[..]] {
+                let mut input = bytes;
+                let Action::Local { target, call, .. } =
+                    read_action(&mut input, opcode, "", 0).unwrap()
+                else {
+                    panic!("expected local action");
+                };
+                assert_eq!(target, "abc");
+                assert_eq!(call, opcode == 52);
+                assert!(input.is_empty());
+            }
         }
     }
 
