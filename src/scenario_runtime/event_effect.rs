@@ -377,6 +377,10 @@ pub(super) fn can_apply_motion(motion: &CharacterMotion, status: &MemberStatus) 
 }
 
 impl EventEffect {
+    pub(crate) fn targets_selected(&self) -> bool {
+        matches!(self.scope, Scope::Selected)
+    }
+
     pub(crate) fn ignites(&self) -> bool {
         self.ignition.is_some()
     }
@@ -1476,6 +1480,11 @@ impl EventState {
         let bonuses = self.defense_cards(target)?;
         let classic = self.classic;
         let compatibility = self.classic_compatibility;
+        // In Classic 1.50 an area erase leaves the NPC selectable, even in later battles.
+        let keep_area_companion = classic
+            && self.wsn_files.is_none()
+            && self.battle.is_none()
+            && matches!(target, Selected::Companion(_));
         let reversed = self.fighter_reversed(target);
         let profile = self.fighter_profile(target);
         let (status, deck, party_member, enemy_skills, beasts) = match target {
@@ -1556,8 +1565,11 @@ impl EventState {
                     changed |= dismiss_summons(beasts);
                 }
                 CharacterMotion::VanishTarget => {
-                    vanished = true;
                     changed = true;
+                    if keep_area_companion {
+                        continue;
+                    }
+                    vanished = true;
                     if matches!(target, Selected::Companion(_)) && compatibility.keep_companions {
                         continue;
                     }

@@ -2144,7 +2144,10 @@ impl Conversation {
                     InnRecordCommand::Change { record, add } => record.change(inn_state, *add),
                 },
                 Kind::Effect(effect) => {
-                    if effect.ignites() {
+                    // The party-only path would replace a selected NPC with a random adventurer.
+                    if effect.ignites()
+                        || (effect.targets_selected() && self.selected_companion().is_some())
+                    {
                         self.pending_effect = Some((effect.clone(), next));
                         return Ok(());
                     }

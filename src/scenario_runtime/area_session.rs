@@ -18,6 +18,10 @@ impl Session {
     ) -> Result<Value, String> {
         let mut state = self.state.clone();
         state.selected = selected;
+        if !effect.ignites() {
+            state.apply_event_effect(effect)?;
+            return self.advance(state, Vec::new());
+        }
         let ignition = state.start_effect_ignition(effect, &self.area)?;
         let frame = Frame {
             next: Some(Continuation::Effect(Box::new(ignition))),

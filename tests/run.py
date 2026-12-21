@@ -13,6 +13,7 @@ from engine_test_client import ENGINE_ENV, ROOT
 SUITES = (
     "error_codes",
     "dialogue",
+    "engine_detection",
     "dialogue_special_text",
     "dialogue_large_glyphs",
     "dialogue_virtual_steps",
