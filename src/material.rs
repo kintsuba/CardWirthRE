@@ -1,0 +1,452 @@
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaterialKind {
+    Image,
+    Music,
+    Sound,
+    Wave,
+    EffectScript,
+}
+
+impl MaterialKind {
+    fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Image => &["png", "bmp", "gif", "jpg", "jpeg", "webp"],
+            Self::Music => &["ogg", "mp3", "mid", "wav", "midi", "rmi"],
+            Self::Sound => &["wav", "ogg", "mp3", "mid", "midi", "rmi"],
+            Self::Wave => &["wav", "wave"],
+            Self::EffectScript => &["jpy1", "jptx", "jpdc"],
+        }
+    }
+    fn is_reset(self, path: &Path) -> bool {
+        self == Self::Music
+            && path
+                .file_stem()
+                .is_some_and(|s| s.eq_ignore_ascii_case("DefReset"))
+    }
+}
+
+pub(crate) struct MaterialData {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) extension: String,
+}
+
+/// The root is selected by the owner/client when launching the engine, never
+/// by a scenario or an API request. Do not search other installations.
+const ROOT_ENV: &str = "CARDWIRTH_MATERIAL_ROOT";
+
+struct MaterialRoots {
+    selected: Option<PathBuf>,
+    bundled: Option<PathBuf>,
+}
+
+impl MaterialRoots {
+    fn configured() -> Self {
+        Self {
+            selected: std::env::var_os(ROOT_ENV)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute()),
+            bundled: std::env::current_exe()
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf)),
+        }
+    }
+
+    fn directories(&self, kind: MaterialKind) -> Vec<(PathBuf, PathBuf)> {
+        let mut result = Vec::new();
+        if let Some(root) = self.selected.as_ref().and_then(|p| p.canonicalize().ok()) {
+            let add = |result: &mut Vec<_>, base: &Path, relative: &str| {
+                if let Ok(directory) = base.join(relative).canonicalize() {
+                    if directory.starts_with(&root)
+                        && directory.is_dir()
+                        && !result.iter().any(|(_, old)| old == &directory)
+                    {
+                        result.push((root.clone(), directory));
+                    }
+                }
+            };
+            let (native, subdirs): (&str, &[&str]) = match kind {
+                MaterialKind::Image | MaterialKind::EffectScript => ("Table", &["Table"]),
+                MaterialKind::Music => ("Midi", &["Bgm", "BgmAndSound"]),
+                MaterialKind::Sound | MaterialKind::Wave => ("Wave", &["Sound", "BgmAndSound"]),
+            };
+            add(&mut result, &root, &format!("Data/{native}"));
+            add(&mut result, &root, native);
+            // Py installation root and directly selected skin are both supported.
+            for subdir in subdirs {
+                for prefix in ["", "Data/Skin/Classic/", "Data/SkinBase/"] {
+                    add(&mut result, &root, &format!("{prefix}{subdir}"));
+                }
+            }
+            add(
+                &mut result,
+                &root,
+                match kind {
+                    MaterialKind::Image | MaterialKind::EffectScript => "ClassicTable",
+                    _ => "ClassicAudio",
+                },
+            );
+            // Some users select a standalone Table / Bgm / Sound directory.
+            add(&mut result, &root, "");
+            // Py also checks Data/Materials/<pack>. Limit directory enumeration
+            // and keep it under the selected canonical root. Sort deterministically.
+            if let Ok(materials) = root.join("Data/Materials").canonicalize() {
+                if materials.starts_with(&root) {
+                    let mut packs = fs::read_dir(materials)
+                        .into_iter()
+                        .flatten()
+                        .take(256)
+                        .filter_map(Result::ok)
+                        .map(|entry| entry.path())
+                        .collect::<Vec<_>>();
+                    packs.sort();
+                    for pack in packs {
+                        for subdir in subdirs {
+                            add(&mut result, &pack, subdir);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(root) = self.bundled.as_ref().and_then(|p| p.canonicalize().ok()) {
+            let subdir = match kind {
+                MaterialKind::Image | MaterialKind::EffectScript => "ClassicTable",
+                _ => "ClassicAudio",
+            };
+            if let Ok(directory) = root.join(subdir).canonicalize() {
+                if directory.starts_with(&root) && directory.is_dir() {
+                    result.push((root, directory));
+                }
+            }
+        }
+        result
+    }
+
+    fn read_shared(
+        &self,
+        path: &str,
+        kind: MaterialKind,
+        limit: usize,
+    ) -> Result<Option<MaterialData>, String> {
+        let normalized = normalized_path(path)?;
+        let path = Path::new(&normalized);
+        if kind.is_reset(path) {
+            return Ok(None);
+        }
+        let file = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("invalid material file name")?;
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("invalid material file name")?;
+        let extension = validate_extension(path, kind)?;
+        let mut candidates = Vec::new();
+        if !extension.is_empty() {
+            candidates.push(file.to_owned());
+        }
+        if kind != MaterialKind::EffectScript {
+            for ext in kind.extensions() {
+                let candidate = format!("{stem}.{ext}");
+                if !candidates
+                    .iter()
+                    .any(|old| old.eq_ignore_ascii_case(&candidate))
+                {
+                    candidates.push(candidate);
+                }
+            }
+        }
+        // Keep the original four bundled system MIDI tracks as in IWA's prior
+        // audio resolver; a scenario-local track still takes precedence.
+        let mut directories = self.directories(kind);
+        if kind == MaterialKind::Music
+            && matches!(
+                file.to_ascii_lowercase().as_str(),
+                "defopen.mid" | "definn.mid" | "defbattle.mid" | "defover.mid"
+            )
+        {
+            if let Some(root) = self.bundled.as_ref().and_then(|p| p.canonicalize().ok()) {
+                if let Some(index) = directories
+                    .iter()
+                    .position(|(_, d)| d == &root.join("ClassicAudio"))
+                {
+                    let bundled = directories.remove(index);
+                    directories.insert(0, bundled);
+                }
+            }
+        }
+        for (_root, directory) in directories {
+            for name in &candidates {
+                if let Some(data) = read_file(&directory, &directory.join(name), kind, limit)? {
+                    return Ok(Some(data));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Reject traversal (including otherwise-normalizable parents), absolute/UNC,
+/// NTFS ADS, device paths and ambiguous Windows names on every platform.
+pub(crate) fn normalized_path(path: &str) -> Result<String, String> {
+    if path.is_empty() || path.len() > 1024 || path.starts_with(['/', '\\']) {
+        return Err("invalid material path".into());
+    }
+    let mut parts = Vec::new();
+    let replaced = path.replace('\\', "/");
+    for part in replaced.split('/') {
+        if part == "." {
+            continue;
+        }
+        if part.is_empty()
+            || part == ".."
+            || part.ends_with(['.', ' '])
+            || part
+                .chars()
+                .any(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+        {
+            return Err("invalid material path".into());
+        }
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        if matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem[3..].chars().count() == 1
+            && stem[3..]
+                .chars()
+                .any(|c| "123456789\u{b9}\u{b2}\u{b3}".contains(c)))
+        {
+            return Err("invalid material path".into());
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() || replaced.ends_with('/') || replaced.ends_with("/.") {
+        return Err("invalid material path".into());
+    }
+    Ok(parts.join("/"))
+}
+
+fn validate_extension(path: &Path, kind: MaterialKind) -> Result<String, String> {
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if (ext.is_empty() && kind != MaterialKind::EffectScript)
+        || kind.extensions().contains(&ext.as_str())
+    {
+        return Ok(ext);
+    }
+    Err("unsupported material extension".into())
+}
+
+fn read_file(
+    root: &Path,
+    candidate: &Path,
+    kind: MaterialKind,
+    limit: usize,
+) -> Result<Option<MaterialData>, String> {
+    let path = match candidate.canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !path.starts_with(root) || !path.is_file() {
+        return Err("material resource lies outside its authorized directory".into());
+    }
+    let extension = validate_extension(candidate, kind)?;
+    let mut bytes = Vec::new();
+    File::open(&path)
+        .map_err(|e| e.to_string())?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err("material resource exceeds byte limit".into());
+    }
+    Ok(Some(MaterialData { bytes, extension }))
+}
+
+pub(crate) fn read_shared(
+    path: &str,
+    kind: MaterialKind,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    Ok(MaterialRoots::configured()
+        .read_shared(path, kind, limit)?
+        .map(|data| data.bytes))
+}
+
+pub(crate) fn read_shared_image(path: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    read_shared(path, MaterialKind::Image, limit)
+}
+
+pub(crate) fn read_shared_effect_script(
+    path: &str,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    read_shared(path, MaterialKind::EffectScript, limit)
+}
+
+pub(crate) fn read_scenario_material(
+    summary: &Path,
+    files: Option<&crate::wsn::Files>,
+    path: &str,
+    kind: MaterialKind,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    Ok(read_scenario_data(summary, files, path, kind, limit)?.map(|data| data.bytes))
+}
+
+pub(crate) fn read_scenario_data(
+    summary: &Path,
+    files: Option<&crate::wsn::Files>,
+    path: &str,
+    kind: MaterialKind,
+    limit: usize,
+) -> Result<Option<MaterialData>, String> {
+    let normalized = normalized_path(path)?;
+    let relative = Path::new(&normalized);
+    if kind.is_reset(relative) {
+        return Ok(None);
+    }
+    let extension = validate_extension(relative, kind)?;
+    if let Some(files) = files {
+        if let Some(bytes) = files.read(&normalized, limit)? {
+            return Ok(Some(MaterialData { bytes, extension }));
+        }
+    } else {
+        let root = summary
+            .parent()
+            .ok_or("scenario has no directory")?
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if let Some(data) = read_file(&root, &root.join(&normalized), kind, limit)? {
+            return Ok(Some(data));
+        }
+    }
+    MaterialRoots::configured().read_shared(&normalized, kind, limit)
+}
+
+/// Audio is larger than images: encode to one string instead of allocating
+/// millions of JSON numbers. No extra dependency needed.
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0] as usize;
+        let b = chunk.get(1).copied().unwrap_or(0) as usize;
+        let c = chunk.get(2).copied().unwrap_or(0) as usize;
+        result.push(ALPHABET[a >> 2] as char);
+        result.push(ALPHABET[(a & 3) << 4 | b >> 4] as char);
+        result.push(if chunk.len() >= 2 {
+            ALPHABET[(b & 15) << 2 | c >> 6] as char
+        } else {
+            '='
+        });
+        result.push(if chunk.len() == 3 {
+            ALPHABET[c & 63] as char
+        } else {
+            '='
+        });
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unsafe_paths_and_normalizes_backslashes() {
+        for p in [
+            "../x.bmp",
+            "a/../x.bmp",
+            "/x.bmp",
+            "C:\\x.bmp",
+            "a:x.bmp",
+            "a//x.bmp",
+            "CON.bmp",
+            "COM1.png",
+            "LPT\u{b2}.jpg",
+            "x. /y.bmp",
+            "x.bmp:foo",
+            "a\0.bmp",
+        ] {
+            assert!(normalized_path(p).is_err(), "{p}");
+        }
+        assert_eq!(
+            normalized_path("./Data\\Frame.bmp").unwrap(),
+            "Data/Frame.bmp"
+        );
+    }
+
+    #[test]
+    fn shared_type_order_alternate_extensions_and_limits() {
+        let root = std::env::temp_dir().join(format!("reiwa-material-test-{}", std::process::id()));
+        let selected = root.join("selected");
+        let bundled = root.join("bundled");
+        for dir in [
+            "Data/Table",
+            "Data/Midi",
+            "Data/Wave",
+            "Data/Materials/Test/Table",
+        ] {
+            fs::create_dir_all(selected.join(dir)).unwrap();
+        }
+        fs::create_dir_all(bundled.join("ClassicTable")).unwrap();
+        fs::create_dir_all(bundled.join("ClassicAudio")).unwrap();
+        fs::write(selected.join("Data/Table/Frame.png"), b"selected").unwrap();
+        fs::write(bundled.join("ClassicTable/Frame.bmp"), b"bundle").unwrap();
+        fs::write(selected.join("Data/Midi/Frame.mid"), b"music").unwrap();
+        fs::write(selected.join("Data/Wave/Frame.wav"), b"sound").unwrap();
+        fs::write(
+            selected.join("Data/Materials/Test/Table/Extra.bmp"),
+            b"pack",
+        )
+        .unwrap();
+        fs::write(selected.join("Data/Table/Frame.jpy1"), b"recipe").unwrap();
+        fs::write(selected.join("Data/Midi/DefOpen.mid"), b"new").unwrap();
+        fs::write(bundled.join("ClassicAudio/DefOpen.mid"), b"old").unwrap();
+        let roots = MaterialRoots {
+            selected: Some(selected),
+            bundled: Some(bundled),
+        };
+        let resolve = |path, kind| roots.read_shared(path, kind, 64).unwrap().unwrap().bytes;
+        assert_eq!(
+            resolve("unused/Frame.bmp", MaterialKind::Image),
+            b"selected"
+        );
+        assert_eq!(resolve("Frame.wav", MaterialKind::Music), b"music");
+        assert_eq!(resolve("Frame.mid", MaterialKind::Sound), b"sound");
+        assert_eq!(resolve("Extra.bmp", MaterialKind::Image), b"pack");
+        assert_eq!(resolve("Frame.jpy1", MaterialKind::EffectScript), b"recipe");
+        assert_eq!(resolve("DefOpen.mid", MaterialKind::Music), b"old");
+        assert!(roots
+            .read_shared("DefReset.mid", MaterialKind::Music, 64)
+            .unwrap()
+            .is_none());
+        assert!(roots
+            .read_shared("Frame.bmp", MaterialKind::Image, 1)
+            .is_err());
+        assert!(roots
+            .read_shared("Frame.jpy1", MaterialKind::Image, 64)
+            .is_err());
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        // All files were written to this test's uniquely named temporary root.
+        fs::remove_dir_all(root).unwrap();
+    }
+}

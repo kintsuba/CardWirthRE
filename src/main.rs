@@ -10,6 +10,7 @@ mod event;
 mod event_commands;
 mod inn;
 mod jpdc;
+mod material;
 mod jptx;
 mod scenario;
 mod scenario_import;
@@ -1188,6 +1189,32 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
         }
         Some(command @ ("inspect_scenario_import" | "import_scenario")) => {
             scenario_import::handle(command, &req)
+        }
+        Some("scenario_material") => {
+            let path = req["path"].as_str().ok_or("missing material path")?;
+            let kind = match req["kind"].as_str() {
+                None | Some("image") => material::MaterialKind::Image,
+                Some("music") => material::MaterialKind::Music,
+                Some("sound") => material::MaterialKind::Sound,
+                _ => return Err("unsupported material kind".into()),
+            };
+            let (summary, files) = match session.as_ref().ok_or("no active adventure")? {
+                Session::Next { session, .. } => (session.summary_path(), None),
+                Session::Area(session) => (session.summary_path.as_path(), session.scene.wsn_files.as_deref()),
+            };
+            let limit = if kind == material::MaterialKind::Image {
+                scenario::MAX_IMAGE_BYTES
+            } else {
+                8 * 1024 * 1024
+            };
+            let data = material::read_scenario_data(summary, files, path, kind, limit)?;
+            if kind == material::MaterialKind::Image {
+                Ok(json!({"image": data.map(|data| data.bytes).unwrap_or_default()}))
+            } else {
+                let (data_base64, extension) = data.map(|data|
+                    (material::encode_base64(&data.bytes), data.extension)).unwrap_or_default();
+                Ok(json!({"data_base64": data_base64, "extension": extension}))
+            }
         }
         Some("effect_booster_image") => {
             let path = req["path"]

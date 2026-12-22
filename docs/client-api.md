@@ -1089,3 +1089,21 @@ python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); fr
 現在の冒険セッションで本人の所持札も見る場合は、`{"version":1,"command":"inspect_member","member_slot":0}` を送ります。宿では `{"version":1,"command":"inn_inspect_member","inn_path":"inn.json","member_slot":0}` か、登録済み冒険者の `adventurer_id` を指定します。指定できるのは本人のパーティ枠または宿に登録された冒険者だけです。敵や同行キャストは取得できません。これらの操作では宿・シナリオを書き換えません。
 
 応答は `{"details":{"name":"...","level":2,"titles":[]},"cards":[]}` です。`details` の `ep`、`sex`、`age`、`aptitude`、`portrait`、`conditions` は判明している場合のみ返します。既存のセーブに記録されていない自己紹介は補いません。称号の内部値や非表示クーポン、状態異常の残りターン数・強度はこの詳細には含めません。カードは `inn_inventory.pockets` と同じ形で、元の札の記録にある場合のみ `scenario` と `author` を返します。端末上の素材・シナリオのパスは出典にしません。
+
+### scenario_material
+
+Active adventure only. Resolves a relative authored material path from the current loose scenario or WSN archive, and then from authorized shared material directories. The command does not accept a directory or another scenario path.
+
+```json
+{"version":1,"command":"scenario_material","kind":"image","path":"AdventurersFrame.bmp"}
+{"version":1,"result":{"image":[]}}
+```
+
+The image result contains the original bytes as an integer array, at most 2 MiB. An empty array means the material was not found. The optional kind defaults to image; the other kinds are music and sound. Audio returns base64 and the actual extension without the leading dot, with an 8 MiB decoded byte limit:
+
+```json
+{"version":1,"command":"scenario_material","kind":"music","path":"DefInn.mid"}
+{"version":1,"result":{"data_base64":"","extension":""}}
+```
+
+The scenario wins over shared materials. At engine launch, the trusted client can set CARDWIRTH_MATERIAL_ROOT to the absolute, explicitly selected original-engine installation, Py installation, skin, or material directory. Shared images use Table, and audio uses Midi/Wave or Bgm/Sound/BgmAndSound; Py Data/Materials packs within the selected root are also considered. The engine can fall back to the existing ClassicTable/ClassicAudio beside its executable; the four bundled system MIDI tracks retain their established priority when the scenario has no local track. The setting grants no access outside the selected canonical root, and never authorizes redistribution. Invalid, absolute, traversal, device, alternate-data-stream and unsupported extension paths are rejected. No raw EffectBooster scripts are returned by this command.
