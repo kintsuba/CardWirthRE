@@ -246,6 +246,10 @@ pub(crate) struct ClassicCompatibility {
 }
 
 impl ClassicCompatibility {
+    pub(crate) fn card_layer(&self, explicit: Option<u32>) -> u32 {
+        explicit.unwrap_or(if self.engine_1_20_or_earlier { 300 } else { 100 })
+    }
+
     pub(crate) fn load(directory: &Path) -> Self {
         let Ok(bytes) = fs::read(directory.join("mode.ini")) else {
             return Self::default();

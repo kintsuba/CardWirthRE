@@ -783,6 +783,7 @@ fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
                     std::borrow::Cow::Borrowed(card.name.as_str())
                 };
                 let mut view = json!({"id":id,"label":label,"description":card.description,"image_path":card.image_path});
+                view["layer"] = json!(session.scene.compatibility.card_layer(card.layer));
                 if !card.image.is_empty() {
                     view["image"] = json!(card.image);
                 }

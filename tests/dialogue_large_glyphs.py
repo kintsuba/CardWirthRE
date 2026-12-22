@@ -63,11 +63,12 @@ def main(root, actual):
     area = root / "Area/Area1.xml"
     for spread in ("Custom", "Auto"):
         area.write_text(f"""<Area><Property><Id>1</Id><Name>Menu</Name></Property>
-<MenuCards spreadtype="{spread}"><MenuCard><Property><Name>Edge</Name>
+<MenuCards spreadtype="{spread}"><MenuCard><Property><Name>Edge</Name><Layer>201</Layer>
 <Location left="-9" top="28"/><Size scale="128%"/></Property></MenuCard></MenuCards></Area>""",
             encoding="utf8")
         [reply] = engine_requests(dict(command="start", path=str(root / "Summary.xml")))
         [card] = reply["result"]["cards"]
+        assert card["layer"] == 201
         if spread == "Custom":
             assert (card["x"], card["y"], card["scale"]) == (-9, 28, 128)
         else:

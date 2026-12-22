@@ -196,7 +196,7 @@ def check(root):
             assert reply["result"]["message"] == "門はまだ閉じています。"
             assert reply["result"]["background_layers"][0]["image_bytes"] == list(ART)
         assert veranda["result"]["cards"] == [
-            dict(id=0, label="門", description="塔の門です。", image_path="Material/塔.bmp", image=list(ART))
+            dict(id=0, label="門", layer=100, description="塔の門です。", image_path="Material/塔.bmp", image=list(ART))
         ]
         assert hall["result"]["message"] == "開いた門の奥へ入りました。"
         assert hall["result"]["spans"] == [{"text": "開いた門の奥へ入りました。", "color": "white"}]

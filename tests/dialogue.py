@@ -186,6 +186,15 @@ def check_classic_scene(directory):
     assert closed["background"]["image_path"] == "New.bmp"
     assert after["background_layers"] == closed["background_layers"] and after["party_visible"]
     assert [card["label"] for card in after["cards"]] == ["案内人"]
+    assert [(c["id"], c["layer"]) for c in area["cards"]] == [(0, 100), (1, 100)]
+    assert [(c["id"], c["layer"]) for c in after["cards"]] == [(1, 100)]
+    mode = directory / "mode.ini"
+    mode.write_text("[Compatibility]\nengine=1.20\n", encoding="ascii")
+    try:
+        legacy = engine_replies(start, CHOOSE, dict(CHOOSE, id=1), CHOOSE)[-1]["result"]
+        assert [c["layer"] for c in legacy["cards"]] == [300, 300]
+    finally:
+        mode.unlink()
 
 
 def check_classic_package_and_branches(directory):

@@ -336,6 +336,15 @@ pub(crate) fn child<'a, 'input>(node: Xml<'a, 'input>, name: &str) -> Option<Xml
     node.children().find(|node| node.has_tag_name(name))
 }
 
+pub(crate) fn card_layer(property: Xml<'_, '_>) -> Result<Option<u32>, String> {
+    match text(property, "Layer").trim() {
+        "" => Ok(None),
+        value => Ok(u32::try_from(number(value, "card layer")?)
+            .ok()
+            .map(|n| n.min(0x000f_ffff))),
+    }
+}
+
 pub(crate) fn text<'a>(node: Xml<'a, '_>, name: &str) -> &'a str {
     child(node, name)
         .and_then(|node| node.text())
@@ -594,6 +603,7 @@ pub(crate) fn open_area(
                 description: display_text(text(property, "Description")),
                 flag: text(property, "Flag").to_owned(),
                 image: image(files, &image_path)?,
+                layer: card_layer(property)?,
                 placement,
                 image_path,
                 click: triggered(card)?.map(|mut event| {

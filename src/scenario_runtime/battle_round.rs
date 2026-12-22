@@ -2200,6 +2200,7 @@ impl EventState {
                 "id": id, "cast_id": enemy.cast_id, "name": name,
                 "x": enemy.x, "y": enemy.y, "scale": enemy.scale,
                 "portrait_slot": enemy.portrait_slot,
+                "layer": self.classic_compatibility.card_layer(enemy.layer),
             });
             if !enemy.image.is_empty() {
                 view["image"] = json!(enemy.image);

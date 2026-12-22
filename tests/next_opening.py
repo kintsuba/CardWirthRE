@@ -1601,7 +1601,7 @@ def check_battle_fixture(folder):
         "id": 1, "name": "番兵との遭遇", "auto_arrange": False,
         "enemies": [
             {"id": 0, "cast_id": 1, "name": "番兵", "scale": 100, "x": 170, "y": 100,
-             "portrait_slot": None, "injury": "healthy"},
+             "portrait_slot": None, "injury": "healthy", "layer": 100},
         ],
     }, entering["battle"]
     assert reinforcement["message"] == "援軍が現れました。"

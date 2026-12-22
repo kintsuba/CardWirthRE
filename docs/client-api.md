@@ -181,9 +181,9 @@ WSN の `phase: "message"` では、`selection_columns` が `Talk/Message` と `
     "background_layers": [{"foreground":false,"height":420,"image_path":"Black.bmp","mask":false,"width":632,"x":0,"y":0}],
     "bgm": [],
     "cards": [
-      {"description":"","id":0,"image_path":"","label":"軽傷を負う","scale":100,"x":191,"y":85},
-      {"description":"","id":1,"image_path":"","label":"宿へ戻る","scale":100,"x":276,"y":85},
-      {"description":"","id":2,"image_path":"","label":"技能の使用回数を回復","scale":100,"x":361,"y":85}
+      {"description":"","id":0,"image_path":"","label":"軽傷を負う","layer":100,"scale":100,"x":191,"y":85},
+      {"description":"","id":1,"image_path":"","label":"宿へ戻る","layer":100,"scale":100,"x":276,"y":85},
+      {"description":"","id":2,"image_path":"","label":"技能の使用回数を回復","layer":100,"scale":100,"x":361,"y":85}
     ],
     "finished": false,
     "party_visible": true,
@@ -255,6 +255,8 @@ WSN では `expand` も返します。`false`（既定）は画像を元の大�
 背景の画像セルでは `mask: true` が透過色の指定です。`kind: "embedded_image"` の場合は `image_bytes`（画像ファイルのバイト列を表す整数配列）を使います。`image_path` は省略される場合があります。
 
 `background_layers` は描画順のレイヤー、`party_visible` は冒険者カードの表示状態です。`bgm` と `sounds` はその入力に対して発生した音声指定です。ひとつの応答で受け取った音声指定は一度再生し、画面の再描画時は再生済みの指定を使い回さないようにします。
+
+メニューカード（`cards`・`scene_cards`）と戦闘の `enemies` は描画順を整数 `layer` で返します。小さい値から描画し、同値では定義順（`id` の昇順）に重ねます。冒険者は 200 で、同値のメニューカード・敵より手前です。クリックは手前のカードを優先します。通常は 100、Classic の `mode.ini` で `[Compatibility]` の `engine` が 1.20 以下なら 300、WSN の明示的な `Property/Layer` はその指定を優先します。旧応答で省略された場合は 100 として扱えます。配列順や入力の ID は変わりません。
 
 NEXT のメニューカードは、表示フラグが未定義でも通常どおり `cards` に含まれます。定義済みのオフは非表示のままです。この規則はカードの表示とクリック可否にだけ適用し、イベント命令が未定義フラグに書き込めるようにするものではありません。
 

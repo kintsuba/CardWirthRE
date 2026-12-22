@@ -1475,6 +1475,7 @@ impl Battle {
                 cast_name.clone()
             };
             enemies.push(Enemy {
+                layer: None,
                 cast_id,
                 name,
                 flag,

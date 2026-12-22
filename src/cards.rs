@@ -17,6 +17,7 @@ pub struct Card {
     pub flag: String,
     pub image_path: String,
     pub image: Vec<u8>,
+    pub layer: Option<u32>,
     pub placement: Option<CardPlacement>,
     pub click: Option<Conversation>,
 }
@@ -210,6 +211,7 @@ fn read_card(input: &mut &[u8], custom_position: bool) -> Result<Card, String> {
         flag,
         image_path,
         image,
+        layer: None,
         placement: custom_position.then_some(CardPlacement { x, y, scale }),
         click,
     })

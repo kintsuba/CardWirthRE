@@ -42,6 +42,7 @@ fn read_battle_record(directory: &Path, id: u32, wid: &Wid) -> Result<Battle, St
             }
         };
         enemies.push(Enemy {
+            layer: None,
             cast_id,
             name: name.clone(),
             flag,

@@ -87,6 +87,7 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
             .and_then(|node| node.attribute("scale"))
             .map(|scale| scale.trim_end_matches('%'));
         enemies.push(Enemy {
+            layer: wsn::card_layer(props)?,
             cast_id: cast_id as u32,
             name: name.clone(),
             flag: text(props, "Flag").to_owned(),

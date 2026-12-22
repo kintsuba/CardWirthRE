@@ -190,7 +190,7 @@ impl EventState {
             };
             cards.push(json!({
                 "id": id, "label": label, "description": card.description,
-                "image_path": card.image_path,
+                "image_path": card.image_path, "layer": 100,
                 "x": position.x, "y": position.y, "scale": position.scale,
             }));
         }

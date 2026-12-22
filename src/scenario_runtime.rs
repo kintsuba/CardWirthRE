@@ -498,6 +498,7 @@ enum BattleMusic {
 }
 
 struct Enemy {
+    layer: Option<u32>,
     cast_id: u32,
     name: String,
     flag: String,
