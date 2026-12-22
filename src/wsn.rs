@@ -491,6 +491,11 @@ pub(crate) fn inspect_files(files: &Files) -> Result<Summary, String> {
         let max = level.attribute("max")?.parse().ok()?;
         (max > 0 && min <= max).then_some((min, max))
     });
+    let required = child(property, "RequiredCoupons");
+    let required_coupons = crate::scenario::coupon_lines(&display_text(required.and_then(|node| node.text()).unwrap_or("")));
+    let required_coupon_count = required.and_then(|node| node.attribute("number"))
+        .map(|value| value.parse::<i32>().map_err(|_| "invalid WSN required coupon count"))
+        .transpose()?.unwrap_or(0);
     let title_path = image_path(property);
     let has_image = image(files, &title_path).is_ok_and(|image| !image.is_empty())
         || (crate::wsn_art::scaled_enabled(root) && crate::wsn_art::DENSITIES.into_iter().any(|density|
@@ -500,6 +505,8 @@ pub(crate) fn inspect_files(files: &Files) -> Result<Summary, String> {
         description: display_text(text(property, "Description")),
         author: text(property, "Author").to_owned(),
         level_range,
+        required_coupons,
+        required_coupon_count,
         has_image,
         start_area: number(text(property, "StartAreaId"), "start area")?,
         format: Format::Wsn,

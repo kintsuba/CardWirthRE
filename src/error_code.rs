@@ -56,6 +56,7 @@ fn classify(message: &str) -> (&'static str, Value) {
         "destination_directory must be an existing scenario folder" => "scenario.destination_missing",
         "cannot stage an import inside its source folder" => "scenario.nested_destination",
         "too many copies of this scenario already exist" => "scenario.duplicates",
+        "scenario required coupons are not met" => "scenario.requirements_unmet",
         "missing WSN start area" | "missing Classic start area" | "invalid binary scenario format" | "expected a Summary.wsm, Summary.xml, or .wsn path" => "scenario.invalid",
         "inn already exists" | "destination already exists" => "inn.exists",
         "inn does not exist" => "inn.missing",

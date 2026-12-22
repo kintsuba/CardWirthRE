@@ -31,10 +31,9 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
-fn scan(directory: &Path) -> Result<Value, String> {
-    let entries = fs::read_dir(directory).map_err(|e| e.to_string())?;
-    let mut summaries = Vec::new();
-    let mut pending = vec![entries];
+fn scan(directory: Option<&Path>, mut summaries: Vec<PathBuf>, party: Option<&event::Party>) -> Result<Value, String> {
+    let mut pending = directory.map(|directory| fs::read_dir(directory).map_err(|e| e.to_string()))
+        .transpose()?.into_iter().collect::<Vec<_>>();
     while let Some(entries) = pending.pop() {
         for item in entries {
             let item = item.map_err(|e| e.to_string())?;
@@ -51,16 +50,24 @@ fn scan(directory: &Path) -> Result<Value, String> {
             }
         }
     }
+    summaries.retain(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("summary.wsm")) || wsn::is_path(path));
     summaries.sort();
+    summaries.dedup();
     let scenarios: Vec<_> = summaries
         .into_iter()
         .map(|path| match scenario::inspect(&path) {
             Ok(summary) => {
                 let format = summary.format.label();
                 let (level_min, level_max) = summary.level_range.unzip();
-                json!({"path":path,"title":summary.title, "start_area":summary.start_area, "format":format,
+                let mut item = json!({"path":path,"title":summary.title, "start_area":summary.start_area, "format":format,
                     "description":summary.description, "author":summary.author,
-                    "level_min":level_min, "level_max":level_max, "has_image":summary.has_image})
+                    "level_min":level_min, "level_max":level_max, "has_image":summary.has_image});
+                if let Some(party) = party {
+                    item["requires_coupons"] = json!(!summary.required_coupons.is_empty() && summary.required_coupon_count > 0);
+                    item["requirements_met"] = json!(summary.requirements_met(party.members.iter().flatten()
+                        .flat_map(|member| member.coupons.keys().map(String::as_str))));
+                }
+                item
             }
             Err(reason) => {
                 let mut item = json!({"path":path});
@@ -1233,13 +1240,26 @@ fn handle(
             });
         }
         if req.get("edit_id").is_some() {
-            req["inn_path"] = json!(inn::edit::route(command, &req)?);
+            req["inn_path"] = json!(inn::edit::route(if command == "list" { "inn_get" } else { command }, &req)?);
         }
     }
     match req["command"].as_str() {
-        Some("list") => scan(Path::new(
-            req["directory"].as_str().ok_or("missing directory")?,
-        )),
+        Some("list") => {
+            let directory = req.get("directory").map(|v| v.as_str().map(Path::new)
+                .ok_or("invalid directory")).transpose()?;
+            let additional: Vec<PathBuf> = req.get("additional_paths").map(|v| serde_json::from_value(v.clone()))
+                .transpose().map_err(|_| "additional_paths must be an array of paths")?.unwrap_or_default();
+            if directory.is_none() && req.get("additional_paths").is_none() {
+                return Err("missing directory".into());
+            }
+            let inn = req.get("inn_path").map(|v| {
+                let path = v.as_str().filter(|s| !s.is_empty()).ok_or("invalid inn_path")?;
+                let (inn, state) = inn::Inn::open(Path::new(path), None)?;
+                if !inn.exists() { return Err("inn does not exist".to_owned()); }
+                Ok(state)
+            }).transpose()?;
+            scan(directory, additional, inn.as_ref().map(|state| &state.party))
+        },
         Some("export_py_inn") => inn::migration::export::handle(&req),
         Some("inspect_next_transfer_inn") => {
             inn::migration::export::next_transfer::handle(&req, true)
@@ -1613,6 +1633,16 @@ fn handle(
                     .map(|value| serde_json::from_value(value.clone()))
                     .transpose()
                     .map_err(|_| "member_names must be an array of strings")?;
+                if command == "start" {
+                    let met = if let Some(party_members) = &inn_state.party.members {
+                        summary.requirements_met(party_members.iter().flat_map(|member| member.coupons.keys().map(String::as_str)))
+                    } else if inn.as_ref().is_some_and(inn::Inn::exists) {
+                        summary.requirements_met(std::iter::empty())
+                    } else if let Some(coupons) = &members {
+                        summary.requirements_met(coupons.iter().flatten().map(String::as_str))
+                    } else { summary.requirements_met(std::iter::empty()) };
+                    if !met { return Err("scenario required coupons are not met".into()); }
+                }
                 let (opened, result) = scenario_runtime::open_next(
                     path,
                     &summary,
@@ -1670,6 +1700,10 @@ fn handle(
                             .collect(),
                     );
                 }
+            }
+            if command == "start" && !summary.requirements_met(inn_state.party.members.iter().flatten()
+                .flat_map(|member| member.coupons.keys().map(String::as_str))) {
+                return Err("scenario required coupons are not met".into());
             }
             let mut opened = open_event(
                 path,

@@ -31,11 +31,30 @@ pub struct Summary {
     pub author: String,
     pub level_range: Option<(u32, u32)>,
     pub has_image: bool,
+    pub(crate) required_coupons: Vec<String>,
+    pub(crate) required_coupon_count: i32,
     pub start_area: i32,
     pub(crate) format: Format,
     pub next_variables: Result<NextVariables, String>,
     pub flags: Result<HashMap<String, Flag>, String>,
     pub steps: Result<HashMap<String, ClassicStep>, String>,
+}
+
+impl Summary {
+    /// Reboot counts each listed condition at most once across the whole party,
+    /// irrespective of the value of the coupon or the number of members holding it.
+    pub(crate) fn requirements_met<'a>(&self, coupons: impl IntoIterator<Item = &'a str>) -> bool {
+        if self.required_coupons.is_empty() || self.required_coupon_count <= 0 {
+            return true;
+        }
+        let held: std::collections::HashSet<_> = coupons.into_iter().collect();
+        self.required_coupons.iter().filter(|name| held.contains(name.as_str())).count()
+            >= self.required_coupon_count as usize
+    }
+}
+
+pub(crate) fn coupon_lines(value: &str) -> Vec<String> {
+    value.split(['\r', '\n']).filter(|line| !line.is_empty()).map(str::to_owned).collect()
 }
 
 pub fn inspect(path: &Path) -> Result<Summary, String> {
@@ -80,8 +99,8 @@ fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
     let title = read_field(&mut input, "title")?;
     let description = read_field(&mut input, "description")?;
     let author = read_field(&mut input, "author")?;
-    read_field(&mut input, "required coupons")?;
-    read_i32(&mut input, "required coupon count")?;
+    let required_coupons = coupon_lines(&summary_text(read_field(&mut input, "required coupons")?));
+    let required_coupon_count = read_i32(&mut input, "required coupon count")?;
     let area_and_version = read_i32(&mut input, "starting area and version")?;
     if area_and_version < 0 {
         return Err("invalid starting area and version".into());
@@ -131,6 +150,8 @@ fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
         description: summary_text(description).replace("\\n", "\n"),
         author: summary_text(author),
         level_range,
+        required_coupons,
+        required_coupon_count,
         has_image: !image.is_empty() && image.len() <= MAX_IMAGE_BYTES,
         start_area,
         format: if is_next {

@@ -72,6 +72,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 `directory`（文字列）の配下から `Summary.wsm`、`Summary.xml`、ZIP形式の `.wsn` を再帰的に検索します。`result.scenarios` の各要素には `path`、`title`、`start_area`、`format`（`"Classic"`、`"NEXT"`、`"WSN"`）が入ります。貼紙を読めない作品の要素は `path` と `error` を返します。
 
+`inn_path` を指定すると、その宿で活動中のパーティが必要称号を満たすかを `requirements_met`（真偽値）で返します。必要称号の文言そのものは返しません。`requires_coupons` は必要称号条件の有無です。称号は参加メンバー全員を対象とし、各条件行ごとに同じ称号の所持人数・得点にかかわらず最大1として数えます。クライアントは出発可能な作品だけを貼紙として表示します。`edit_id` があるときは宿の編集用データを参照します。`additional_paths`（パス文字列の配列）で別フォルダーのお気に入り・履歴なども同時に検査できます。`additional_paths` があるときは `directory` を省略できます。宿を指定しない従来の一覧では `requirements_met` と `requires_coupons` は省略されます。
+
 成功した要素には貼紙の `description` と `author`（文字列）、対象レベルの `level_min` と `level_max`（整数、範囲を取得できない場合は両方 `null`）、挿絵の有無を示す `has_image`（真偽値）も入ります。旧エンジンではこれらの項目は省略されます。
 
 送信
@@ -103,7 +105,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### start
 
-`path`（文字列）に `list` が返したパスを渡します。成功するとプレイセッションが開き、最初の画面の応答を返します。WSNで未対応の命令に達すると、たとえば `unsupported WSN content Effect (効果)` や `unsupported WSN event content: Branch/Status` のように命令名を含むエラーを返します。
+`path`（文字列）に `list` が返したパスを渡します。必要称号条件を満たさないパーティの開始は `scenario.requirements_unmet` で拒否します（中断済みの冒険の `resume` および検証用の `preview` にこの出発時の制限は適用しません）。成功するとプレイセッションが開き、最初の画面の応答を返します。WSNで未対応の命令に達すると、たとえば `unsupported WSN content Effect (効果)` や `unsupported WSN event content: Branch/Status` のように命令名を含むエラーを返します。
 
 | 主な任意項目 | 型 | 意味 |
 | --- | --- | --- |
