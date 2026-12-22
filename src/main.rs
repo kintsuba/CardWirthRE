@@ -272,6 +272,7 @@ fn view(session: &AreaSession) -> Result<Value, String> {
                 .as_ref()
                 .map(|_| &session.scene.wsn_variables),
         },
+        None,
     );
     if session.conversation.ends_scenario() {
         session.inn_state.party.write_view(&mut result);

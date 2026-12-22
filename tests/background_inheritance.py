@@ -198,6 +198,47 @@ def check(path, kind):
             assert cell["mask"] == (name == "Mask" and kind != "NEXT"), (kind, cell)
 
 
+def check_next_text(root):
+    folder = root / "背景の桁表示"
+    folder.mkdir()
+    path = folder / "Summary.wsm"
+    digit = next_text(r"通貨\一桁")
+    label = next_text("表示")
+    path.write_bytes(
+        number(0) + field(folder.name) + field("背景の変数") + field("検証係")
+        + field("") + number(0) + number(70001) + bytes(20)
+        + compact(2) + digit + bytes([2, 10, 3])
+        + label + bytes([0x81, 1, 3]) + next_text("") + next_text(r"$通貨\一桁$円") + next_text("完") + b"\1"
+        + b"\1" + next_text(FLAG) + b"\0" + next_text("有") + next_text("無") + bytes(2)
+    )
+
+    def cell(value, name="", flag=""):
+        return (number(521) + number(264) + number(70125) + number(22)
+                + bytes([2, 0, 0]) + next_text(value) + next_text("ＭＳ 明朝") + compact(18)
+                + bytes([0, 0, 0, 255, 1, 200, 1, 0, 0, 0])
+                + next_text(flag) + b"\0" + next_text(name))
+
+    replace = next_node(76, children=[next_message("置換")],
+                        payload=next_text("桁") + b"\1" + cell("$表示$"))
+    reveal = next_node(16, children=[next_message("更新", replace)], payload=next_text(FLAG) + b"\1")
+    increment = next_node(41, children=[reveal], payload=digit)
+    change = next_node(8, children=[next_message("追加", increment)],
+                       payload=b"\1" + cell("$表示$", flag=FLAG))
+    opening = next_message("開始", change)
+    (folder / "Area1.wid").write_bytes(
+        b"\xff\x07" + next_text("入口") + b"\1\1" + number(0x07000001)
+        + next_node(0, "Start", [opening]) + b"\1\1\0\0\0\0"
+        + b"\2" + cell(r"$通貨\一桁$", "桁") + cell(f"%{FLAG}% $未定義$ 100%")
+    )
+    replies = engine_requests(dict(command="start", path=str(path), party_size=1), *([CHOOSE] * 3))
+    expected = [["3", "無 $未定義$ 100%"], ["3", "無 $未定義$ 100%"],
+                ["4", "有 $未定義$ 100%", "4円"], ["4円", "有 $未定義$ 100%", "4円"]]
+    for reply, texts in zip(replies, expected, strict=True):
+        layers = reply.get("result", {}).get("background_layers", [])
+        assert [layer["text"] for layer in layers] == texts, (texts, reply)
+        assert all((layer["x"], layer["y"], layer["style"]) == (521, 264, 1) for layer in layers)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixtures", type=Path)
@@ -208,6 +249,7 @@ def main():
     else:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            check_next_text(root)
             for kind in ("Classic", "NEXT", "WSN"):
                 check(write_wsn(root) if kind == "WSN" else write_binary(root, kind), kind)
         print("Classic, NEXT and WSN background stacks passed")

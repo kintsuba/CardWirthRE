@@ -388,6 +388,7 @@ pub(crate) fn write_background_view(
     cells: &[Rc<BackgroundCell>],
     flag_enabled: impl Fn(&str) -> bool,
     variables: &BackgroundVariables<'_>,
+    next: Option<&NextVariables>,
 ) {
     let layers: Vec<_> = cells
         .iter()
@@ -416,6 +417,9 @@ pub(crate) fn write_background_view(
                                     .get(&name.to_ascii_lowercase())
                                     .map(String::as_str)
                             })
+                        }
+                        (None, BackgroundContent::Text { text, .. }) => {
+                            next.map(|vars| vars.expand_text(text, true))
                         }
                         _ => None,
                     };
@@ -876,7 +880,18 @@ impl EventState {
     }
 
     pub(super) fn write_background_view(&mut self, view: &mut Value) {
-        if self.backgrounds.iter().any(|cell| !cell.flag.is_empty()) {
+        // A NEXT area may display variables before the first event reads them.
+        let next = !self.classic && self.wsn_files.is_none();
+        if self.variables.is_none()
+            && self.backgrounds.iter().any(|cell| {
+                !cell.flag.is_empty()
+                    || next
+                        && matches!(
+                            cell.layer.as_ref().map(|layer| &layer.content),
+                            Some(BackgroundContent::Text { text, .. }) if text.contains(['%', '$'])
+                        )
+            })
+        {
             let _ = self.variables();
         }
         let variables = BackgroundVariables {
@@ -894,6 +909,7 @@ impl EventState {
                     .is_some_and(|flag| flag.value)
             },
             &variables,
+            self.variables.as_ref().filter(|_| next),
         );
     }
 
