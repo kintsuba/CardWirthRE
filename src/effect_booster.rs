@@ -12,6 +12,10 @@ const MAX_PIXELS: u32 = 1024 * 1024;
 // A resized temporary layer is clipped to the stage before it is published.
 // Keep a separate cap for in-memory zooms, not for decoded or saved images.
 const MAX_ZOOM_PIXELS: u32 = 2 * MAX_PIXELS;
+// Timed authored frames need to load/clone and compose a logical-stage image.
+// Grant only bounded per-frame work, independently of the ordinary static budget.
+const TIMED_FRAME_PIXELS: u32 = 2 * crate::jpdc::WIDTH * crate::jpdc::HEIGHT;
+const TIMED_TOTAL_PIXELS: u32 = 32 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 type Section = HashMap<String, String>;
 type LoadResult<T> = std::result::Result<T, LoadError>;
@@ -172,6 +176,8 @@ struct Renderer<'a> {
     captures: &'a crate::jpdc::Captures,
     file_budget: usize,
     pixel_budget: u32,
+    timed_pixel_budget: u32,
+    timed_frame_credit: u32,
     steps: u32,
     legacy_section_duplicates: bool,
     active: HashSet<(bool, String)>,
@@ -386,6 +392,8 @@ impl<'a> Renderer<'a> {
             captures,
             file_budget: 12 * 1024 * 1024,
             pixel_budget: 8 * 1024 * 1024,
+            timed_pixel_budget: TIMED_TOTAL_PIXELS,
+            timed_frame_credit: 0,
             steps: 128,
             legacy_section_duplicates: crate::event::ClassicCompatibility::load(root)
                 .jpdc_before_1_30,
@@ -508,10 +516,15 @@ impl<'a> Renderer<'a> {
     }
 
     fn charge_pixels(&mut self, pixels: u32) -> Result<()> {
+        let timed = pixels
+            .min(self.timed_frame_credit)
+            .min(self.timed_pixel_budget);
         self.pixel_budget = self
             .pixel_budget
-            .checked_sub(pixels)
+            .checked_sub(pixels - timed)
             .ok_or("EffectBooster pixel work limit exceeded")?;
+        self.timed_frame_credit -= timed;
+        self.timed_pixel_budget -= timed;
         Ok(())
     }
 
@@ -682,24 +695,43 @@ impl<'a> Renderer<'a> {
                 {
                     continue;
                 }
-                let part = self.part(name, skin, sec, false, dirdepth, depth)?;
-                self.record_animation(sec, part.as_ref(), false)?;
-                if let Some(part) = part {
-                    if int(sec, "visible", 1) != 0 && int(sec, "paintmode", 0) != 4 {
-                        self.charge(part.w, part.h)?;
-                        let [x, y] = list(sec, "position", [0, 0])?;
-                        base.blit(&part, x, y, int(sec, "paintmode", 0));
-                        if mask && !matches!(int(sec, "paintmode", 0), 1 | 2) {
-                            crate::eb_retouch::mask_pattern(
-                                &mut base.rgba,
-                                base.w,
-                                base.h,
-                                int(sec, "mask", 0),
-                                [x, y, part.w as i32, part.h as i32],
-                            )?;
+                // The ordinary final raster also replays visible sections after
+                // playback. Scope the same allowance to this authored section,
+                // never to an un-timed section or an arbitrary nested recipe.
+                let previous_credit = std::mem::replace(
+                    &mut self.timed_frame_credit,
+                    if self.captures.playback
+                        && matches!(int(sec, "animation", 0), 1..=3)
+                        && (1..=60_000).contains(&int(sec, "wait", 0))
+                    {
+                        TIMED_FRAME_PIXELS
+                    } else {
+                        0
+                    },
+                );
+                let result = (|| {
+                    let part = self.part(name, skin, sec, false, dirdepth, depth)?;
+                    self.record_animation(sec, part.as_ref(), false)?;
+                    if let Some(part) = part {
+                        if int(sec, "visible", 1) != 0 && int(sec, "paintmode", 0) != 4 {
+                            self.charge(part.w, part.h)?;
+                            let [x, y] = list(sec, "position", [0, 0])?;
+                            base.blit(&part, x, y, int(sec, "paintmode", 0));
+                            if mask && !matches!(int(sec, "paintmode", 0), 1 | 2) {
+                                crate::eb_retouch::mask_pattern(
+                                    &mut base.rgba,
+                                    base.w,
+                                    base.h,
+                                    int(sec, "mask", 0),
+                                    [x, y, part.w as i32, part.h as i32],
+                                )?;
+                            }
                         }
                     }
-                }
+                    Ok::<(), String>(())
+                })();
+                self.timed_frame_credit = previous_credit;
+                result?;
             }
             let (colormap, filter) = (int(init, "colormap", 0), int(init, "filter", 0));
             apply_retouch(&mut base, colormap, filter)?;

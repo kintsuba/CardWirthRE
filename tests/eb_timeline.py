@@ -201,6 +201,71 @@ def real(summary):
     print("Real Py opening: six distinct source colors, six ordered filtered tiles, six processed virtual recaptures, role setup.")
 
 
+def full_stage_fade(folder):
+    """A 30-frame, 1s full-screen fade is finite authored work, not a large static raster."""
+    (folder / "Area").mkdir(parents=True)
+    summary = folder / "Summary.xml"
+    summary.write_text("""<Summary dataVersion="4"><Property><Name>Timed full-stage fade</Name>
+        <Author>Verifier</Author><StartAreaId>1</StartAreaId></Property></Summary>""", encoding="utf8")
+    (folder / "Area/Area1.xml").write_text(f"""<Area><Property><Id>1</Id><Name>Stage</Name></Property>
+        <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+        {author_background("fade.jpy1")}<Talk type="Message"><Text>After full-screen fade</Text></Talk>
+        </ContentsLine></Contents></Event></Events></Area>""", encoding="utf8")
+    def write_fade(wait, width=632, height=420, count=30, animation=3):
+        script = (f"[init]\nbackwidth={width}\nbackheight={height}\nbackcolor=#000000\n"
+                  f"[base]\nwidth={width}\nheight={height}\ncolor=#000000\nsavecache=1\n")
+        for i in range(1, count + 1):
+            script += (f"[frame{i}]\nloadcache=1\ntransparent=0\npaintmode=3\n"
+                       f"alpha={i * 255 // count}\nanimation={animation}\nwait={wait}\n")
+        (folder / "fade.jpy1").write_text(script, encoding="ascii")
+    req = dict(path=str(summary), member_levels=[2], effect_booster_playback=True)
+    write_fade(33)
+    with Client() as c:
+        frame = c.result("start", **req)
+        for i in range(1, 31):
+            assert frame["phase"] == "effect_booster_playback", frame.get("phase")
+            assert frame["effect_booster_wait_ms"] == 33
+            if i in (1, 15, 30):
+                image = overlay_pixels(frame)
+                assert (len(image), len(image[0])) == (420, 632)
+                assert image[0][0] == (0, 0, 0, i * 255 // 30), (i, image[0][0])
+            frame = ack(c, frame)
+        assert frame["message"] == "After full-screen fade"
+        rendered = c.result("effect_booster_image", path="fade.jpy1")
+        assert (rendered["width"], rendered["height"]) == (632, 420)
+        assert png_pixels({"result": rendered})[0][0] == (0, 0, 0, 255)
+    # Identical zero-wait work cannot borrow timed allowance. Nor can a
+    # static section with an unrelated wait (animation=0).
+    for wait, animation in ((0, 3), (33, 0)):
+        write_fade(wait, animation=animation)
+        with Client() as c:
+            reply = c.send("start", **req)
+            if "error" not in reply:
+                reply = c.send("effect_booster_image", path="fade.jpy1")
+            assert "pixel work limit exceeded" in reply.get("error", ""), reply
+    # Large timed work exceeds the unchanged ordinary + bounded extra budget.
+    # Suppress playback here so the static completed raster exercises exactly
+    # the same scoped timed-credit guard independent of PNG/draw frame limits.
+    write_fade(33, width=1024, height=1024, count=40)
+    area = folder / "Area/Area1.xml"
+    area.write_text(area.read_text(encoding="utf8").replace(author_background("fade.jpy1"), ""),
+                    encoding="utf8")
+    with Client() as c:
+        c.result("start", **req)
+        reply = c.send("effect_booster_image", path="fade.jpy1")
+        assert "pixel work limit exceeded" in reply.get("error", ""), reply
+    # Two finite 40-frame full-stage recipes in a single composite must still
+    # hit the aggregate limit; a recursive child cannot renew that budget.
+    write_fade(33, count=40)
+    (folder / "nested-fades.jpy1").write_text(
+        "[init]\nbackwidth=632\nbackheight=420\n"
+        "[first]\nfilename=fade.jpy1\n[second]\nfilename=fade.jpy1\n", encoding="ascii")
+    with Client() as c:
+        c.result("start", **req)
+        reply = c.send("effect_booster_image", path="nested-fades.jpy1")
+        assert "pixel work limit exceeded" in reply.get("error", ""), reply
+
+
 def actual_wait_asset(path, folder):
     # Only the authored recipe is reused. We do not claim to have played to its original event.
     (folder / "Area").mkdir()
@@ -228,6 +293,7 @@ if __name__=="__main__":
         synthetic(Path(tmp))
         binary_fixture(Path(tmp)/"classic", False)
         binary_fixture(Path(tmp)/"next", True)
+        full_stage_fade(Path(tmp)/"full-stage")
     if args.wait_asset:
         with tempfile.TemporaryDirectory() as tmp:
             actual_wait_asset(args.wait_asset, Path(tmp))
