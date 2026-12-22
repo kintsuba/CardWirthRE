@@ -320,6 +320,55 @@ pub(crate) fn read_shared_image(path: &str, limit: usize) -> Result<Option<Vec<u
     read_shared(&normalized, MaterialKind::Image, limit)
 }
 
+/// The fixed system-action identifiers are engine-owned, unlike an authored
+/// pathname. Restrict this lookup to known card-art locations and names.
+pub(crate) fn read_shared_action_card(id: i8) -> Option<Vec<u8>> {
+    let number = match id {
+        -1 => 7,
+        0..=6 => id,
+        7 => 9,
+        _ => return None,
+    };
+    let roots = MaterialRoots::configured();
+    let mut dirs = Vec::new();
+    if let Some(root) = roots.selected.and_then(|p| p.canonicalize().ok()) {
+        for relative in [
+            "Resource/Image/Card",
+            "Data/Skin/Classic/Resource/Image/Card",
+            "Data/SkinBase/Resource/Image/Card",
+            "ClassicTitle",
+        ] {
+            if let Ok(directory) = root.join(relative).canonicalize() {
+                if directory.starts_with(&root) && directory.is_dir() {
+                    dirs.push(directory);
+                }
+            }
+        }
+    }
+    if let Some(root) = roots.bundled.and_then(|p| p.canonicalize().ok()) {
+        if let Ok(directory) = root.join("ClassicTitle").canonicalize() {
+            if directory.starts_with(&root) && directory.is_dir() {
+                dirs.push(directory);
+            }
+        }
+    }
+    for directory in dirs {
+        for extension in MaterialKind::Image.extensions() {
+            let path = directory.join(format!("ACTION{number}.{extension}"));
+            match read_file(
+                &directory,
+                &path,
+                MaterialKind::Image,
+                crate::scenario::MAX_IMAGE_BYTES,
+            ) {
+                Ok(Some(data)) => return Some(data.bytes),
+                Ok(None) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+    None
+}
 pub(crate) fn read_scenario_material(
     summary: &Path,
     files: Option<&crate::wsn::Files>,
