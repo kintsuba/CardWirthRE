@@ -1419,6 +1419,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Set", "StepUp") => Kind::ChangeStep(attr("step").to_owned(), StepChange::Up),
         ("Set", "StepDown") => Kind::ChangeStep(attr("step").to_owned(), StepChange::Down),
         ("Branch", "MultiStep") => Kind::BranchStep(attr("step").to_owned()),
+        ("Branch", "StepValue") => {
+            Kind::CompareSteps(attr("from").to_owned(), attr("to").to_owned())
+        }
         ("Branch", "PartyNumber") => Kind::BranchPartyNumber(value("minimum party size")?),
         ("Branch", "Level") => Kind::BranchLevel {
             minimum: value("minimum level")?,

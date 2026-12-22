@@ -33,6 +33,7 @@ SUITES = (
     "next_combat_cards",
     "scenario_catalog",
     "wsn_scenario",
+    "wsn_step_value",
     "background_inheritance",
     "scene_framing",
     "owned_materials",
