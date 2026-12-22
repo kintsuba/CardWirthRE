@@ -33,6 +33,7 @@ SUITES = (
     "scenario_catalog",
     "wsn_scenario",
     "background_inheritance",
+    "scene_framing",
     "effect_booster",
     "effect_booster_jptx",
     "effect_booster_retouch",

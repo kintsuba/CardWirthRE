@@ -383,6 +383,23 @@ pub(crate) fn replace_wsn_background(
     Ok(true)
 }
 
+/// Only decorative, opaque, full-stage backdrops can be safely cropped. Include
+/// hidden authored cells so a display flag does not change the viewport framing.
+pub(crate) fn background_requires_stage_frame(cells: &[Rc<BackgroundCell>]) -> bool {
+    cells.iter().any(|cell| {
+        cell.layer.as_ref().is_some_and(|layer| {
+            !layer.covers_area()
+                || cell.is_effect_booster()
+                || matches!(
+                    layer.content,
+                    BackgroundContent::Text { .. }
+                        | BackgroundContent::PartyPortrait(..)
+                        | BackgroundContent::WsnPartyPortrait { .. }
+                )
+        })
+    })
+}
+
 pub(crate) fn write_background_view(
     view: &mut Value,
     cells: &[Rc<BackgroundCell>],
@@ -390,6 +407,8 @@ pub(crate) fn write_background_view(
     variables: &BackgroundVariables<'_>,
     next: Option<&NextVariables>,
 ) {
+    view["scene_frame_required"] =
+        json!(view["scene_frame_required"] == true || background_requires_stage_frame(cells));
     let layers: Vec<_> = cells
         .iter()
         .filter(|cell| cell.is_visible(&flag_enabled))

@@ -56,6 +56,14 @@ impl MenuPosition {
 }
 
 impl EventState {
+    pub(super) fn scene_frame_required(&self, area: &Area) -> bool {
+        // NEXT offers original coordinates for auto-layout cards too.
+        let positioned = self.battle.is_none()
+            && !self.classic
+            && area.cards().is_ok_and(|cards| !cards.is_empty());
+        positioned || background::background_requires_stage_frame(&self.backgrounds)
+    }
+
     pub(super) fn card_visible(&mut self, card: &MenuCard) -> Result<bool, String> {
         if card.flag.is_empty() {
             return Ok(true);
@@ -150,7 +158,7 @@ impl EventState {
         area: &Area,
         mut event: Value,
     ) -> Result<(), String> {
-        let mut scene = json!({});
+        let mut scene = json!({"scene_frame_required": self.scene_frame_required(area)});
         if self.battle.is_none() {
             scene["cards"] = json!(self.area_cards_view(area)?);
         }

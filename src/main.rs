@@ -249,8 +249,22 @@ fn visible_cards(session: &AreaSession) -> Result<Vec<(usize, &cards::Card)>, St
     Ok(visible)
 }
 
+fn write_area_framing(session: &AreaSession, result: &mut Value) {
+    // Classic and WSN auto-layout cards do not use the authored coordinate plane.
+    // Look at every definition, but do not send hidden card data to the client.
+    if result["battle"].is_null()
+        && session
+            .cards
+            .as_ref()
+            .is_ok_and(|cards| cards.iter().any(|card| card.placement.is_some()))
+    {
+        result["scene_frame_required"] = json!(true);
+    }
+}
+
 fn view(session: &AreaSession) -> Result<Value, String> {
     let mut result = area_view(session)?;
+    write_area_framing(session, &mut result);
     session.scene.captures.write_epoch(&mut result);
     if !session.conversation.ends_scenario() {
         result["companions"] = json!(session.scene.companions);
@@ -594,6 +608,7 @@ fn finish_area_action_with_budget(
     area_budget: &mut usize,
 ) -> Result<Value, String> {
     let mut result = next_view(&session.title, result, &battle);
+    write_area_framing(session, &mut result);
     prepend_classic_signals(
         &mut result,
         "visual_events",
@@ -1020,6 +1035,9 @@ fn expand_selected_member<'a>(text: &'a str, name: &str) -> std::borrow::Cow<'a,
 }
 fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {
     result["title"] = json!(title);
+    // Recompute from the current area on resume, including checkpoints created
+    // before framing metadata was added.
+    result["scene_frame_required"] = json!(session.scene_frame_required());
     let authored = result
         .as_object_mut()
         .and_then(|fields| fields.remove("_dialogue_source"));

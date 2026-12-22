@@ -317,6 +317,10 @@ impl Session {
         self.advance(state, vec![Frame::entry(card.click.clone())])
     }
 
+    pub(crate) fn scene_frame_required(&self) -> bool {
+        self.state.scene_frame_required(&self.area)
+    }
+
     pub(crate) fn set_yield_waits(&mut self, enabled: bool) {
         self.state.yield_waits = enabled;
     }
@@ -862,6 +866,7 @@ impl Session {
         }
         view["party_visible"] = json!(state.party_visible);
         state.captures.write_epoch(&mut view);
+        view["scene_frame_required"] = json!(state.scene_frame_required(&area));
         state.write_background_view(&mut view);
         if let Some(battle) = state.battle.clone().filter(|_| !finished) {
             view["battle"] = state

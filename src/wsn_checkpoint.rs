@@ -386,7 +386,8 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         music: saved.music,
     };
     let mut result = if let Some((battle, result)) = runtime {
-        let result = crate::next_view(&session.title, result, &battle);
+        let mut result = crate::next_view(&session.title, result, &battle);
+        crate::write_area_framing(&session, &mut result);
         session.battle = Some(battle);
         result
     } else {
