@@ -82,15 +82,3 @@ if __name__ == '__main__':
         check(Path(d))
         check_enemy(Path(d))
     print('WSN dynamic layered art and PCNumber passed')
-
-
-
-
-
-
-
-
-
-
-
-
