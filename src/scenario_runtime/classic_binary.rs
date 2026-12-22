@@ -51,6 +51,7 @@ fn read_battle_record(directory: &Path, id: u32, wid: &Wid) -> Result<Battle, St
             y,
             portrait_slot: None,
             image: Rc::clone(image),
+            image_layers: Vec::new(),
             initial_status: state.status.clone(),
             profile: *profile,
             events,

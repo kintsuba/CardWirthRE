@@ -1292,6 +1292,24 @@ impl EventState {
         Some(speaker.map_or(Portrait::Image(""), Portrait::from))
     }
 
+    pub(super) fn owned_event_materials(&self) -> Option<&event::owned_materials::MaterialSet> {
+        if self.scenario_ignition { return None }
+        self.card_activation.as_ref()?.wsn_scope.as_ref()?.materials.as_ref()
+    }
+
+    // Some(empty) explicitly means an owned card's material was absent.
+    // Only None allows the client to resolve against the current scenario.
+    fn event_portrait_image(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        if path.is_empty() { return Ok(None) }
+        if let Some(materials) = self.owned_event_materials() {
+            return match materials.get(path) {
+                Some(data) => Ok(Some(data.to_vec())),
+                None => Ok(Some(crate::material::read_shared_image(path, scenario::MAX_IMAGE_BYTES)?.unwrap_or_default())),
+            };
+        }
+        self.wsn_files.as_deref().map(|scenario| crate::wsn::read_portrait(scenario, path)).transpose()
+    }
+
     fn message(
         &mut self,
         node: &Node,
@@ -1346,8 +1364,10 @@ impl EventState {
         match portrait {
             Portrait::Image(path) => {
                 view["portrait"] = json!(path);
-                if let Some(scenario) = self.wsn_files.as_deref().filter(|_| !path.is_empty()) {
-                    let image = crate::wsn::read_portrait(scenario, path)?;
+                if let Some(image) = self.event_portrait_image(path)? {
+                    if self.owned_event_materials().is_some() {
+                        view["portrait"] = json!("");
+                    }
                     if !image.is_empty() {
                         view["portrait_image"] = json!(image);
                     }

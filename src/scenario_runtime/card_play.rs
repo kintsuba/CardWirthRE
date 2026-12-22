@@ -15,9 +15,34 @@ pub(super) struct CardSelection {
 pub(super) struct WsnCardScope {
     pub(super) scenario: Option<[String; 2]>,
     pub(super) origin: Option<PathBuf>,
+    pub(super) materials: Option<event::owned_materials::MaterialSet>,
     pub(super) local: Option<crate::wsn_variables::Local>,
     pub(super) invocation: Option<Rc<[LifeStatus]>>,
     pub(super) remove_unconscious: bool,
+}
+
+pub(super) fn bind_owned_materials(card: &mut CardSelection, materials: &event::owned_materials::MaterialSet) {
+    use event_effect::{CharacterMotion, EffectSound};
+    if let Some(scope) = &mut card.wsn {
+        scope.materials = Some(materials.clone());
+    }
+    for sound in [&mut card.effect.sound, &mut card.effect.effect_sound] {
+        if let Some(EffectSound::Path(path)) = sound {
+            *sound = Some(match materials.get(path) {
+                Some(data) => EffectSound::Embedded(data.into()),
+                None => EffectSound::Shared(path.clone()),
+            });
+        }
+    }
+    if let Some(motions) = &mut card.effect.motions {
+        for motion in motions {
+            if let CharacterMotion::Summon(beasts) = &mut motion.motion {
+                for beast in Rc::make_mut(beasts) {
+                    bind_owned_materials(&mut beast.selection, materials);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -848,6 +873,8 @@ impl EventState {
                         let data = event::WsnItem {
                             xml: std::sync::Arc::from(xml.as_ref()),
                             image: Default::default(),
+                            materials: scope.materials.clone(),
+                            image_layers: Vec::new(),
                             scenario: scope.scenario.clone(),
                             variables: Default::default(),
                         };

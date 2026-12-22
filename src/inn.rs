@@ -639,7 +639,42 @@ impl InnState {
         }
     }
 
+    fn validate_material_budget(&self) -> Result<(), String> {
+        const MAX_INN_MATERIAL_BYTES: usize = 32 * 1024 * 1024;
+        let mut remaining = MAX_INN_MATERIAL_BYTES;
+        let mut consume = |data: &crate::event::WsnItem| -> Result<(), String> {
+            if let Some(materials) = &data.materials {
+                materials.validate()?;
+                remaining = remaining.checked_sub(materials.bytes())
+                    .ok_or("inn retained card materials exceed total size limit")?;
+            }
+            Ok(())
+        };
+        let parties = std::iter::once(&self.party).chain(self.waiting_parties.iter());
+        for card in self.storage.iter().chain(parties.clone().flat_map(|p| &p.backpack)) {
+            let data = match card {
+                BackpackCard::ClassicItem(item) | BackpackCard::ClassicBeast(item) => item.wsn.as_ref(),
+                BackpackCard::NextSkill(skill) => skill.wsn.as_ref(),
+                _ => None,
+            };
+            if let Some(data) = data { consume(data)? }
+        }
+        for member in self.adventurers.iter().chain(parties.flat_map(|p| p.members.iter().flatten())) {
+            for data in member.skills.iter().filter_map(|skill| skill.wsn.as_ref())
+                .chain(member.wsn_attachments.iter().filter_map(|item| item.wsn.as_ref()))
+                .chain(member.items.iter().filter_map(|item| match item {
+                    crate::event::EquippedItem::Classic(item) => item.wsn.as_ref(),
+                    _ => None,
+                }))
+            {
+                consume(data)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_adventurers(&self) -> Result<(), String> {
+        self.validate_material_budget()?;
         let mut used = BTreeSet::new();
         let party = self.party.members.as_deref().unwrap_or_default();
         if self
@@ -879,6 +914,7 @@ impl Inn {
     }
 
     fn encode(state: &InnState, next_checkpoint: Option<&Value>) -> Result<Vec<u8>, String> {
+        state.validate_material_budget()?;
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
             version: if !state.import_archive.is_empty() {

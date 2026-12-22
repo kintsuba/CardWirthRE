@@ -193,6 +193,9 @@ fn wsn_image(view: &mut Value, wsn: Option<&event::WsnItem>) {
         if !wsn.image.is_empty() && wsn.image.len() <= 1024 * 1024 {
             view["image"] = json!(wsn.image);
         }
+        if !wsn.image_layers.is_empty() {
+            view["image_layers"] = json!(wsn.image_layers);
+        }
         if let Some([scenario, author]) = &wsn.scenario {
             add_origin(view, scenario, author);
         }

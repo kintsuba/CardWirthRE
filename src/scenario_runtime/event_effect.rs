@@ -942,6 +942,7 @@ impl EventState {
 #[derive(Clone)]
 pub(super) enum EffectSound {
     Path(String),
+    Shared(String),
     Embedded(Rc<[u8]>),
 }
 
@@ -1462,6 +1463,13 @@ impl EventState {
     pub(super) fn play_effect_sound(&mut self, sound: &EffectSound) {
         match sound {
             EffectSound::Path(path) => self.play_sound(path),
+            EffectSound::Shared(path) => {
+                if let Ok(Some(data)) = crate::material::read_shared(path, crate::material::MaterialKind::Sound, 8 * 1024 * 1024) {
+                    self.embedded_sounds.push(json!({
+                        "before_sound_index": self.sounds.len(), "sound_bytes": data,
+                    }));
+                }
+            }
             EffectSound::Embedded(data) => self.embedded_sounds.push(json!({
                 "before_sound_index": self.sounds.len(), "sound_bytes": data,
             })),

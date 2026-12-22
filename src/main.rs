@@ -18,6 +18,7 @@ mod scenario_runtime;
 mod script_wait;
 mod skill;
 mod wsn;
+mod wsn_art;
 mod wsn_audio;
 mod wsn_checkpoint;
 mod wsn_expression;
@@ -802,6 +803,9 @@ fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
                 view["layer"] = json!(session.scene.compatibility.card_layer(card.layer));
                 if !card.image.is_empty() {
                     view["image"] = json!(card.image);
+                }
+                if !card.image_layers.is_empty() {
+                    view["image_layers"] = json!(card.image_layers);
                 }
                 if let Some(placement) = card.placement {
                     view["x"] = json!(placement.x);

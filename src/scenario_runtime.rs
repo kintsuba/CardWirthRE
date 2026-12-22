@@ -507,6 +507,7 @@ struct Enemy {
     y: i32,
     portrait_slot: Option<u8>,
     image: Rc<[u8]>,
+    image_layers: Vec<crate::wsn_art::Layer>,
     initial_status: MemberStatus,
     profile: BattleProfile,
     events: Vec<TriggeredEvent>,

@@ -929,6 +929,11 @@ impl EventState {
     }
 
     pub(super) fn play_wsn_event_audio(&mut self, audio: &crate::wsn_audio::Audio) {
+        let owned = if let Some(materials) = self.owned_event_materials() {
+            let Some(resolved) = audio.with_material(materials) else { return };
+            Some(resolved)
+        } else { None };
+        let audio = owned.as_ref().unwrap_or(audio);
         self.emit_wsn_audio(audio);
         if let (Some(channel), Some(PreviousMusic::Wsn(previous))) =
             (audio.bgm_channel(), &mut self.battle_round.previous_music)
@@ -2204,6 +2209,9 @@ impl EventState {
             });
             if !enemy.image.is_empty() {
                 view["image"] = json!(enemy.image);
+            }
+            if !enemy.image_layers.is_empty() {
+                view["image_layers"] = json!(enemy.image_layers);
             }
             let cast = self.enemy_states.get(&id).or(enemy.classic_state.as_ref());
             // NEXT can show the battle before it initializes the deck. Read an exposed

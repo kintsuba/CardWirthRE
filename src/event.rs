@@ -559,8 +559,14 @@ pub struct BackpackItem {
     pub(crate) remaining_uses: Option<u32>,
 }
 
+pub(crate) mod owned_materials;
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub(crate) struct WsnItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) materials: Option<owned_materials::MaterialSet>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) image_layers: Vec<crate::wsn_art::Layer>,
     pub(crate) xml: Arc<str>,
     pub(crate) image: Arc<[u8]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

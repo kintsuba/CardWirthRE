@@ -610,6 +610,7 @@ pub(crate) fn open_area(
                 description: display_text(text(property, "Description")),
                 flag: text(property, "Flag").to_owned(),
                 image: image(files, &image_path)?,
+                image_layers: crate::wsn_art::read_layers(property, true, |path| image(files, path))?,
                 layer: card_layer(property)?,
                 placement,
                 image_path,

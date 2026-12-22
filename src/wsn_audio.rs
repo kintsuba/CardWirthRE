@@ -17,6 +17,10 @@ pub(crate) struct Playback {
     loopcount: i32,
     channel: i32,
     fadein: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    data_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extension: Option<String>,
 }
 
 impl Playback {
@@ -53,6 +57,8 @@ impl Playback {
             )?,
             channel: attribute("channel", 0)?,
             fadein: attribute("fadein", 0)?,
+            data_base64: None,
+            extension: None,
         })
     }
 
@@ -69,6 +75,8 @@ impl Playback {
             loopcount: 0,
             channel: index as i32,
             fadein: 0,
+            data_base64: None,
+            extension: None,
         }
     }
 }
@@ -112,6 +120,8 @@ impl Audio {
                 loopcount: 1,
                 channel: 0,
                 fadein: 0,
+                data_base64: None,
+                extension: None,
             },
         }
     }
@@ -119,6 +129,25 @@ impl Audio {
     pub(crate) fn read(node: Node<'_, '_>, kind: Kind) -> Result<Self, String> {
         let playback = Playback::read(Some(node), node.attribute("path").unwrap_or(""), kind)?;
         Ok(Self { kind, playback })
+    }
+
+    pub(crate) fn with_material(&self, materials: &crate::event::owned_materials::MaterialSet) -> Option<Self> {
+        let path = &self.playback.path;
+        if path.is_empty() || path.rsplit('/').next().is_some_and(|p| p.eq_ignore_ascii_case("DefReset.mid")) {
+            return Some(self.clone());
+        }
+        let kind = match self.kind {
+            Kind::Bgm => crate::material::MaterialKind::Music,
+            Kind::Sound => crate::material::MaterialKind::Sound,
+        };
+        let bytes = match materials.get(path) {
+            Some(bytes) => bytes.to_vec(),
+            None => crate::material::read_shared(path, kind, 8 * 1024 * 1024).ok().flatten()?,
+        };
+        let mut audio = self.clone();
+        audio.playback.extension = path.rsplit_once('.').map(|(_,ext)| ext.to_ascii_lowercase());
+        audio.playback.data_base64 = Some(crate::material::encode_base64(&bytes));
+        Some(audio)
     }
 
     pub(crate) fn bgm_channel(&self) -> Option<usize> {

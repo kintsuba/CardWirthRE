@@ -199,17 +199,26 @@ impl Output {
                 .ok_or("使用回数を更新できません。")?;
             changes.push((node.range(), n.to_string()));
         }
-        for node in root
-            .descendants()
-            .filter(|n| n.has_tag_name("ImagePath") && !n.text().unwrap_or_default().is_empty())
-        {
-            if data.image.is_empty() || node.text() != Some(crate::wsn::image_path(p).as_str()) {
-                return Err("カードの追加画像には未対応です。".into());
+        for node in root.descendants().filter(|n| n.is_element()) {
+            let tag = node.tag_name().name();
+            if matches!(tag, "ImagePath" | "SoundPath" | "SoundPath2" | "MusicPath") {
+                if let Some(path) = node.text().filter(|s| !s.is_empty()) {
+                    let replacement = self.owned_material(data, p, tag, path)?;
+                    if let Some(replacement) = replacement {
+                        changes.push((node.first_child().ok_or("素材参照がありません。")?.range(), esc(&replacement)));
+                    }
+                }
             }
-            changes.push((
-                node.first_child().ok_or("画像がありません。")?.range(),
-                self.image(&data.image)?,
-            ));
+            if matches!(tag, "Play" | "Talk" | "Effect") {
+                if let Some(attribute) = node.attribute_node("path").filter(|a| !a.value().is_empty()) {
+                    let kind = if tag == "Play" && node.attribute("type") == Some("Bgm") {
+                        "MusicPath"
+                    } else if tag == "Play" || tag == "Effect" { "SoundPath" } else { "ImagePath" };
+                    if let Some(replacement) = self.owned_material(data, p, kind, attribute.value())? {
+                        changes.push((attribute.range_value(), esc(&replacement)));
+                    }
+                }
+            }
         }
         let mut xml = data.xml.to_string();
         changes.sort_by_key(|(r, _)| r.start);
@@ -219,6 +228,33 @@ impl Output {
         self.cards += 1;
         Ok(xml)
     }
+    fn owned_material(&mut self, data: &WsnItem, properties: Node<'_, '_>, tag: &str, path: &str) -> Result<Option<String>, String> {
+        let is_image = tag == "ImagePath";
+        let ext = path.rsplit_once('.').map(|(_,ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+        if matches!(ext.as_str(), "jpy1" | "jptx" | "jpdc") {
+            return Err(format!("カード内のEffectBooster素材は未対応です: {path}"));
+        }
+        if let Some(bytes) = data.materials.as_ref().and_then(|m| m.get(path)) {
+            if is_image { return self.image(bytes).map(Some) }
+            if !matches!(ext.as_str(),"wav"|"wave"|"ogg"|"mp3"|"mid"|"midi"|"rmi") {
+                return Err(format!("カードの音声素材形式が未対応です: {path}"));
+            }
+            let key = format!("Material/A{:06}.{ext}", self.files.len());
+            self.put(key.clone(), bytes.to_vec())?;
+            return Ok(Some(key));
+        }
+        if is_image && path == crate::wsn::image_path(properties) && !data.image.is_empty() {
+            return self.image(&data.image).map(Some);
+        }
+        let kind = if is_image { crate::material::MaterialKind::Image }
+            else if tag == "MusicPath" { crate::material::MaterialKind::Music }
+            else { crate::material::MaterialKind::Sound };
+        if crate::material::read_shared(path, kind, 8 * 1024 * 1024)?.is_some() {
+            return Ok(None)
+        }
+        Err(format!("カードの素材を復元できません: {path}"))
+    }
+
     fn bag(&mut self, path: &str, cards: &[BackpackCard]) -> Result<(), String> {
         for c in cards {
             let (tag, data, raw, uses, count) = match c {

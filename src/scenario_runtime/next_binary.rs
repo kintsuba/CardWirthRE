@@ -1495,6 +1495,7 @@ impl Battle {
                 y,
                 portrait_slot,
                 image: Rc::clone(image),
+                image_layers: Vec::new(),
                 initial_status: initial_status.clone(),
                 profile: *profile,
                 events: card_events,

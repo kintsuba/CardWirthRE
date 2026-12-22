@@ -76,7 +76,7 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
     for card in elements(cards) {
         let props = property(card, "EnemyCard")?;
         let cast_id = number(text(props, "Id"), "enemy cast ID")?;
-        let (name, profile, state, image) = match casts.entry(cast_id) {
+        let (name, profile, state, image, image_layers) = match casts.entry(cast_id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(read_cast(files, cast_id)?)
@@ -104,6 +104,7 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
             )?,
             portrait_slot: None,
             image: image.clone(),
+            image_layers: image_layers.clone(),
             initial_status: state.status.clone(),
             profile: *profile,
             events: events(card)?,
@@ -140,7 +141,7 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
     })
 }
 
-type Cast = (String, BattleProfile, CastState, Rc<[u8]>);
+type Cast = (String, BattleProfile, CastState, Rc<[u8]>, Vec<crate::wsn_art::Layer>);
 
 pub(super) fn load_companion(
     files: &Files,
@@ -149,7 +150,7 @@ pub(super) fn load_companion(
     let Some((file, xml)) = files.resource("CastCard", id as i32)? else {
         return Ok(None);
     };
-    let (name, profile, state, _) = parse_cast(files, &file, &xml)?;
+    let (name, profile, state, _, _) = parse_cast(files, &file, &xml)?;
     Ok(Some(companions::Companion {
         id,
         name,
@@ -252,6 +253,7 @@ fn parse_cast(files: &Files, file: &str, xml: &str) -> Result<Cast, String> {
             deck: BattleDeck::default(),
         },
         wsn::image(files, &wsn::image_path(props))?.into(),
+        crate::wsn_art::read_layers(props, false, |path| wsn::image(files, path))?,
     ))
 }
 
@@ -431,6 +433,7 @@ pub(super) fn read_card(
             wsn: Some(WsnCardScope {
                 scenario,
                 origin: None,
+                materials: None,
                 local,
                 invocation,
                 remove_unconscious,
@@ -661,7 +664,9 @@ pub(super) fn load_owned_card(
         None => wsn::scenario_identity(files)?,
     };
     let image = wsn::image(files, &wsn::image_path(props))?;
+    let image_layers = crate::wsn_art::read_layers(props, false, |p| wsn::image(files, p))?;
     let name = text(props, "Name").to_owned();
+    let (xml, materials) = event::owned_materials::capture_wsn(files, &xml)?;
     Ok(Some(BackpackItem {
         id,
         name,
@@ -669,8 +674,10 @@ pub(super) fn load_owned_card(
         origin: fs::canonicalize(files.path()).map_err(|error| at(files.path(), error))?,
         classic_wid: Default::default(),
         wsn: Some(event::WsnItem {
-            xml: xml.into(),
+            xml,
             image: image.into(),
+            materials: Some(materials),
+            image_layers,
             scenario: Some(scenario),
             variables: Default::default(),
         }),
@@ -700,6 +707,10 @@ pub(super) fn read_owned_card(
         .then(|| Files::open(origin).ok())
         .flatten();
     let mut card = read_card(root, files.as_ref(), level, 0)?;
+    if let Some(materials) = &data.materials {
+        materials.validate()?;
+        super::card_play::bind_owned_materials(&mut card.selection, materials);
+    }
     let scope = card.selection.wsn.as_mut().unwrap();
     if data.scenario.is_some() {
         scope.scenario.clone_from(&data.scenario);
