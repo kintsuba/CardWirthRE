@@ -131,6 +131,16 @@ impl MaterialRoots {
         kind: MaterialKind,
         limit: usize,
     ) -> Result<Option<MaterialData>, String> {
+        self.read_shared_inner(path, kind, limit, false)
+    }
+
+    fn read_shared_inner(
+        &self,
+        path: &str,
+        kind: MaterialKind,
+        limit: usize,
+        relative: bool,
+    ) -> Result<Option<MaterialData>, String> {
         let normalized = normalized_path(path)?;
         let path = Path::new(&normalized);
         if kind.is_reset(path) {
@@ -181,7 +191,12 @@ impl MaterialRoots {
         }
         for (_root, directory) in directories {
             for name in &candidates {
-                if let Some(data) = read_file(&directory, &directory.join(name), kind, limit)? {
+                let lookup = if relative {
+                    path.parent().unwrap_or_else(|| Path::new("")).join(name)
+                } else {
+                    PathBuf::from(name)
+                };
+                if let Some(data) = read_file(&directory, &directory.join(lookup), kind, limit)? {
                     return Ok(Some(data));
                 }
             }
@@ -287,15 +302,22 @@ pub(crate) fn read_shared(
         .map(|data| data.bytes))
 }
 
-pub(crate) fn read_shared_image(path: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
-    read_shared(path, MaterialKind::Image, limit)
-}
-
-pub(crate) fn read_shared_effect_script(
+pub(crate) fn read_shared_relative(
     path: &str,
+    kind: MaterialKind,
     limit: usize,
 ) -> Result<Option<Vec<u8>>, String> {
-    read_shared(path, MaterialKind::EffectScript, limit)
+    Ok(MaterialRoots::configured()
+        .read_shared_inner(path, kind, limit, true)?
+        .map(|data| data.bytes))
+}
+
+pub(crate) fn read_shared_image(path: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    let normalized = normalized_path(path)?;
+    if validate_extension(Path::new(&normalized), MaterialKind::Image).is_err() {
+        return Ok(None);
+    }
+    read_shared(&normalized, MaterialKind::Image, limit)
 }
 
 pub(crate) fn read_scenario_material(

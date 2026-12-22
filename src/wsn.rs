@@ -412,7 +412,14 @@ pub(crate) fn image(files: &Files, path: &str) -> Result<Vec<u8>, String> {
     if path.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(files.read(path, MAX_IMAGE_BYTES)?.unwrap_or_default())
+    // Embedded scripts and local nonstandard image encodings retain their
+    // existing exact-path behavior. Only an actually absent raster may use
+    // the explicitly configured original/skin material directories.
+    let normalized = crate::material::normalized_path(path)?;
+    if let Some(bytes) = files.read(&normalized, MAX_IMAGE_BYTES)? {
+        return Ok(bytes);
+    }
+    Ok(crate::material::read_shared_image(&normalized, MAX_IMAGE_BYTES)?.unwrap_or_default())
 }
 
 pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
