@@ -253,7 +253,7 @@ fn parse_cast(files: &Files, file: &str, xml: &str) -> Result<Cast, String> {
             deck: BattleDeck::default(),
         },
         wsn::image(files, &wsn::image_path(props))?.into(),
-        crate::wsn_art::read_layers(props, false, |path| wsn::image(files, path))?,
+        wsn::image_layers(files, props, false, crate::wsn_art::scaled_enabled(root))?,
     ))
 }
 
@@ -438,6 +438,7 @@ pub(super) fn read_card(
                 local,
                 invocation,
                 remove_unconscious,
+                scaled_images: crate::wsn_art::scaled_enabled(root),
             }),
             effect,
             level,
@@ -665,7 +666,7 @@ pub(super) fn load_owned_card(
         None => wsn::scenario_identity(files)?,
     };
     let image = wsn::image(files, &wsn::image_path(props))?;
-    let image_layers = crate::wsn_art::read_layers(props, false, |p| wsn::image(files, p))?;
+    let image_layers = wsn::image_layers(files, props, false, crate::wsn_art::scaled_enabled(root))?;
     let name = text(props, "Name").to_owned();
     let (xml, materials) = event::owned_materials::capture_wsn(files, &xml)?;
     Ok(Some(BackpackItem {

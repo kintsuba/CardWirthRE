@@ -1325,13 +1325,14 @@ impl EventState {
             let Some(portrait) = self.message_portrait(spec.token()) else {
                 continue;
             };
+            let mut density = 1;
             let (source, image, slot) = match portrait {
                 Portrait::Image(path) if path.is_empty() => continue,
-                Portrait::Image(path) => (
-                    Source::Static,
-                    self.event_portrait_image(path)?.unwrap_or_default(),
-                    None,
-                ),
+                Portrait::Image(path) => {
+                    let (image, raster_density) = self.event_portrait_raster(path)?;
+                    density = raster_density;
+                    (Source::Static, image.unwrap_or_default(), None)
+                },
                 Portrait::PartyMember(slot) => (
                     Source::Character(Selected::Party(slot)),
                     Vec::new(),
@@ -1367,7 +1368,7 @@ impl EventState {
             if total > event::talk_portraits::MAX_BYTES {
                 return Err("WSN message portrait bytes exceed supported limit".into());
             }
-            views.push(spec.view(source, image, slot));
+            views.push(spec.view_density(source, image, slot, density));
         }
         if views.is_empty() && layers.iter().any(|spec| matches!(spec.token(), "??Random" | "??Selected")) {
             return Ok(Some(Portrait::Image("")));
@@ -1381,6 +1382,26 @@ impl EventState {
         }
         let card = self.card_activation.as_ref()?;
         card.materials.as_ref().or_else(|| card.wsn_scope.as_ref()?.materials.as_ref())
+    }
+
+    fn event_portrait_raster(&self, path: &str) -> Result<(Option<Vec<u8>>, u8), String> {
+        let scaled = if !self.scenario_ignition {
+            self.card_activation.as_ref().and_then(|card| card.wsn_scope.as_ref()).map(|scope| scope.scaled_images)
+        } else { None };
+        if let Some(materials) = self.owned_event_materials() {
+            if scaled.unwrap_or(false) {
+                if let Some(bytes) = crate::wsn_art::scaled_path(path).and_then(|high| materials.get(&high)) {
+                    return Ok((Some(bytes.to_vec()), 2));
+                }
+            }
+            return Ok((self.event_portrait_image(path)?, 1));
+        }
+        if let Some(files) = self.wsn_files.as_deref() {
+            let (image, density) = crate::wsn::portrait_raster(files, path,
+                scaled.unwrap_or(files.scaled_images()?))?;
+            return Ok((Some(image), density));
+        }
+        Ok((self.event_portrait_image(path)?, 1))
     }
 
     // Some(empty) explicitly means an owned card's material was absent.
@@ -1458,12 +1479,18 @@ impl EventState {
         match portrait {
             Portrait::Image(path) => {
                 view["portrait"] = json!(path);
-                if let Some(image) = self.event_portrait_image(path)? {
+                let (image, density) = self.event_portrait_raster(path)?;
+                if let Some(image) = image {
                     if self.owned_event_materials().is_some() {
                         view["portrait"] = json!("");
                     }
                     if !image.is_empty() {
-                        view["portrait_image"] = json!(image);
+                        if density > 1 {
+                            let spec = event::talk_portraits::Spec { path: path.to_owned(), position: crate::wsn_art::Position::Default };
+                            view["portrait_layers"] = json!([spec.view_density(event::talk_portraits::Source::Static, image, None, density)]);
+                        } else {
+                            view["portrait_image"] = json!(image);
+                        }
                     }
                 }
             }

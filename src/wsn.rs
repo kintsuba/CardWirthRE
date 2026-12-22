@@ -32,6 +32,7 @@ pub(crate) struct Files {
     path: PathBuf,
     source: Source,
     indexes: RefCell<HashMap<String, HashMap<i32, String>>>,
+    scaled_images: std::cell::Cell<Option<bool>>,
     #[cfg(test)]
     resource_header_parses: std::cell::Cell<usize>,
 }
@@ -106,6 +107,7 @@ impl Files {
             path: path.to_owned(),
             source,
             indexes: RefCell::new(HashMap::new()),
+            scaled_images: std::cell::Cell::new(None),
             #[cfg(test)]
             resource_header_parses: std::cell::Cell::new(0),
         })
@@ -151,6 +153,15 @@ impl Files {
             Source::Directory { summary, .. } | Source::Archive { summary, .. } => summary.clone(),
         };
         self.xml(&name)
+    }
+
+    pub(crate) fn scaled_images(&self) -> Result<bool, String> {
+        if let Some(value) = self.scaled_images.get() { return Ok(value); }
+        let xml = self.summary()?;
+        let doc = parse(&xml, "Summary.xml")?;
+        let value = crate::wsn_art::scaled_enabled(doc.root_element());
+        self.scaled_images.set(Some(value));
+        Ok(value)
     }
 
     fn xml(&self, name: &str) -> Result<String, String> {
@@ -422,6 +433,13 @@ pub(crate) fn image(files: &Files, path: &str) -> Result<Vec<u8>, String> {
     Ok(crate::material::read_shared_image(&normalized, MAX_IMAGE_BYTES)?.unwrap_or_default())
 }
 
+pub(crate) fn image_layers(
+    files: &Files, property: Xml<'_, '_>, allow_party: bool, scaled: bool,
+) -> Result<Vec<crate::wsn_art::Layer>, String> {
+    crate::wsn_art::read_layers_scaled(property, allow_party, scaled, |path| image(files, path),
+        |path| files.read(path, MAX_IMAGE_BYTES))
+}
+
 pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
     inspect_files(&Files::open(path)?)
 }
@@ -452,6 +470,17 @@ pub(crate) fn inspect_files(files: &Files) -> Result<Summary, String> {
 
 pub(crate) fn read_portrait(files: &Files, name: &str) -> Result<Vec<u8>, String> {
     image(files, name)
+}
+
+pub(crate) fn portrait_raster(files: &Files, name: &str, scaled: bool) -> Result<(Vec<u8>, u8), String> {
+    if scaled {
+        if let Some(bytes) = crate::wsn_art::scaled_path(name)
+            .and_then(|path| files.read(&path, MAX_IMAGE_BYTES).ok().flatten())
+            .filter(|bytes| !bytes.is_empty()) {
+            return Ok((bytes, 2));
+        }
+    }
+    Ok((image(files, name)?, 1))
 }
 
 pub(crate) fn scenario_identity(files: &Files) -> Result<[String; 2], String> {
@@ -610,7 +639,7 @@ pub(crate) fn open_area(
                 description: display_text(text(property, "Description")),
                 flag: text(property, "Flag").to_owned(),
                 image: image(files, &image_path)?,
-                image_layers: crate::wsn_art::read_layers(property, true, |path| image(files, path))?,
+                image_layers: image_layers(files, property, true, files.scaled_images()?)?,
                 layer: card_layer(property)?,
                 placement,
                 image_path,
@@ -733,7 +762,9 @@ impl Background {
                 BackgroundContent::Image(path.clone())
             }
             CellContent::Image(path) => {
-                let data = image(files, path)?;
+                // The authored cell dimensions determine the logical size, so
+                // the selected 2x raster can fill the same cell without moving it.
+                let (data, _) = portrait_raster(files, path, files.scaled_images()?)?;
                 if data.is_empty() {
                     BackgroundContent::Image(path.clone())
                 } else {

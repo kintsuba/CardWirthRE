@@ -188,14 +188,29 @@ pub(crate) fn capture_xml_assets(
     let doc = wsn::parse(&xml, "owned WSN card")?;
     for node in doc.root_element().descendants().filter(|n| n.is_element()) {
         let name = node.tag_name().name();
+        // The nearest card declaration owns its own scaledimage setting.
+        let scaled = node.ancestors().find(|n| matches!(n.tag_name().name(),
+            "SkillCard" | "ItemCard" | "BeastCard" | "CastCard"))
+            .is_some_and(crate::wsn_art::scaled_enabled);
+        let add_variant = |materials: &mut MaterialSet, path: &str| {
+            if scaled {
+                if let Some(high) = crate::wsn_art::scaled_path(path) {
+                    // Optional high-density art must never block acquiring a playable
+                    // card due to its size. The original asset was retained above.
+                    let _ = materials.keep(&high, &loader);
+                }
+            }
+        };
         if matches!(name, "ImagePath" | "SoundPath" | "SoundPath2" | "MusicPath") {
             if let Some(path) = node.text() {
                 materials.keep(path, &loader)?;
+                if name == "ImagePath" { add_variant(&mut materials, path); }
             }
         }
         if matches!(name, "Play" | "Talk" | "Effect") {
             if let Some(path) = node.attribute("path") {
                 materials.keep(path, &loader)?;
+                if name == "Talk" { add_variant(&mut materials, path); }
             }
         }
     }

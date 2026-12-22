@@ -30,10 +30,16 @@ impl Spec {
             .unwrap_or(&self.path)
     }
 
-    pub(crate) fn view(&self, source: Source, image: Vec<u8>, party: Option<u8>) -> Value {
+    pub(crate) fn view_density(
+        &self,
+        source: Source,
+        image: Vec<u8>,
+        party: Option<u8>,
+        density: u8,
+    ) -> Value {
         let dynamic = matches!(source, Source::Character(_) | Source::Card);
         json!({"path": self.path, "position": self.position, "image": image,
-            "pc_number": party.map(|slot| slot + 1), "density": 1,
+            "pc_number": party.map(|slot| slot + 1), "density": density,
             "base_card_type": if dynamic { Some("large") } else { None }})
     }
 }

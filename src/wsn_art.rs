@@ -62,10 +62,37 @@ fn members<'a, 'input>(property: Xml<'a, 'input>) -> Vec<Xml<'a, 'input>> {
     result
 }
 
+pub(crate) fn scaled_enabled(node: Xml<'_, '_>) -> bool {
+    node.attribute("scaledimage")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+}
+
+pub(crate) fn scaled_path(path: &str) -> Option<String> {
+    let (stem, ext) = path.rsplit_once('.')?;
+    if !["png", "bmp", "gif", "jpg", "jpeg", "webp"]
+        .iter()
+        .any(|e| ext.eq_ignore_ascii_case(e))
+    {
+        return None;
+    }
+    Some(format!("{stem}.x2.{ext}"))
+}
+
+#[cfg(test)]
 pub(crate) fn read_layers(
     property: Xml<'_, '_>,
     allow_party: bool,
+    load: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<Vec<Layer>, String> {
+    read_layers_scaled(property, allow_party, false, load, |_| Ok(None))
+}
+
+pub(crate) fn read_layers_scaled(
+    property: Xml<'_, '_>,
+    allow_party: bool,
+    scaled: bool,
     mut load: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    mut variant: impl FnMut(&str) -> Result<Option<Vec<u8>>, String>,
 ) -> Result<Vec<Layer>, String> {
     let definitions: Vec<_> = members(property)
         .into_iter()
@@ -81,18 +108,40 @@ pub(crate) fn read_layers(
             Some((source, position(n)))
         })
         .collect();
-    if definitions.is_empty()
-        || matches!(
-            definitions.as_slice(),
-            [(Source::File(_), Position::Default)]
-        )
-    {
-        // Single ordinary image: keep the existing API/renderer without duplicate bytes.
+    if definitions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let single_default = matches!(
+        definitions.as_slice(),
+        [(Source::File(_), Position::Default)]
+    );
+    if single_default && !scaled {
         return Ok(Vec::new());
     }
     if definitions.len() > MAX_LAYERS {
         return Err("WSN image layer count exceeds supported limit".into());
     }
+    // Keep the original single-image API when no eligible sidecar exists.
+    if single_default {
+        let [(Source::File(path), position)] = definitions.as_slice() else {
+            unreachable!()
+        };
+        let Some(high) = scaled_path(path)
+            .and_then(|name| variant(&name).ok().flatten())
+            .filter(|bytes| !bytes.is_empty() && bytes.len() <= MAX_LAYER_BYTES)
+        else {
+            return Ok(Vec::new());
+        };
+        return Ok(vec![Layer {
+            path: path.clone(),
+            pc_number: None,
+            position: *position,
+            image: high.into(),
+            density: 2,
+        }]);
+    }
+    // Load the normal composite first. A high-density substitute must not
+    // make a previously valid scene exceed the aggregate image transport cap.
     let mut total = 0usize;
     let mut layers = Vec::with_capacity(definitions.len());
     for (source, position) in definitions {
@@ -116,6 +165,22 @@ pub(crate) fn read_layers(
             image: image.into(),
             density: 1,
         });
+    }
+    if scaled {
+        for layer in &mut layers {
+            let Some(high) = scaled_path(&layer.path)
+                .and_then(|name| variant(&name).ok().flatten())
+                .filter(|bytes| {
+                    !bytes.is_empty()
+                        && bytes.len() <= MAX_LAYER_BYTES.saturating_sub(total - layer.image.len())
+                })
+            else {
+                continue;
+            };
+            total = total - layer.image.len() + high.len();
+            layer.image = high.into();
+            layer.density = 2;
+        }
     }
     Ok(layers)
 }

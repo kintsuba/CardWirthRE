@@ -245,7 +245,9 @@ fn card(n: Xml<'_>, files: &Files, origin: &Path) -> Result<BackpackCard, String
     let data = WsnItem {
         xml: Arc::from(raw(n)),
         materials: Some(materials),
-        image_layers: crate::wsn_art::read_layers(p, false, |path| image(files, path).map(|b| b.to_vec()))?,
+        image_layers: crate::wsn_art::read_layers_scaled(p, false, crate::wsn_art::scaled_enabled(n),
+            |path| image(files, path).map(|b| b.to_vec()),
+            |path| Ok(files.get(path).cloned()))?,
         image: Arc::from(image(files, &wsn::image_path(p))?),
         scenario: Some([text(p, "Scenario").into(), text(p, "Author").into()]),
         variables: Default::default(),

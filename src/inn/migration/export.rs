@@ -236,7 +236,17 @@ impl Output {
             return Err(format!("カード内のEffectBooster素材は未対応です: {path}"));
         }
         if let Some(bytes) = data.materials.as_ref().and_then(|m| m.get(path)) {
-            if is_image { return self.image(bytes).map(Some) }
+            if is_image {
+                let key = self.image(bytes)?;
+                if let Some(high) = crate::wsn_art::scaled_path(path)
+                    .and_then(|name| data.materials.as_ref()?.get(&name)) {
+                    if let Some(high_key) = crate::wsn_art::scaled_path(&key) {
+                        // Py looks for the sidecar beside the newly rewritten base path.
+                        self.put(high_key, high.to_vec())?;
+                    }
+                }
+                return Ok(Some(key));
+            }
             if !matches!(ext.as_str(),"wav"|"wave"|"ogg"|"mp3"|"mid"|"midi"|"rmi") {
                 return Err(format!("カードの音声素材形式が未対応です: {path}"));
             }

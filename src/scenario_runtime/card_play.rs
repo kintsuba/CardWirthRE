@@ -20,6 +20,7 @@ pub(super) struct WsnCardScope {
     pub(super) local: Option<crate::wsn_variables::Local>,
     pub(super) invocation: Option<Rc<[LifeStatus]>>,
     pub(super) remove_unconscious: bool,
+    pub(super) scaled_images: bool,
 }
 
 pub(super) fn bind_owned_materials(card: &mut CardSelection, materials: &event::owned_materials::MaterialSet) {

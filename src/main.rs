@@ -1041,9 +1041,14 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
             result["portrait_image"] = json!(image);
         }
     } else if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
-        let image = wsn::read_portrait(path, portrait)?;
+        let (image, density) = wsn::portrait_raster(path, portrait, path.scaled_images()?)?;
         if !image.is_empty() {
-            result["portrait_image"] = json!(image);
+            if density > 1 {
+                let spec = event::talk_portraits::Spec { path: portrait.to_owned(), position: wsn_art::Position::Default };
+                result["portrait_layers"] = json!([spec.view_density(event::talk_portraits::Source::Static, image, None, density)]);
+            } else {
+                result["portrait_image"] = json!(image);
+            }
         }
     }
     if let Some(speaker) = speaker {
