@@ -523,7 +523,15 @@ impl<'a> Renderer<'a> {
 
     fn read(&mut self, name: &str, skin: bool, limit: usize) -> LoadResult<Vec<u8>> {
         let limit = limit.min(self.file_budget);
-        let bytes = if let Some(wsn) = self.wsn.filter(|_| !skin) {
+        let bytes = if skin && !is_wave(name) {
+            let kind = if matches!(extension(name).as_str(), "jpy1" | "jptx" | "jpdc") {
+                crate::material::MaterialKind::EffectScript
+            } else {
+                crate::material::MaterialKind::Image
+            };
+            crate::material::read_shared_relative(name, kind, limit)?
+                .ok_or(LoadError::MissingResource)?
+        } else if let Some(wsn) = self.wsn.filter(|_| !skin) {
             wsn.read(name, limit)?.ok_or(LoadError::MissingResource)?
         } else {
             let root = if skin {
@@ -554,12 +562,10 @@ impl<'a> Renderer<'a> {
         let asset = if dirtype == 5 {
             let name = relative("", name, 0)?;
             let limit = crate::eb_wav::MAX_WAV.min(self.file_budget);
-            let directory = self
-                .skin
-                .as_ref()
-                .ok_or("missing EffectBooster resource directory")
-                .map(|skin| skin.with_file_name("ClassicAudio"))?;
-            let asset = read_directory_asset(&directory, &name, limit, false);
+            let asset =
+                crate::material::read_shared(&name, crate::material::MaterialKind::Wave, limit)
+                    .map_err(LoadError::from)
+                    .and_then(|asset| asset.ok_or(LoadError::MissingResource));
             if let Ok(bytes) = &asset {
                 self.file_budget -= bytes.len();
             }
@@ -1202,15 +1208,20 @@ mod jpy_section_tests {
         assert!(renderer
             .wave("entry.jpy1", "missing.wav", 1, 0, false)
             .is_ok());
-        renderer.skin = None;
-        assert_eq!(
-            renderer.has_timing("missing.jpy1", true, 0, false),
-            Err("missing ClassicTable".into())
-        );
-        assert_eq!(
-            renderer.wave("entry.jpy1", "missing.wav", 5, 0, false),
-            Err("missing EffectBooster resource directory".into())
-        );
+        // An unset/empty material root should behave as an empty skin rather
+        // than a fatal error. The owner can supply the resource independently.
+        assert!(!renderer
+            .has_timing("__missing_eb_shared_fixture__.jpy1", true, 0, false)
+            .unwrap());
+        assert!(renderer
+            .wave(
+                "entry.jpy1",
+                "__missing_eb_shared_fixture__.wav",
+                5,
+                0,
+                false
+            )
+            .is_ok());
         assert_eq!(
             renderer.wave("entry.jpy1", "../outside.wav", 1, 0, false),
             Err("EffectBooster resource escapes scenario".into())
