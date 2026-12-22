@@ -1185,7 +1185,11 @@ fn adventuring_inn(session: Option<&Session>, path: &Path) -> bool {
     }
 }
 
-fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String> {
+fn handle(
+    mut req: Value,
+    session: &mut Option<Session>,
+    archive_audio: &mut material::ArchiveAudioCache,
+) -> Result<Value, String> {
     if req["version"].as_u64() != Some(1) {
         return Err("unsupported protocol version".into());
     }
@@ -1240,7 +1244,7 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
                 let data = material::read_scenario_data(summary, files, path, kind, limit)?;
                 Ok(json!({"image": data.map(|data| data.bytes).unwrap_or_default()}))
             } else {
-                let data = material::resolve_scenario_audio(summary, files, path, kind, limit)?;
+                let data = material::resolve_scenario_audio(summary, files, path, kind, limit, archive_audio)?;
                 let mut result = json!({"data_base64": "", "extension": ""});
                 if let Some(data) = data {
                     result["extension"] = json!(data.extension);
@@ -1963,13 +1967,14 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
 fn main() -> io::Result<()> {
     let mut output = io::stdout().lock();
     let mut session = None;
+    let mut archive_audio = material::ArchiveAudioCache::default();
     for line in io::stdin().lock().lines() {
         let result = serde_json::from_str::<Value>(&line?)
             .map_err(|e| e.to_string())
             .and_then(|req| {
                 let track = req["progress_events"] == true;
                 PROGRESS_EVENTS.with_borrow_mut(|events| *events = track.then(Vec::new));
-                handle(req, &mut session)
+                handle(req, &mut session, &mut archive_audio)
             });
         let events = PROGRESS_EVENTS.with_borrow_mut(Option::take);
         let reply = match result {

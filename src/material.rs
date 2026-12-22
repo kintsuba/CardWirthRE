@@ -1,5 +1,7 @@
-use std::fs::{self, File};
-use std::io::Read;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +38,135 @@ pub(crate) struct MaterialData {
     pub(crate) file_path: Option<PathBuf>,
 }
 
+/// Large compressed audio is extracted only to files this engine created, in
+/// a private process-lifetime directory. The client may stream them until
+/// the process exits normally. No authored file names become output paths.
+const MAX_ARCHIVE_AUDIO: usize = 64 * 1024 * 1024;
+const MAX_ARCHIVE_AUDIO_TOTAL: usize = 128 * 1024 * 1024;
+const MAX_ARCHIVE_AUDIO_ENTRIES: usize = 64;
+
+#[derive(Default)]
+pub(crate) struct ArchiveAudioCache {
+    directory: Option<PathBuf>,
+    files: BTreeMap<([u8; 32], String), PathBuf>,
+    total: usize,
+}
+
+impl ArchiveAudioCache {
+    fn directory(&mut self) -> Result<&Path, String> {
+        if self.directory.is_none() {
+            use std::hash::{BuildHasher, RandomState};
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let temp = std::env::temp_dir()
+                .canonicalize()
+                .map_err(|e| e.to_string())?;
+            let epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_nanos();
+            for _ in 0..16 {
+                let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+                let random = RandomState::new().hash_one((epoch, serial));
+                let candidate = temp.join(format!(
+                    "reiwa-audio-{}-{random:016x}-{serial:x}",
+                    std::process::id()
+                ));
+                let mut builder = fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    builder.mode(0o700);
+                }
+                match builder.create(&candidate) {
+                    Ok(()) => {
+                        let path = candidate.canonicalize().map_err(|e| e.to_string())?;
+                        if path != candidate || !path.starts_with(&temp) {
+                            return Err("invalid temporary audio directory".into());
+                        }
+                        self.directory = Some(path);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
+        let path = self
+            .directory
+            .as_deref()
+            .ok_or("cannot create temporary audio directory")?;
+        if path.canonicalize().ok().as_deref() != Some(path) {
+            return Err("temporary audio directory changed".into());
+        }
+        Ok(path)
+    }
+
+    fn keep(
+        &mut self,
+        bytes: &[u8],
+        extension: &str,
+        kind: MaterialKind,
+    ) -> Result<PathBuf, String> {
+        if !kind.extensions().contains(&extension) || bytes.len() > MAX_ARCHIVE_AUDIO {
+            return Err("invalid or oversized archived audio".into());
+        }
+        let key = (Sha256::digest(bytes).into(), extension.to_owned());
+        if let Some(path) = self.files.get(&key) {
+            let directory = self
+                .directory
+                .as_deref()
+                .ok_or("missing temporary audio directory")?;
+            if path.canonicalize().ok().as_deref() != Some(path.as_path())
+                || !path.starts_with(directory)
+                || !path.is_file()
+            {
+                return Err("temporary audio file changed".into());
+            }
+            return Ok(path.clone());
+        }
+        if self.files.len() >= MAX_ARCHIVE_AUDIO_ENTRIES
+            || bytes.len() > MAX_ARCHIVE_AUDIO_TOTAL.saturating_sub(self.total)
+        {
+            return Err("temporary audio cache exceeds supported limit".into());
+        }
+        let name = format!("audio-{:04}.{extension}", self.files.len());
+        let path = self.directory()?.join(name);
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| e.to_string())?;
+        if let Err(error) = file.write_all(bytes).and_then(|_| file.flush()) {
+            drop(file);
+            let _ = fs::remove_file(&path);
+            return Err(error.to_string());
+        }
+        drop(file);
+        self.total += bytes.len();
+        self.files.insert(key, path.clone());
+        Ok(path)
+    }
+}
+
+impl Drop for ArchiveAudioCache {
+    fn drop(&mut self) {
+        let Some(directory) = &self.directory else {
+            return;
+        };
+        // Never recurse or follow a substituted directory. Remove only our
+        // exact generated files, then our directory if it is still empty.
+        if directory.canonicalize().ok().as_deref() != Some(directory.as_path()) {
+            return;
+        }
+        for path in self.files.values() {
+            if path.parent() == Some(directory.as_path()) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        let _ = fs::remove_dir(directory);
+    }
+}
 /// The root is selected by the owner/client when launching the engine, never
 /// by a scenario or an API request. Do not search other installations.
 const ROOT_ENV: &str = "CARDWIRTH_MATERIAL_ROOT";
@@ -427,7 +558,7 @@ pub(crate) fn read_scenario_data(
     kind: MaterialKind,
     limit: usize,
 ) -> Result<Option<MaterialData>, String> {
-    resolve_scenario_data(summary, files, path, kind, limit, false)
+    resolve_scenario_data(summary, files, path, kind, limit, None)
 }
 
 /// Archive resources still use bounded bytes; ordinary files are returned as
@@ -438,11 +569,12 @@ pub(crate) fn resolve_scenario_audio(
     path: &str,
     kind: MaterialKind,
     limit: usize,
+    cache: &mut ArchiveAudioCache,
 ) -> Result<Option<MaterialData>, String> {
     if !matches!(kind, MaterialKind::Music | MaterialKind::Sound) {
         return Err("unsupported audio material kind".into());
     }
-    resolve_scenario_data(summary, files, path, kind, limit, true)
+    resolve_scenario_data(summary, files, path, kind, limit, Some(cache))
 }
 
 fn resolve_scenario_data(
@@ -451,8 +583,9 @@ fn resolve_scenario_data(
     path: &str,
     kind: MaterialKind,
     limit: usize,
-    as_path: bool,
+    cache: Option<&mut ArchiveAudioCache>,
 ) -> Result<Option<MaterialData>, String> {
+    let as_path = cache.is_some();
     let normalized = normalized_path(path)?;
     let relative = Path::new(&normalized);
     if kind.is_reset(relative) {
@@ -467,7 +600,17 @@ fn resolve_scenario_data(
                 {
                     return Ok(Some(data));
                 }
-            } else if let Some(bytes) = files.read(&normalized, limit)? {
+            } else if let Some(bytes) = files.read(&normalized, MAX_ARCHIVE_AUDIO)? {
+                if bytes.len() > limit {
+                    let file_path = cache
+                        .ok_or("temporary audio cache unavailable")?
+                        .keep(&bytes, &extension, kind)?;
+                    return Ok(Some(MaterialData {
+                        bytes: Vec::new(),
+                        extension,
+                        file_path: Some(file_path),
+                    }));
+                }
                 return Ok(Some(MaterialData {
                     bytes,
                     extension,
@@ -523,6 +666,30 @@ pub(crate) fn encode_base64(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn archive_audio_cache_is_bounded_and_cleans_only_its_own_files() {
+        let temp = {
+            let mut cache = ArchiveAudioCache::default();
+            let path = cache.keep(b"abc", "wav", MaterialKind::Sound).unwrap();
+            let directory = path.parent().unwrap().to_owned();
+            assert_eq!(fs::read(&path).unwrap(), b"abc");
+            assert_eq!(
+                cache.keep(b"abc", "wav", MaterialKind::Sound).unwrap(),
+                path
+            );
+            assert_eq!(cache.total, 3);
+            assert!(cache.keep(b"abc", "exe", MaterialKind::Sound).is_err());
+            cache.total = MAX_ARCHIVE_AUDIO_TOTAL - 1;
+            assert!(cache.keep(b"xx", "wav", MaterialKind::Sound).is_err());
+            // Unrelated files prevent directory removal but must never be removed.
+            fs::write(directory.join("unrelated"), b"keep").unwrap();
+            (directory, path)
+        };
+        assert!(!temp.1.exists());
+        assert_eq!(fs::read(temp.0.join("unrelated")).unwrap(), b"keep");
+        fs::remove_file(temp.0.join("unrelated")).unwrap();
+        fs::remove_dir(temp.0).unwrap();
+    }
     #[test]
     fn rejects_unsafe_paths_and_normalizes_backslashes() {
         for p in [

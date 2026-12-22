@@ -1108,7 +1108,7 @@ Active adventure only. Resolves a relative authored material path from the curre
 {"version":1,"result":{"image":[]}}
 ```
 
-The image result contains the original bytes as an integer array, at most 2 MiB. An empty array means the material was not found. The optional kind defaults to image; the other kinds are music and sound. Audio from a WSN archive returns base64 and the actual extension without the leading dot, with an 8 MiB decoded byte limit. Loose files instead return a verified canonical file_path (no byte limit; the client streams the existing file):
+The image result contains the original bytes as an integer array, at most 2 MiB. An empty array means the material was not found. The optional kind defaults to image; the other kinds are music and sound. Audio from a WSN archive returns base64 up to 8 MiB and the actual extension without the leading dot. Larger archive entries (up to 64 MiB each) are extracted to a generated, private engine-process cache and return file_path; the cache allows at most 128 MiB and 64 files per process. Loose files also return a verified canonical file_path (no byte limit; the client streams the existing file). The client must keep the engine running while using an extracted file, stop audio before closing its input, and never persist temporary paths; the engine removes only its generated files on normal exit. Abrupt process termination can leave temporary files:
 
 ```json
 {"version":1,"command":"scenario_material","kind":"music","path":"DefInn.mid"}

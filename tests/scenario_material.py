@@ -2,13 +2,15 @@
 
 import base64
 import os
+import json
+import subprocess
 from pathlib import Path
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from coupon_roundtrip import write_classic_area, write_summary
 from dialogue import message
-from engine_test_client import engine_requests
+from engine_test_client import ENGINE, engine_requests, encode_request
 from wsn_scenario import ART
 
 LOCAL = ART[:-4] + bytes([10, 20, 30, 0])
@@ -63,7 +65,10 @@ def check_scenario(path):
         assert not data["data_base64"] and data["extension"] == "wav"
         assert Path(data["file_path"]).stat().st_size == 9 * 1024 * 1024
     else:
-        assert "error" in replies[10], replies[10]
+        archived = replies[10]["result"]
+        assert archived["extension"] == "wav" and not archived["data_base64"]
+        # This convenience helper closes the engine; its generated cache is gone.
+        assert not Path(archived["file_path"]).exists()
         data = replies[11]["result"]
         assert "file_path" not in data and data["extension"] == "ogg"
         assert base64.b64decode(data["data_base64"]) == b"archive audio"
@@ -78,6 +83,31 @@ def check_scenario(path):
         )
         assert bytes(clicked["result"]["portrait_image"]) == SHARED, clicked
 
+
+def check_live_archive(archive):
+    proc = subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, encoding="utf-8")
+    def send(req):
+        proc.stdin.write(encode_request(req))
+        proc.stdin.flush()
+        return json.loads(proc.stdout.readline())
+    try:
+        assert "result" in send(dict(command="start", path=str(archive), party_size=2))
+        request_long = request("Material/Long.wav", "sound")
+        first = send(request_long)["result"]
+        saved = Path(first["file_path"])
+        directory = saved.parent
+        assert first["data_base64"] == "" and first["extension"] == "wav"
+        assert saved.name.startswith("audio-") and directory.name.startswith("reiwa-audio-")
+        assert saved.read_bytes() == bytes(9 * 1024 * 1024)
+        assert send(request_long)["result"]["file_path"] == first["file_path"]
+        assert "error" in send(request("Material/TooLong.wav", "sound"))
+        assert "error" in send(request("../Long.wav", "sound"))
+        assert saved.is_file(), "cache must remain available during the engine lifetime"
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=15)
+    assert not saved.exists() and not directory.exists()
 
 def main():
     with tempfile.TemporaryDirectory() as temp:
@@ -110,7 +140,11 @@ def main():
                 encoded.writestr("example/" + name, data)
             encoded.writestr("example/Material/Long.wav", bytes(9 * 1024 * 1024))
             encoded.writestr("example/Material/Archive.ogg", b"archive audio")
+            with encoded.open("example/Material/TooLong.wav", "w") as stream:
+                for _ in range(65):
+                    stream.write(bytes(1024 * 1024))
         check_scenario(archive)
+        check_live_archive(archive)
         classic = root / "classic"
         write_summary(classic, 40000, "Material test")
         write_classic_area(classic, message("", "Test"))
