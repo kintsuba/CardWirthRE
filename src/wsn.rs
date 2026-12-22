@@ -219,6 +219,19 @@ impl Files {
         Ok(Some(bytes))
     }
 
+    fn has_local(&self, name: &str) -> Result<bool, String> {
+        if !safe_path(name) { return Err("invalid WSN resource path".into()); }
+        match &self.source {
+            Source::Directory { root, .. } => match root.join(name).canonicalize() {
+                Ok(path) if path.starts_with(root) && path.is_file() => Ok(true),
+                Ok(_) => Err("invalid WSN resource file".into()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(err) => Err(err.to_string()),
+            },
+            Source::Archive { entries, prefix, .. } => Ok(entries.contains_key(&format!("{prefix}{name}"))),
+        }
+    }
+
     fn resources(&self, kind: &str) -> Result<Vec<String>, String> {
         let folder = format!("{kind}/");
         let mut names: Vec<_> = match &self.source {
@@ -436,8 +449,32 @@ pub(crate) fn image(files: &Files, path: &str) -> Result<Vec<u8>, String> {
 pub(crate) fn image_layers(
     files: &Files, property: Xml<'_, '_>, allow_party: bool, scaled: bool,
 ) -> Result<Vec<crate::wsn_art::Layer>, String> {
-    crate::wsn_art::read_layers_scaled(property, allow_party, scaled, |path| image(files, path),
-        |path| files.read(path, MAX_IMAGE_BYTES))
+    crate::wsn_art::read_layers_scaled(property, allow_party, true, |path| image(files, path),
+        |path, density| image_variant(files, path, density, scaled))
+}
+
+fn image_variant(files: &Files, path: &str, density: u8, scaled: bool)
+    -> Result<Option<Vec<u8>>, String> {
+    let path = crate::material::normalized_path(path)?;
+    let variant_path = crate::wsn_art::scaled_path_for(&path, density);
+    // A scenario-local base owns its siblings. If the base is missing, a
+    // declared local sidecar can still be used at its eligible scale, but must
+    // not be mixed with unrelated shared art.
+    if files.has_local(&path)? {
+        return match (scaled, variant_path.as_deref()) {
+            (true, Some(variant_path)) => files.read(variant_path, MAX_IMAGE_BYTES),
+            _ => Ok(None),
+        };
+    }
+    if let (true, Some(variant_path)) = (scaled, variant_path) {
+        if let Some(high) = files.read(&variant_path, MAX_IMAGE_BYTES)? {
+            // Only if there is no shared base to conflict with this local variant.
+            if crate::material::read_shared_image(&path, MAX_IMAGE_BYTES)?.is_none() {
+                return Ok(Some(high));
+            }
+        }
+    }
+    crate::material::read_shared_image_variant(&path, density, MAX_IMAGE_BYTES)
 }
 
 pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
@@ -454,12 +491,16 @@ pub(crate) fn inspect_files(files: &Files) -> Result<Summary, String> {
         let max = level.attribute("max")?.parse().ok()?;
         (max > 0 && min <= max).then_some((min, max))
     });
+    let title_path = image_path(property);
+    let has_image = image(files, &title_path).is_ok_and(|image| !image.is_empty())
+        || (crate::wsn_art::scaled_enabled(root) && crate::wsn_art::DENSITIES.into_iter().any(|density|
+            image_variant(files, &title_path, density, true).ok().flatten().is_some_and(|bytes| !bytes.is_empty())));
     Ok(Summary {
         title: text(property, "Name").to_owned(),
         description: display_text(text(property, "Description")),
         author: text(property, "Author").to_owned(),
         level_range,
-        has_image: image(files, &image_path(property)).is_ok_and(|image| !image.is_empty()),
+        has_image,
         start_area: number(text(property, "StartAreaId"), "start area")?,
         format: Format::Wsn,
         next_variables: Ok(NextVariables::default()),
@@ -472,15 +513,13 @@ pub(crate) fn read_portrait(files: &Files, name: &str) -> Result<Vec<u8>, String
     image(files, name)
 }
 
-pub(crate) fn portrait_raster(files: &Files, name: &str, scaled: bool) -> Result<(Vec<u8>, u8), String> {
-    if scaled {
-        if let Some(bytes) = crate::wsn_art::scaled_path(name)
-            .and_then(|path| files.read(&path, MAX_IMAGE_BYTES).ok().flatten())
-            .filter(|bytes| !bytes.is_empty()) {
-            return Ok((bytes, 2));
-        }
-    }
-    Ok((image(files, name)?, 1))
+pub(crate) fn portrait_variants(files: &Files, name: &str, scaled: bool)
+    -> Result<(Vec<u8>, Vec<crate::wsn_art::Variant>), String> {
+    let image = image(files, name)?;
+    let mut budget = crate::wsn_art::MAX_LAYER_BYTES.saturating_sub(image.len());
+    let variants = crate::wsn_art::variants(name, &mut budget,
+        |path, density| image_variant(files, path, density, scaled));
+    Ok((image, variants))
 }
 
 pub(crate) fn scenario_identity(files: &Files) -> Result<[String; 2], String> {
@@ -530,6 +569,14 @@ pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     let doc = parse(&xml, "Summary.xml")?;
     let property = property(doc.root_element(), "Summary")?;
     image(&files, &image_path(property))
+}
+
+pub(crate) fn read_image_variants(path: &Path) -> Result<(Vec<u8>, Vec<crate::wsn_art::Variant>), String> {
+    let files = Files::open(path)?;
+    let xml = files.summary()?;
+    let doc = parse(&xml, "Summary.xml")?;
+    let property = property(doc.root_element(), "Summary")?;
+    portrait_variants(&files, &image_path(property), files.scaled_images()?)
 }
 
 pub(crate) fn read_info_card(files: &Files, id: u32) -> Result<Option<(String, String)>, String> {
@@ -764,13 +811,14 @@ impl Background {
             CellContent::Image(path) => {
                 // The authored cell dimensions determine the logical size, so
                 // the selected 2x raster can fill the same cell without moving it.
-                let (data, _) = portrait_raster(files, path, files.scaled_images()?)?;
-                if data.is_empty() {
+                let (data, variants) = portrait_variants(files, path, files.scaled_images()?)?;
+                if data.is_empty() && variants.is_empty() {
                     BackgroundContent::Image(path.clone())
                 } else {
                     BackgroundContent::EmbeddedImage {
                         data: data.into(),
                         path: Some(path.clone()),
+                        variants,
                     }
                 }
             }

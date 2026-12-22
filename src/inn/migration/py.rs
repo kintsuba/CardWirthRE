@@ -202,16 +202,21 @@ fn profile(
     key: &str,
 ) -> Result<Arc<SourceProfile>, String> {
     let mut portraits = Vec::new();
-    for n in elements(child(p, "ImagePaths")).chain(child(p, "ImagePath")) {
+    for n in child(p, "ImagePath").into_iter().chain(elements(child(p, "ImagePaths"))) {
         match image(files, n.text().unwrap_or_default()) {
             Ok(bytes) if !bytes.is_empty() => portraits.push(bytes.to_owned()),
             Ok(_) => (),
             Err(e) => report.warn(key, &e, raw(p)),
         }
     }
-    if portraits.len() > 1 {
-        report.warn(key, "複数の顔画像の配置は再現できません。", raw(p));
-    }
+    let scaled = p.parent_element().is_some_and(crate::wsn_art::scaled_enabled);
+    let portrait_layers = match crate::wsn_art::read_layers_scaled(p, false, scaled,
+        |path| Ok(image(files, path).unwrap_or_default().to_vec()),
+        |path, density| Ok(crate::wsn_art::scaled_path_for(path, density)
+            .and_then(|name| files.get(&name).cloned()))) {
+        Ok(layers) => layers,
+        Err(error) => { report.warn(key, &error, raw(p)); Vec::new() }
+    };
     let mut original_coupons = Vec::new();
     for c in elements(child(p, "Coupons")) {
         if let Some(t) = c.text().filter(|s| !s.is_empty()) {
@@ -223,6 +228,7 @@ fn profile(
     }
     Ok(Arc::new(SourceProfile {
         portraits,
+        portrait_layers,
         description: text(p, "Description").into(),
         original_coupons,
     }))
@@ -247,7 +253,7 @@ fn card(n: Xml<'_>, files: &Files, origin: &Path) -> Result<BackpackCard, String
         materials: Some(materials),
         image_layers: crate::wsn_art::read_layers_scaled(p, false, crate::wsn_art::scaled_enabled(n),
             |path| image(files, path).map(|b| b.to_vec()),
-            |path| Ok(files.get(path).cloned()))?,
+            |path, density| Ok(crate::wsn_art::scaled_path_for(path, density).and_then(|high| files.get(&high).cloned())))?,
         image: Arc::from(image(files, &wsn::image_path(p))?),
         scenario: Some([text(p, "Scenario").into(), text(p, "Author").into()]),
         variables: Default::default(),

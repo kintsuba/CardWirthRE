@@ -89,7 +89,7 @@ pub(crate) use next_checkpoint::{resume_next, AreaBattlePause, WsnFighters};
 pub use session::open_next;
 pub(crate) use wsn_content::load_wsn_item;
 pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponScope};
-pub(crate) use wsn_keycode::{WsnKeycodeBranch, WsnKeycodeScope, WsnSelectedCard};
+pub(crate) use wsn_keycode::{PortraitArt, WsnKeycodeBranch, WsnKeycodeScope, WsnSelectedCard};
 pub(crate) use wsn_references::{AreaParty, WsnReferences};
 
 pub(crate) enum SelectionUpdate<T> {

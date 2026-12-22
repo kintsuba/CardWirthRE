@@ -146,8 +146,26 @@ impl Output {
             }
             write!(xml, "<ImagePath>{}</ImagePath>", self.image(image)?).unwrap();
         } else if let Some(source) = source {
-            for image in &source.portraits {
-                write!(xml, "<ImagePath>{}</ImagePath>", self.image(image)?).unwrap();
+            if !source.portrait_layers.is_empty() {
+                for layer in &source.portrait_layers {
+                    if layer.image.is_empty() { return Err(format!("Missing portrait base for {name}")); }
+                    let path = self.image(&layer.image)?;
+                    for variant in &layer.variants {
+                        if let Some(sidecar) = crate::wsn_art::scaled_path_for(&path, variant.density) {
+                            self.put(sidecar, variant.image.to_vec())?;
+                        }
+                    }
+                    let position = match layer.position {
+                        crate::wsn_art::Position::Default => "Default",
+                        crate::wsn_art::Position::Center => "Center",
+                        crate::wsn_art::Position::TopLeft => "TopLeft",
+                    };
+                    write!(xml, r#"<ImagePath positiontype="{position}">{}</ImagePath>"#, esc(&path)).unwrap();
+                }
+            } else {
+                for image in &source.portraits {
+                    write!(xml, "<ImagePath>{}</ImagePath>", self.image(image)?).unwrap();
+                }
             }
         }
         write!(
@@ -238,11 +256,13 @@ impl Output {
         if let Some(bytes) = data.materials.as_ref().and_then(|m| m.get(path)) {
             if is_image {
                 let key = self.image(bytes)?;
-                if let Some(high) = crate::wsn_art::scaled_path(path)
-                    .and_then(|name| data.materials.as_ref()?.get(&name)) {
-                    if let Some(high_key) = crate::wsn_art::scaled_path(&key) {
-                        // Py looks for the sidecar beside the newly rewritten base path.
-                        self.put(high_key, high.to_vec())?;
+                for density in crate::wsn_art::DENSITIES {
+                    if let Some(high) = crate::wsn_art::scaled_path_for(path, density)
+                        .and_then(|name| data.materials.as_ref()?.get(&name)) {
+                        if let Some(high_key) = crate::wsn_art::scaled_path_for(&key, density) {
+                            // Py looks for the sidecar beside the newly rewritten base path.
+                            self.put(high_key, high.to_vec())?;
+                        }
                     }
                 }
                 return Ok(Some(key));
@@ -325,8 +345,9 @@ impl Output {
         let [ag, ch, br, ca, tr] = a.mental;
         let f = &a.innate;
         let bit = |i: u8| boolean(f.flags & (1 << i) != 0);
+        let scaled = if m.source_profile.as_ref().is_some_and(|p| p.portrait_layers.iter().any(|l| !l.variants.is_empty())) { r#" scaledimage="True""# } else { "" };
         let mut xml = format!(
-            r#"<Adventurer><Property>{p}<Life max="{hp}" coefficient="{coeff}">{hp}</Life>
+            r#"<Adventurer{scaled}><Property>{p}<Life max="{hp}" coefficient="{coeff}">{hp}</Life>
 <Feature><NoEffect weapon="{}" magic="{}"/><Type undead="{}" automaton="{}" unholy="{}" constructure="{}"/><Resist fire="{}" ice="{}"/><Weakness fire="{}" ice="{}"/></Feature>
 <Ability><Physical dex="{dex}" agl="{agl}" int="{int}" str="{str}" vit="{vit}" min="{min}"/><Mental aggressive="{ag}" cheerful="{ch}" brave="{br}" cautious="{ca}" trickish="{tr}"/><Enhance avoid="{}" resist="{}" defense="{}"/></Ability>
 <Status><Mentality duration="0">Normal</Mentality><Paralyze>0</Paralyze><Poison>0</Poison><Bind duration="0"/><Silence duration="0"/><FaceUp duration="0"/><AntiMagic duration="0"/></Status>
@@ -415,9 +436,10 @@ impl Output {
                 )
                 .unwrap();
             }
+            let scaled = if a.source_profile.as_ref().is_some_and(|p| p.portrait_layers.iter().any(|l| !l.variants.is_empty())) { r#" scaledimage="True""# } else { "" };
             out.put(
                 format!("Album/R{i:06}.xml"),
-                format!("<Album><Property>{p}</Property></Album>").into_bytes(),
+                format!("<Album{scaled}><Property>{p}</Property></Album>").into_bytes(),
             )?;
         }
         for (i, p) in std::iter::once(&s.party)

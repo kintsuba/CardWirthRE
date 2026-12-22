@@ -850,7 +850,8 @@ impl EventState {
         let mut selected_card = WsnSelectedCard::from_selection(&card, kind)
             .held(actor, battle_card.or(field_card.as_ref()));
         if card.wsn.is_some() || self.wsn_files.is_some() {
-            selected_card.portrait = self.card_portrait(&selected_card).map(Into::into);
+            let art = self.card_portrait(&selected_card);
+            selected_card.remember_portrait(art);
         }
         if battle_card.is_some() && kind != Kind::Beast {
             self.fighter_mut(actor)?.1.used = Some(selected_card.clone());

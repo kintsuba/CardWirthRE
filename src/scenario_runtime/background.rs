@@ -19,6 +19,8 @@ pub(crate) enum BackgroundContent {
     EmbeddedImage {
         data: Rc<[u8]>,
         path: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        variants: Vec<crate::wsn_art::Variant>,
     },
     PartyPortrait(u8),
     WsnPartyPortrait {
@@ -66,9 +68,10 @@ impl BackgroundLayer {
         view["foreground"] = json!(self.foreground);
         match &self.content {
             BackgroundContent::Image(path) => view["image_path"] = json!(path),
-            BackgroundContent::EmbeddedImage { data, path } => {
+            BackgroundContent::EmbeddedImage { data, path, variants } => {
                 view["kind"] = json!("embedded_image");
                 view["image_bytes"] = json!(data);
+                if !variants.is_empty() { view["image_variants"] = json!(variants); }
                 if let Some(path) = path {
                     view["image_path"] = json!(path);
                 }
@@ -267,6 +270,7 @@ impl BackgroundContent {
         (!data.is_empty()).then(|| Self::EmbeddedImage {
             data: Rc::from(data),
             path,
+            variants: Vec::new(),
         })
     }
 }

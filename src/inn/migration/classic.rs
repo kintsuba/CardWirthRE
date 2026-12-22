@@ -111,6 +111,7 @@ fn album(mut data: &[u8], exact: bool) -> Result<AlbumEntry, String> {
         profile: None,
         coupons: original_coupons.iter().cloned().collect(),
         source_profile: Some(Arc::new(SourceProfile {
+            portrait_layers: Vec::new(),
             portraits: if portrait.is_empty() {
                 vec![]
             } else {

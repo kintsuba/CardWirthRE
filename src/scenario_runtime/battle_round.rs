@@ -2238,7 +2238,7 @@ impl EventState {
                 view["image"] = json!(enemy.image);
             }
             if !enemy.image_layers.is_empty() {
-                view["image_layers"] = json!(enemy.image_layers);
+                view["image_layers"] = json!(crate::event::talk_portraits::expand_pc_layers(&enemy.image_layers, &self.inn_state.party));
             }
             let cast = self.enemy_states.get(&id).or(enemy.classic_state.as_ref());
             // NEXT can show the battle before it initializes the deck. Read an exposed

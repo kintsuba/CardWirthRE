@@ -436,6 +436,8 @@ pub struct Member {
 pub(crate) struct SourceProfile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) portraits: Vec<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) portrait_layers: Vec<crate::wsn_art::Layer>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) description: String,
     // Original order and duplicates are archival. Game checks use Member::coupons.
@@ -1233,6 +1235,13 @@ impl Conversation {
     pub(crate) fn message_first_talker(&self) -> Option<talk_portraits::Source> {
         self.message_talkers.iter().copied().find(|source| matches!(source,
             talk_portraits::Source::Character(_) | talk_portraits::Source::Card))
+            .or_else(|| {
+                let node = self.current.and_then(|id| self.tree.nodes.get(id))?;
+                if matches!(&node.kind, Kind::Message(_, path) if path == "??Selected") {
+                    return self.selected.map(talk_portraits::Source::Character);
+                }
+                None
+            })
     }
 
     pub(crate) fn message_layer_view(
@@ -1250,35 +1259,41 @@ impl Conversation {
         let mut result = Vec::new();
         let mut total = 0usize;
         for (spec, source) in node.message_layers.iter().zip(&self.message_talkers) {
-            let mut density = 1;
+            let mut variants = Vec::new();
             let (image, slot) = match source {
                 Source::Static => {
-                    let (image, raster_density) = crate::wsn::portrait_raster(files, &spec.path, files.scaled_images()?)?;
-                    density = raster_density;
+                    let (image, raster_variants) = crate::wsn::portrait_variants(files, &spec.path, files.scaled_images()?)?;
+                    variants = raster_variants;
                     (image, None)
                 },
                 Source::Character(scenario_runtime::Selected::Party(slot)) => {
-                    (Vec::new(), Some(*slot))
+                    result.extend(talk_portraits::dynamic_views(spec, *source,
+                        talk_portraits::party_art(party, *slot), Some(*slot)));
+                    continue;
                 }
                 Source::Character(scenario_runtime::Selected::Companion(id)) => {
-                    (talk_portraits::cast_image(files, *id)?, None)
+                    result.extend(talk_portraits::dynamic_views(spec, *source,
+                        talk_portraits::cast_art(files, *id)?, None));
+                    continue;
                 }
-                Source::Card => (
-                    scene
+                Source::Card => {
+                    let art = scene
                         .wsn_selected_card
                         .as_ref()
                         .and_then(|c| c.area_portrait(scene, party))
-                        .unwrap_or_default(),
-                    None,
-                ),
+                        .unwrap_or_default();
+                    result.extend(talk_portraits::dynamic_views(spec, *source, art, None));
+                    continue;
+                }
                 _ => continue,
             };
             total = total.saturating_add(image.len());
             if total > talk_portraits::MAX_BYTES {
                 return Err("WSN message portrait bytes exceed supported limit".into());
             }
-            result.push(spec.view_density(*source, image, slot, density));
+            result.push(spec.view_variants(*source, image, slot, 1, variants));
         }
+        talk_portraits::cap_views(&mut result)?;
         Ok(result)
     }
 

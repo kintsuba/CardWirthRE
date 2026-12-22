@@ -149,6 +149,7 @@ pub(super) fn member(
         items,
         next_attachments,
         source_profile: Some(Arc::new(SourceProfile {
+            portrait_layers: Vec::new(),
             description: desc.strip_prefix("TEXT\n").unwrap_or(&desc).into(),
             portraits: if portrait.is_empty() {
                 vec![]

@@ -184,8 +184,9 @@ pub(crate) fn area_wsn_keycode_branch(
         scene.wsn_selected_card.as_ref(),
     )?;
     if let Some(mut card) = result.card {
-        if card.portrait.is_none() {
-            card.portrait = card.area_portrait(scene, &party.0.party).map(Into::into);
+        if card.portrait.is_none() && card.portrait_layers.is_empty() {
+            let art = card.area_portrait(scene, &party.0.party);
+            card.remember_portrait(art);
         }
         scene.wsn_selected_card = Some(card);
     }

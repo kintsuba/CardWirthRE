@@ -82,6 +82,13 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
                 entry.insert(read_cast(files, cast_id)?)
             }
         };
+        let override_art = child(props, "ImagePaths")
+            .and_then(|group| group.attribute("override"))
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+        let (display_image, display_layers) = if override_art {
+            (wsn::image(files, &wsn::image_path(props))?.into(),
+                wsn::image_layers(files, props, true, files.scaled_images()?)?)
+        } else { (image.clone(), image_layers.clone()) };
         let location = child(props, "Location");
         let scale = child(props, "Size")
             .and_then(|node| node.attribute("scale"))
@@ -103,8 +110,8 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
                 "enemy y",
             )?,
             portrait_slot: None,
-            image: image.clone(),
-            image_layers: image_layers.clone(),
+            image: display_image,
+            image_layers: display_layers,
             initial_status: state.status.clone(),
             profile: *profile,
             events: events(card)?,

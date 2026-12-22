@@ -194,7 +194,7 @@ fn wsn_image(view: &mut Value, wsn: Option<&event::WsnItem>) {
             view["image"] = json!(wsn.image);
         }
         if !wsn.image_layers.is_empty() {
-            view["image_layers"] = json!(wsn.image_layers);
+            view["image_layers"] = json!(crate::wsn_art::stored_card_layers(wsn));
         }
         if let Some([scenario, author]) = &wsn.scenario {
             add_origin(view, scenario, author);

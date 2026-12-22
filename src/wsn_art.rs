@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 const MAX_LAYERS: usize = 16;
-const MAX_LAYER_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_LAYER_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,6 +28,46 @@ pub(crate) struct Layer {
     // field are 1x; authored .x2 resources do not need a different position.
     #[serde(default = "unit_density")]
     pub(crate) density: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) variants: Vec<Variant>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct Variant {
+    pub(crate) density: u8,
+    pub(crate) image: Rc<[u8]>,
+}
+
+pub(crate) const DENSITIES: [u8; 4] = [2, 4, 8, 16];
+
+/// Read optional sidecars in increasing order. A missing, oversized or
+/// unreadable variant never invalidates an otherwise playable base raster.
+pub(crate) fn variants(
+    path: &str,
+    budget: &mut usize,
+    mut load: impl FnMut(&str, u8) -> Result<Option<Vec<u8>>, String>,
+) -> Vec<Variant> {
+    let mut result = Vec::new();
+    for density in DENSITIES {
+        if *budget == 0 {
+            break;
+        }
+        if path.is_empty() {
+            break;
+        }
+        if let Some(image) = load(path, density)
+            .ok()
+            .flatten()
+            .filter(|bytes| !bytes.is_empty() && bytes.len() <= *budget)
+        {
+            *budget -= image.len();
+            result.push(Variant {
+                density,
+                image: image.into(),
+            });
+        }
+    }
+    result
 }
 
 fn unit_density() -> u8 {
@@ -67,7 +107,10 @@ pub(crate) fn scaled_enabled(node: Xml<'_, '_>) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case("true"))
 }
 
-pub(crate) fn scaled_path(path: &str) -> Option<String> {
+pub(crate) fn scaled_path_for(path: &str, density: u8) -> Option<String> {
+    if !DENSITIES.contains(&density) {
+        return None;
+    }
     let (stem, ext) = path.rsplit_once('.')?;
     if !["png", "bmp", "gif", "jpg", "jpeg", "webp"]
         .iter()
@@ -75,7 +118,7 @@ pub(crate) fn scaled_path(path: &str) -> Option<String> {
     {
         return None;
     }
-    Some(format!("{stem}.x2.{ext}"))
+    Some(format!("{stem}.x{density}.{ext}"))
 }
 
 #[cfg(test)]
@@ -84,7 +127,7 @@ pub(crate) fn read_layers(
     allow_party: bool,
     load: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<Vec<Layer>, String> {
-    read_layers_scaled(property, allow_party, false, load, |_| Ok(None))
+    read_layers_scaled(property, allow_party, false, load, |_, _| Ok(None))
 }
 
 pub(crate) fn read_layers_scaled(
@@ -92,7 +135,7 @@ pub(crate) fn read_layers_scaled(
     allow_party: bool,
     scaled: bool,
     mut load: impl FnMut(&str) -> Result<Vec<u8>, String>,
-    mut variant: impl FnMut(&str) -> Result<Option<Vec<u8>>, String>,
+    mut variant: impl FnMut(&str, u8) -> Result<Option<Vec<u8>>, String>,
 ) -> Result<Vec<Layer>, String> {
     let definitions: Vec<_> = members(property)
         .into_iter()
@@ -121,27 +164,8 @@ pub(crate) fn read_layers_scaled(
     if definitions.len() > MAX_LAYERS {
         return Err("WSN image layer count exceeds supported limit".into());
     }
-    // Keep the original single-image API when no eligible sidecar exists.
-    if single_default {
-        let [(Source::File(path), position)] = definitions.as_slice() else {
-            unreachable!()
-        };
-        let Some(high) = scaled_path(path)
-            .and_then(|name| variant(&name).ok().flatten())
-            .filter(|bytes| !bytes.is_empty() && bytes.len() <= MAX_LAYER_BYTES)
-        else {
-            return Ok(Vec::new());
-        };
-        return Ok(vec![Layer {
-            path: path.clone(),
-            pc_number: None,
-            position: *position,
-            image: high.into(),
-            density: 2,
-        }]);
-    }
-    // Load the normal composite first. A high-density substitute must not
-    // make a previously valid scene exceed the aggregate image transport cap.
+    // Load the authored base composite first. Optional sidecars may not
+    // consume the bytes reserved for another base layer.
     let mut total = 0usize;
     let mut layers = Vec::with_capacity(definitions.len());
     for (source, position) in definitions {
@@ -164,25 +188,79 @@ pub(crate) fn read_layers_scaled(
             position,
             image: image.into(),
             density: 1,
+            variants: Vec::new(),
         });
     }
     if scaled {
+        let mut budget = MAX_LAYER_BYTES - total;
         for layer in &mut layers {
-            let Some(high) = scaled_path(&layer.path)
-                .and_then(|name| variant(&name).ok().flatten())
-                .filter(|bytes| {
-                    !bytes.is_empty()
-                        && bytes.len() <= MAX_LAYER_BYTES.saturating_sub(total - layer.image.len())
-                })
-            else {
-                continue;
-            };
-            total = total - layer.image.len() + high.len();
-            layer.image = high.into();
-            layer.density = 2;
+            layer.variants = variants(&layer.path, &mut budget, &mut variant);
         }
     }
+    if single_default && layers[0].variants.is_empty() {
+        return Ok(Vec::new());
+    }
     Ok(layers)
+}
+
+/// Rebuild legacy saved 2x-only card layers from retained original assets.
+/// Old saves without retained base bytes still display their known raster;
+/// no new file is read from a currently running unrelated scenario.
+pub(crate) fn stored_card_layers(data: &crate::event::WsnItem) -> Vec<Layer> {
+    if !data.image_layers.iter().any(|layer| layer.density > 1) {
+        return data.image_layers.clone();
+    }
+    let Ok(doc) = crate::wsn::parse(&data.xml, "saved card art") else {
+        return data.image_layers.clone();
+    };
+    let Some(property) = crate::wsn::child(doc.root_element(), "Property") else {
+        return data.image_layers.clone();
+    };
+    let first = crate::wsn::image_path(property);
+    let material = |path: &str| data.materials.as_ref().and_then(|set| set.get(path));
+    let loaded = read_layers_scaled(
+        property,
+        false,
+        scaled_enabled(doc.root_element()),
+        |path| {
+            if let Some(bytes) = material(path) {
+                return Ok(bytes.to_vec());
+            }
+            if path == first && !data.image.is_empty() {
+                return Ok(data.image.to_vec());
+            }
+            if let Some(layer) = data
+                .image_layers
+                .iter()
+                .find(|l| l.path == path && l.density == 1)
+            {
+                return Ok(layer.image.to_vec());
+            }
+            Ok(Vec::new())
+        },
+        |path, density| {
+            Ok(scaled_path_for(path, density)
+                .and_then(|high| material(&high))
+                .map(|b| b.to_vec())
+                .or_else(|| {
+                    data.image_layers
+                        .iter()
+                        .find(|l| l.path == path && l.density == density)
+                        .map(|l| l.image.to_vec())
+                }))
+        },
+    );
+    match loaded {
+        Ok(layers)
+            if !layers.is_empty()
+                && layers
+                    .iter()
+                    .all(|l| !l.image.is_empty() || l.pc_number.is_some()) =>
+        {
+            layers
+        }
+        _ => data.image_layers.clone(),
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +310,54 @@ mod tests {
             Position::Center
         );
     }
+    #[test]
+    fn optional_density_budget_preserves_mandatory_base() {
+        let doc = roxmltree::Document::parse(
+            "<Property><ImagePaths><ImagePath>one.bmp</ImagePath><ImagePath>two.bmp</ImagePath></ImagePaths></Property>",
+        ).unwrap();
+        let layers = read_layers_scaled(
+            doc.root_element(),
+            false,
+            true,
+            |_| Ok(vec![1; 32]),
+            |path, density| {
+                Ok(match (path, density) {
+                    ("one.bmp", 2) => Some(vec![2; 64]),
+                    ("one.bmp", 4) => Some(vec![4; MAX_LAYER_BYTES]),
+                    ("one.bmp", 16) => Some(vec![16; 256]),
+                    ("two.bmp", 4) => Some(vec![4; 128]),
+                    _ => None,
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            layers.iter().map(|l| l.image.len()).collect::<Vec<_>>(),
+            [32, 32]
+        );
+        assert_eq!(
+            layers[0]
+                .variants
+                .iter()
+                .map(|v| v.density)
+                .collect::<Vec<_>>(),
+            [2, 16]
+        );
+        assert_eq!(
+            layers[1]
+                .variants
+                .iter()
+                .map(|v| v.density)
+                .collect::<Vec<_>>(),
+            [4]
+        );
+        assert_eq!(
+            scaled_path_for("Material/a.BMP", 16).as_deref(),
+            Some("Material/a.x16.BMP")
+        );
+        assert_eq!(scaled_path_for("Material/a.jpy1", 2), None);
+    }
+
     #[test]
     fn missing_layers_and_limits() {
         let doc = roxmltree::Document::parse("<Property><ImagePaths><ImagePath>missing.png</ImagePath><ImagePath>found.png</ImagePath></ImagePaths></Property>").unwrap();

@@ -813,7 +813,7 @@ fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
                     view["image"] = json!(card.image);
                 }
                 if !card.image_layers.is_empty() {
-                    view["image_layers"] = json!(card.image_layers);
+                    view["image_layers"] = json!(event::talk_portraits::expand_pc_layers(&card.image_layers, &session.inn_state.party));
                 }
                 if let Some(placement) = card.placement {
                     view["x"] = json!(placement.x);
@@ -1032,20 +1032,26 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         result["portrait_layers"] = json!(layers);
     } else if wsn && portrait.ends_with("??Card") {
         result["portrait"] = json!("");
-        if let Some(image) = session
+        if let Some(art) = session
             .scene
             .wsn_selected_card
             .as_ref()
             .and_then(|card| card.area_portrait(&session.scene, &session.inn_state.party))
         {
-            result["portrait_image"] = json!(image);
+            event::talk_portraits::add_dynamic_art(&mut result, portrait,
+                event::talk_portraits::Source::Card, art)?;
         }
+    } else if let (Some(files), Some(event::talk_portraits::Source::Character(scenario_runtime::Selected::Companion(id)))) = (wsn_path, first_talker) {
+        let art = event::talk_portraits::cast_art(files, id)?;
+        event::talk_portraits::add_dynamic_art(&mut result, "??Selected",
+            event::talk_portraits::Source::Character(scenario_runtime::Selected::Companion(id)), art)?;
+        result["speaker_companion_id"] = json!(id);
     } else if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
-        let (image, density) = wsn::portrait_raster(path, portrait, path.scaled_images()?)?;
-        if !image.is_empty() {
-            if density > 1 {
+        let (image, variants) = wsn::portrait_variants(path, portrait, path.scaled_images()?)?;
+        if !image.is_empty() || !variants.is_empty() {
+            if !variants.is_empty() {
                 let spec = event::talk_portraits::Spec { path: portrait.to_owned(), position: wsn_art::Position::Default };
-                result["portrait_layers"] = json!([spec.view_density(event::talk_portraits::Source::Static, image, None, density)]);
+                result["portrait_layers"] = json!([spec.view_variants(event::talk_portraits::Source::Static, image, None, 1, variants)]);
             } else {
                 result["portrait_image"] = json!(image);
             }
@@ -1053,6 +1059,11 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     }
     if let Some(speaker) = speaker {
         result["speaker_slot"] = json!(speaker);
+        if wsn && result["portrait_layers"].is_null() && result["portrait_image"].is_null() {
+            let art = event::talk_portraits::party_art(&session.inn_state.party, speaker);
+            event::talk_portraits::add_dynamic_art(&mut result, "??Selected",
+                event::talk_portraits::Source::Character(scenario_runtime::Selected::Party(speaker)), art)?;
+        }
     }
     if speaker_card {
         result["speaker_card_name"] = json!(speaker_name);
@@ -1330,7 +1341,12 @@ fn handle(
             {
                 return Err("expected a Summary.wsm, Summary.xml, or .wsn path".into());
             }
-            Ok(json!({"image":scenario::read_image(path)?}))
+            if wsn::is_path(path) {
+                let (image, variants) = wsn::read_image_variants(path)?;
+                let mut view = json!({"image":image});
+                if !variants.is_empty() { view["image_variants"] = json!(variants); }
+                Ok(view)
+            } else { Ok(json!({"image":scenario::read_image(path)?})) }
         }
         Some(
             command @ ("inn_get"

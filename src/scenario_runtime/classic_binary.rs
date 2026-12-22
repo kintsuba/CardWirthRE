@@ -416,6 +416,7 @@ pub(crate) fn read_inn_member(
     }
     Ok(Member {
         source_profile: Some(std::sync::Arc::new(event::SourceProfile {
+            portrait_layers: Vec::new(),
             portraits: if portrait.is_empty() {
                 Vec::new()
             } else {

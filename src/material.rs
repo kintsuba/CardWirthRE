@@ -492,9 +492,28 @@ pub(crate) fn read_shared_image(path: &str, limit: usize) -> Result<Option<Vec<u
     read_shared(&normalized, MaterialKind::Image, limit)
 }
 
+// Resolve the same base shared raster first, then look beside that exact
+// canonical file. Never combine lower-priority packs or another scenario's art.
+pub(crate) fn read_shared_image_variant(path: &str, density: u8, limit: usize)
+    -> Result<Option<Vec<u8>>, String>
+{
+    let normalized = normalized_path(path)?;
+    if validate_extension(Path::new(&normalized), MaterialKind::Image).is_err() {
+        return Ok(None);
+    }
+    let Some(base) = MaterialRoots::configured()
+        .read_shared_inner(&normalized, MaterialKind::Image, limit, false, true)?
+        .and_then(|asset| asset.file_path) else { return Ok(None); };
+    let Some(directory) = base.parent() else { return Ok(None); };
+    let Some(name) = base.file_name().and_then(|p| p.to_str()) else { return Ok(None); };
+    let Some(variant) = crate::wsn_art::scaled_path_for(name, density) else { return Ok(None); };
+    Ok(resolve_file(directory, &directory.join(variant), MaterialKind::Image, limit, false)?
+        .map(|data| data.bytes))
+}
+
 /// The fixed system-action identifiers are engine-owned, unlike an authored
 /// pathname. Restrict this lookup to known card-art locations and names.
-pub(crate) fn read_shared_action_card(id: i8) -> Option<Vec<u8>> {
+pub(crate) fn read_shared_action_card_variants(id: i8) -> Option<(Vec<u8>, Vec<crate::wsn_art::Variant>)> {
     let number = match id {
         -1 => 7,
         0..=6 => id,
@@ -533,7 +552,16 @@ pub(crate) fn read_shared_action_card(id: i8) -> Option<Vec<u8>> {
                 MaterialKind::Image,
                 crate::scenario::MAX_IMAGE_BYTES,
             ) {
-                Ok(Some(data)) => return Some(data.bytes),
+                Ok(Some(data)) => {
+                    let name = path.file_name()?.to_str()?;
+                    let mut budget = crate::wsn_art::MAX_LAYER_BYTES.saturating_sub(data.bytes.len());
+                    let variants = crate::wsn_art::variants(name, &mut budget, |base, density| {
+                        let Some(high) = crate::wsn_art::scaled_path_for(base, density) else { return Ok(None); };
+                        Ok(read_file(&directory, &directory.join(high), MaterialKind::Image,
+                            crate::scenario::MAX_IMAGE_BYTES)?.map(|asset| asset.bytes))
+                    });
+                    return Some((data.bytes, variants));
+                },
                 Ok(None) => {}
                 Err(_) => return None,
             }

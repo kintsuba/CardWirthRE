@@ -40,6 +40,14 @@ pub(crate) struct WsnSelectedCard {
     pub(super) backpack_index: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) portrait: Option<std::sync::Arc<[u8]>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) portrait_layers: Vec<crate::wsn_art::Layer>,
+}
+
+#[derive(Default)]
+pub(crate) struct PortraitArt {
+    pub(crate) image: Option<Vec<u8>>,
+    pub(crate) layers: Vec<crate::wsn_art::Layer>,
 }
 
 impl WsnSelectedCard {
@@ -52,6 +60,7 @@ impl WsnSelectedCard {
             source: None,
             backpack_index: None,
             portrait: None,
+            portrait_layers: Vec::new(),
         }
     }
 
@@ -85,12 +94,12 @@ impl WsnSelectedCard {
 
     /// Resolve the selected header, not the currently selected adventurer
     /// or a card with the same name in the running scenario.
-    pub(crate) fn area_portrait(&self, scene: &event::Scene, party: &Party) -> Option<Vec<u8>> {
-        if let Some(image) = &self.portrait {
-            return Some(image.to_vec());
+    pub(crate) fn area_portrait(&self, scene: &event::Scene, party: &Party) -> Option<PortraitArt> {
+        if let Some(art) = self.cached_portrait() {
+            return Some(art);
         }
         if let Some(BattleCard::Action(id)) = &self.source {
-            return crate::material::read_shared_action_card(*id);
+            return action_portrait(*id);
         }
         let files = scene.wsn_files.as_deref();
         if let Some(Selected::Companion(id)) = self.owner {
@@ -105,7 +114,7 @@ impl WsnSelectedCard {
         party: &Party,
         beasts: &PartyBeasts,
         files: Option<&crate::wsn::Files>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<PortraitArt> {
         if let Some(index) = self.backpack_index {
             return match party.backpack.get(index)? {
                 BackpackCard::ClassicItem(card) | BackpackCard::ClassicBeast(card)
@@ -159,7 +168,7 @@ impl WsnSelectedCard {
         &self,
         cast: &CastState,
         files: Option<&crate::wsn::Files>,
-    ) -> Option<Vec<u8>> {
+    ) -> Option<PortraitArt> {
         let source = self.source.as_ref()?;
         let card = match source {
             BattleCard::Beast { slot, .. } => cast.beasts.get(*slot as usize)?,
@@ -167,23 +176,52 @@ impl WsnSelectedCard {
         };
         combat_portrait(card, &self.name, files)
     }
+
+    fn cached_portrait(&self) -> Option<PortraitArt> {
+        if self.portrait.is_none() && self.portrait_layers.is_empty() { return None; }
+        Some(PortraitArt {
+            image: self.portrait.as_ref().map(|bytes| bytes.to_vec()),
+            layers: self.portrait_layers.clone(),
+        })
+    }
+
+    pub(super) fn remember_portrait(&mut self, art: Option<PortraitArt>) {
+        if let Some(art) = art {
+            // Once selected, the image belongs to that exact header even if its
+            // pocket index changes or the item is consumed during this event.
+            self.portrait = art.image.map(Into::into);
+            self.portrait_layers = art.layers;
+        }
+    }
 }
 
-fn stored_portrait(wsn: Option<&event::WsnItem>, raw: &[u8]) -> Option<Vec<u8>> {
+fn action_portrait(id: i8) -> Option<PortraitArt> {
+    let (image, variants) = crate::material::read_shared_action_card_variants(id)?;
+    let layers = if variants.is_empty() { Vec::new() } else {
+        vec![crate::wsn_art::Layer { path: format!("ACTION{id}"), pc_number: None,
+            position: crate::wsn_art::Position::Default, image: image.clone().into(),
+            density: 1, variants }]
+    };
+    Some(PortraitArt { image: Some(image), layers })
+}
+
+fn stored_portrait(wsn: Option<&event::WsnItem>, raw: &[u8]) -> Option<PortraitArt> {
     if let Some(wsn) = wsn {
-        return (!wsn.image.is_empty() && wsn.image.len() <= scenario::MAX_IMAGE_BYTES)
+        let image = (!wsn.image.is_empty() && wsn.image.len() <= scenario::MAX_IMAGE_BYTES)
             .then(|| wsn.image.to_vec());
+        return Some(PortraitArt { image, layers: crate::wsn_art::stored_card_layers(wsn) });
     }
     let mut fields = raw.get(if raw.starts_with(&[0x80, 7]) { 3 } else { 1 }..)?;
     let bytes = read_field(&mut fields, "selected card portrait").ok()?;
-    (!bytes.is_empty() && bytes.len() <= scenario::MAX_IMAGE_BYTES).then(|| bytes.to_vec())
+    (!bytes.is_empty() && bytes.len() <= scenario::MAX_IMAGE_BYTES)
+        .then(|| PortraitArt { image: Some(bytes.to_vec()), ..Default::default() })
 }
 
 fn combat_portrait(
     card: &CombatCard,
     name: &str,
     files: Option<&crate::wsn::Files>,
-) -> Option<Vec<u8>> {
+) -> Option<PortraitArt> {
     if card.selection.name != name {
         return None;
     }
@@ -194,8 +232,26 @@ fn combat_portrait(
         CardSource::Wsn { xml, .. } => {
             let doc = crate::wsn::parse(xml, "selected card portrait").ok()?;
             let property = crate::wsn::child(doc.root_element(), "Property")?;
-            let image = crate::wsn::image(files?, &crate::wsn::image_path(property)).ok()?;
-            (!image.is_empty()).then_some(image)
+            let scaled = crate::wsn_art::scaled_enabled(doc.root_element());
+            let (image, layers) = if let Some(materials) = card.selection.materials.as_ref() {
+                let load = |path: &str| -> Result<Vec<u8>, String> {
+                    if path.is_empty() { return Ok(Vec::new()); }
+                    if let Some(bytes) = materials.get(path) { return Ok(bytes.to_vec()); }
+                    // The card's original local content is retained in the inn. Do
+                    // not read the current scenario's same-name image on miss.
+                    Ok(crate::material::read_shared_image(path, scenario::MAX_IMAGE_BYTES)?.unwrap_or_default())
+                };
+                let image = load(&crate::wsn::image_path(property)).ok()?;
+                let layers = crate::wsn_art::read_layers_scaled(property, false, scaled, load,
+                    |path, density| Ok(crate::wsn_art::scaled_path_for(path, density)
+                        .and_then(|name| materials.get(&name)).map(|bytes| bytes.to_vec()))).ok()?;
+                (image, layers)
+            } else {
+                let files = files?;
+                (crate::wsn::image(files, &crate::wsn::image_path(property)).ok()?,
+                 crate::wsn::image_layers(files, property, false, scaled).ok()?)
+            };
+            Some(PortraitArt { image: (!image.is_empty()).then_some(image), layers })
         }
         CardSource::Cast { data, .. }
         | CardSource::Beast { data, .. }
@@ -206,17 +262,17 @@ fn combat_portrait(
 }
 
 impl EventState {
-    pub(super) fn selected_card_portrait(&mut self) -> Option<Vec<u8>> {
+    pub(super) fn selected_card_portrait(&mut self) -> Option<PortraitArt> {
         let card = self.wsn_selected_card.clone()?;
         self.card_portrait(&card)
     }
 
-    pub(super) fn card_portrait(&mut self, card: &WsnSelectedCard) -> Option<Vec<u8>> {
-        if let Some(image) = &card.portrait {
-            return Some(image.to_vec());
+    pub(super) fn card_portrait(&mut self, card: &WsnSelectedCard) -> Option<PortraitArt> {
+        if let Some(art) = card.cached_portrait() {
+            return Some(art);
         }
         if let Some(BattleCard::Action(id)) = &card.source {
-            return crate::material::read_shared_action_card(*id);
+            return action_portrait(*id);
         }
         let files = self.wsn_files.clone();
         match card.owner {
@@ -364,8 +420,9 @@ impl EventState {
         let result = keycode_branch(self, branch, selected, card.as_ref())?;
         result.member.apply_to(&mut self.selected);
         if let Some(mut card) = result.card {
-            if card.portrait.is_none() {
-                card.portrait = self.card_portrait(&card).map(Into::into);
+            if card.cached_portrait().is_none() {
+                let art = self.card_portrait(&card);
+                card.remember_portrait(art);
             }
             self.wsn_selected_card = Some(card);
         }

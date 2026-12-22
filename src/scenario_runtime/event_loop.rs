@@ -5,7 +5,7 @@ use crate::event_commands;
 
 enum Portrait<'a> {
     Image(&'a str),
-    Card(Vec<u8>),
+    Card(PortraitArt),
     Layers(Vec<Value>, Option<event::talk_portraits::Source>),
     PartyMember(u8),
     Enemy(usize),
@@ -1320,60 +1320,65 @@ impl EventState {
         use event::talk_portraits::Source;
         let mut views = Vec::new();
         let mut first = None;
-        let mut total = 0usize;
         for spec in layers {
             let Some(portrait) = self.message_portrait(spec.token()) else {
                 continue;
             };
-            let mut density = 1;
-            let (source, image, slot) = match portrait {
+            let (source, art, slot) = match portrait {
                 Portrait::Image(path) if path.is_empty() => continue,
                 Portrait::Image(path) => {
-                    let (image, raster_density) = self.event_portrait_raster(path)?;
-                    density = raster_density;
-                    (Source::Static, image.unwrap_or_default(), None)
+                    let (image, raster_variants) = self.event_portrait_variants(path)?;
+                    views.push(spec.view_variants(Source::Static, image.unwrap_or_default(), None, 1, raster_variants));
+                    continue;
                 },
                 Portrait::PartyMember(slot) => (
                     Source::Character(Selected::Party(slot)),
-                    Vec::new(),
+                    event::talk_portraits::party_art(&self.inn_state.party, slot),
                     Some(slot),
                 ),
                 Portrait::Enemy(id) => {
-                    let enemy = self
-                        .battle
-                        .as_ref()
-                        .and_then(|battle| battle.enemies.get(id));
+                    let (art, party_slot) = self.enemy_talk_art(id)?;
                     (
                         Source::Character(Selected::Enemy(id)),
-                        enemy.map(|e| e.image.to_vec()).unwrap_or_default(),
-                        enemy.and_then(|e| e.portrait_slot),
+                        art,
+                        party_slot,
                     )
                 }
                 Portrait::Companion(id) => {
-                    let image = self
-                        .wsn_files
-                        .as_deref()
-                        .map(|files| event::talk_portraits::cast_image(files, id))
-                        .transpose()?
-                        .unwrap_or_default();
-                    (Source::Character(Selected::Companion(id)), image, None)
+                    let art = self.companion_talk_art(id)?;
+                    (Source::Character(Selected::Companion(id)), art, None)
                 }
-                Portrait::Card(image) => (Source::Card, image, None),
+                Portrait::Card(art) => (Source::Card, art, None),
                 Portrait::Layers(..) => unreachable!("nested portrait layers"),
             };
             if matches!(source, Source::Character(_) | Source::Card) {
                 first.get_or_insert(source);
             }
-            total = total.saturating_add(image.len());
-            if total > event::talk_portraits::MAX_BYTES {
-                return Err("WSN message portrait bytes exceed supported limit".into());
-            }
-            views.push(spec.view_density(source, image, slot, density));
+            views.extend(event::talk_portraits::dynamic_views(spec, source, art, slot));
         }
+        event::talk_portraits::cap_views(&mut views)?;
         if views.is_empty() && layers.iter().any(|spec| matches!(spec.token(), "??Random" | "??Selected")) {
             return Ok(Some(Portrait::Image("")));
         }
         Ok((!views.is_empty()).then_some(Portrait::Layers(views, first)))
+    }
+
+    fn enemy_talk_art(&self, id: usize) -> Result<(PortraitArt, Option<u8>), String> {
+        let Some(enemy) = self.battle.as_ref().and_then(|battle| battle.enemies.get(id)) else {
+            return Ok((PortraitArt::default(), None));
+        };
+        if let Some(files) = self.wsn_files.as_deref() {
+            // Reboot's Talk uses the CastCard's original imgpaths, not the
+            // optional battlefield-only EnemyCard override artwork.
+            return Ok((event::talk_portraits::cast_art(files, enemy.cast_id)?, None));
+        }
+        Ok((PortraitArt { image: Some(enemy.image.to_vec()), layers: enemy.image_layers.clone() },
+            enemy.portrait_slot))
+    }
+
+    fn companion_talk_art(&self, id: u32) -> Result<PortraitArt, String> {
+        self.wsn_files.as_deref().map(|files| event::talk_portraits::cast_art(files, id))
+            .transpose().map(Option::unwrap_or_default)
     }
 
     pub(super) fn owned_event_materials(&self) -> Option<&event::owned_materials::MaterialSet> {
@@ -1384,24 +1389,33 @@ impl EventState {
         card.materials.as_ref().or_else(|| card.wsn_scope.as_ref()?.materials.as_ref())
     }
 
-    fn event_portrait_raster(&self, path: &str) -> Result<(Option<Vec<u8>>, u8), String> {
+    fn event_portrait_variants(&self, path: &str) -> Result<(Option<Vec<u8>>, Vec<crate::wsn_art::Variant>), String> {
         let scaled = if !self.scenario_ignition {
             self.card_activation.as_ref().and_then(|card| card.wsn_scope.as_ref()).map(|scope| scope.scaled_images)
         } else { None };
         if let Some(materials) = self.owned_event_materials() {
-            if scaled.unwrap_or(false) {
-                if let Some(bytes) = crate::wsn_art::scaled_path(path).and_then(|high| materials.get(&high)) {
-                    return Ok((Some(bytes.to_vec()), 2));
+            let image = self.event_portrait_image(path)?;
+            let mut budget = crate::wsn_art::MAX_LAYER_BYTES.saturating_sub(image.as_ref().map_or(0, Vec::len));
+            let variants = crate::wsn_art::variants(path, &mut budget, |name, density| {
+                // Retained base files are never resolved against the current scenario.
+                let retained_variant = crate::wsn_art::scaled_path_for(name, density)
+                    .and_then(|high| materials.get(&high));
+                if materials.get(name).is_some() ||
+                    (image.as_ref().is_none_or(Vec::is_empty) && retained_variant.is_some()) {
+                    return Ok(if scaled.unwrap_or(false) {
+                        retained_variant.map(|b| b.to_vec())
+                    } else { None });
                 }
-            }
-            return Ok((self.event_portrait_image(path)?, 1));
+                crate::material::read_shared_image_variant(name, density, scenario::MAX_IMAGE_BYTES)
+            });
+            return Ok((image, variants));
         }
         if let Some(files) = self.wsn_files.as_deref() {
-            let (image, density) = crate::wsn::portrait_raster(files, path,
+            let (image, variants) = crate::wsn::portrait_variants(files, path,
                 scaled.unwrap_or(files.scaled_images()?))?;
-            return Ok((Some(image), density));
+            return Ok((Some(image), variants));
         }
-        Ok((self.event_portrait_image(path)?, 1))
+        Ok((self.event_portrait_image(path)?, Vec::new()))
     }
 
     // Some(empty) explicitly means an owned card's material was absent.
@@ -1479,25 +1493,23 @@ impl EventState {
         match portrait {
             Portrait::Image(path) => {
                 view["portrait"] = json!(path);
-                let (image, density) = self.event_portrait_raster(path)?;
+                let (image, variants) = self.event_portrait_variants(path)?;
                 if let Some(image) = image {
                     if self.owned_event_materials().is_some() {
                         view["portrait"] = json!("");
                     }
-                    if !image.is_empty() {
-                        if density > 1 {
+                    if !image.is_empty() || !variants.is_empty() {
+                        if !variants.is_empty() {
                             let spec = event::talk_portraits::Spec { path: path.to_owned(), position: crate::wsn_art::Position::Default };
-                            view["portrait_layers"] = json!([spec.view_density(event::talk_portraits::Source::Static, image, None, density)]);
+                            view["portrait_layers"] = json!([spec.view_variants(event::talk_portraits::Source::Static, image, None, 1, variants)]);
                         } else {
                             view["portrait_image"] = json!(image);
                         }
                     }
                 }
             }
-            Portrait::Card(image) => {
-                if !image.is_empty() {
-                    view["portrait_image"] = json!(image);
-                }
+            Portrait::Card(art) => {
+                event::talk_portraits::add_dynamic_art(&mut view, "??Card", event::talk_portraits::Source::Card, art)?;
                 if let Some(card) = &self.wsn_selected_card {
                     view["speaker_card_name"] = json!(card.name);
                 }
@@ -1515,9 +1527,27 @@ impl EventState {
                     _ => (),
                 }
             }
-            Portrait::PartyMember(slot) => view["speaker_slot"] = json!(slot),
-            Portrait::Enemy(index) => view["speaker_enemy_id"] = json!(index),
-            Portrait::Companion(id) => view["speaker_companion_id"] = json!(id),
+            Portrait::PartyMember(slot) => {
+                view["speaker_slot"] = json!(slot);
+                if wsn {
+                    let art = event::talk_portraits::party_art(&self.inn_state.party, slot);
+                    event::talk_portraits::add_dynamic_art(&mut view, "??Selected", event::talk_portraits::Source::Character(Selected::Party(slot)), art)?;
+                }
+            }
+            Portrait::Enemy(index) => {
+                view["speaker_enemy_id"] = json!(index);
+                if wsn {
+                    let (art, _) = self.enemy_talk_art(index)?;
+                    event::talk_portraits::add_dynamic_art(&mut view, "??Selected", event::talk_portraits::Source::Character(Selected::Enemy(index)), art)?;
+                }
+            }
+            Portrait::Companion(id) => {
+                view["speaker_companion_id"] = json!(id);
+                if wsn {
+                    let art = self.companion_talk_art(id)?;
+                    event::talk_portraits::add_dynamic_art(&mut view, "??Selected", event::talk_portraits::Source::Character(Selected::Companion(id)), art)?;
+                }
+            }
         }
         Ok(Some(Outcome::Message(
             replies
