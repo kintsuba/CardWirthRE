@@ -654,6 +654,7 @@ struct MenuCard {
     description: String,
     flag: String,
     image_path: String,
+    image: Rc<[u8]>,
     position: MenuPosition,
     group: String,
     expand_variables: bool,

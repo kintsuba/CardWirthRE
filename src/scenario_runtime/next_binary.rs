@@ -1070,7 +1070,11 @@ fn menu_card(input: &mut &[u8]) -> Result<MenuCard, String> {
     if take(input, 3, "NEXT menu card header")? != [0x80, 7, 0] {
         return Err("unsupported NEXT menu card header".into());
     }
-    read_field(input, "NEXT embedded menu card image")?;
+    // Binary image fields may end in zero bytes; read the declared size verbatim.
+    const IMAGE: &str = "NEXT embedded menu card image";
+    let size = usize::try_from(read_i32(input, IMAGE)?)
+        .map_err(|_| format!("invalid length for {IMAGE}"))?;
+    let embedded = take(input, size, IMAGE)?;
     let name = text(input, "NEXT menu card name")?;
     byte(input, "NEXT menu card options")?;
     let description = text(input, "NEXT menu card description")?.replace("\r\n", "\n");
@@ -1090,12 +1094,19 @@ fn menu_card(input: &mut &[u8]) -> Result<MenuCard, String> {
         }
         kind => return Err(format!("unsupported NEXT menu card image type {kind}")),
     };
+    // CWXEditor loadArea: explicit file/portrait options take precedence over stored bytes.
+    let image = if options & 0x0f == 0 && embedded.len() <= crate::scenario::MAX_IMAGE_BYTES {
+        Rc::from(embedded_image_parts(embedded).0)
+    } else {
+        Rc::from([])
+    };
     let group = text(input, "NEXT menu card group")?;
     Ok(MenuCard {
         name,
         description,
         flag,
         image_path,
+        image,
         position: MenuPosition { x, y, scale },
         group,
         expand_variables: options & 0x20 != 0,

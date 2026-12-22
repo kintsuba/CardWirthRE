@@ -55,12 +55,17 @@ def skill_wid(scenario, keycode=""):
     )
 
 
-def next_menu(name, event, x, *, y=140, expand_variables=False, group="", flag=""):
+def next_menu(name, event, x, *, y=140, expand_variables=False, group="", flag="",
+              image=b"", image_path=None, portrait_slot=None):
+    assert image_path is None or portrait_slot is None
+    options = 1 if image_path is not None else 2 if portrait_slot is not None else 0
+    reference = next_text(image_path) if image_path is not None else (
+        bytes([portrait_slot]) if portrait_slot is not None else b"")
     return (
-        b"\x80\x07\x00" + number(0) + next_text(name) + bytes(2)
+        b"\x80\x07\x00" + number(len(image)) + image + next_text(name) + bytes(2)
         + b"\1" + number(0x07000001) + next_node(0, "Start", [event])
         + b"\1\1\0\0" + next_text(flag) + compact(100) + compact(x * 2) + compact(y * 2)
-        + bytes([0x20 if expand_variables else 0]) + next_text(group)
+        + bytes([options | (0x20 if expand_variables else 0)]) + reference + next_text(group)
     )
 
 

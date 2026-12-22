@@ -188,11 +188,15 @@ impl EventState {
             } else {
                 card.name.clone()
             };
-            cards.push(json!({
+            let mut view = json!({
                 "id": id, "label": label, "description": card.description,
                 "image_path": card.image_path, "layer": 100,
                 "x": position.x, "y": position.y, "scale": position.scale,
-            }));
+            });
+            if !card.image.is_empty() {
+                view["image"] = json!(card.image);
+            }
+            cards.push(view);
         }
         Ok(cards)
     }

@@ -75,6 +75,39 @@ def check_unselected_coupon_retains_target(folder):
             assert shown == "○/○/印あり"
 
 
+def menu_test_bmp(blue, green, red):
+    # A 1x1 BMP with a trailing zero padding byte catches string-field truncation.
+    pixels = bytes([blue, green, red, 0])
+    return (b"BM" + struct.pack("<IHHI", 54 + len(pixels), 0, 0, 54)
+            + struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, len(pixels), 0, 0, 0, 0)
+            + pixels)
+
+
+def check_menu_embedded_images(folder):
+    write_summary(folder, 70000, "NEXT menu card embedded images")
+    summary = folder / "Summary.wsm"
+    red, blue = menu_test_bmp(0, 0, 255), menu_test_bmp(255, 0, 0)
+    event = next_message("Clicked")
+    write_next_area(folder, next_node(0), [
+        next_menu("Red", event, 50, image=red),
+        next_menu("Blue", event, 150, image=blue + b"\0Blue.bmp:INNER_BINARY_IMAGE"),
+        next_menu("Empty", event, 250),
+        next_menu("File", event, 350, image=red, image_path="External.bmp"),
+        next_menu("Party", event, 450, image=blue, portrait_slot=1),
+        next_menu("Oversize", event, 550, image=b"x" * (2 * 1024 * 1024 + 1)),
+    ], auto_arrange=False)
+    start = dict(command="start", path=str(summary), party_size=1, visual_playback=True)
+    opened, clicked = engine_requests(start, dict(command="click", id=0))
+    assert opened["phase"] == "area" and clicked["message"] == "Clicked"
+    cards = opened["cards"]
+    assert bytes(cards[0]["image"]) == red and cards[0]["image_path"] == ""
+    assert bytes(cards[1]["image"]) == blue and cards[1]["image_path"] == ""
+    assert all("image" not in card for card in cards[2:]), cards[2:]
+    assert cards[3]["image_path"] == "External.bmp"
+    assert cards[4]["image_path"] == cards[5]["image_path"] == ""
+    assert bytes(clicked["scene_cards"][0]["image"]) == red
+
+
 def check_menu_visibility_with_missing_flag(folder):
     write_summary(folder, 70000, "表示フラグ")
     summary = folder / "Summary.wsm"
@@ -2690,10 +2723,11 @@ def check_ordered_menu_movement_checkpoint(root):
 
     reveal = next_node(16, children=[next_message("Revealed")], payload=flag + b"\1")
     movement = move(0, 20, move(1, 30, next_message("Moved", move(0, 10, reveal))))
+    red, blue = menu_test_bmp(0, 0, 255), menu_test_bmp(255, 0, 0)
     write_next_area(folder, next_message("Opening", movement), [
-        next_menu("Visible", next_message("Visible click"), 100, group="group"),
+        next_menu("Visible", next_message("Visible click"), 100, group="group", image=red),
         next_menu("Hidden", next_message("Hidden click"), 250, group="group", flag="show-hidden"),
-        next_menu("Static", next_message("Static click"), 400),
+        next_menu("Static", next_message("Static click"), 400, image=blue),
     ], auto_arrange=False)
     inn_path = root / "inn.json"
     inn = inn_requests(inn_path)
@@ -2712,10 +2746,12 @@ def check_ordered_menu_movement_checkpoint(root):
         assert step["cards"] == [{"id": 0, "from": {"x": start, "y": 140},
                                   "to": {"x": end, "y": 140}}]
         assert coords(step["scene"]["cards"]) == {0: (end, 140), 2: (400, 140)}
+        assert [bytes(card["image"]) for card in step["scene"]["cards"]] == [red, blue]
     assert coords(moved["scene_cards"]) == {0: (150, 140), 2: (400, 140)}
     restored, revealed = engine_requests(dict(command="resume", **request), CHOOSE)
     assert restored["message"] == moved["message"]
     assert coords(restored["scene_cards"]) == coords(moved["scene_cards"])
+    assert [bytes(card["image"]) for card in restored["scene_cards"]] == [red, blue]
     assert not restored.get("visual_events") and not restored.get("movements")
     assert revealed["message"] == "Revealed"
     assert coords(revealed["scene_cards"]) == {0: (160, 140), 1: (310, 140), 2: (400, 140)}
@@ -2743,6 +2779,7 @@ def check_ordered_menu_movement_checkpoint(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
+        check_menu_embedded_images(Path(folder) / "menu-embedded-images")
         check_menu_visibility_with_missing_flag(Path(folder) / "menu-undefined-flag")
         check_unselected_coupon_retains_target(Path(folder) / "selected-coupon")
         check_dialogue_gray_colors(Path(folder) / "dialogue-colors")
