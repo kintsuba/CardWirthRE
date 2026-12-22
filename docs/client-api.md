@@ -313,6 +313,8 @@ Classic と WSN の会話では、`message` と `spans` の `#m` および `#M` 
 
 WSN の会話では、`%フラグ名%` と `$ステップ名$` を発話時の表示名に展開してから、`message` と `spans` を生成します。フラグの表示名が空の場合は、その箇所に文字が入りません。
 
+WSN の `<Substitute type="Flag" from="..." to="..."/>` では、フラグの真偽値をコピーします。`from` が未定義の `??Random` なら真偽をランダムに選び、それ以外の未定義名（コピー先を含む）は無操作です。カード内変数を優先し、別作品のカードから場面の同名フラグを読み書きすることはありません。従来の会話・描画・カード表示の応答に変更後の値が反映されます。
+
 ```json
 {"version":1,"result":{"title":"風待ちの塔","phase":"message","finished":false,"message":"#I、冒険者達が来ました。","spans":[{"color":"white","text":"レン、冒険者達が来ました。"}],"choices":[{"id":0,"label":"OK"}],"portrait":"","speaker_slot":0}}
 ```

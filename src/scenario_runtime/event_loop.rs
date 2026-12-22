@@ -1022,6 +1022,20 @@ impl EventState {
                 } => {
                     event::substitute_flag(&mut self.variables()?.flags, source, destination);
                 }
+                Action::WsnSubstituteFlag(source, destination) => {
+                    // Resolve both names in Reboot's local-first WSN scope.
+                    // A foreign card must never read/write the host's flags.
+                    if self.event_flag(destination)?.is_some() {
+                        let value = self.event_flag(source)?.map(|flag| flag.value).or_else(|| {
+                            source.eq_ignore_ascii_case("??Random").then(|| random_below(2) == 0)
+                        });
+                        if let Some(value) = value {
+                            if let Some(flag) = self.event_flag_mut(destination)? {
+                                flag.value = value;
+                            }
+                        }
+                    }
+                }
                 Action::CompareFlags(first, second) => {
                     let flags = &self.variables()?.flags;
                     frame.next = if let (Some(first), Some(second)) =

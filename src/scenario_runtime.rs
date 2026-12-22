@@ -412,6 +412,7 @@ enum Action {
         source: String,
         destination: String,
     },
+    WsnSubstituteFlag(String, String),
     CompareFlags(String, String),
     BranchFlag(String),
     CheckFlag(String),

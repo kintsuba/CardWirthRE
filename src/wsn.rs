@@ -1320,6 +1320,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ),
         ("Set", "Flag") => Kind::ChangeFlag(flag(), Some(bool_value(attr("value"), "flag value")?)),
         ("Reverse", "Flag") => Kind::ChangeFlag(flag(), None),
+        ("Substitute", "Flag") => {
+            Kind::WsnSubstituteFlag(attr("from").to_owned(), attr("to").to_owned())
+        }
         ("Substitute", "Step") => {
             Kind::WsnSubstituteStep(attr("from").to_owned(), attr("to").to_owned())
         }

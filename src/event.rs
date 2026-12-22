@@ -723,6 +723,7 @@ pub(crate) enum Kind {
     CheckFlag(String),
     ChangeFlag(String, Option<bool>),
     SubstituteFlag(String, String),
+    WsnSubstituteFlag(String, String),
     CompareFlags(String, String),
     BranchPartyNumber(i32),
     BranchCast(i32),
@@ -1021,14 +1022,24 @@ impl StepComparison {
 }
 
 pub(crate) fn substitute_flag(flags: &mut HashMap<String, Flag>, source: &str, destination: &str) {
-    let value = flags.get(source).map(|flag| flag.value);
-    if let Some(flag) = flags.get_mut(destination) {
-        if let Some(value) = value {
-            flag.value = value;
-        } else if source.eq_ignore_ascii_case("??Random") {
-            flag.value = scenario_runtime::random_below(2) == 0;
-        }
+    let value = substitute_flag_value(source, flags.get(source), flags.get(destination));
+    if let Some(value) = value {
+        flags.get_mut(destination).expect("destination exists").value = value;
     }
+}
+
+/// Reboot resolves literal flag names first (including a flag named ??Random).
+/// The random pseudo-name is used only when the source flag is undefined.
+pub(crate) fn substitute_flag_value(
+    from: &str,
+    source: Option<&Flag>,
+    target: Option<&Flag>,
+) -> Option<bool> {
+    target?;
+    source.map(|flag| flag.value).or_else(|| {
+        from.eq_ignore_ascii_case("??Random")
+            .then(|| scenario_runtime::random_below(2) == 0)
+    })
 }
 
 pub(crate) fn substitute_classic_step(
@@ -1968,7 +1979,8 @@ impl Conversation {
                     }
                     next = self.child(node, scene, (inn_state, status), |_| true)?;
                 }
-                Kind::SubstituteFlag(source, destination) => {
+                Kind::SubstituteFlag(source, destination)
+                | Kind::WsnSubstituteFlag(source, destination) => {
                     substitute_flag(
                         scene.flags.as_mut().map_err(|error| error.clone())?,
                         source,

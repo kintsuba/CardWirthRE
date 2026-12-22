@@ -99,6 +99,9 @@ fn convert_action(node: &event::Node) -> Action {
             source: source.clone(),
             destination: destination.clone(),
         },
+        Kind::WsnSubstituteFlag(source, destination) => {
+            Action::WsnSubstituteFlag(source.clone(), destination.clone())
+        }
         Kind::CompareFlags(first, second) => Action::CompareFlags(first.clone(), second.clone()),
         Kind::CheckFlag(name) => Action::CheckFlag(name.clone()),
         Kind::BranchPartyNumber(minimum) => Action::BranchClassicPartyNumber(*minimum),
