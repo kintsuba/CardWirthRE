@@ -8,6 +8,7 @@ pub(crate) enum MaterialKind {
     Music,
     Sound,
     Wave,
+    TableWave,
     EffectScript,
 }
 
@@ -17,7 +18,7 @@ impl MaterialKind {
             Self::Image => &["png", "bmp", "gif", "jpg", "jpeg", "webp"],
             Self::Music => &["ogg", "mp3", "mid", "wav", "midi", "rmi"],
             Self::Sound => &["wav", "ogg", "mp3", "mid", "midi", "rmi"],
-            Self::Wave => &["wav", "wave"],
+            Self::Wave | Self::TableWave => &["wav", "wave"],
             Self::EffectScript => &["jpy1", "jptx", "jpdc"],
         }
     }
@@ -32,6 +33,7 @@ impl MaterialKind {
 pub(crate) struct MaterialData {
     pub(crate) bytes: Vec<u8>,
     pub(crate) extension: String,
+    pub(crate) file_path: Option<PathBuf>,
 }
 
 /// The root is selected by the owner/client when launching the engine, never
@@ -69,7 +71,9 @@ impl MaterialRoots {
                 }
             };
             let (native, subdirs): (&str, &[&str]) = match kind {
-                MaterialKind::Image | MaterialKind::EffectScript => ("Table", &["Table"]),
+                MaterialKind::Image | MaterialKind::EffectScript | MaterialKind::TableWave => {
+                    ("Table", &["Table"])
+                }
                 MaterialKind::Music => ("Midi", &["Bgm", "BgmAndSound"]),
                 MaterialKind::Sound | MaterialKind::Wave => ("Wave", &["Sound", "BgmAndSound"]),
             };
@@ -85,7 +89,9 @@ impl MaterialRoots {
                 &mut result,
                 &root,
                 match kind {
-                    MaterialKind::Image | MaterialKind::EffectScript => "ClassicTable",
+                    MaterialKind::Image | MaterialKind::EffectScript | MaterialKind::TableWave => {
+                        "ClassicTable"
+                    }
                     _ => "ClassicAudio",
                 },
             );
@@ -113,7 +119,9 @@ impl MaterialRoots {
         }
         if let Some(root) = self.bundled.as_ref().and_then(|p| p.canonicalize().ok()) {
             let subdir = match kind {
-                MaterialKind::Image | MaterialKind::EffectScript => "ClassicTable",
+                MaterialKind::Image | MaterialKind::EffectScript | MaterialKind::TableWave => {
+                    "ClassicTable"
+                }
                 _ => "ClassicAudio",
             };
             if let Ok(directory) = root.join(subdir).canonicalize() {
@@ -131,7 +139,7 @@ impl MaterialRoots {
         kind: MaterialKind,
         limit: usize,
     ) -> Result<Option<MaterialData>, String> {
-        self.read_shared_inner(path, kind, limit, false)
+        self.read_shared_inner(path, kind, limit, false, false)
     }
 
     fn read_shared_inner(
@@ -140,6 +148,7 @@ impl MaterialRoots {
         kind: MaterialKind,
         limit: usize,
         relative: bool,
+        as_path: bool,
     ) -> Result<Option<MaterialData>, String> {
         let normalized = normalized_path(path)?;
         let path = Path::new(&normalized);
@@ -196,7 +205,9 @@ impl MaterialRoots {
                 } else {
                     PathBuf::from(name)
                 };
-                if let Some(data) = read_file(&directory, &directory.join(lookup), kind, limit)? {
+                if let Some(data) =
+                    resolve_file(&directory, &directory.join(lookup), kind, limit, as_path)?
+                {
                     return Ok(Some(data));
                 }
             }
@@ -271,6 +282,16 @@ fn read_file(
     kind: MaterialKind,
     limit: usize,
 ) -> Result<Option<MaterialData>, String> {
+    resolve_file(root, candidate, kind, limit, false)
+}
+
+fn resolve_file(
+    root: &Path,
+    candidate: &Path,
+    kind: MaterialKind,
+    limit: usize,
+    as_path: bool,
+) -> Result<Option<MaterialData>, String> {
     let path = match candidate.canonicalize() {
         Ok(path) => path,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -280,16 +301,36 @@ fn read_file(
         return Err("material resource lies outside its authorized directory".into());
     }
     let extension = validate_extension(candidate, kind)?;
+    let input = File::open(&path).map_err(|e| e.to_string())?;
+    if as_path {
+        // Return the canonical target, never the authored path or the symlink
+        // by which it was found. Require an actual recognized audio suffix.
+        let actual = validate_extension(&path, kind)?;
+        if actual.is_empty()
+            || path.to_str().is_none()
+            || !input.metadata().map_err(|e| e.to_string())?.is_file()
+        {
+            return Err("invalid loose audio material".into());
+        }
+        return Ok(Some(MaterialData {
+            bytes: Vec::new(),
+            extension: actual,
+            file_path: Some(path),
+        }));
+    }
     let mut bytes = Vec::new();
-    File::open(&path)
-        .map_err(|e| e.to_string())?
+    input
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() > limit {
         return Err("material resource exceeds byte limit".into());
     }
-    Ok(Some(MaterialData { bytes, extension }))
+    Ok(Some(MaterialData {
+        bytes,
+        extension,
+        file_path: None,
+    }))
 }
 
 pub(crate) fn read_shared(
@@ -308,7 +349,7 @@ pub(crate) fn read_shared_relative(
     limit: usize,
 ) -> Result<Option<Vec<u8>>, String> {
     Ok(MaterialRoots::configured()
-        .read_shared_inner(path, kind, limit, true)?
+        .read_shared_inner(path, kind, limit, true, false)?
         .map(|data| data.bytes))
 }
 
@@ -386,6 +427,32 @@ pub(crate) fn read_scenario_data(
     kind: MaterialKind,
     limit: usize,
 ) -> Result<Option<MaterialData>, String> {
+    resolve_scenario_data(summary, files, path, kind, limit, false)
+}
+
+/// Archive resources still use bounded bytes; ordinary files are returned as
+/// verified canonical paths so even very long authored WAV/MIDI can stream.
+pub(crate) fn resolve_scenario_audio(
+    summary: &Path,
+    files: Option<&crate::wsn::Files>,
+    path: &str,
+    kind: MaterialKind,
+    limit: usize,
+) -> Result<Option<MaterialData>, String> {
+    if !matches!(kind, MaterialKind::Music | MaterialKind::Sound) {
+        return Err("unsupported audio material kind".into());
+    }
+    resolve_scenario_data(summary, files, path, kind, limit, true)
+}
+
+fn resolve_scenario_data(
+    summary: &Path,
+    files: Option<&crate::wsn::Files>,
+    path: &str,
+    kind: MaterialKind,
+    limit: usize,
+    as_path: bool,
+) -> Result<Option<MaterialData>, String> {
     let normalized = normalized_path(path)?;
     let relative = Path::new(&normalized);
     if kind.is_reset(relative) {
@@ -393,8 +460,26 @@ pub(crate) fn read_scenario_data(
     }
     let extension = validate_extension(relative, kind)?;
     if let Some(files) = files {
-        if let Some(bytes) = files.read(&normalized, limit)? {
-            return Ok(Some(MaterialData { bytes, extension }));
+        if as_path {
+            // Files::glyph_directory is Some only for a loose WSN, never a ZIP.
+            if let Some(root) = files.glyph_directory() {
+                if let Some(data) = resolve_file(root, &root.join(&normalized), kind, limit, true)?
+                {
+                    return Ok(Some(data));
+                }
+            } else if let Some(bytes) = files.read(&normalized, limit)? {
+                return Ok(Some(MaterialData {
+                    bytes,
+                    extension,
+                    file_path: None,
+                }));
+            }
+        } else if let Some(bytes) = files.read(&normalized, limit)? {
+            return Ok(Some(MaterialData {
+                bytes,
+                extension,
+                file_path: None,
+            }));
         }
     } else {
         let root = summary
@@ -402,11 +487,11 @@ pub(crate) fn read_scenario_data(
             .ok_or("scenario has no directory")?
             .canonicalize()
             .map_err(|error| error.to_string())?;
-        if let Some(data) = read_file(&root, &root.join(&normalized), kind, limit)? {
+        if let Some(data) = resolve_file(&root, &root.join(&normalized), kind, limit, as_path)? {
             return Ok(Some(data));
         }
     }
-    MaterialRoots::configured().read_shared(&normalized, kind, limit)
+    MaterialRoots::configured().read_shared_inner(&normalized, kind, limit, false, as_path)
 }
 
 /// Audio is larger than images: encode to one string instead of allocating

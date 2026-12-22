@@ -1217,15 +1217,24 @@ fn handle(mut req: Value, session: &mut Option<Session>) -> Result<Value, String
             } else {
                 8 * 1024 * 1024
             };
-            let data = material::read_scenario_data(summary, files, path, kind, limit)?;
             if kind == material::MaterialKind::Image {
+                let data = material::read_scenario_data(summary, files, path, kind, limit)?;
                 Ok(json!({"image": data.map(|data| data.bytes).unwrap_or_default()}))
             } else {
-                let (data_base64, extension) = data.map(|data|
-                    (material::encode_base64(&data.bytes), data.extension)).unwrap_or_default();
-                Ok(json!({"data_base64": data_base64, "extension": extension}))
+                let data = material::resolve_scenario_audio(summary, files, path, kind, limit)?;
+                let mut result = json!({"data_base64": "", "extension": ""});
+                if let Some(data) = data {
+                    result["extension"] = json!(data.extension);
+                    if let Some(path) = data.file_path {
+                        result["file_path"] = json!(path);
+                    } else {
+                        result["data_base64"] = json!(material::encode_base64(&data.bytes));
+                    }
+                }
+                Ok(result)
             }
         }
+
         Some("effect_booster_image") => {
             let path = req["path"]
                 .as_str()

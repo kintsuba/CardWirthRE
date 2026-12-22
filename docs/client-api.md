@@ -1099,11 +1099,11 @@ Active adventure only. Resolves a relative authored material path from the curre
 {"version":1,"result":{"image":[]}}
 ```
 
-The image result contains the original bytes as an integer array, at most 2 MiB. An empty array means the material was not found. The optional kind defaults to image; the other kinds are music and sound. Audio returns base64 and the actual extension without the leading dot, with an 8 MiB decoded byte limit:
+The image result contains the original bytes as an integer array, at most 2 MiB. An empty array means the material was not found. The optional kind defaults to image; the other kinds are music and sound. Audio from a WSN archive returns base64 and the actual extension without the leading dot, with an 8 MiB decoded byte limit. Loose files instead return a verified canonical file_path (no byte limit; the client streams the existing file):
 
 ```json
 {"version":1,"command":"scenario_material","kind":"music","path":"DefInn.mid"}
-{"version":1,"result":{"data_base64":"","extension":""}}
+{"version":1,"result":{"data_base64":"","extension":"mid","file_path":"C:/Original/Data/Midi/DefInn.mid"}}
 ```
 
 The scenario wins over shared materials. At engine launch, the trusted client can set CARDWIRTH_MATERIAL_ROOT to the absolute, explicitly selected original-engine installation, Py installation, skin, or material directory. Shared images use Table, and audio uses Midi/Wave or Bgm/Sound/BgmAndSound; Py Data/Materials packs within the selected root are also considered. The engine can fall back to the existing ClassicTable/ClassicAudio beside its executable; the four bundled system MIDI tracks retain their established priority when the scenario has no local track. The setting grants no access outside the selected canonical root, and never authorizes redistribution. Invalid, absolute, traversal, device, alternate-data-stream and unsupported extension paths are rejected. No raw EffectBooster scripts are returned by this command.

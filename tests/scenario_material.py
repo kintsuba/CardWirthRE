@@ -44,6 +44,8 @@ def check_scenario(path):
         request("Large.bmp"),
         request("some/Track.mid", "music"),
         request("some/Click.wav", "sound"),
+        request("Material/Long.wav", "sound"),
+        request("Material/Archive.ogg", "music"),
     )
     first = replies[0]["result"]
     assert "error" not in replies[1], replies[1]
@@ -51,10 +53,20 @@ def check_scenario(path):
     assert bytes(replies[2]["result"]["image"]) == LOCAL
     assert replies[3]["result"]["image"] == []
     assert all("error" in reply for reply in replies[4:8]), replies[4:8]
-    assert base64.b64decode(replies[8]["result"]["data_base64"]) == b"music"
-    assert replies[8]["result"]["extension"] == "mid"
-    assert base64.b64decode(replies[9]["result"]["data_base64"]) == b"sound"
-    assert replies[9]["result"]["extension"] == "wav"
+    for reply, extension, expected in ((replies[8], "mid", b"music"),
+                                        (replies[9], "wav", b"sound")):
+        data = reply["result"]
+        assert data["extension"] == extension and not data["data_base64"], data
+        assert Path(data["file_path"]).read_bytes() == expected, data
+    if path.suffix.lower() != ".wsn":
+        data = replies[10]["result"]
+        assert not data["data_base64"] and data["extension"] == "wav"
+        assert Path(data["file_path"]).stat().st_size == 9 * 1024 * 1024
+    else:
+        assert "error" in replies[10], replies[10]
+        data = replies[11]["result"]
+        assert "file_path" not in data and data["extension"] == "ogg"
+        assert base64.b64decode(data["data_base64"]) == b"archive audio"
     if path.suffix.lower() in (".wsn", ".xml"):
         cards = first["cards"]
         assert bytes(cards[0]["image"]) == SHARED, cards[0]
@@ -90,18 +102,39 @@ def main():
             path = loose / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+        (loose / "Material/Long.wav").write_bytes(bytes(9 * 1024 * 1024))
         check_scenario(loose / "Summary.xml")
         archive = root / "archive.wsn"
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as encoded:
             for name, data in files.items():
                 encoded.writestr("example/" + name, data)
+            encoded.writestr("example/Material/Long.wav", bytes(9 * 1024 * 1024))
+            encoded.writestr("example/Material/Archive.ogg", b"archive audio")
         check_scenario(archive)
         classic = root / "classic"
         write_summary(classic, 40000, "Material test")
         write_classic_area(classic, message("", "Test"))
         (classic / "Material").mkdir()
         (classic / "Material/Collision.bmp").write_bytes(LOCAL)
+        (classic / "Material/Long.wav").write_bytes(bytes(9 * 1024 * 1024))
         check_scenario(classic / "Summary.wsm")
+        # Exercise real links when permitted by the host. Neither scenario-relative
+        # nor configured shared roots may return a path into another directory.
+        outside = root / "outside"
+        outside.mkdir()
+        (outside / "Leak.wav").write_bytes(b"test")
+        try:
+            (classic / "Escape.wav").symlink_to(outside / "Leak.wav")
+            (selected / "Data/Skin/Classic/Sound/Leak.wav").symlink_to(outside / "Leak.wav")
+        except OSError:
+            pass
+        else:
+            refused = engine_requests(
+                dict(command="start", path=str(classic / "Summary.wsm"), party_size=2),
+                request("Escape.wav", "sound"), request("Leak.wav", "sound"),
+            )
+            assert all("outside" in report.get("error", "") for report in refused[1:]), refused
+
     print("Shared material folder, WSN, Classic, safety and collisions passed.")
 
 
