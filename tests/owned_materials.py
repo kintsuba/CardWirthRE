@@ -35,7 +35,7 @@ def main(root):
     create(source, "Origin", '<Get type="Item" id="1" targets="Selected"/><End complete="True"/>', True)
     create(foreign, "Other")
     inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn",version=7,
-        name="Verifier",party=dict(money=0,backpack=[],members=[dict(name="Hero",coupons={},level=3,aptitudes=dict(physical=[8,8,8,8,8,8],mental=[0,0,0,0,0]))]),
+        name="Verifier",party=dict(name="Party",money=0,backpack=[],members=[dict(name="Hero",coupons={},level=3,aptitudes=dict(physical=[8,8,8,8,8,8],mental=[0,0,0,0,0]),source_profile=dict(portraits=[]))]),
         adventurers=[],gossips=[],completion_stamps=[],last_adventurer_id=0)), encoding="utf8")
     with Client() as c:
         v=c.result("start",path=str(source),inn_path=str(inn))
@@ -49,6 +49,14 @@ def main(root):
     source.unlink()
     with Client() as c:
         revision=c.result("inn_get",inn_path=str(inn))["revision"]
+        # Native Classic/NEXT transfer cannot write owned cards at all, even
+        # with consent to omit unrelated Py variables. Never drop them silently.
+        before=inn.read_bytes()
+        blocked=root/"Verifier"
+        for command in ("inspect_next_transfer_inn","export_next_transfer_inn"):
+            denied=c.send(command,inn_path=str(inn),destination_path=str(blocked),revision=revision,allow_py_omissions=True)
+            assert denied["error_code"]=="inn.next_transfer_blocked" and "所有カード" in denied["error"],denied
+            assert not blocked.exists() and before==inn.read_bytes()
         dest=root/"Py export"
         c.result("export_py_inn",inn_path=str(inn),destination_path=str(dest),revision=revision)
         card=next(n for file in dest.rglob("*.xml") for n in ET.parse(file).iter("ItemCard") if n.findtext("Property/Name")=="Source item")
