@@ -576,7 +576,7 @@ def check_scene_assets_fixture(folder):
     first, second = healed["skill_members"]
     assert first["hp"] == first["max_hp"] and second["hp"] < second["max_hp"]
     assert used["embedded_sounds"] == [dict(before_sound_index=0, sound_bytes=list(sound))] * 2
-    assert healed["sounds"] == ["TestTone.wav"] and "embedded_sounds" not in healed
+    assert healed["sounds"] == [] and healed["embedded_sounds"] == [dict(before_sound_index=0, sound_bytes=list(sound))]
     assert sum(a["hp"] != b["hp"] for a, b in zip(healed["skill_members"],
                                                 ready["skill_members"])) == 1
     assert bytes(random["embedded_sounds"][0]["sound_bytes"]) == sound
