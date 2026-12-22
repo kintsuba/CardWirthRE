@@ -143,6 +143,18 @@ impl BattleProfile {
         })
     }
 
+    pub(super) fn recruited_aptitudes(self, level: u8, maximum: u32) -> event::MemberAptitudes {
+        let mut result = event::MemberAptitudes {
+            physical: [self.dexterity, self.agility, self.intelligence, self.strength, self.vitality, self.mind],
+            mental: [self.aggressive, self.cheerful, self.brave, self.cautious, self.trickish],
+            innate: event::InnateTraits { flags: self.traits, weaknesses: self.elemental_weaknesses,
+                avoidance: self.avoidance, resistance: self.resistance, defense: self.defense },
+            life: None,
+        };
+        result.import_life(level, maximum, None);
+        result
+    }
+
     pub(super) fn for_member(member: Option<&event::Member>) -> Self {
         let Some(aptitudes) = member.and_then(|member| member.aptitudes.as_ref()) else {
             return Self::default();

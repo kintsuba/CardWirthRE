@@ -899,6 +899,9 @@ impl Session {
             .iter()
             .any(|card| matches!(card, BackpackCard::NextSkill(_)));
         if finished {
+            if !matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over")) {
+                state.classic_companions.register_at_inn(&mut state.inn_state, &state.directory, state.wsn_files.as_deref(), state.classic)?;
+            }
             if self.inn.is_some() && has_backpack_skill {
                 state.register_members();
             }

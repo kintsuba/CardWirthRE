@@ -398,7 +398,13 @@ def check_classic_companions(directory):
     assert len(joined["members"]) == 2
     assert left["message"] == "離脱しました。" and left["companions"] == joined["companions"][1:]
     assert ended["finished"] and ended["inn_saved"] and "companions" not in ended
-    assert "同行者" not in save.read_text(encoding="utf-8") and "companions" not in save.read_text(encoding="utf-8")
+    saved = json.loads(save.read_text(encoding="utf-8"))
+    assert "companions" not in saved
+    adventurers = saved["adventurers"]
+    assert [member["name"] for member in adventurers] == [f"同行者{cast_id}" for cast_id in range(2, 7)]
+    assert len({member["registration"]["id"] for member in adventurers}) == 5
+    assert all(member["coupons"]["＠レベル原点"] == 1 for member in adventurers)
+    assert len(saved["party"]["members"]) == 2
 
 
 def check_classic_effect_and_flag(directory):

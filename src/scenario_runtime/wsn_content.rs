@@ -653,6 +653,39 @@ pub(super) fn motions(
     Ok(Some(motions))
 }
 
+pub(super) fn recruited_source(files: &Files, id: u32) -> Result<(crate::event::SourceProfile, f64), String> {
+    let (file, xml) = load(files, "CastCard", id as i32)?;
+    let doc = wsn::parse(&xml, &file)?;
+    let root = doc.root_element();
+    let props = property(root, "CastCard")?;
+    let image = wsn::image(files, &wsn::image_path(props))?;
+    let portrait_layers = wsn::image_layers(files, props, false, crate::wsn_art::scaled_enabled(root))?;
+    let original_coupons = elements(child(props, "Coupons")).map(|node| {
+        Ok((node.text().unwrap_or_default().to_owned(), integer(node.attribute("value"), 0, "coupon value")?))
+    }).collect::<Result<_, String>>()?;
+    let coefficient = child(props, "Coefficient").and_then(|e| e.attribute("level"))
+        .and_then(|s| s.parse::<f64>().ok()).filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(1.0);
+    Ok((crate::event::SourceProfile { portraits: if image.is_empty() { Vec::new() } else { vec![image] },
+        portrait_layers, description: display_text(text(props, "Description")), original_coupons }, coefficient))
+}
+
+pub(super) fn recruited_card(files: &Files, xml: &str, kind: &str, card: &CombatCard) -> Result<BackpackItem, String> {
+    let doc = wsn::parse(xml, "recruited card")?;
+    let root = doc.root_element();
+    let props = property(root, kind)?;
+    let id = integer(Some(text(props, "Id")), 0, "card ID")?;
+    let scenario = match card_scenario(props) { Some(identity) => identity, None => wsn::scenario_identity(files)? };
+    let image = wsn::image(files, &wsn::image_path(props))?;
+    let image_layers = wsn::image_layers(files, props, false, crate::wsn_art::scaled_enabled(root))?;
+    let (xml, materials) = event::owned_materials::capture_wsn(files, xml)?;
+    let variables = card.selection.wsn.as_ref().and_then(|scope| scope.local.as_ref()).map_or_else(Default::default, |local| local.values());
+    Ok(BackpackItem { id, name: card.selection.name.clone(), quantity: 1,
+        origin: fs::canonicalize(files.path()).map_err(|error| at(files.path(), error))?,
+        classic_wid: Default::default(), materials: None,
+        wsn: Some(event::WsnItem { xml, image: image.into(), image_layers, materials: Some(materials), scenario: Some(scenario), variables }),
+        remaining_uses: card.uses })
+}
+
 pub(crate) fn load_wsn_item(files: &Files, id: i32) -> Result<BackpackItem, String> {
     load_owned_card(files, "ItemCard", id)?.ok_or_else(|| format!("no WSN ItemCard with ID {id}"))
 }

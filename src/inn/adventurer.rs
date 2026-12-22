@@ -37,6 +37,16 @@ pub(crate) fn details(member: &Member, status: Option<&crate::skill::MemberStatu
                 details[key] = json!(entry.0);
             }
         }
+        // Original-engine special aptitudes cannot be selected in the normal
+        // creation screen, but legitimately occur on recruited adventurers.
+        if details.get("aptitude").is_none() {
+            for name in ["凡庸型", "英明型", "無双型", "天才型", "英雄型", "神仙型"] {
+                if member.coupons.contains_key(&format!("＿{name}")) {
+                    details["aptitude"] = json!(name);
+                    break;
+                }
+            }
+        }
         for (coupon, label) in [("＿♂", "男性"), ("＿♀", "女性")] {
             if member.coupons.contains_key(coupon) {
                 details["sex"] = json!(label);

@@ -598,7 +598,7 @@ impl InnState {
             .is_some_and(|members| !members.is_empty())
     }
 
-    fn return_adventurers_to_inn(
+    pub(crate) fn return_adventurers_to_inn(
         &mut self,
         members: impl IntoIterator<Item = Member>,
     ) -> Result<(), String> {

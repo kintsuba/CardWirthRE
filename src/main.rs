@@ -502,6 +502,12 @@ fn advance_area_with_budget(
         return Ok(result);
     }
     if session.conversation.ends_scenario() {
+        session.scene.companions.register_at_inn(
+            &mut session.inn_state,
+            session.area_path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+            session.scene.wsn_files.as_deref(),
+            true,
+        )?;
         for status in &mut session.status {
             status.cancel_pending_vanish();
         }
