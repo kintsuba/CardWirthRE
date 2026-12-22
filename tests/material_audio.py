@@ -18,8 +18,11 @@ def run(root):
     (wave / "fixture-shared.wav").write_bytes(waveform(710))
     table = selected / "Data/Table/nested"
     table.mkdir(parents=True)
+    (table / "table.wav").write_bytes(waveform(920))
+    (wave / "table.wav").write_bytes(waveform(31))
     (table / "shared.jpy1").write_text(
-        "[init]\nbackwidth=2\nbackheight=2\n[cue]\nfilename=fixture-shared.wav\ndirtype=5\n",
+        "[init]\nbackwidth=2\nbackheight=2\n[cue]\nfilename=fixture-shared.wav\ndirtype=5\n"
+        "[table-cue]\nfilename=table.wav\ndirtype=1\n",
         encoding="ascii",
     )
     os.environ["CARDWIRTH_MATERIAL_ROOT"] = str(selected)
@@ -40,7 +43,7 @@ def run(root):
             if frame.get("phase") != "effect_booster_playback":
                 break
             frame = ack(client, frame)
-        assert sounds == [waveform(710)], (sounds, frame)
+        assert sounds == [waveform(710), waveform(920)], (sounds, frame)
         assert frame.get("message") == "After", frame
 
     # Existing fixture produces simultaneous music and effect channels in the

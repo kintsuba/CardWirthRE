@@ -21,7 +21,6 @@ enum LoadError {
     MissingResource,
     MissingDirectory,
     MissingSections,
-    MissingClassicTable,
     Invalid(String),
 }
 
@@ -43,7 +42,6 @@ impl From<LoadError> for String {
             LoadError::MissingResource => "missing EffectBooster resource".into(),
             LoadError::MissingDirectory => "missing EffectBooster resource directory".into(),
             LoadError::MissingSections => "missing EffectBooster sections".into(),
-            LoadError::MissingClassicTable => "missing ClassicTable".into(),
             LoadError::Invalid(message) => message,
         }
     }
@@ -172,7 +170,6 @@ struct Renderer<'a> {
     root: PathBuf,
     wsn: Option<&'a crate::wsn::Files>,
     captures: &'a crate::jpdc::Captures,
-    skin: Option<PathBuf>,
     file_budget: usize,
     pixel_budget: u32,
     steps: u32,
@@ -387,9 +384,6 @@ impl<'a> Renderer<'a> {
             root: root.canonicalize().map_err(|e| e.to_string())?,
             wsn,
             captures,
-            skin: std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(|p| p.join("ClassicTable"))),
             file_budget: 12 * 1024 * 1024,
             pixel_budget: 8 * 1024 * 1024,
             steps: 128,
@@ -523,23 +517,21 @@ impl<'a> Renderer<'a> {
 
     fn read(&mut self, name: &str, skin: bool, limit: usize) -> LoadResult<Vec<u8>> {
         let limit = limit.min(self.file_budget);
-        let bytes = if skin && !is_wave(name) {
+        let bytes = if skin {
             let kind = if matches!(extension(name).as_str(), "jpy1" | "jptx" | "jpdc") {
                 crate::material::MaterialKind::EffectScript
+            } else if is_wave(name) {
+                // The authored dirtype=2 is Table, not the ordinary Sound/Wave root.
+                crate::material::MaterialKind::TableWave
             } else {
                 crate::material::MaterialKind::Image
             };
             crate::material::read_shared_relative(name, kind, limit)?
                 .ok_or(LoadError::MissingResource)?
-        } else if let Some(wsn) = self.wsn.filter(|_| !skin) {
+        } else if let Some(wsn) = self.wsn {
             wsn.read(name, limit)?.ok_or(LoadError::MissingResource)?
         } else {
-            let root = if skin {
-                self.skin.as_deref().ok_or(LoadError::MissingClassicTable)?
-            } else {
-                &self.root
-            };
-            read_directory_asset(root, name, limit, skin)?
+            read_directory_asset(&self.root, name, limit)?
         };
         if bytes.len() > limit {
             return Err("EffectBooster input byte limit exceeded".into());
@@ -974,35 +966,13 @@ fn is_wave(name: &str) -> bool {
     matches!(extension(name).as_str(), "wav" | "wave")
 }
 
-fn read_directory_asset(
-    root: &Path,
-    name: &str,
-    limit: usize,
-    converted_classic_image: bool,
-) -> LoadResult<Vec<u8>> {
+fn read_directory_asset(root: &Path, name: &str, limit: usize) -> LoadResult<Vec<u8>> {
     let root = root
         .canonicalize()
         .map_err(|_| LoadError::MissingDirectory)?;
     let candidate = root.join(name);
     let path = candidate
         .canonicalize()
-        .or_else(|original_error| {
-            // Classic tables may contain a lossless conversion of the configured raster.
-            if converted_classic_image
-                && matches!(
-                    extension(name).as_str(),
-                    "bmp" | "gif" | "png" | "jpg" | "jpeg"
-                )
-                && original_error.kind() == std::io::ErrorKind::NotFound
-            {
-                for ext in ["png", "bmp", "gif", "jpg"] {
-                    if let Ok(path) = candidate.with_extension(ext).canonicalize() {
-                        return Ok(path);
-                    }
-                }
-            }
-            Err(original_error)
-        })
         .map_err(|_| LoadError::MissingResource)?;
     if !path.starts_with(&root) || !path.is_file() {
         return Err("EffectBooster asset lies outside its material directory".into());
@@ -1166,11 +1136,11 @@ mod jpy_section_tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let missing = "__missing_effect_booster_fixture__/absent.jpy1";
         assert_eq!(
-            read_directory_asset(root, missing, MAX_SCRIPT, false),
+            read_directory_asset(root, missing, MAX_SCRIPT),
             Err(LoadError::MissingResource)
         );
         assert_eq!(
-            read_directory_asset(&root.join(missing), "absent.jpy1", MAX_SCRIPT, false),
+            read_directory_asset(&root.join(missing), "absent.jpy1", MAX_SCRIPT),
             Err(LoadError::MissingDirectory)
         );
         assert_eq!(
@@ -1178,7 +1148,7 @@ mod jpy_section_tests {
             Err(LoadError::MissingSections)
         );
         assert_eq!(
-            read_directory_asset(root, "Cargo.toml", 1, false),
+            read_directory_asset(root, "Cargo.toml", 1),
             Err(LoadError::Invalid(
                 "EffectBooster input byte limit exceeded".into()
             ))
