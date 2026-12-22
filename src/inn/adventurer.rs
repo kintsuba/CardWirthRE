@@ -169,6 +169,7 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
             id,
             profile: Some(profile),
         }),
+        binary_attachment_materials: Default::default(),
         classic_attachments: Vec::new(),
         wsn_attachments: Vec::new(),
         next_attachments: Vec::new(),

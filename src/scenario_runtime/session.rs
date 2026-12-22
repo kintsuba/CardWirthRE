@@ -57,6 +57,7 @@ pub fn open_next(
                 .map(|slot| Member {
                     source_profile: None,
                     classic_slot_coupons: Default::default(),
+                    binary_attachment_materials: Default::default(),
                     classic_attachments: Vec::new(),
                     wsn_attachments: Vec::new(),
                     next_attachments: Vec::new(),
@@ -1147,6 +1148,7 @@ impl EventState {
                 .map(|slot| Member {
                     source_profile: None,
                     classic_slot_coupons: Default::default(),
+                    binary_attachment_materials: Default::default(),
                     classic_attachments: Vec::new(),
                     wsn_attachments: Vec::new(),
                     next_attachments: Vec::new(),

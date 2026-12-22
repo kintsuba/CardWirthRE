@@ -559,7 +559,9 @@ impl EventState {
             .directory
             .canonicalize()
             .map_err(|error| at(&self.directory, error))?;
+        let materials = super::card_play::capture_binary_materials(&origin, &wid.bytes, if matches!(header, Header::Item) { 3 } else { 6 })?;
         Ok(NextCardStack {
+            materials: Some(materials),
             id,
             name,
             quantity: 1,
@@ -988,8 +990,10 @@ impl EventState {
             return self.give_shared_card(id, quantity, Header::Beast);
         }
         let wid = find_wid(&self.directory, id, Header::Beast)?;
-        let (_, card) = read_beast_record(&mut wid.bytes.as_slice(), 0)
+        let (_, mut card) = read_beast_record(&mut wid.bytes.as_slice(), 0)
             .map_err(|error| at(&wid.path, error))?;
+        let materials = super::card_play::capture_binary_materials(&self.directory, &wid.bytes, 6)?;
+        super::card_play::bind_owned_materials(&mut card.selection, &materials);
         let mut overflow = 0_u32;
         if scope == 1 {
             let slots = self.next_random_card_grant_candidates();
@@ -1044,7 +1048,9 @@ impl EventState {
             return Ok(());
         };
         read_classic_beast(&bytes)?;
-        let card = classic_binary::classic_granted_beast(&bytes)?;
+        let mut card = classic_binary::classic_granted_beast(&bytes)?;
+        let materials = super::card_play::capture_binary_materials(&self.directory, &bytes, 6)?;
+        super::card_play::bind_owned_materials(&mut card.selection, &materials);
         // For Classic acquisition, scopes 4 and 5 also give to the shared backpack.
         let mut overflow = if scope >= 3 { quantity } else { 0 };
         let mut grant = |state: &mut Self, target, count| -> Result<(), String> {
@@ -1101,7 +1107,8 @@ impl EventState {
             BackpackCard::ClassicBeast(stack)
                 if stack.id == id as i32
                     && stack.origin == origin
-                    && stack.classic_wid.as_ref() == bytes =>
+                    && stack.classic_wid.as_ref() == bytes
+                    && stack.materials.as_ref() == Some(&materials) =>
             {
                 Some(stack)
             }
@@ -1113,6 +1120,7 @@ impl EventState {
                 .ok_or("classic beast quantity overflow")?;
         } else {
             backpack.push(BackpackCard::ClassicBeast(BackpackItem {
+                materials: Some(materials),
                 id: id as i32,
                 name,
                 quantity: overflow,
@@ -1631,7 +1639,9 @@ impl EventState {
             .directory
             .canonicalize()
             .map_err(|error| at(&self.directory, error))?;
+        let materials = super::card_play::capture_binary_materials(&origin, &bytes, 5)?;
         let card = BackpackSkill {
+            materials: Some(materials),
             id,
             name: skill.name.clone(),
             origin,
@@ -1690,6 +1700,7 @@ impl EventState {
             if let Some(stored) = wsn_content::load_owned_card(&path, "SkillCard", id as i32)? {
                 self.inn_state.party.backpack.extend(std::iter::repeat_n(
                     BackpackCard::NextSkill(BackpackSkill {
+                        materials: None,
                         id,
                         name: stored.name,
                         origin: stored.origin,
@@ -1729,6 +1740,7 @@ impl EventState {
             return Ok(());
         };
         let mut skill = BackpackSkill {
+            materials: None,
             id,
             name: stored.name,
             origin: stored.origin,

@@ -62,6 +62,8 @@ impl Playback {
         })
     }
 
+    pub(crate) fn has_material(&self) -> bool { self.data_base64.is_some() }
+
     pub(crate) fn index(&self) -> Option<usize> {
         usize::try_from(self.channel)
             .ok()

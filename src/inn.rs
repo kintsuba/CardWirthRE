@@ -199,6 +199,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 level: crate::event::default_member_level(),
                 registration: None,
                 aptitudes: None,
+                binary_attachment_materials: Default::default(),
                 classic_attachments: Vec::new(),
                 wsn_attachments: Vec::new(),
                 next_attachments: Vec::new(),
@@ -642,8 +643,8 @@ impl InnState {
     fn validate_material_budget(&self) -> Result<(), String> {
         const MAX_INN_MATERIAL_BYTES: usize = 32 * 1024 * 1024;
         let mut remaining = MAX_INN_MATERIAL_BYTES;
-        let mut consume = |data: &crate::event::WsnItem| -> Result<(), String> {
-            if let Some(materials) = &data.materials {
+        let mut consume = |materials: Option<&crate::event::owned_materials::MaterialSet>| -> Result<(), String> {
+            if let Some(materials) = materials {
                 materials.validate()?;
                 remaining = remaining.checked_sub(materials.bytes())
                     .ok_or("inn retained card materials exceed total size limit")?;
@@ -652,22 +653,31 @@ impl InnState {
         };
         let parties = std::iter::once(&self.party).chain(self.waiting_parties.iter());
         for card in self.storage.iter().chain(parties.clone().flat_map(|p| &p.backpack)) {
-            let data = match card {
-                BackpackCard::ClassicItem(item) | BackpackCard::ClassicBeast(item) => item.wsn.as_ref(),
-                BackpackCard::NextSkill(skill) => skill.wsn.as_ref(),
-                _ => None,
+            let (material, wsn) = match card {
+                BackpackCard::ClassicItem(item) | BackpackCard::ClassicBeast(item) => (item.materials.as_ref(), item.wsn.as_ref()),
+                BackpackCard::NextSkill(skill) => (skill.materials.as_ref(), skill.wsn.as_ref()),
+                BackpackCard::NextItem(item) | BackpackCard::NextBeast(item) => (item.materials.as_ref(),None),
             };
-            if let Some(data) = data { consume(data)? }
+            consume(material)?;
+            consume(wsn.and_then(|data| data.materials.as_ref()))?;
         }
         for member in self.adventurers.iter().chain(parties.flat_map(|p| p.members.iter().flatten())) {
-            for data in member.skills.iter().filter_map(|skill| skill.wsn.as_ref())
-                .chain(member.wsn_attachments.iter().filter_map(|item| item.wsn.as_ref()))
-                .chain(member.items.iter().filter_map(|item| match item {
-                    crate::event::EquippedItem::Classic(item) => item.wsn.as_ref(),
-                    _ => None,
+            if member.binary_attachment_materials.classic.len() > member.classic_attachments.len()
+                || member.binary_attachment_materials.next.len() > member.next_attachments.len() {
+                return Err("invalid owned attachment material index".into());
+            }
+            for materials in member.binary_attachment_materials.classic.iter().chain(&member.binary_attachment_materials.next) {
+                consume(materials.as_ref())?;
+            }
+            for (material, wsn) in member.skills.iter().map(|skill| (skill.materials.as_ref(),skill.wsn.as_ref()))
+                .chain(member.wsn_attachments.iter().map(|item| (item.materials.as_ref(),item.wsn.as_ref())))
+                .chain(member.items.iter().map(|item| match item {
+                    crate::event::EquippedItem::Classic(item) => (item.materials.as_ref(),item.wsn.as_ref()),
+                    crate::event::EquippedItem::Next(item) => (item.materials.as_ref(),None),
                 }))
             {
-                consume(data)?;
+                consume(material)?;
+                consume(wsn.and_then(|data| data.materials.as_ref()))?;
             }
         }
         Ok(())

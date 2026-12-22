@@ -38,13 +38,7 @@ impl MaterialSet {
         self.files.get(&normalize(path)?).map(|v| v.as_ref())
     }
 
-    pub(crate) fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
-        self.files
-            .iter()
-            .map(|(path, bytes)| (path.as_str(), bytes.as_ref()))
-    }
-
-    fn keep(
+    pub(crate) fn keep(
         &mut self,
         path: &str,
         loader: impl FnOnce(&str, usize) -> Result<Option<Vec<u8>>, String>,
@@ -64,6 +58,33 @@ impl MaterialSet {
         }
         Ok(())
     }
+}
+
+pub(crate) fn read_local(
+    root: &std::path::Path,
+    name: &str,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    use std::{fs, io::Read};
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let path = match root.join(name).canonicalize() {
+        Ok(path) => path,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !path.starts_with(&root) || !path.is_file() {
+        return Err("invalid owned card resource path".into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > limit {
+        return Err("retained card material exceeds size limit".into());
+    }
+    Ok(Some(bytes))
 }
 
 fn normalize(path: &str) -> Option<String> {
@@ -179,4 +200,41 @@ pub(crate) fn capture_xml_assets(
         }
     }
     Ok(materials)
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub(crate) struct AttachmentMaterials {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) classic: Vec<Option<MaterialSet>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) next: Vec<Option<MaterialSet>>,
+}
+
+impl AttachmentMaterials {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.classic.iter().chain(&self.next).all(Option::is_none)
+    }
+
+    pub(crate) fn push(&mut self, classic: bool, index: usize, materials: Option<MaterialSet>) {
+        let list = if classic {
+            &mut self.classic
+        } else {
+            &mut self.next
+        };
+        list.resize(index, None);
+        list.push(materials);
+    }
+
+    pub(crate) fn remove(&mut self, classic: bool, index: usize) -> Option<MaterialSet> {
+        let list = if classic {
+            &mut self.classic
+        } else {
+            &mut self.next
+        };
+        if index < list.len() {
+            list.remove(index)
+        } else {
+            None
+        }
+    }
 }

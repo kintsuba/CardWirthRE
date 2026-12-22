@@ -424,6 +424,8 @@ pub struct Member {
     pub(crate) wsn_attachments: Vec<BackpackItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) next_attachments: Vec<Rc<[u8]>>,
+    #[serde(default, skip_serializing_if = "owned_materials::AttachmentMaterials::is_empty")]
+    pub(crate) binary_attachment_materials: owned_materials::AttachmentMaterials,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<BackpackSkill>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -562,6 +564,8 @@ pub(crate) fn item_pocket_capacity(level: u8) -> usize {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct BackpackItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) materials: Option<owned_materials::MaterialSet>,
     pub id: i32,
     pub name: String,
     pub quantity: u32,
@@ -635,6 +639,8 @@ pub enum BackpackCard {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct NextCardStack {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) materials: Option<owned_materials::MaterialSet>,
     pub id: u32,
     pub name: String,
     pub quantity: u32,
@@ -646,6 +652,8 @@ pub struct NextCardStack {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct BackpackSkill {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) materials: Option<owned_materials::MaterialSet>,
     pub id: u32,
     pub name: String,
     pub origin: PathBuf,
@@ -1722,9 +1730,10 @@ impl Conversation {
                     self.message_speaker = match portrait.as_str() {
                         "??Selected" => {
                             if self.selected.is_none()
-                                || (wsn && self.selected_slot().is_some_and(|slot| {
-                                    status.get(usize::from(slot)).is_some_and(|s| s.vanished)
-                                }))
+                                || (wsn
+                                    && self.selected_slot().is_some_and(|slot| {
+                                        status.get(usize::from(slot)).is_some_and(|s| s.vanished)
+                                    }))
                             {
                                 self.selected = classic_random_member(status, members)
                                     .map(scenario_runtime::Selected::Party);
@@ -3170,6 +3179,7 @@ impl Party {
                     && item.origin == incoming.origin
                     && item.classic_wid == incoming.classic_wid
                     && item.wsn == incoming.wsn
+                    && item.materials == incoming.materials
                     && item.remaining_uses == incoming.remaining_uses =>
             {
                 Some(item)
@@ -3197,7 +3207,9 @@ impl BackpackItem {
             return crate::scenario_runtime::load_wsn_item(files, id);
         }
         let (name, bytes) = crate::cards::find_item(directory, id)?;
+        let materials = crate::scenario_runtime::capture_binary_materials(directory, &bytes, 3)?;
         Ok(Self {
+            materials: Some(materials),
             id,
             name,
             quantity: 1,

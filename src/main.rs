@@ -697,7 +697,15 @@ fn finish_area_action_with_budget(
         }
     }
     if resume || area_change.is_some() || session.scene.wsn_files.is_some() {
-        for key in ["bgm", "sounds", "audio"] {
+        let offset = result["sounds"].as_array().map_or(0, Vec::len);
+        if let Some(embedded) = next["embedded_sounds"].as_array_mut() {
+            for sound in embedded {
+                if let Some(index) = sound["before_sound_index"].as_u64() {
+                    sound["before_sound_index"] = json!(index.saturating_add(offset as u64));
+                }
+            }
+        }
+        for key in ["bgm", "sounds", "audio", "embedded_sounds"] {
             prepend_classic_signals(&mut next, key, &result[key]);
         }
     }
@@ -1620,6 +1628,7 @@ fn handle(
                             .map(|level| event::Member {
                                 source_profile: None,
                                 classic_slot_coupons: Default::default(),
+                                binary_attachment_materials: Default::default(),
                                 classic_attachments: Vec::new(),
                                 wsn_attachments: Vec::new(),
                                 next_attachments: Vec::new(),

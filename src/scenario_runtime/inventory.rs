@@ -604,12 +604,14 @@ pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> 
                     .map_err(|error| error.to_string())?;
                     if index < member.classic_attachments.len() {
                         let data = member.classic_attachments.remove(index);
+                        let materials = member.binary_attachment_materials.remove(true, index);
                         let (id, name, _) =
                             crate::cards::read_classic_card_header(&mut data.as_ref(), 6)?
                                 .ok_or("invalid classic beast header")?;
                         party
                             .backpack
                             .push(BackpackCard::ClassicBeast(BackpackItem {
+                                materials,
                                 id,
                                 name,
                                 quantity: 1,
@@ -624,10 +626,12 @@ pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> 
                             return Err("unknown beast at that index".into());
                         }
                         let data = member.next_attachments.remove(index);
+                        let materials = member.binary_attachment_materials.remove(false, index);
                         let (name, id) = read_beast(data.as_ref())?;
                         store_shared_card(
                             party,
                             NextCardStack {
+                                materials,
                                 id,
                                 name,
                                 quantity: 1,
@@ -699,6 +703,7 @@ fn give(
             let Some(SavedAttachment::Classic(data)) = card.saved_attachment else {
                 return Err("この召喚獣は渡せません。".into());
             };
+            member.binary_attachment_materials.push(true, member.classic_attachments.len(), beast.materials.clone());
             member.classic_attachments.push(data);
             beast.quantity -= 1;
             beast.quantity
@@ -709,6 +714,7 @@ fn give(
             let Some(SavedAttachment::Next(data)) = card.saved_attachment else {
                 return Err("この召喚獣は渡せません。".into());
             };
+            member.binary_attachment_materials.push(false, member.next_attachments.len(), beast.materials.clone());
             member.next_attachments.push(data);
             beast.quantity -= 1;
             beast.quantity
@@ -762,6 +768,9 @@ pub(crate) fn save_party_beasts(party: &mut Party, beasts: &PartyBeasts) {
                 })
             })
             .collect();
+        member.binary_attachment_materials.classic = beasts.get(&(slot as u8)).into_iter().flatten()
+            .filter(|card| !card.exhausted_beast() && matches!(card.saved_attachment, Some(SavedAttachment::Classic(_))))
+            .map(|card| card.selection.materials.clone()).collect();
         member.wsn_attachments = beasts
             .get(&(slot as u8))
             .into_iter()
@@ -778,6 +787,9 @@ pub(crate) fn save_party_beasts(party: &mut Party, beasts: &PartyBeasts) {
                 _ => None,
             })
             .collect();
+        member.binary_attachment_materials.next = beasts.get(&(slot as u8)).into_iter().flatten()
+            .filter(|card| matches!(card.saved_attachment, Some(SavedAttachment::Next(_))))
+            .map(|card| card.selection.materials.clone()).collect();
     }
 }
 
@@ -787,10 +799,18 @@ pub(crate) fn load_party_beasts(party: &Party) -> Result<PartyBeasts, String> {
         let cards = member
             .classic_attachments
             .iter()
-            .map(|data| classic_binary::read_classic_attachment(data, member.level))
-            .chain(member.next_attachments.iter().map(|raw| {
+            .enumerate()
+            .map(|(index,data)| {
+                let mut card = classic_binary::read_classic_attachment(data, member.level)?;
+                let materials = member.binary_attachment_materials.classic.get(index).cloned().flatten().unwrap_or_default();
+                super::card_play::bind_owned_materials(&mut card.selection, &materials);
+                Ok(card)
+            })
+            .chain(member.next_attachments.iter().enumerate().map(|(index,raw)| {
                 let mut input = raw.as_ref();
-                let (_, card) = read_beast_record(&mut input, 0)?;
+                let (_, mut card) = read_beast_record(&mut input, 0)?;
+                let materials = member.binary_attachment_materials.next.get(index).cloned().flatten().unwrap_or_default();
+                super::card_play::bind_owned_materials(&mut card.selection, &materials);
                 if !input.is_empty() || !card.attached {
                     return Err("invalid NEXT attachment".into());
                 }
@@ -824,6 +844,7 @@ pub(super) fn store_shared_card(
         if stack.id == incoming.id
             && stack.origin == incoming.origin
             && stack.next_wid == incoming.next_wid
+            && stack.materials == incoming.materials
             && stack.remaining_uses == incoming.remaining_uses
         {
             stack.quantity = stack

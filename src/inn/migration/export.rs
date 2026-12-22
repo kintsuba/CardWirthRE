@@ -176,9 +176,10 @@ impl Output {
         raw: &[u8],
         uses: Option<u32>,
         tag: &str,
+        materials: Option<&crate::event::owned_materials::MaterialSet>,
     ) -> Result<String, String> {
         let Some(data) = data else {
-            let xml = binary::convert(self, raw, tag, uses)?;
+            let xml = binary::convert(self, raw, tag, uses, materials)?;
             self.cards += 1;
             return Ok(xml);
         };
@@ -257,9 +258,9 @@ impl Output {
 
     fn bag(&mut self, path: &str, cards: &[BackpackCard]) -> Result<(), String> {
         for c in cards {
-            let (tag, data, raw, uses, count) = match c {
+            let (tag, data, raw, uses, count, materials) = match c {
                 BackpackCard::NextSkill(s) => {
-                    ("SkillCard", s.wsn.as_ref(), s.wid.as_ref(), None, 1)
+                    ("SkillCard", s.wsn.as_ref(), s.wid.as_ref(), None, 1, s.materials.as_ref())
                 }
                 BackpackCard::ClassicItem(i) => (
                     "ItemCard",
@@ -267,6 +268,7 @@ impl Output {
                     i.classic_wid.as_ref(),
                     i.remaining_uses,
                     i.quantity,
+                    i.materials.as_ref(),
                 ),
                 BackpackCard::ClassicBeast(i) => (
                     "BeastCard",
@@ -274,6 +276,7 @@ impl Output {
                     i.classic_wid.as_ref(),
                     i.remaining_uses,
                     i.quantity,
+                    i.materials.as_ref(),
                 ),
                 BackpackCard::NextItem(i) => (
                     "ItemCard",
@@ -281,13 +284,14 @@ impl Output {
                     i.next_wid.as_ref(),
                     i.remaining_uses,
                     i.quantity,
+                    i.materials.as_ref(),
                 ),
                 BackpackCard::NextBeast(i) => {
-                    ("BeastCard", None, i.next_wid.as_ref(), None, i.quantity)
+                    ("BeastCard", None, i.next_wid.as_ref(), None, i.quantity, i.materials.as_ref())
                 }
             };
             for _ in 0..count {
-                let xml = self.card(data, raw, uses, tag)?;
+                let xml = self.card(data, raw, uses, tag, materials)?;
                 self.put(
                     format!("{path}{tag}/C{:06}.xml", self.cards),
                     xml.into_bytes(),
@@ -332,30 +336,34 @@ impl Output {
             f.defense
         );
         for s in &m.skills {
-            xml.push_str(&self.card(s.wsn.as_ref(), &s.wid, None, "SkillCard")?);
+            xml.push_str(&self.card(s.wsn.as_ref(), &s.wid, None, "SkillCard", s.materials.as_ref())?);
         }
         xml.push_str("</SkillCards><ItemCards>");
         for item in &m.items {
-            let (data, raw, uses, quantity) = match item {
+            let (data, raw, uses, quantity, materials) = match item {
                 EquippedItem::Classic(i) => (
                     i.wsn.as_ref(),
                     i.classic_wid.as_ref(),
                     i.remaining_uses,
                     i.quantity,
+                    i.materials.as_ref(),
                 ),
-                EquippedItem::Next(i) => (None, i.next_wid.as_ref(), i.remaining_uses, i.quantity),
+                EquippedItem::Next(i) => (None, i.next_wid.as_ref(), i.remaining_uses, i.quantity, i.materials.as_ref()),
             };
             if quantity != 1 {
                 return Err("複数枚の所有カードには未対応です。".into());
             }
-            xml.push_str(&self.card(data, raw, uses, "ItemCard")?);
+            xml.push_str(&self.card(data, raw, uses, "ItemCard", materials)?);
         }
         xml.push_str("</ItemCards><BeastCards>");
-        for raw in m.classic_attachments.iter().chain(&m.next_attachments) {
-            xml.push_str(&self.card(None, raw, None, "BeastCard")?);
+        for (index,raw) in m.classic_attachments.iter().enumerate() {
+            xml.push_str(&self.card(None, raw, None, "BeastCard", m.binary_attachment_materials.classic.get(index).and_then(Option::as_ref))?);
+        }
+        for (index,raw) in m.next_attachments.iter().enumerate() {
+            xml.push_str(&self.card(None, raw, None, "BeastCard", m.binary_attachment_materials.next.get(index).and_then(Option::as_ref))?);
         }
         for b in &m.wsn_attachments {
-            xml.push_str(&self.card(b.wsn.as_ref(), &b.classic_wid, None, "BeastCard")?);
+            xml.push_str(&self.card(b.wsn.as_ref(), &b.classic_wid, None, "BeastCard", b.materials.as_ref())?);
         }
         xml.push_str("</BeastCards></Adventurer>");
         self.people += 1;

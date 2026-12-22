@@ -150,6 +150,7 @@ pub(super) fn read_next_cast_card(
         authored_by,
         description,
         selection: CardSelection {
+            materials: None,
             wsn: None,
             effect,
             events,
@@ -607,6 +608,7 @@ pub(super) fn read_beast_record(
             authored_by: None,
             description,
             selection: CardSelection {
+                materials: None,
                 wsn: None,
                 effect,
                 events,

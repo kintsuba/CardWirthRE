@@ -946,16 +946,43 @@ impl EventState {
     }
 
     pub(super) fn play_sound(&mut self, path: &str) {
-        if self.wsn_files.is_some() {
+        if let Some(materials) = self.owned_event_materials() {
+            let bytes = materials.get(path).map(<[u8]>::to_vec).or_else(||
+                crate::material::read_shared(path, crate::material::MaterialKind::Sound, 8 * 1024 * 1024).ok().flatten());
+            if let Some(bytes) = bytes {
+                self.embedded_sounds.push(json!({
+                    "before_sound_index": self.sounds.len(), "sound_bytes": bytes,
+                }));
+            }
+        } else if self.wsn_files.is_some() {
             self.emit_wsn_audio(&crate::wsn_audio::Audio::sound(path));
         } else {
             self.sounds.push(path.to_owned());
+            if !self.audio.is_empty() {
+                self.audio.push(crate::wsn_audio::Audio::sound(path));
+            }
         }
     }
 
     pub(super) fn play_music(&mut self, track: &str) {
-        self.music = track.to_owned();
-        self.bgm.push(track.to_owned());
+        let audio = crate::wsn_audio::Audio::bgm(crate::wsn_audio::Playback::bgm(track, 0));
+        if let Some(materials) = self.owned_event_materials() {
+            if let Some(resolved) = audio.with_material(materials) {
+                if self.audio.is_empty() {
+                    self.audio.extend(self.bgm.iter().map(|track| crate::wsn_audio::Audio::bgm(crate::wsn_audio::Playback::bgm(track, 0))));
+                    self.audio.extend(self.sounds.iter().map(|path| crate::wsn_audio::Audio::sound(path)));
+                }
+                self.music = track.to_owned();
+                self.emit_wsn_audio(&resolved);
+            }
+        } else {
+            self.music = track.to_owned();
+            if !self.audio.is_empty() || self.wsn_music.on_channel(0).has_material() {
+                self.emit_wsn_audio(&audio);
+            } else {
+                self.bgm.push(track.to_owned());
+            }
+        }
     }
 
     pub(super) fn elapse_party_time(&mut self) {
@@ -2478,6 +2505,7 @@ mod tests {
                 .map(|name| CombatCard {
                     authored_by: None,
                     selection: CardSelection {
+                        materials: None,
                         wsn: None,
                         effect: effect.clone(),
                         events: Vec::new(),

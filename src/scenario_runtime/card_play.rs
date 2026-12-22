@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct CardSelection {
+    pub(super) materials: Option<event::owned_materials::MaterialSet>,
     pub(super) effect: CardEffect,
     pub(super) wsn: Option<WsnCardScope>,
     pub(super) events: Vec<Roots>,
@@ -22,11 +23,16 @@ pub(super) struct WsnCardScope {
 }
 
 pub(super) fn bind_owned_materials(card: &mut CardSelection, materials: &event::owned_materials::MaterialSet) {
-    use event_effect::{CharacterMotion, EffectSound};
+    card.materials = Some(materials.clone());
     if let Some(scope) = &mut card.wsn {
         scope.materials = Some(materials.clone());
     }
-    for sound in [&mut card.effect.sound, &mut card.effect.effect_sound] {
+    bind_effect_materials(&mut card.effect, materials);
+}
+
+fn bind_effect_materials(effect: &mut CardEffect, materials: &event::owned_materials::MaterialSet) {
+    use event_effect::{CharacterMotion, EffectSound};
+    for sound in [&mut effect.sound, &mut effect.effect_sound] {
         if let Some(EffectSound::Path(path)) = sound {
             *sound = Some(match materials.get(path) {
                 Some(data) => EffectSound::Embedded(data.into()),
@@ -34,7 +40,7 @@ pub(super) fn bind_owned_materials(card: &mut CardSelection, materials: &event::
             });
         }
     }
-    if let Some(motions) = &mut card.effect.motions {
+    if let Some(motions) = &mut effect.motions {
         for motion in motions {
             if let CharacterMotion::Summon(beasts) = &mut motion.motion {
                 for beast in Rc::make_mut(beasts) {
@@ -43,6 +49,69 @@ pub(super) fn bind_owned_materials(card: &mut CardSelection, materials: &event::
             }
         }
     }
+}
+
+pub(crate) fn capture_binary_materials(directory: &Path, data: &[u8], kind: u8) -> Result<event::owned_materials::MaterialSet, String> {
+    let mut materials = event::owned_materials::MaterialSet::default();
+    let mut capture = |path: &str| materials.keep(path, |name, limit|
+        event::owned_materials::read_local(directory, name, limit));
+    if data.first() == Some(&kind) {
+        let card = classic_binary::read_card(&mut &data[..], kind, 1)?;
+        collect_card_materials(&card.selection.effect, &card.selection.events, &mut capture)?;
+    } else {
+        match kind {
+            3 => {
+                let definition = ItemUse::read(data)?;
+                collect_card_materials(&definition.effect, &definition.events, &mut capture)?;
+            }
+            5 => {
+                let definition = read_skill(data)?;
+                collect_card_materials(&definition.effect, &definition.events, &mut capture)?;
+            }
+            6 => {
+                let (_, card) = read_beast_record(&mut &data[..], 0)?;
+                collect_card_materials(&card.selection.effect, &card.selection.events, &mut capture)?;
+            }
+            _ => return Err("unknown retained card type".into()),
+        }
+    }
+    Ok(materials)
+}
+
+fn collect_card_materials(effect: &CardEffect, events: &[Roots], capture: &mut impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+    use event_effect::{CharacterMotion, EffectSound};
+    fn sound(sound: &Option<EffectSound>, capture: &mut impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+        if let Some(EffectSound::Path(path)) = sound { capture(path)?; }
+        Ok(())
+    }
+    fn motions(motions: &[event_effect::AttributedMotion], capture: &mut impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
+        for motion in motions {
+            if let CharacterMotion::Summon(beasts) = &motion.motion {
+                for beast in beasts.iter() {
+                    collect_card_materials(&beast.selection.effect, &beast.selection.events, capture)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    sound(&effect.sound, capture)?;
+    sound(&effect.effect_sound, capture)?;
+    if let Some(owned_motions) = &effect.motions { motions(owned_motions, capture)?; }
+    let mut stack: Vec<_> = events.iter().flat_map(|roots| roots.iter()).collect();
+    while let Some(node) = stack.pop() {
+        match &node.action {
+            Action::Message { portrait, .. } => capture(portrait)?,
+            Action::Music(path) | Action::Sound(path) => capture(path)?,
+            Action::WsnAudio(audio) => capture(&audio.playback.path)?,
+            Action::CharacterEffect { sound: cue, motions: embedded, .. } => {
+                sound(cue, capture)?;
+                motions(embedded, capture)?;
+            },
+            _ => (),
+        }
+        stack.extend(node.children.iter());
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -145,6 +214,7 @@ impl CombatCard {
 
 #[derive(Clone)]
 pub(super) struct CardActivation {
+    pub(super) materials: Option<event::owned_materials::MaterialSet>,
     actor: Selected,
     pub(super) targets: event_effect::EffectTargets,
     effect: CardEffect,
@@ -272,6 +342,8 @@ fn linked_wsn_revision(data: &event::WsnItem, origin: &Path) -> Result<Option<u6
 
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(super) struct SavedActivation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    materials: Option<event::owned_materials::MaterialSet>,
     source: CheckpointCard,
     actor: Selected,
     targets: event_effect::EffectTargets,
@@ -329,6 +401,7 @@ impl SavedActivation {
         };
         Ok(Self {
             source,
+            materials: card.materials.clone(),
             actor: card.actor,
             targets: card.targets.clone(),
             prior_selection: card.prior_selection,
@@ -394,7 +467,7 @@ impl SavedActivation {
         }
         self.source.verify_source()?;
         let level = state.card_status(self.actor)?.level;
-        let (effect, roots, mut scope) = match &self.source {
+        let (mut effect, roots, mut scope) = match &self.source {
             CheckpointCard::Item(item) => {
                 let def = ItemUse::for_equipped(item)?;
                 (def.effect, def.events.into_iter().next(), None)
@@ -415,6 +488,10 @@ impl SavedActivation {
                 (card.effect, card.events.into_iter().next(), card.wsn)
             }
         };
+        if let Some(materials) = &self.materials {
+            materials.validate()?;
+            bind_effect_materials(&mut effect, materials);
+        }
         effect.check_supported()?;
         let local = scope.as_mut().and_then(|scope| scope.local.as_mut());
         match (local, self.wsn_local) {
@@ -438,6 +515,7 @@ impl SavedActivation {
             _ => return Err("invalid active WSN card local variables".into()),
         }
         Ok(CardActivation {
+            materials: self.materials.or_else(|| scope.as_ref().and_then(|scope| scope.materials.clone())),
             actor: self.actor,
             targets: self.targets,
             effect,
@@ -568,7 +646,12 @@ impl EventState {
         }
         let definition = ItemUse::for_equipped(item)?;
         definition.check_available(item.remaining_uses())?;
+        let materials = match item {
+            EquippedItem::Classic(item) => item.materials.clone(),
+            EquippedItem::Next(item) => item.materials.clone(),
+        };
         Ok(CardSelection {
+            materials: Some(materials.unwrap_or_default()),
             wsn: None,
             effect: definition.effect,
             events: definition.events,
@@ -599,9 +682,12 @@ impl EventState {
             card.selection.effect.check_supported()?;
             return Ok(card.selection);
         }
-        let definition = read_skill(&skill.wid)?;
+        let mut definition = read_skill(&skill.wid)?;
+        let materials = skill.materials.clone().unwrap_or_default();
+        bind_effect_materials(&mut definition.effect, &materials);
         definition.effect.check_supported()?;
         Ok(CardSelection {
+            materials: Some(materials),
             wsn: None,
             effect: definition.effect,
             events: definition.events,
@@ -790,6 +876,7 @@ impl EventState {
         let next_source = self.next_card_source(actor, battle_card.or(field_card.as_ref()));
         let next_roots = next_source.as_ref().and(roots.clone());
         self.card_activation = Some(CardActivation {
+            materials: card.materials,
             wsn_scope: card.wsn,
             foreign_wsn,
             actor,
@@ -1206,6 +1293,7 @@ impl SkillDefinition {
         CombatCard {
             authored_by: None,
             selection: CardSelection {
+                materials: None,
                 wsn: None,
                 effect: self.effect.clone(),
                 events: self.events.clone(),
@@ -1277,7 +1365,9 @@ pub(super) fn read_stored_item(item: &BackpackItem) -> Result<CombatCard, String
         return wsn_content::read_owned_card(wsn, &item.origin, "ItemCard", 1);
     }
     let mut input = item.classic_wid.as_ref();
-    let card = classic_binary::read_card(&mut input, 3, 1)?;
+    let mut card = classic_binary::read_card(&mut input, 3, 1)?;
+    let materials = item.materials.clone().unwrap_or_default();
+    bind_owned_materials(&mut card.selection, &materials);
     if !input.is_empty() {
         return Err("unexpected data after classic item".into());
     }
@@ -1341,7 +1431,12 @@ impl ItemUse {
 
     pub(super) fn for_equipped(item: &EquippedItem) -> Result<Self, String> {
         match item {
-            EquippedItem::Next(item) => Self::read(&item.next_wid),
+            EquippedItem::Next(item) => {
+                let mut definition = Self::read(&item.next_wid)?;
+                let materials = item.materials.clone().unwrap_or_default();
+                bind_effect_materials(&mut definition.effect, &materials);
+                Ok(definition)
+            },
             EquippedItem::Classic(item) => Self::read_stored(item),
         }
     }

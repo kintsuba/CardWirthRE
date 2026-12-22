@@ -20,6 +20,7 @@ pub(super) fn card(
     let origin = root.to_owned();
     let card = if kind == 5 {
         BackpackCard::NextSkill(BackpackSkill {
+            materials: None,
             id,
             name,
             origin,
@@ -31,6 +32,7 @@ pub(super) fn card(
         })
     } else {
         let item = NextCardStack {
+            materials: None,
             id,
             name,
             quantity: 1,
@@ -156,6 +158,7 @@ pub(super) fn member(
             original_coupons,
         })),
         registration: None,
+        binary_attachment_materials: Default::default(),
         classic_attachments: vec![],
         wsn_attachments: vec![],
         classic_slot_coupons: Default::default(),

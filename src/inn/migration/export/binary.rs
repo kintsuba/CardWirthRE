@@ -13,6 +13,7 @@ struct Reader<'a> {
     input: &'a [u8],
     next: bool,
     name: String,
+    materials: Option<&'a crate::event::owned_materials::MaterialSet>,
 }
 
 fn choice(values: &'static [&'static str], index: u8) -> Result<&'static str, String> {
@@ -99,6 +100,18 @@ impl<'a> Reader<'a> {
         }
         // Py resolves skin sounds by basename. Never open paths supplied by a WID.
         let path = self.string()?;
+        if let Some(materials) = self.materials {
+            if let Some(bytes) = materials.get(&path) {
+                let ext = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).ok_or(UNSUPPORTED)?;
+                let key = format!("Material/S{:06}.{ext}", out.files.len());
+                out.put(key.clone(), bytes.to_vec())?;
+                return Ok(key);
+            }
+            if !matches!(path.as_str(), "" | "（なし）" | "（なし）.wav") &&
+                crate::material::read_shared(&path, crate::material::MaterialKind::Sound, 8 * 1024 * 1024)?.is_none() {
+                return Err(format!("カードの音声素材を復元できません: {path}"));
+            }
+        }
         match path.as_str() {
             "" | "（なし）" | "（なし）.wav" => Ok(String::new()),
             "." | ".." => Err(UNSUPPORTED.into()),
@@ -354,11 +367,13 @@ pub(super) fn convert(
     input: &[u8],
     tag: &str,
     remaining: Option<u32>,
+    materials: Option<&crate::event::owned_materials::MaterialSet>,
 ) -> Result<String, String> {
     let mut reader = Reader {
         input,
         next: input.starts_with(&[128, 7]),
         name: String::new(),
+        materials,
     };
     match reader.record(out, tag, remaining, 0) {
         Ok(xml) if reader.input.is_empty() => Ok(xml),

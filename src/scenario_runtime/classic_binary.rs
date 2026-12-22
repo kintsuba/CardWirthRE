@@ -433,6 +433,7 @@ pub(crate) fn read_inn_member(
         level,
         registration: None,
         aptitudes: Some(aptitudes),
+        binary_attachment_materials: Default::default(),
         classic_attachments,
         wsn_attachments: Vec::new(),
         next_attachments: Vec::new(),
@@ -645,6 +646,7 @@ pub(super) fn read_card_with_budget(
         authored_by,
         description,
         selection: CardSelection {
+            materials: None,
             wsn: None,
             effect,
             events,

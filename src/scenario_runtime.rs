@@ -67,6 +67,7 @@ pub(crate) use background::{
     read_classic_backgrounds, redisplay_backgrounds, replace_wsn_background, write_background_view,
     BackgroundCell, BackgroundContent, BackgroundVariables, ClassicBackgroundNames, WsnText,
 };
+pub(crate) use card_play::capture_binary_materials;
 pub(crate) use card_play::{
     classic_item_view, equipped_item_view, read_owned_skill, skill_status_view,
     stored_item_identity, validate_wsn_beast, SkillDefinition,
@@ -936,6 +937,7 @@ mod tests {
             Member {
                 source_profile: None,
                 classic_slot_coupons: Default::default(),
+                binary_attachment_materials: Default::default(),
                 classic_attachments: Vec::new(),
                 wsn_attachments: Vec::new(),
                 next_attachments: Vec::new(),
@@ -950,6 +952,7 @@ mod tests {
             Member {
                 source_profile: None,
                 classic_slot_coupons: Default::default(),
+                binary_attachment_materials: Default::default(),
                 classic_attachments: Vec::new(),
                 wsn_attachments: Vec::new(),
                 next_attachments: Vec::new(),

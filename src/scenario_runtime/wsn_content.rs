@@ -430,6 +430,7 @@ pub(super) fn read_card(
     Ok(CombatCard {
         authored_by: None,
         selection: CardSelection {
+            materials: None,
             wsn: Some(WsnCardScope {
                 scenario,
                 origin: None,
@@ -668,6 +669,7 @@ pub(super) fn load_owned_card(
     let name = text(props, "Name").to_owned();
     let (xml, materials) = event::owned_materials::capture_wsn(files, &xml)?;
     Ok(Some(BackpackItem {
+        materials: None,
         id,
         name,
         quantity: 1,
@@ -707,10 +709,24 @@ pub(super) fn read_owned_card(
         .then(|| Files::open(origin).ok())
         .flatten();
     let mut card = read_card(root, files.as_ref(), level, 0)?;
-    if let Some(materials) = &data.materials {
-        materials.validate()?;
-        super::card_play::bind_owned_materials(&mut card.selection, materials);
+    // A legacy card with no retained assets may still be playable, but must not
+    // borrow same-named assets from the unrelated running scenario.
+    let mut materials = data.materials.clone().unwrap_or_default();
+    if data.materials.is_none() {
+        if let Some(props) = child(root, "Property") {
+            let path = wsn::image_path(props);
+            if !data.image.is_empty() {
+                materials.keep(&path, |_, _| Ok(Some(data.image.to_vec())))?;
+            }
+        }
+        for layer in &data.image_layers {
+            if !layer.image.is_empty() {
+                materials.keep(&layer.path, |_, _| Ok(Some(layer.image.to_vec())))?;
+            }
+        }
     }
+    materials.validate()?;
+    super::card_play::bind_owned_materials(&mut card.selection, &materials);
     let scope = card.selection.wsn.as_mut().unwrap();
     if data.scenario.is_some() {
         scope.scenario.clone_from(&data.scenario);

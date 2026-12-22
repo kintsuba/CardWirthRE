@@ -38,6 +38,7 @@ pub(crate) fn owned(raw: &[u8], kind: u8, root: &Path) -> Result<BackpackCard, S
     let origin = root.to_owned();
     let card = match kind {
         5 => BackpackCard::NextSkill(BackpackSkill {
+            materials: None,
             id: id as u32,
             name,
             origin,
@@ -49,6 +50,7 @@ pub(crate) fn owned(raw: &[u8], kind: u8, root: &Path) -> Result<BackpackCard, S
         }),
         3 | 6 => {
             let item = BackpackItem {
+                materials: None,
                 id,
                 name,
                 origin,

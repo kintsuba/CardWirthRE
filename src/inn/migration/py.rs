@@ -253,6 +253,7 @@ fn card(n: Xml<'_>, files: &Files, origin: &Path) -> Result<BackpackCard, String
     let origin = origin.to_owned();
     let card = match n.tag_name().name() {
         "SkillCard" => BackpackCard::NextSkill(BackpackSkill {
+            materials: None,
             id: u32::try_from(id).map_err(|_| "技能IDが不正です。")?,
             name,
             origin,
@@ -264,6 +265,7 @@ fn card(n: Xml<'_>, files: &Files, origin: &Path) -> Result<BackpackCard, String
         }),
         "ItemCard" | "BeastCard" => {
             let item = BackpackItem {
+                materials: None,
                 id,
                 name,
                 quantity: 1,
@@ -364,6 +366,7 @@ fn person(
         source_profile: Some(source),
         aptitudes: Some(abilities(p, level)?),
         classic_slot_coupons: Default::default(),
+        binary_attachment_materials: Default::default(),
         classic_attachments: vec![],
         next_attachments: vec![],
         wsn_attachments: vec![],

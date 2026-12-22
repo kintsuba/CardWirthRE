@@ -23,6 +23,8 @@ pub(super) enum CardSource {
 #[derive(Deserialize, Serialize)]
 struct SavedCard {
     source: CardSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    materials: Option<event::owned_materials::MaterialSet>,
     uses: Option<u32>,
     limit: Option<u32>,
     attached: bool,
@@ -46,6 +48,7 @@ impl SavedCard {
         };
         Ok(Self {
             source,
+            materials: card.selection.materials.clone(),
             uses: card.uses,
             limit: card.limit,
             attached: card.attached,
@@ -120,6 +123,10 @@ impl SavedCard {
         {
             local.apply(&self.variables);
         }
+        if let Some(materials) = &self.materials {
+            materials.validate()?;
+            super::card_play::bind_owned_materials(&mut card.selection, materials);
+        }
         card.uses = self.uses;
         card.limit = self.limit;
         card.attached = self.attached;
@@ -134,6 +141,7 @@ pub(super) fn restore_activation_card(
 ) -> Result<CombatCard, String> {
     SavedCard {
         source,
+        materials: None,
         uses: None,
         limit: None,
         attached: false,
@@ -1323,7 +1331,7 @@ impl AreaBattlePause {
             session.advance(session.state.clone(), Vec::new())?
         };
         let state = &session.state;
-        if state.wsn_files.is_some() {
+        if state.wsn_files.is_some() || state.wsn_music.tracks().any(crate::wsn_audio::Playback::has_material) {
             view["audio"] = json!(state
                 .wsn_music
                 .tracks()
