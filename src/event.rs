@@ -1588,9 +1588,19 @@ impl Conversation {
                     if self.shows_message(node, text, scene, (inn_state, status))? =>
                 {
                     let members = inn_state.party.members.as_deref();
+                    // Py skips a message whose only talker is a selected card
+                    // when there is no selected card. Its path may be prefixed
+                    // with Material/ by the editor.
+                    if wsn && portrait.ends_with("??Card") && scene.wsn_selected_card.is_none() {
+                        continue;
+                    }
                     self.message_speaker = match portrait.as_str() {
                         "??Selected" => {
-                            if self.selected.is_none() {
+                            if self.selected.is_none()
+                                || (wsn && self.selected_slot().is_some_and(|slot| {
+                                    status.get(usize::from(slot)).is_some_and(|s| s.vanished)
+                                }))
+                            {
                                 self.selected = classic_random_member(status, members)
                                     .map(scenario_runtime::Selected::Party);
                             }

@@ -1006,7 +1006,13 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         result["selection_columns"] = json!(conversation.selection_columns());
         conversation.message_layout().add_to(&mut result);
     }
-    if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
+    if wsn && portrait.ends_with("??Card") {
+        result["portrait"] = json!("");
+        if let Some(image) = session.scene.wsn_selected_card.as_ref()
+            .and_then(|card| card.area_portrait(&session.scene, &session.inn_state.party)) {
+            result["portrait_image"] = json!(image);
+        }
+    } else if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
         let image = wsn::read_portrait(path, portrait)?;
         if !image.is_empty() {
             result["portrait_image"] = json!(image);

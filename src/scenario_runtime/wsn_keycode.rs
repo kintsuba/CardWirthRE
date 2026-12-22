@@ -38,6 +38,8 @@ pub(crate) struct WsnSelectedCard {
     pub(super) owner: Option<Selected>,
     pub(super) source: Option<BattleCard>,
     pub(super) backpack_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) portrait: Option<std::sync::Arc<[u8]>>,
 }
 
 impl WsnSelectedCard {
@@ -49,6 +51,7 @@ impl WsnSelectedCard {
             owner: None,
             source: None,
             backpack_index: None,
+            portrait: None,
         }
     }
 
@@ -78,6 +81,150 @@ impl WsnSelectedCard {
             codes.iter().map(|&code| code.to_owned()).collect(),
             Kind::Action,
         )
+    }
+
+    /// Resolve the selected header, not the currently selected adventurer
+    /// or a card with the same name in the running scenario.
+    pub(crate) fn area_portrait(&self, scene: &event::Scene, party: &Party) -> Option<Vec<u8>> {
+        if let Some(image) = &self.portrait {
+            return Some(image.to_vec());
+        }
+        if let Some(BattleCard::Action(id)) = &self.source {
+            return crate::material::read_shared_action_card(*id);
+        }
+        let files = scene.wsn_files.as_deref();
+        if let Some(Selected::Companion(id)) = self.owner {
+            let cast = &scene.companions.get(id)?.state;
+            return self.cast_portrait(cast, files);
+        }
+        self.party_portrait(party, &scene.party_beasts, files)
+    }
+
+    pub(super) fn party_portrait(
+        &self,
+        party: &Party,
+        beasts: &PartyBeasts,
+        files: Option<&crate::wsn::Files>,
+    ) -> Option<Vec<u8>> {
+        if let Some(index) = self.backpack_index {
+            return match party.backpack.get(index)? {
+                BackpackCard::ClassicItem(card) | BackpackCard::ClassicBeast(card)
+                    if card.name == self.name =>
+                {
+                    stored_portrait(card.wsn.as_ref(), &card.classic_wid)
+                }
+                BackpackCard::NextSkill(card) if card.name == self.name => {
+                    stored_portrait(card.wsn.as_ref(), &card.wid)
+                }
+                BackpackCard::NextItem(card) | BackpackCard::NextBeast(card)
+                    if card.name == self.name =>
+                {
+                    stored_portrait(None, &card.next_wid)
+                }
+                _ => None,
+            };
+        }
+        let Some(Selected::Party(owner)) = self.owner else {
+            return None;
+        };
+        let member = party.members.as_ref()?.get(usize::from(owner))?;
+        match self.source.as_ref()? {
+            BattleCard::Skill { slot, .. } => {
+                let card = member.skills.get(*slot as usize)?;
+                (card.name == self.name)
+                    .then(|| stored_portrait(card.wsn.as_ref(), &card.wid))
+                    .flatten()
+            }
+            BattleCard::Item { slot, .. } => {
+                let card = member.items.get(*slot as usize)?;
+                if card.name() != self.name {
+                    return None;
+                }
+                match card {
+                    EquippedItem::Classic(card) => {
+                        stored_portrait(card.wsn.as_ref(), &card.classic_wid)
+                    }
+                    EquippedItem::Next(card) => stored_portrait(None, &card.next_wid),
+                }
+            }
+            BattleCard::Beast { slot, .. } => {
+                let card = beasts.get(&owner)?.get(*slot as usize)?;
+                combat_portrait(card, &self.name, files)
+            }
+            BattleCard::Action(_) => None,
+        }
+    }
+
+    fn cast_portrait(
+        &self,
+        cast: &CastState,
+        files: Option<&crate::wsn::Files>,
+    ) -> Option<Vec<u8>> {
+        let source = self.source.as_ref()?;
+        let card = match source {
+            BattleCard::Beast { slot, .. } => cast.beasts.get(*slot as usize)?,
+            _ => cast.card(source)?,
+        };
+        combat_portrait(card, &self.name, files)
+    }
+}
+
+fn stored_portrait(wsn: Option<&event::WsnItem>, raw: &[u8]) -> Option<Vec<u8>> {
+    if let Some(wsn) = wsn {
+        return (!wsn.image.is_empty() && wsn.image.len() <= scenario::MAX_IMAGE_BYTES)
+            .then(|| wsn.image.to_vec());
+    }
+    let mut fields = raw.get(if raw.starts_with(&[0x80, 7]) { 3 } else { 1 }..)?;
+    let bytes = read_field(&mut fields, "selected card portrait").ok()?;
+    (!bytes.is_empty() && bytes.len() <= scenario::MAX_IMAGE_BYTES).then(|| bytes.to_vec())
+}
+
+fn combat_portrait(
+    card: &CombatCard,
+    name: &str,
+    files: Option<&crate::wsn::Files>,
+) -> Option<Vec<u8>> {
+    if card.selection.name != name {
+        return None;
+    }
+    if let Some(SavedAttachment::Wsn(item)) = &card.saved_attachment {
+        return stored_portrait(item.wsn.as_ref(), &item.classic_wid);
+    }
+    match card.checkpoint_source.as_ref()? {
+        CardSource::Wsn { xml, .. } => {
+            let doc = crate::wsn::parse(xml, "selected card portrait").ok()?;
+            let property = crate::wsn::child(doc.root_element(), "Property")?;
+            let image = crate::wsn::image(files?, &crate::wsn::image_path(property)).ok()?;
+            (!image.is_empty()).then_some(image)
+        }
+        CardSource::Cast { data, .. }
+        | CardSource::Beast { data, .. }
+        | CardSource::ClassicCard { data, .. }
+        | CardSource::ClassicAttachment(data) => stored_portrait(None, data),
+        CardSource::Skill(data) => stored_portrait(None, data),
+    }
+}
+
+impl EventState {
+    pub(super) fn selected_card_portrait(&mut self) -> Option<Vec<u8>> {
+        let card = self.wsn_selected_card.clone()?;
+        self.card_portrait(&card)
+    }
+
+    pub(super) fn card_portrait(&mut self, card: &WsnSelectedCard) -> Option<Vec<u8>> {
+        if let Some(image) = &card.portrait {
+            return Some(image.to_vec());
+        }
+        if let Some(BattleCard::Action(id)) = &card.source {
+            return crate::material::read_shared_action_card(*id);
+        }
+        let files = self.wsn_files.clone();
+        match card.owner {
+            Some(owner @ (Selected::Companion(_) | Selected::Enemy(_))) => {
+                card.cast_portrait(self.cast_state(owner).ok()?, files.as_deref())
+            }
+            _ => card.party_portrait(&self.inn_state.party, &self.party_beasts, files.as_deref()),
+        }
     }
 }
 
@@ -216,7 +363,10 @@ impl EventState {
             .flatten();
         let result = keycode_branch(self, branch, selected, card.as_ref())?;
         result.member.apply_to(&mut self.selected);
-        if let Some(card) = result.card {
+        if let Some(mut card) = result.card {
+            if card.portrait.is_none() {
+                card.portrait = self.card_portrait(&card).map(Into::into);
+            }
             self.wsn_selected_card = Some(card);
         }
         Ok(result.found)

@@ -5,6 +5,7 @@ use crate::event_commands;
 
 enum Portrait<'a> {
     Image(&'a str),
+    Card(Vec<u8>),
     PartyMember(u8),
     Enemy(usize),
     Companion(u32),
@@ -1141,7 +1142,9 @@ impl EventState {
                     columns,
                     layout,
                 } => {
-                    let portrait = self.message_portrait(portrait);
+                    let Some(portrait) = self.message_portrait(portrait) else {
+                        continue;
+                    };
                     if let Some(outcome) = self.message(&node, text, portrait, *columns, *layout)? {
                         return Ok(outcome);
                     }
@@ -1253,23 +1256,40 @@ impl EventState {
             .map(Continuation::Node))
     }
 
-    fn message_portrait<'a>(&mut self, path: &'a str) -> Portrait<'a> {
+    fn message_portrait<'a>(&mut self, path: &'a str) -> Option<Portrait<'a>> {
+        let wsn = self.wsn_files.is_some() || self.foreign_card();
+        if wsn && path.ends_with("??Card") {
+            // A card may have been selected by a keycode branch, rather than
+            // being the card whose event is running. Use that exact card.
+            self.wsn_selected_card.as_ref()?;
+            return Some(Portrait::Card(
+                self.selected_card_portrait().unwrap_or_default(),
+            ));
+        }
         let speaker = match path {
             "??Selected" => {
-                if self.selected.is_none() {
+                if self.selected.is_none()
+                    || (wsn
+                        && self
+                            .selected
+                            .is_some_and(|card| self.fighter_vanished(card)))
+                {
                     self.selected = self.random_party_member(None);
                 }
                 self.selected
             }
-            "??Random" if self.wsn_files.is_some() => {
+            "??Random" if wsn => {
                 event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
                     .map(Selected::Party)
             }
             "??Random" => self.random_party_member(None),
             "??Unselected" => self.random_party_member(self.selected),
-            _ => return Portrait::Image(path),
+            _ => return Some(Portrait::Image(path)),
         };
-        speaker.map_or(Portrait::Image(""), Portrait::from)
+        if wsn && path == "??Unselected" && speaker.is_none() {
+            return None;
+        }
+        Some(speaker.map_or(Portrait::Image(""), Portrait::from))
     }
 
     fn message(
@@ -1331,6 +1351,11 @@ impl EventState {
                     if !image.is_empty() {
                         view["portrait_image"] = json!(image);
                     }
+                }
+            }
+            Portrait::Card(image) => {
+                if !image.is_empty() {
+                    view["portrait_image"] = json!(image);
                 }
             }
             Portrait::PartyMember(slot) => view["speaker_slot"] = json!(slot),
