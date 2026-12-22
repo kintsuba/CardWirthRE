@@ -343,8 +343,47 @@ impl MaterialRoots {
                 }
             }
         }
+        // Black/White are standard 4x4 solid-color Table images in Classic/Py.
+        // Supply equivalent pixels without distributing original art. Real files
+        // (including a user's customized skin) always take priority.
+        if kind == MaterialKind::Image && path.components().count() == 1 {
+            let shade = match stem.to_ascii_lowercase().as_str() {
+                "black" => Some(0),
+                "white" => Some(255),
+                _ => None,
+            };
+            if let Some(shade) = shade {
+                let bytes = solid_table_bmp(shade);
+                if bytes.len() > limit {
+                    return Err("material resource exceeds byte limit".into());
+                }
+                return Ok(Some(MaterialData {
+                    bytes,
+                    extension: "bmp".into(),
+                    file_path: None,
+                }));
+            }
+        }
         Ok(None)
     }
+}
+
+fn solid_table_bmp(shade: u8) -> Vec<u8> {
+    // BITMAPFILEHEADER + BITMAPINFOHEADER, 4x4 BGR24 (12 bytes per row).
+    const HEADER: usize = 54;
+    const PIXELS: usize = 4 * 4 * 3;
+    let mut bytes = vec![0; HEADER + PIXELS];
+    bytes[0..2].copy_from_slice(b"BM");
+    bytes[2..6].copy_from_slice(&((HEADER + PIXELS) as u32).to_le_bytes());
+    bytes[10..14].copy_from_slice(&(HEADER as u32).to_le_bytes());
+    bytes[14..18].copy_from_slice(&40u32.to_le_bytes());
+    bytes[18..22].copy_from_slice(&4i32.to_le_bytes());
+    bytes[22..26].copy_from_slice(&4i32.to_le_bytes());
+    bytes[26..28].copy_from_slice(&1u16.to_le_bytes());
+    bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
+    bytes[34..38].copy_from_slice(&(PIXELS as u32).to_le_bytes());
+    bytes[HEADER..].fill(shade);
+    bytes
 }
 
 /// Reject traversal (including otherwise-normalizable parents), absolute/UNC,
@@ -743,6 +782,25 @@ mod tests {
     }
 
     #[test]
+    fn built_in_solid_tables_are_exact_bounded_and_do_not_hide_other_missing_files() {
+        let roots = MaterialRoots { selected: None, bundled: None };
+        for (name, shade) in [("Black.bmp", 0), ("wHiTe.PNG", 255)] {
+            let image = roots.read_shared(name, MaterialKind::Image, 102).unwrap().unwrap();
+            assert_eq!(image.extension, "bmp");
+            assert_eq!(&image.bytes[0..2], b"BM");
+            assert_eq!(&image.bytes[18..26], &[4, 0, 0, 0, 4, 0, 0, 0]);
+            assert_eq!(&image.bytes[54..], &[shade; 48]);
+            assert!(image.file_path.is_none());
+            assert!(roots.read_shared(name, MaterialKind::Image, 101).is_err());
+        }
+        for name in ["Unknown.bmp", "folder/Black.bmp"] {
+            assert!(roots.read_shared(name, MaterialKind::Image, 102).unwrap().is_none());
+        }
+        assert!(roots.read_shared("../White.bmp", MaterialKind::Image, 102).is_err());
+        assert!(roots.read_shared("Black.wav", MaterialKind::Wave, 102).unwrap().is_none());
+    }
+
+    #[test]
     fn shared_type_order_alternate_extensions_and_limits() {
         let root = std::env::temp_dir().join(format!("reiwa-material-test-{}", std::process::id()));
         let selected = root.join("selected");
@@ -758,6 +816,7 @@ mod tests {
         fs::create_dir_all(bundled.join("ClassicTable")).unwrap();
         fs::create_dir_all(bundled.join("ClassicAudio")).unwrap();
         fs::write(selected.join("Data/Table/Frame.png"), b"selected").unwrap();
+        fs::write(selected.join("Data/Table/Black.bmp"), b"skin black").unwrap();
         fs::write(bundled.join("ClassicTable/Frame.bmp"), b"bundle").unwrap();
         fs::write(selected.join("Data/Midi/Frame.mid"), b"music").unwrap();
         fs::write(selected.join("Data/Wave/Frame.wav"), b"sound").unwrap();
@@ -778,6 +837,7 @@ mod tests {
             resolve("unused/Frame.bmp", MaterialKind::Image),
             b"selected"
         );
+        assert_eq!(resolve("Black.bmp", MaterialKind::Image), b"skin black");
         assert_eq!(resolve("Frame.wav", MaterialKind::Music), b"music");
         assert_eq!(resolve("Frame.mid", MaterialKind::Sound), b"sound");
         assert_eq!(resolve("Extra.bmp", MaterialKind::Image), b"pack");

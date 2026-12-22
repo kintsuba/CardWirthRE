@@ -135,6 +135,20 @@ transparent=0
             _, escaped_link = engine_requests(start, get("material/link-fallback.jpy1"))
             assert "outside its material directory" in escaped_link.get("error", ""), escaped_link
         if os.name == "nt":
+            # Original Table Black/White are plain 4x4 solid images. A portable
+            # engine must render these even without a selected Original/Py skin.
+            (material / "standard-tables.jpy1").write_text(
+                "[init]\nbackwidth=2\nbackheight=1\nbackcolor=red\n"
+                "[Black]\nfilename=Black.bmp\ndirtype=2\nwidth=1\nheight=1\ntransparent=0\n"
+                "[White]\nfilename=White.bmp\ndirtype=2\nwidth=1\nheight=1\nposition=1,0\ntransparent=0\n",
+                encoding="ascii")
+            old_root = os.environ.pop("CARDWIRTH_MATERIAL_ROOT", None)
+            try:
+                _, tables = engine_requests(start, get("material/standard-tables.jpy1"))
+            finally:
+                if old_root is not None:
+                    os.environ["CARDWIRTH_MATERIAL_ROOT"] = old_root
+            assert png_pixels(tables) == [[(0, 0, 0, 255), (255, 255, 255, 255)]]
             # A 2x1 RGB source with red, green. Upper-left colorkey must reveal the background.
             data = struct.pack("<2sIHHI", b"BM", 62, 0, 0, 54)
             data += struct.pack("<IiiHHIIiiII", 40, 2, 1, 1, 24, 0, 8, 0, 0, 0, 0)
