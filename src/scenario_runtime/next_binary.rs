@@ -787,6 +787,7 @@ fn read_action(
             Action::Message {
                 text: message,
                 portrait,
+                layers: Vec::new(),
                 columns,
                 layout: event::MessageLayout::default(),
             }

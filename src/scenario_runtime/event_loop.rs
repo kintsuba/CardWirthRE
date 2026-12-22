@@ -6,6 +6,7 @@ use crate::event_commands;
 enum Portrait<'a> {
     Image(&'a str),
     Card(Vec<u8>),
+    Layers(Vec<Value>, Option<event::talk_portraits::Source>),
     PartyMember(u8),
     Enemy(usize),
     Companion(u32),
@@ -1139,10 +1140,16 @@ impl EventState {
                 Action::Message {
                     text,
                     portrait,
+                    layers,
                     columns,
                     layout,
                 } => {
-                    let Some(portrait) = self.message_portrait(portrait) else {
+                    let composed = if layers.is_empty() {
+                        self.message_portrait(portrait)
+                    } else {
+                        self.message_portraits(layers)?
+                    };
+                    let Some(portrait) = composed else {
                         continue;
                     };
                     if let Some(outcome) = self.message(&node, text, portrait, *columns, *layout)? {
@@ -1292,22 +1299,95 @@ impl EventState {
         Some(speaker.map_or(Portrait::Image(""), Portrait::from))
     }
 
+    fn message_portraits<'a>(
+        &mut self,
+        layers: &'a [event::talk_portraits::Spec],
+    ) -> Result<Option<Portrait<'a>>, String> {
+        use event::talk_portraits::Source;
+        let mut views = Vec::new();
+        let mut first = None;
+        let mut total = 0usize;
+        for spec in layers {
+            let Some(portrait) = self.message_portrait(spec.token()) else {
+                continue;
+            };
+            let (source, image, slot) = match portrait {
+                Portrait::Image(path) if path.is_empty() => continue,
+                Portrait::Image(path) => (
+                    Source::Static,
+                    self.event_portrait_image(path)?.unwrap_or_default(),
+                    None,
+                ),
+                Portrait::PartyMember(slot) => (
+                    Source::Character(Selected::Party(slot)),
+                    Vec::new(),
+                    Some(slot),
+                ),
+                Portrait::Enemy(id) => {
+                    let enemy = self
+                        .battle
+                        .as_ref()
+                        .and_then(|battle| battle.enemies.get(id));
+                    (
+                        Source::Character(Selected::Enemy(id)),
+                        enemy.map(|e| e.image.to_vec()).unwrap_or_default(),
+                        enemy.and_then(|e| e.portrait_slot),
+                    )
+                }
+                Portrait::Companion(id) => {
+                    let image = self
+                        .wsn_files
+                        .as_deref()
+                        .map(|files| event::talk_portraits::cast_image(files, id))
+                        .transpose()?
+                        .unwrap_or_default();
+                    (Source::Character(Selected::Companion(id)), image, None)
+                }
+                Portrait::Card(image) => (Source::Card, image, None),
+                Portrait::Layers(..) => unreachable!("nested portrait layers"),
+            };
+            if matches!(source, Source::Character(_) | Source::Card) {
+                first.get_or_insert(source);
+            }
+            total = total.saturating_add(image.len());
+            if total > event::talk_portraits::MAX_BYTES {
+                return Err("WSN message portrait bytes exceed supported limit".into());
+            }
+            views.push(spec.view(source, image, slot));
+        }
+        if views.is_empty() && layers.iter().any(|spec| matches!(spec.token(), "??Random" | "??Selected")) {
+            return Ok(Some(Portrait::Image("")));
+        }
+        Ok((!views.is_empty()).then_some(Portrait::Layers(views, first)))
+    }
+
     pub(super) fn owned_event_materials(&self) -> Option<&event::owned_materials::MaterialSet> {
-        if self.scenario_ignition { return None }
-        self.card_activation.as_ref()?.wsn_scope.as_ref()?.materials.as_ref()
+        if self.scenario_ignition {
+            return None;
+        }
+        let card = self.card_activation.as_ref()?;
+        card.materials.as_ref().or_else(|| card.wsn_scope.as_ref()?.materials.as_ref())
     }
 
     // Some(empty) explicitly means an owned card's material was absent.
     // Only None allows the client to resolve against the current scenario.
     fn event_portrait_image(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
-        if path.is_empty() { return Ok(None) }
+        if path.is_empty() {
+            return Ok(None);
+        }
         if let Some(materials) = self.owned_event_materials() {
             return match materials.get(path) {
                 Some(data) => Ok(Some(data.to_vec())),
-                None => Ok(Some(crate::material::read_shared_image(path, scenario::MAX_IMAGE_BYTES)?.unwrap_or_default())),
+                None => Ok(Some(
+                    crate::material::read_shared_image(path, scenario::MAX_IMAGE_BYTES)?
+                        .unwrap_or_default(),
+                )),
             };
         }
-        self.wsn_files.as_deref().map(|scenario| crate::wsn::read_portrait(scenario, path)).transpose()
+        self.wsn_files
+            .as_deref()
+            .map(|scenario| crate::wsn::read_portrait(scenario, path))
+            .transpose()
     }
 
     fn message(
@@ -1376,6 +1456,22 @@ impl EventState {
             Portrait::Card(image) => {
                 if !image.is_empty() {
                     view["portrait_image"] = json!(image);
+                }
+                if let Some(card) = &self.wsn_selected_card {
+                    view["speaker_card_name"] = json!(card.name);
+                }
+            }
+            Portrait::Layers(layers, speaker) => {
+                use event::talk_portraits::Source;
+                view["portrait_layers"] = json!(layers);
+                match speaker {
+                    Some(Source::Character(Selected::Party(slot))) => view["speaker_slot"] = json!(slot),
+                    Some(Source::Character(Selected::Enemy(id))) => view["speaker_enemy_id"] = json!(id),
+                    Some(Source::Character(Selected::Companion(id))) => view["speaker_companion_id"] = json!(id),
+                    Some(Source::Card) => if let Some(card) = &self.wsn_selected_card {
+                        view["speaker_card_name"] = json!(card.name);
+                    },
+                    _ => (),
                 }
             }
             Portrait::PartyMember(slot) => view["speaker_slot"] = json!(slot),

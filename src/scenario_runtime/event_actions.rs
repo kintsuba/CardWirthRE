@@ -47,6 +47,7 @@ fn convert_action(node: &event::Node) -> Action {
         Kind::Message(text, portrait) => Action::Message {
             text: text.clone(),
             portrait: portrait.clone(),
+            layers: node.message_layers.clone(),
             columns: node.selection_columns,
             layout: node.message_layout,
         },

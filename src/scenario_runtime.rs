@@ -196,6 +196,7 @@ enum Action {
     Message {
         text: String,
         portrait: String,
+        layers: Vec<event::talk_portraits::Spec>,
         columns: u32,
         layout: event::MessageLayout,
     },
@@ -741,6 +742,7 @@ mod tests {
         let message = |text: &str| Action::Message {
             text: text.into(),
             portrait: String::new(),
+            layers: Vec::new(),
             columns: 1,
             layout: event::MessageLayout::default(),
         };

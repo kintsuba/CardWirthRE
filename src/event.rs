@@ -12,6 +12,7 @@ use crate::inn::InnState;
 use crate::scenario::{ClassicStep, Flag};
 use crate::scenario_runtime::{self, BackgroundCell};
 use crate::skill::{half_aptitude, Enhancement, LifeStatus, MemberStatus, TimedCondition};
+pub(crate) mod talk_portraits;
 
 #[derive(Clone)]
 pub struct Conversation {
@@ -22,6 +23,7 @@ pub struct Conversation {
     selected: Option<scenario_runtime::Selected>,
     dialogue_line: Option<(u8, usize)>,
     message_speaker: Option<u8>,
+    message_talkers: Vec<talk_portraits::Source>,
     member_selection: Option<Vec<u8>>,
     skill_learning: Option<scenario_runtime::SkillLearning>,
     pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>)>,
@@ -86,6 +88,8 @@ pub(crate) struct ConversationPause {
     jump_depth: usize,
     dialogue_line: Option<(u8, usize)>,
     message_speaker: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    message_talkers: Vec<talk_portraits::Source>,
     member_selection: Option<Vec<u8>>,
     #[serde(default)]
     skill_learning: Option<scenario_runtime::SkillLearning>,
@@ -127,6 +131,7 @@ impl Conversation {
             jump_depth: self.jump_depth,
             dialogue_line: self.dialogue_line,
             message_speaker: self.message_speaker,
+            message_talkers: self.message_talkers.clone(),
             member_selection: self.member_selection.clone(),
             skill_learning: self.skill_learning.clone(),
         }))
@@ -188,6 +193,15 @@ impl ConversationPause {
         if !valid || self.message_speaker.is_some_and(|slot| !slot_valid(slot)) {
             return Err("invalid pending conversation state".into());
         }
+        if !self.message_talkers.is_empty()
+            && !talk_portraits::valid_sources(
+                &node.message_layers,
+                &self.message_talkers,
+                status.len(),
+            )
+        {
+            return Err("invalid paused message portraits".into());
+        }
         let returns = self
             .returns
             .into_iter()
@@ -205,6 +219,7 @@ impl ConversationPause {
         conversation.jump_depth = self.jump_depth;
         conversation.dialogue_line = self.dialogue_line;
         conversation.message_speaker = self.message_speaker;
+        conversation.message_talkers = self.message_talkers;
         conversation.member_selection = self.member_selection;
         conversation.skill_learning = self.skill_learning;
         Ok(conversation)
@@ -652,6 +667,7 @@ pub(crate) struct Node {
     pub(crate) children: Vec<usize>,
     pub(crate) selection_columns: u32,
     pub(crate) message_layout: MessageLayout,
+    pub(crate) message_layers: Vec<talk_portraits::Spec>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, serde::Serialize)]
@@ -1176,6 +1192,7 @@ impl Conversation {
     pub fn message(&self) -> Option<(&str, &str)> {
         let node = &self.tree.nodes[self.current?];
         match &node.kind {
+            Kind::Message(text, _) if !self.message_talkers.is_empty() => Some((text, "")),
             Kind::Message(text, portrait) => match portrait.as_str() {
                 "??Selected" | "??Random" | "??Unselected" => Some((text, "")),
                 _ => Some((text, portrait)),
@@ -1192,6 +1209,53 @@ impl Conversation {
         self.dialogue_line
             .map(|(slot, _)| slot)
             .or(self.message_speaker)
+    }
+
+    pub(crate) fn message_first_talker(&self) -> Option<talk_portraits::Source> {
+        self.message_talkers.iter().copied().find(|source| matches!(source,
+            talk_portraits::Source::Character(_) | talk_portraits::Source::Card))
+    }
+
+    pub(crate) fn message_layer_view(
+        &self,
+        scene: &Scene,
+        party: &Party,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        use talk_portraits::Source;
+        let Some(node) = self.current.and_then(|id| self.tree.nodes.get(id)) else {
+            return Ok(Vec::new());
+        };
+        let Some(files) = scene.wsn_files.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let mut result = Vec::new();
+        let mut total = 0usize;
+        for (spec, source) in node.message_layers.iter().zip(&self.message_talkers) {
+            let (image, slot) = match source {
+                Source::Static => (crate::wsn::read_portrait(files, &spec.path)?, None),
+                Source::Character(scenario_runtime::Selected::Party(slot)) => {
+                    (Vec::new(), Some(*slot))
+                }
+                Source::Character(scenario_runtime::Selected::Companion(id)) => {
+                    (talk_portraits::cast_image(files, *id)?, None)
+                }
+                Source::Card => (
+                    scene
+                        .wsn_selected_card
+                        .as_ref()
+                        .and_then(|c| c.area_portrait(scene, party))
+                        .unwrap_or_default(),
+                    None,
+                ),
+                _ => continue,
+            };
+            total = total.saturating_add(image.len());
+            if total > talk_portraits::MAX_BYTES {
+                return Err("WSN message portrait bytes exceed supported limit".into());
+            }
+            result.push(spec.view(*source, image, slot));
+        }
+        Ok(result)
     }
 
     pub(crate) fn message_layout(&self) -> MessageLayout {
@@ -1566,6 +1630,7 @@ impl Conversation {
         self.current = None;
         self.dialogue_line = None;
         self.message_speaker = None;
+        self.message_talkers.clear();
         self.member_selection = None;
         self.skill_learning = None;
         let wsn = scene.wsn_files.is_some();
@@ -1594,6 +1659,60 @@ impl Conversation {
                     if self.shows_message(node, text, scene, (inn_state, status))? =>
                 {
                     let members = inn_state.party.members.as_deref();
+                    if !node.message_layers.is_empty() {
+                        use scenario_runtime::Selected;
+                        use talk_portraits::Source;
+                        let mut talkers = Vec::new();
+                        for spec in &node.message_layers {
+                            let selected = self.selected.filter(|target| match target {
+                                Selected::Party(slot) => {
+                                    status.get(usize::from(*slot)).is_some_and(|s| !s.vanished)
+                                }
+                                Selected::Companion(id) => {
+                                    scene.companions.selected_status(*id).is_some()
+                                }
+                                _ => false,
+                            });
+                            let choice = match spec.token() {
+                                "??Selected" => {
+                                    self.selected = selected.or_else(|| {
+                                        classic_random_member(status, members).map(Selected::Party)
+                                    });
+                                    self.selected
+                                        .map(Source::Character)
+                                        .unwrap_or(Source::Missing)
+                                }
+                                "??Random" => classic_random_member(status, members)
+                                    .map(|slot| Source::Character(Selected::Party(slot)))
+                                    .unwrap_or(Source::Missing),
+                                "??Unselected" => classic_random_member_except(
+                                    status,
+                                    members,
+                                    selected.and_then(|s| match s {
+                                        Selected::Party(slot) => Some(slot),
+                                        _ => None,
+                                    }),
+                                )
+                                .map(|slot| Source::Character(Selected::Party(slot)))
+                                .unwrap_or(Source::Missing),
+                                "??Card" if scene.wsn_selected_card.is_some() => Source::Card,
+                                "??Card" => Source::Missing,
+                                _ => Source::Static,
+                            };
+                            talkers.push(choice);
+                        }
+                        if talkers.iter().all(|s| matches!(s, Source::Missing))
+                            && !node.message_layers.iter().any(|spec| matches!(spec.token(), "??Random" | "??Selected")) {
+                            continue;
+                        }
+                        self.message_speaker = talkers.iter().find_map(|s| match s {
+                            Source::Character(Selected::Party(slot)) => Some(*slot),
+                            _ => None,
+                        });
+                        self.message_talkers = talkers;
+                        self.current = Some(id);
+                        return Ok(());
+                    }
                     // Py skips a message whose only talker is a selected card
                     // when there is no selected card. Its path may be prefixed
                     // with Material/ by the editor.
@@ -3178,6 +3297,7 @@ fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
         selected: None,
         dialogue_line: None,
         message_speaker: None,
+        message_talkers: Vec::new(),
         member_selection: None,
         skill_learning: None,
         pending_effect: None,
@@ -3503,6 +3623,7 @@ fn read_node(
             children: current.children,
             selection_columns: 1,
             message_layout: MessageLayout::default(),
+            message_layers: Vec::new(),
         });
         let Some(parent) = parents.pop() else {
             return Ok(id);

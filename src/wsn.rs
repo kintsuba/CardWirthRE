@@ -973,6 +973,16 @@ fn content(
         children,
         selection_columns,
         message_layout,
+        message_layers: if xml.has_tag_name("Talk") && xml.attribute("type") == Some("Message") {
+            let specs = event::talk_portraits::specs(xml)?;
+            if event::talk_portraits::needs_layers(&specs) {
+                specs
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        },
     });
     Ok(id)
 }
@@ -1170,11 +1180,11 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             },
         ),
         ("Talk", "Message") => {
-            let portrait = if child(xml, "ImagePaths").is_some() {
-                image_path(xml)
-            } else {
-                attr("path").replace('\\', "/")
-            };
+            let portrait = event::talk_portraits::specs(xml)?
+                .into_iter()
+                .next()
+                .map(|spec| spec.path)
+                .unwrap_or_default();
             let text = display_text(text(xml, "Text"));
             crate::event::message_kind(text, portrait)
         }

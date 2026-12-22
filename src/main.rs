@@ -919,8 +919,17 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
                 .companions
                 .name(conversation.selected_companion()?)
         });
-    let speaker_name = speaker.and_then(member_name);
     let wsn_path = session.scene.wsn_files.as_deref();
+    let first_talker = conversation.message_first_talker();
+    let speaker_card = wsn_path.is_some()
+        && (portrait.ends_with("??Card") || matches!(first_talker, Some(event::talk_portraits::Source::Card)));
+    let speaker_name = if speaker_card {
+        session.scene.wsn_selected_card.as_ref().map(|card| card.name.as_str())
+    } else if let Some(event::talk_portraits::Source::Character(scenario_runtime::Selected::Companion(id))) = first_talker {
+        session.scene.companions.name(id)
+    } else {
+        speaker.and_then(member_name)
+    };
     let wsn = wsn_path.is_some();
     let old_palette = session.scene.compatibility.old_dialogue_palette && !wsn;
     let random = std::cell::OnceCell::new();
@@ -1010,10 +1019,17 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         result["selection_columns"] = json!(conversation.selection_columns());
         conversation.message_layout().add_to(&mut result);
     }
-    if wsn && portrait.ends_with("??Card") {
+    let layers = conversation.message_layer_view(&session.scene, &session.inn_state.party)?;
+    if !layers.is_empty() {
+        result["portrait_layers"] = json!(layers);
+    } else if wsn && portrait.ends_with("??Card") {
         result["portrait"] = json!("");
-        if let Some(image) = session.scene.wsn_selected_card.as_ref()
-            .and_then(|card| card.area_portrait(&session.scene, &session.inn_state.party)) {
+        if let Some(image) = session
+            .scene
+            .wsn_selected_card
+            .as_ref()
+            .and_then(|card| card.area_portrait(&session.scene, &session.inn_state.party))
+        {
             result["portrait_image"] = json!(image);
         }
     } else if let Some(path) = wsn_path.filter(|_| !portrait.is_empty()) {
@@ -1024,6 +1040,9 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
     }
     if let Some(speaker) = speaker {
         result["speaker_slot"] = json!(speaker);
+    }
+    if speaker_card {
+        result["speaker_card_name"] = json!(speaker_name);
     }
     Ok(result)
 }
@@ -1056,9 +1075,9 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
         .as_str()
         .filter(|_| result["phase"] == "message")
     {
-        let speaker_name = result["speaker_slot"]
+        let speaker_name = result["speaker_card_name"].as_str().or_else(|| result["speaker_slot"]
             .as_u64()
-            .and_then(|slot| session.member_name(slot as usize))
+            .and_then(|slot| session.member_name(slot as usize)))
             .or_else(|| {
                 result["speaker_enemy_id"]
                     .as_u64()
