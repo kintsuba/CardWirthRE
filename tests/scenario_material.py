@@ -97,9 +97,8 @@ def main():
                 encoded.writestr("example/" + name, data)
         check_scenario(archive)
         classic = root / "classic"
-        classic.mkdir()
         write_summary(classic, 40000, "Material test")
-        write_classic_area(classic, message("Test"))
+        write_classic_area(classic, message("", "Test"))
         (classic / "Material").mkdir()
         (classic / "Material/Collision.bmp").write_bytes(LOCAL)
         check_scenario(classic / "Summary.wsm")
