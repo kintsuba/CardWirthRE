@@ -89,6 +89,51 @@ transparent=0
         assert "cyclic" in cyclic["error"]
         assert "dimensions exceed limit" in oversized["error"]
         assert "escapes scenario" in escape["error"] and "escapes scenario" in outside["error"]
+        # Reboot's missing local file falls through to an authored color
+        # surface or existing cache. A corrupt / oversized / escaping source
+        # must not be mistaken for that optional absence.
+        material = folder / "material"
+        header = "[init]\nbackwidth=2\nbackheight=1\nbackcolor=black\n"
+        (material / "missing-color.jpy1").write_text(
+            header + "[Part]\nfilename=absent.jpy1\nwidth=2\nheight=1\ncolor=red\ntransparent=0\n",
+            encoding="ascii")
+        (material / "missing-cache.jpy1").write_text(
+            header + "[Cache]\nwidth=2\nheight=1\ncolor=lime\nvisible=0\nsavecache=1\n"
+            "[Part]\nfilename=absent.png\nloadcache=1\ntransparent=0\n", encoding="ascii")
+        cases = {
+            "missing-no-fallback": "filename=absent.jpy1\n",
+            "corrupt-fallback": "filename=bad.jpy1\nwidth=2\nheight=1\n",
+            "oversize-fallback": "filename=huge.jpy1\nwidth=2\nheight=1\n",
+            "oversize-dimensions": "filename=absent.jpy1\nwidth=90000\nheight=90000\n",
+            "escape-fallback": "filename=../../does-not-exist.jpy1\nwidth=2\nheight=1\n",
+        }
+        (material / "bad.jpy1").write_bytes(b"not a recipe")
+        (material / "huge.jpy1").write_bytes(b"x" * (128 * 1024 + 1))
+        for name, part in cases.items():
+            (material / (name + ".jpy1")).write_text(
+                header + "[Part]\n" + part, encoding="ascii")
+        _, color_reply, cache_reply, *errors = engine_requests(
+            start, get("material/missing-color.jpy1"), get("material/missing-cache.jpy1"),
+            *(get(f"material/{name}.jpy1") for name in cases))
+        assert png_pixels(color_reply) == [[(255, 0, 0, 255)] * 2]
+        assert png_pixels(cache_reply) == [[(0, 255, 0, 255)] * 2]
+        assert all("error" in reply for reply in errors), list(zip(cases, errors))
+        assert "missing EffectBooster resource" in errors[0]["error"]
+        assert "limit exceeded" in errors[2]["error"]
+        assert "dimensions exceed limit" in errors[3]["error"]
+        assert "escapes scenario" in errors[4]["error"]
+        # If symlink creation is permitted, an absent leaf beyond a symlink
+        # is still outside the scenario and must not activate the fallback.
+        try:
+            (material / "external-link").symlink_to(folder.parent, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            (material / "link-fallback.jpy1").write_text(
+                header + "[Part]\nfilename=external-link/absent.jpy1\nwidth=2\nheight=1\n",
+                encoding="ascii")
+            _, escaped_link = engine_requests(start, get("material/link-fallback.jpy1"))
+            assert "outside its material directory" in escaped_link.get("error", ""), escaped_link
         if os.name == "nt":
             # A 2x1 RGB source with red, green. Upper-left colorkey must reveal the background.
             data = struct.pack("<2sIHHI", b"BM", 62, 0, 0, 54)

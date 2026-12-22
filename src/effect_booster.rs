@@ -599,7 +599,7 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    fn image(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
+    fn image(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> LoadResult<Image> {
         self.step()?;
         let key = (skin, name.to_lowercase());
         if depth > 6 || !self.active.insert(key.clone()) {
@@ -610,7 +610,7 @@ impl<'a> Renderer<'a> {
         result
     }
 
-    fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> Result<Image> {
+    fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> LoadResult<Image> {
         let ext = extension(name);
         if !skin {
             let capture_key = if ext == "jpdc" {
@@ -836,7 +836,7 @@ impl<'a> Renderer<'a> {
             return Err("unsupported zero-output EffectBooster background".into());
         }
         let colorkey = int(sec, "transparent", i32::from(!base)) != 0;
-        let mut image = if let Some(name) = name {
+        let loaded = if let Some(name) = name {
             let dirtype = int(sec, "dirtype", 1);
             if is_wave(name) {
                 if !self.captures.playback {
@@ -860,7 +860,37 @@ impl<'a> Renderer<'a> {
                 }));
             }
             let (path, skin) = part_path(parent, name, dirtype, dirdepth, in_skin)?;
-            self.image(&path, skin, false, depth + 1)?
+            match self.image(&path, skin, false, depth + 1) {
+                Ok(image) => Some(image),
+                // Like Reboot, a genuinely absent local source can use the
+                // author's cache or its explicitly sized color surface.
+                // Do not treat corrupt/nested-invalid data or lookup errors as
+                // absence, nor invent a fallback for a shared-skin resource.
+                Err(LoadError::MissingResource)
+                    if !skin
+                        && (width >= 0 && height >= 0
+                            || cache_index(int(sec, "loadcache", 0))
+                                .is_some_and(|index| self.cache[index].is_some())) =>
+                {
+                    // An absent ZIP entry is already validated by Files::read.
+                    // For a directory, also validate each existing ancestor:
+                    // canonicalize of an absent leaf alone cannot distinguish
+                    // a missing file from a dangling or escaping link.
+                    if let Some(root) = self
+                        .wsn
+                        .map_or(Some(self.root.as_path()), |files| files.glyph_directory())
+                    {
+                        validate_missing_local(root, &path)?;
+                    }
+                    None
+                }
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
+        };
+        let mut image = if let Some(image) = loaded {
+            image
         } else if let Some(index) = cache_index(int(sec, "loadcache", 0)) {
             let Some(image) = self.cache[index].as_ref() else {
                 return Ok(None);
@@ -998,14 +1028,44 @@ fn is_wave(name: &str) -> bool {
     matches!(extension(name).as_str(), "wav" | "wave")
 }
 
+fn validate_missing_local(root: &Path, name: &str) -> Result<()> {
+    let mut cursor = root.to_owned();
+    for component in Path::new(name).components() {
+        cursor.push(component);
+        match std::fs::symlink_metadata(&cursor) {
+            Ok(_) => {
+                cursor = cursor.canonicalize().map_err(|err| err.to_string())?;
+                if !cursor.starts_with(root) {
+                    return Err("EffectBooster asset lies outside its material directory".into());
+                }
+                if !cursor.is_dir() {
+                    return Err("EffectBooster missing asset ancestor is not a directory".into());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    // A file appeared between lookup and validation. Do not substitute it.
+    Err("EffectBooster missing asset could not be verified".into())
+}
+
 fn read_directory_asset(root: &Path, name: &str, limit: usize) -> LoadResult<Vec<u8>> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| LoadError::MissingDirectory)?;
+    let root = root.canonicalize().map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            LoadError::MissingDirectory
+        } else {
+            LoadError::Invalid(err.to_string())
+        }
+    })?;
     let candidate = root.join(name);
-    let path = candidate
-        .canonicalize()
-        .map_err(|_| LoadError::MissingResource)?;
+    let path = candidate.canonicalize().map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            LoadError::MissingResource
+        } else {
+            LoadError::Invalid(err.to_string())
+        }
+    })?;
     if !path.starts_with(&root) || !path.is_file() {
         return Err("EffectBooster asset lies outside its material directory".into());
     }
