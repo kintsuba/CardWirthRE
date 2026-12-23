@@ -171,6 +171,8 @@ struct SavedCompanion {
     id: u32,
     status: MemberStatus,
     coupons: BTreeMap<String, i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    coupon_order: Vec<String>,
     withdrawn: bool,
     items: Vec<SavedCard>,
     skills: Vec<SavedCard>,
@@ -189,6 +191,7 @@ impl SavedCompanion {
             id,
             status: state.status.clone(),
             coupons: state.coupons.clone(),
+            coupon_order: state.ordered_coupon_names().into_iter().map(str::to_owned).collect(),
             withdrawn: state.withdrawn,
             items: capture_cards(&state.item_cards)?,
             skills: capture_cards(&state.skill_cards)?,
@@ -245,6 +248,7 @@ impl SavedCompanion {
             .collect();
         Ok(CastState {
             coupons: self.coupons,
+            coupon_order: self.coupon_order,
             status: self.status,
             withdrawn: self.withdrawn,
             deck: self.deck,

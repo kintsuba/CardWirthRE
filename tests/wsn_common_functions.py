@@ -124,8 +124,81 @@ def verify_metadata(root):
     assert compared.get("message") == "no", compared
 
 
+def verify_names(root):
+    path = root / "ordered-names.wsn"
+    read_path = root / "ordered-names-read.wsn"
+    inn = root / "ordered-names-inn.json"
+    # A legacy RE save imported from a different engine contains source ordering
+    # (including duplicate title names), but no new order metadata yet.
+    inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7,
+        gossips=["Z rumor", "A rumor"],
+        party=dict(money=0, backpack=[], members=[dict(name="Test",
+            coupons={"A": 2, "Z": 0, "個人資産123sp": 0},
+            source_profile=dict(original_coupons=[["Z", 0], ["A", 1], ["A", 2],
+                                                  ["個人資産123sp", 0]]))]))),
+        encoding="utf8")
+    initial = ('COUPONTEXT(1, 1) = "Z" AND FINDCOUPON(1,"A",3) = 3 AND '
+               'VALUE(MID(COUPONTEXT(1, FINDCOUPON(1, "個人資産*sp")),5,3)) = 123 AND '
+               'FINDCOUPON(1,"A",0) = 0 AND COUPONTEXT(0,1) = "" AND '
+               'FINDCOUPON(99,"*") = 0 AND COUPONTEXT(1,99) = "" AND '
+               'FINDGOSSIP("* rumor") = 1 AND GOSSIPTEXT(1) = "Z rumor" AND '
+               'FINDGOSSIP("A*",2) = 2 AND FINDGOSSIP("Z*",2) = 0 AND GOSSIPTEXT(0) = ""')
+    fixture(read_path, branch(initial))
+    first, = result(dict(command="start", path=str(read_path), inn_path=str(inn)))
+    assert first.get("message") == "yes", first
+
+    mutation = (
+        '<Get type="Coupon" targets="Party" coupon="A" value="5"/>'
+        '<Lose type="Coupon" targets="Party" coupon="Z"/>'
+        '<Get type="Coupon" targets="Party" coupon="New" value="7"/>'
+        '<Get type="Gossip" gossip="Z rumor"/>'
+        '<Lose type="Gossip" gossip="Z rumor"/>'
+        '<Get type="Gossip" gossip="Z rumor"/>'
+        '<Get type="Gossip" gossip="M rumor"/>'
+    )
+    final = ('COUPONTEXT(1,1) = "個人資産123sp" AND COUPONTEXT(1,2) = "A" AND '
+             'COUPONTEXT(1,3) = "New" AND FINDCOUPON(1,"A",3) = 0 AND '
+             'COUPONVALUE(1,"A") = 5 AND GOSSIPTEXT(1) = "A rumor" AND '
+             'FINDGOSSIP("[ZM]*") = 2 AND GOSSIPTEXT(3) = "M rumor"')
+    end = ('<MenuCards><MenuCard><Property><Name>End</Name></Property><Events>'
+           '<Event><Ignitions><Number>1</Number></Ignitions><Contents>'
+           '<End complete="False"/></Contents></Event></Events></MenuCard></MenuCards>')
+    fixture(path, '<ContentsLine>' + mutation + branch(final) + '</ContentsLine>', menus=end)
+    opened, _, finished = result(dict(command="start", path=str(path), inn_path=str(inn)),
+                                 dict(command="choose", id=0), dict(command="click", id=0))
+    assert opened.get("message") == "yes" and finished.get("inn_saved"), (opened, finished)
+    saved = json.loads(inn.read_text(encoding="utf8"))
+    assert saved["party"]["members"][0]["coupon_order"] == ["個人資産123sp", "A", "New"], saved
+    assert saved["gossips"] == ["A rumor", "Z rumor", "M rumor"], saved
+    fixture(read_path, branch(final))
+    first, = result(dict(command="start", path=str(read_path), inn_path=str(inn)))
+    assert first.get("message") == "yes", first
+
+    # An authored WSN companion keeps its XML title order, not alphabetic order.
+    cast_path = root / "cast-names.wsn"
+    cast_expression = ('COUPONTEXT(2,1) = "Z" AND COUPONTEXT(2,2) = "A" AND '
+                       'FINDCOUPON(2,"A*") = 2')
+    cast_menu = ('<MenuCards><MenuCard><Property><Name>Check</Name></Property><Events>'
+                 '<Event><Ignitions><Number>1</Number></Ignitions><Contents>' +
+                 branch(cast_expression) +
+                 '</Contents></Event></Events></MenuCard></MenuCards>')
+    fixture(cast_path, '<ContentsLine><Get type="Cast" id="2"/>' +
+            branch(cast_expression) + '</ContentsLine>', menus=cast_menu)
+    with ZipFile(cast_path, "a") as archive:
+        archive.writestr("CastCard/02.xml", '<CastCard><Property><Id>2</Id>'
+                         '<Name>Friend</Name><Level>1</Level><Life max="10">10</Life>'
+                         '<Coupons><Coupon value="0">Z</Coupon><Coupon value="0">A</Coupon>'
+                         '</Coupons></Property></CastCard>')
+    first, _, _ = result(dict(command="start", path=str(cast_path), inn_path=str(inn)),
+                         dict(command="choose", id=0), dict(command="suspend"))
+    assert first.get("message") == "yes", first
+    _, reopened = result(dict(command="resume", inn_path=str(inn)), dict(command="click", id=0))
+    assert reopened.get("message") == "yes", reopened
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         verify(Path(tmp))
         verify_metadata(Path(tmp))
-    print("WSN common text, numeric, dice, step and flag functions passed.")
+        verify_names(Path(tmp))
+    print("WSN common text, numeric, dice, step, flag and ordered name functions passed.")

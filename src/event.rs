@@ -409,6 +409,9 @@ pub struct Member {
     pub(crate) source_profile: Option<Arc<SourceProfile>>,
     pub name: Option<String>,
     pub coupons: BTreeMap<String, i32>,
+    /// Live title order for WSN indexed lookup; older saves use source order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) coupon_order: Vec<String>,
     #[serde(skip)]
     pub(crate) classic_slot_coupons: [Option<bool>; 6],
     #[serde(
@@ -541,6 +544,15 @@ fn is_default_member_level(level: &u8) -> bool {
 }
 
 impl Member {
+    pub(crate) fn ordered_coupon_names(&self) -> Vec<&str> {
+        let source = self.source_profile.as_ref().map(|p| &p.original_coupons[..]).unwrap_or_default();
+        if self.coupon_order.is_empty() {
+            ordered_coupon_names(&self.coupons, source.iter().map(|(name, _)| name.as_str()))
+        } else {
+            ordered_coupon_names(&self.coupons, self.coupon_order.iter().map(String::as_str))
+        }
+    }
+
     pub(crate) fn reversed(&self) -> bool {
         self.coupons.contains_key("：Ｒ")
     }
@@ -549,6 +561,8 @@ impl Member {
         if let Some(index) = SLOT_COUPONS.iter().position(|coupon| *coupon == name) {
             self.classic_slot_coupons[index] = Some(value.is_some());
         } else {
+            self.coupon_order = self.ordered_coupon_names().into_iter().map(str::to_owned).collect();
+            update_coupon_order(&mut self.coupon_order, name, value.is_some());
             change_classic_coupon(&mut self.coupons, name, value);
         }
     }
@@ -2825,6 +2839,32 @@ pub(crate) fn change_classic_coupon(
         coupons.insert(name.to_owned(), value.clamp(-9999, 9999));
     } else {
         coupons.remove(name);
+    }
+}
+
+// Preserve the authored/source order, including pre-existing duplicates. A
+// legacy save without ordering metadata can only supply the remaining map order.
+pub(crate) fn ordered_coupon_names<'a>(
+    coupons: &'a BTreeMap<String, i32>,
+    order: impl IntoIterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let mut known = std::collections::BTreeSet::new();
+    let mut names = Vec::new();
+    for name in order {
+        if coupons.contains_key(name) {
+            known.insert(name);
+            names.push(name);
+        }
+    }
+    names.extend(coupons.keys().map(String::as_str).filter(|name| !known.contains(name)));
+    names
+}
+
+pub(crate) fn update_coupon_order(order: &mut Vec<String>, name: &str, add: bool) {
+    // Reboot removes a same-name coupon before adding its replacement at the end.
+    order.retain(|current| current != name);
+    if add {
+        order.push(name.to_owned());
     }
 }
 

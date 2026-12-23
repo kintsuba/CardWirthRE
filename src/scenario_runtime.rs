@@ -524,6 +524,7 @@ struct Enemy {
 #[derive(Clone)]
 struct CastState {
     coupons: BTreeMap<String, i32>,
+    coupon_order: Vec<String>,
     status: MemberStatus,
     withdrawn: bool,
     deck: BattleDeck,
@@ -531,6 +532,18 @@ struct CastState {
     item_cards: Vec<CombatCard>,
     skill_cards: Vec<CombatCard>,
     beasts: Vec<CombatCard>,
+}
+
+impl CastState {
+    fn ordered_coupon_names(&self) -> Vec<&str> {
+        event::ordered_coupon_names(&self.coupons, self.coupon_order.iter().map(String::as_str))
+    }
+
+    fn change_coupon(&mut self, name: &str, value: Option<i32>) {
+        self.coupon_order = self.ordered_coupon_names().into_iter().map(str::to_owned).collect();
+        event::update_coupon_order(&mut self.coupon_order, name, value.is_some());
+        event::change_classic_coupon(&mut self.coupons, name, value);
+    }
 }
 
 fn at(path: &Path, error: impl std::fmt::Display) -> String {
@@ -725,6 +738,7 @@ mod tests {
             profile: BattleProfile::default(),
             state: CastState {
                 coupons: BTreeMap::new(),
+                coupon_order: Vec::new(),
                 status: MemberStatus::for_cast(1, 8, 8, 0),
                 withdrawn: false,
                 deck: BattleDeck::default(),
@@ -944,6 +958,7 @@ mod tests {
         preview.inn_state.party.members = Some(vec![
             Member {
                 source_profile: None,
+                coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
                 binary_attachment_materials: Default::default(),
                 classic_attachments: Vec::new(),
@@ -959,6 +974,7 @@ mod tests {
             },
             Member {
                 source_profile: None,
+                coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
                 binary_attachment_materials: Default::default(),
                 classic_attachments: Vec::new(),

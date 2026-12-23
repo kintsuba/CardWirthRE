@@ -165,6 +165,12 @@ fn normalized(s: &InnState) -> Result<Value, String> {
     data.as_object_mut().unwrap().remove("last_adventurer_id");
     fn clear_ids(members: Option<&mut Value>) {
         for m in members.and_then(Value::as_array_mut).into_iter().flatten() {
+            // The supplemental order field is absent in legacy transfers. Compare
+            // equivalent effective order rather than presence of the metadata.
+            if let Ok(member) = serde_json::from_value::<Member>(m.clone()) {
+                let order = member.ordered_coupon_names();
+                m.as_object_mut().unwrap().insert("coupon_order".into(), serde_json::json!(order));
+            }
             if let Some(reg) = m["registration"].as_object_mut() {
                 reg.remove("id");
             }

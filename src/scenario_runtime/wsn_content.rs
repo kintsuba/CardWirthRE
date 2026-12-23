@@ -240,20 +240,23 @@ fn parse_cast(files: &Files, file: &str, xml: &str) -> Result<Cast, String> {
             name: card.selection.name.as_str().into(),
         })
         .collect();
-    let coupons = elements(child(props, "Coupons"))
+    let coupon_entries = elements(child(props, "Coupons"))
         .map(|node| {
             Ok((
                 node.text().unwrap_or_default().to_owned(),
                 integer(node.attribute("value"), 0, "coupon value")?,
             ))
         })
-        .collect::<Result<_, String>>()?;
+        .collect::<Result<Vec<_>, String>>()?;
+    let coupon_order = coupon_entries.iter().map(|(name, _)| name.clone()).collect();
+    let coupons = coupon_entries.into_iter().collect();
     Ok((
         text(props, "Name").to_owned(),
         BattleProfile::from_wsn(props)?,
         CastState {
             status,
             coupons,
+            coupon_order,
             items,
             item_cards,
             skill_cards,

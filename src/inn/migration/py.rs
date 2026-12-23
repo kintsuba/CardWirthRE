@@ -373,6 +373,7 @@ fn person(
         registration: Some(Registration { id, profile: None }),
         source_profile: Some(source),
         aptitudes: Some(abilities(p, level)?),
+        coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
         binary_attachment_materials: Default::default(),
         classic_attachments: vec![],
@@ -445,10 +446,10 @@ pub(super) fn read(files: &Files, report: &mut Report, root: &Path) -> Result<In
     let strings = |tag| {
         elements(child(n, tag))
             .filter_map(|x| x.text().map(str::to_owned))
-            .collect()
+            .collect::<Vec<_>>()
     };
     state.gossips = strings("Gossips");
-    state.completion_stamps = strings("CompleteStamps");
+    state.completion_stamps = strings("CompleteStamps").into_iter().collect();
     for (i, v) in elements(child(n, "SavedVariables")).enumerate() {
         let title = v.attribute("scenario").unwrap_or("");
         let author = v.attribute("author").unwrap_or("");

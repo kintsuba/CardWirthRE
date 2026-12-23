@@ -197,9 +197,11 @@ pub(super) fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState),
     let skill_cards = read_cards(input, 5, level)?;
     let beasts = read_cards(input, 6, level)?;
     let mut coupons = BTreeMap::new();
+    let mut coupon_order = Vec::new();
     for _ in 0..unsigned(input, "classic coupon count")? {
         let name = classic_text(input, "classic coupon name")?;
         let value = read_i32(input, "classic coupon value")?;
+        coupon_order.push(name.clone());
         coupons.insert(name, value);
     }
     let items = item_cards
@@ -214,6 +216,7 @@ pub(super) fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState),
         profile,
         CastState {
             coupons,
+            coupon_order,
             status,
             withdrawn: false,
             deck: BattleDeck::default(),
@@ -440,6 +443,7 @@ pub(crate) fn read_inn_member(
         classic_attachments,
         wsn_attachments: Vec::new(),
         next_attachments: Vec::new(),
+        coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
         skills,
         items,

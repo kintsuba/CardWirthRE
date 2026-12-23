@@ -156,6 +156,7 @@ mod tests {
             profile: BattleProfile::for_member(None),
             state: CastState {
                 coupons: BTreeMap::new(),
+                coupon_order: Vec::new(),
                 status: MemberStatus::for_cast(1, 10, 10, 0),
                 withdrawn: false,
                 deck: BattleDeck::default(),

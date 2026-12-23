@@ -76,15 +76,18 @@ pub(super) fn read_next_cast_state(mut input: &[u8]) -> Result<(BattleProfile, C
     }
     byte(&mut input, "NEXT cast coupon prefix")?;
     let mut coupons = BTreeMap::new();
+    let mut coupon_order = Vec::new();
     for _ in 0..number(&mut input, "NEXT cast coupon count")? {
         let name = decode(read_field(&mut input, "NEXT cast coupon name")?)?;
         let value = read_i32(&mut input, "NEXT cast coupon value")?;
+        coupon_order.push(name.clone());
         coupons.insert(name, value);
     }
     Ok((
         profile,
         CastState {
             coupons,
+            coupon_order,
             status,
             withdrawn: false,
             deck: BattleDeck::default(),

@@ -56,6 +56,7 @@ pub fn open_next(
             (0..usize::from(party_size))
                 .map(|slot| Member {
                     source_profile: None,
+                    coupon_order: Vec::new(),
                     classic_slot_coupons: Default::default(),
                     binary_attachment_materials: Default::default(),
                     classic_attachments: Vec::new(),
@@ -1151,6 +1152,7 @@ impl EventState {
             (0..usize::from(self.party_size))
                 .map(|slot| Member {
                     source_profile: None,
+                    coupon_order: Vec::new(),
                     classic_slot_coupons: Default::default(),
                     binary_attachment_materials: Default::default(),
                     classic_attachments: Vec::new(),

@@ -1720,6 +1720,7 @@ fn handle(
                             .into_iter()
                             .map(|level| event::Member {
                                 source_profile: None,
+                                coupon_order: Vec::new(),
                                 classic_slot_coupons: Default::default(),
                                 binary_attachment_materials: Default::default(),
                                 classic_attachments: Vec::new(),

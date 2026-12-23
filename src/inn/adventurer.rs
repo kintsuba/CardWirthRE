@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -146,28 +146,31 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
     } else {
         "＿♀"
     };
-    let mut coupons = BTreeMap::from([
+    let mut ordered = vec![
         (sex_coupon.to_owned(), 0),
         (format!("＿{}", profile.age), 0),
         (format!("＿{}", profile.aptitude), 0),
         ("＠レベル上限".to_owned(), 10),
         ("＠レベル原点".to_owned(), i32::from(level)),
         ("＠ＥＰ".to_owned(), 0),
-    ]);
-    coupons.extend(
+    ];
+    ordered.extend(
         profile
             .traits
             .iter()
             .map(|trait_name| (format!("＿{trait_name}"), 0)),
     );
     if let Some((name, value)) = age_coupon {
-        coupons.insert(name.to_owned(), value);
+        ordered.push((name.to_owned(), value));
     }
+    let coupon_order = ordered.iter().map(|(name, _)| name.clone()).collect();
+    let coupons = ordered.into_iter().collect();
     Ok(Member {
         name: Some(name),
         level,
         coupons,
         source_profile: None,
+        coupon_order,
         classic_slot_coupons: Default::default(),
         aptitudes: Some(MemberAptitudes {
             life: None,

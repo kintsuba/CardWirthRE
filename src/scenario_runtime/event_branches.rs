@@ -59,11 +59,11 @@ impl EventState {
                     self.register_members()[usize::from(slot)].change_coupon(name, value);
                 }
                 Some(Selected::Enemy(index)) => {
-                    event::change_classic_coupon(self.enemy_coupons(index)?, name, value);
+                    self.enemy_state(index)?.change_coupon(name, value);
                 }
                 Some(Selected::Companion(id)) => {
                     let cast = self.classic_companions.state_mut(id)?;
-                    event::change_classic_coupon(&mut cast.coupons, name, value);
+                    cast.change_coupon(name, value);
                 }
                 None => (),
             }
@@ -76,7 +76,7 @@ impl EventState {
                 if let Some(battle) = self.battle.clone() {
                     for (index, enemy) in battle.enemies.iter().enumerate() {
                         if self.enemy_visible(index, enemy)? {
-                            event::change_classic_coupon(self.enemy_coupons(index)?, name, value);
+                            self.enemy_state(index)?.change_coupon(name, value);
                         }
                     }
                 }
@@ -119,9 +119,9 @@ impl EventState {
                     }
                 }
                 _ => {
-                    let coupons = &mut self.cast_state(target)?.coupons;
-                    if !invert || !coupons.contains_key(name) {
-                        event::change_classic_coupon(coupons, name, value);
+                    let cast = self.cast_state(target)?;
+                    if !invert || !cast.coupons.contains_key(name) {
+                        cast.change_coupon(name, value);
                     }
                 }
             }
@@ -414,10 +414,6 @@ impl EventState {
                 .get(id)
                 .is_some_and(|cast| cast.state.coupons.contains_key("：Ｒ")),
         }
-    }
-
-    fn enemy_coupons(&mut self, index: usize) -> Result<&mut BTreeMap<String, i32>, String> {
-        Ok(&mut self.enemy_state(index)?.coupons)
     }
 
     pub(super) fn enemy_state(&mut self, index: usize) -> Result<&mut CastState, String> {

@@ -36,8 +36,8 @@ fn environment(s: &InnState) -> Result<String, String> {
         s.shared_money
     );
     for (tag, values) in [
-        ("CompleteStamp", &s.completion_stamps),
-        ("Gossip", &s.gossips),
+        ("CompleteStamp", s.completion_stamps.iter().collect::<Vec<_>>()),
+        ("Gossip", s.gossips.iter().collect::<Vec<_>>()),
     ] {
         write!(xml, "<{tag}s>").unwrap();
         for v in values {
@@ -126,6 +126,7 @@ impl Output {
         level: u8,
         source: Option<&SourceProfile>,
         coupons: &BTreeMap<String, i32>,
+        coupon_order: Vec<&str>,
         profile: Option<&Profile>,
     ) -> Result<String, String> {
         let managed = profile
@@ -174,16 +175,10 @@ impl Output {
             esc(source.map_or("", |s| &s.description))
         )
         .unwrap();
-        let mut remaining = coupons.clone();
-        if let Some(source) = source {
-            for (k, _) in &source.original_coupons {
-                if let Some(v) = remaining.remove(k) {
-                    write!(xml, r#"<Coupon value="{v}">{}</Coupon>"#, esc(k)).unwrap();
-                }
+        for k in coupon_order {
+            if let Some(v) = coupons.get(k) {
+                write!(xml, r#"<Coupon value="{v}">{}</Coupon>"#, esc(k)).unwrap();
             }
-        }
-        for (k, v) in remaining {
-            write!(xml, r#"<Coupon value="{v}">{}</Coupon>"#, esc(&k)).unwrap();
         }
         xml.push_str("</Coupons>");
         Ok(xml)
@@ -336,6 +331,7 @@ impl Output {
             m.level,
             m.source_profile.as_deref(),
             &m.coupons,
+            m.ordered_coupon_names(),
             m.registration.as_ref().and_then(|r| r.profile.as_ref()),
         )?;
         let a = m.aptitudes.as_ref().ok_or("能力値のない冒険者です。")?;
@@ -424,6 +420,8 @@ impl Output {
                 a.level,
                 a.source_profile.as_deref(),
                 &a.coupons,
+                crate::event::ordered_coupon_names(&a.coupons,
+                    a.source_profile.iter().flat_map(|source| source.original_coupons.iter().map(|(name, _)| name.as_str()))),
                 a.profile.as_ref(),
             )?;
             if let Some(stats) = &a.aptitudes {

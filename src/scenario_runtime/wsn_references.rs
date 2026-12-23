@@ -263,6 +263,32 @@ impl<'a> WsnReferences<'a> {
                         .into(),
                 ))
             }
+            ("findcoupon", [cast, Text(pattern), start @ ..]) if start.len() <= 1 => {
+                let cast = cast.truncated_index(0)?;
+                let start = start
+                    .first()
+                    .map_or(Some(1), |value| value.truncated_index(0))?;
+                let names = self.wsn_coupon_names(cast).unwrap_or_default();
+                Some(integer(find_name(&names, pattern, start)?))
+            }
+            ("coupontext", [cast, index]) => {
+                let cast = cast.truncated_index(0)?;
+                let index = index.truncated_index(0)?;
+                let names = self.wsn_coupon_names(cast).unwrap_or_default();
+                Some(Text(name_at(&names, index).to_owned()))
+            }
+            ("findgossip", [Text(pattern), start @ ..]) if start.len() <= 1 => {
+                let start = start
+                    .first()
+                    .map_or(Some(1), |value| value.truncated_index(0))?;
+                let names: Vec<_> = self.inn_state.gossips.iter().map(String::as_str).collect();
+                Some(integer(find_name(&names, pattern, start)?))
+            }
+            ("gossiptext", [index]) => {
+                let index = index.truncated_index(0)?;
+                let names: Vec<_> = self.inn_state.gossips.iter().map(String::as_str).collect();
+                Some(Text(name_at(&names, index).to_owned()))
+            }
             ("statusvalue" | "statusround", [index, status @ Number(_)]) => {
                 let fighter = self.wsn_cast_at(index.truncated_index(0)?);
                 let amount = fighter
@@ -323,6 +349,20 @@ impl<'a> WsnReferences<'a> {
     fn wsn_cast_at(&self, index: i64) -> Option<Selected> {
         self.wsn_fighters()
             .nth(usize::try_from(index.checked_sub(1)?).ok()?)
+    }
+
+    fn wsn_coupon_names(&self, index: i64) -> Option<Vec<&str>> {
+        match self.wsn_cast_at(index)? {
+            Selected::Party(slot) => Some(
+                self.inn_state
+                    .party
+                    .members
+                    .as_ref()?
+                    .get(usize::from(slot))?
+                    .ordered_coupon_names(),
+            ),
+            cast => Some(self.wsn_cast_state(cast)?.ordered_coupon_names()),
+        }
     }
 
     fn wsn_cast_state(&self, fighter: Selected) -> Option<&CastState> {
@@ -476,6 +516,28 @@ impl<'a> WsnReferences<'a> {
             }
         }
     }
+}
+
+fn find_name(names: &[&str], pattern: &str, start: i64) -> Option<i64> {
+    let Ok(start) = usize::try_from(start - 1) else {
+        return Some(0);
+    };
+    let pattern = keycode_pattern(pattern)?;
+    Some(
+        names
+            .iter()
+            .enumerate()
+            .skip(start)
+            .find(|(_, name)| pattern.matches(name))
+            .map_or(0, |(index, _)| index as i64 + 1),
+    )
+}
+
+fn name_at<'a>(names: &[&'a str], index: i64) -> &'a str {
+    usize::try_from(index - 1)
+        .ok()
+        .and_then(|index| names.get(index).copied())
+        .unwrap_or_default()
 }
 
 fn backpack_quantity(card: &BackpackCard) -> i64 {

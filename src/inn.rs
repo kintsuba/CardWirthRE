@@ -195,6 +195,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 name: Some(request_name(request)?),
                 coupons: Default::default(),
                 source_profile: None,
+                coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
                 level: crate::event::default_member_level(),
                 registration: None,
@@ -407,8 +408,8 @@ struct Save<T, C, A> {
     storage: Vec<BackpackCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    gossips: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gossips: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     completion_stamps: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -435,7 +436,7 @@ pub(crate) struct InnState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     storage: Vec<BackpackCard>,
     pub name: Option<String>,
-    pub gossips: BTreeSet<String>,
+    pub gossips: Vec<String>,
     pub completion_stamps: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) wsn_scenario_variables: ScenarioVariables,
@@ -529,7 +530,7 @@ impl InnState {
             waiting_parties: Vec::new(),
             import_archive: BTreeMap::new(),
             name: None,
-            gossips: BTreeSet::new(),
+            gossips: Vec::new(),
             completion_stamps: BTreeSet::new(),
             wsn_scenario_variables: Default::default(),
             last_adventurer_id: 0,
@@ -731,9 +732,11 @@ impl InnState {
             return;
         }
         if add {
-            self.gossips.insert(name.to_owned());
+            if !self.gossips.iter().any(|gossip| gossip == name) {
+                self.gossips.push(name.to_owned());
+            }
         } else {
-            self.gossips.remove(name);
+            self.gossips.retain(|gossip| gossip != name);
         }
     }
 
@@ -846,7 +849,7 @@ impl Inn {
         {
             return Err(format!("{}: inn has an empty name", path.display()));
         }
-        if save.gossips.contains("") {
+        if save.gossips.iter().any(String::is_empty) {
             return Err(format!("{}: inn has an empty gossip name", path.display()));
         }
         if save.completion_stamps.contains("") {

@@ -588,7 +588,7 @@ impl EventState {
                                 && !cast.coupons.contains_key("：Ｒ")
                                 && cast.coupons.contains_key(holding)
                             {
-                                event::change_classic_coupon(&mut cast.coupons, name, *value);
+                                cast.change_coupon(name, *value);
                             }
                         }
                     }

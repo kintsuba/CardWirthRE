@@ -162,6 +162,7 @@ pub(super) fn member(
         binary_attachment_materials: Default::default(),
         classic_attachments: vec![],
         wsn_attachments: vec![],
+        coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
     })
 }

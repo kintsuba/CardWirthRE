@@ -20,7 +20,7 @@ pub(crate) enum InnRecord {
 impl InnRecord {
     pub(crate) fn is_present(&self, inn: &InnState) -> bool {
         match self {
-            Self::Gossip(name) => inn.gossips.contains(name),
+            Self::Gossip(name) => inn.gossips.iter().any(|gossip| gossip == name),
             Self::CompletionStamp(title) => inn.completion_stamps.contains(title),
         }
     }

@@ -18,7 +18,7 @@ fn image<'a>(data: &mut &'a [u8]) -> Result<&'a [u8], String> {
     }
     take(data, size, "顔画像")
 }
-fn list(data: &mut &[u8]) -> Result<BTreeSet<String>, String> {
+fn list<T: FromIterator<String>>(data: &mut &[u8]) -> Result<T, String> {
     Ok(string(data)?
         .lines()
         .filter(|s| !s.is_empty())

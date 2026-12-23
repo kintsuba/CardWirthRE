@@ -111,7 +111,7 @@ impl Companions {
             return false;
         }
         let state = self.state_mut(id).expect("companion exists");
-        event::change_classic_coupon(&mut state.coupons, name, value);
+        state.change_coupon(name, value);
         true
     }
 
@@ -283,12 +283,15 @@ impl Companion {
                 source.original_coupons.push((name.clone(), *value));
             }
         }
+        let coupon_order = event::ordered_coupon_names(&coupons, self.state.ordered_coupon_names())
+            .into_iter().map(str::to_owned).collect();
         let mut member = Member {
             name: Some(self.name.clone()),
             coupons,
             level,
             source_profile: Some(std::sync::Arc::new(source)),
             registration: None,
+            coupon_order,
             classic_slot_coupons: Default::default(),
             aptitudes: Some(
                 self.profile
