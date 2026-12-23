@@ -1,6 +1,6 @@
 use super::wsn_keycode::Kind;
 use super::*;
-use crate::wsn_expression::Value as VariableValue;
+use crate::wsn_expression::{Tables, Value as VariableValue};
 
 struct ReferenceCard {
     name: String,
@@ -112,6 +112,35 @@ impl<'a> WsnReferences<'a> {
                 state.wsn_selected_card.as_ref(),
             )
         }
+    }
+
+    pub(crate) fn get_scoped(
+        &self,
+        name: &str,
+        args: &[VariableValue],
+        local: Tables<'_>,
+        scenario: Tables<'_>,
+    ) -> Option<VariableValue> {
+        if matches!(name, "steptext" | "stepmax" | "flagtext") {
+            return Tables::metadata(local, scenario, name, args, |text| {
+                let slot = match self.selected {
+                    Some(Selected::Party(slot)) => Some(slot),
+                    _ => None,
+                };
+                let selected = self.selected.and_then(|cast| self.wsn_cast_name(cast));
+                let card = self.wsn_selected_card.map(|card| card.name.as_str());
+                let names = classic_background_names(
+                    text,
+                    self.inn_state,
+                    self.status,
+                    slot,
+                    selected,
+                    card,
+                );
+                variable_scope::expand_wsn_text(text, Some(&names), local, scenario)
+            });
+        }
+        self.get(name, args)
     }
 
     pub(crate) fn get(&self, name: &str, args: &[VariableValue]) -> Option<VariableValue> {

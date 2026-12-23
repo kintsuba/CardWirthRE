@@ -2120,7 +2120,7 @@ impl Conversation {
                         &mut scene.wsn_variables,
                         scene.steps.as_mut().ok(),
                         scene.flags.as_mut().ok(),
-                        &|name, arguments| references.get(name, arguments),
+                        &|name, arguments, tables| references.get_scoped(name, arguments, Default::default(), tables),
                     );
                 }
                 Kind::BranchWsnVariable(expression) => {
@@ -2688,7 +2688,7 @@ impl Conversation {
             &scene.wsn_variables,
             scene.steps.as_ref().ok(),
             scene.flags.as_ref().ok(),
-            &|name, arguments| references.get(name, arguments),
+            &|name, arguments, tables| references.get_scoped(name, arguments, Default::default(), tables),
         )
     }
 

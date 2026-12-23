@@ -205,7 +205,7 @@ impl Assignment {
         variables: &mut Variables,
         steps: Option<&mut HashMap<String, ClassicStep>>,
         flags: Option<&mut HashMap<String, Flag>>,
-        reference: &Reference<'_>,
+        reference: &ScopedReference<'_>,
     ) {
         let mut tables = AssignmentTables {
             variants: variables,
@@ -223,7 +223,7 @@ impl Assignment {
                     expression,
                     -1,
                     &|kind, name| view.get(kind, name).ok_or_else(|| kind.missing()),
-                    reference,
+                    &|name, args| reference(name, args, view),
                 )
             },
             |tables, (), name, value| tables.write(name, value),
@@ -306,7 +306,7 @@ pub(crate) enum VariableKind {
     Step,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Tables<'a> {
     pub(crate) variants: Option<&'a Variables>,
     pub(crate) flags: Option<&'a HashMap<String, Flag>>,
@@ -329,6 +329,58 @@ impl Tables<'_> {
             VariableKind::Step => Some(Value::Number(
                 i64::from(self.steps?.get(name)?.value).into(),
             )),
+        }
+    }
+
+    pub(crate) fn metadata(
+        local: Self,
+        scenario: Self,
+        function: &str,
+        args: &[Value],
+        expand: impl FnOnce(&str) -> String,
+    ) -> Option<Value> {
+        let label = |text: &str, expanded: bool| {
+            Some(Value::Text(if expanded {
+                expand(text)
+            } else {
+                text.to_owned()
+            }))
+        };
+        match (function, args) {
+            ("flagtext", [Value::Text(name), rest @ ..]) => {
+                let flag = local
+                    .flags
+                    .and_then(|flags| flags.get(name))
+                    .or_else(|| scenario.flags?.get(name))?;
+                let value = match rest {
+                    [] => flag.value,
+                    [Value::Boolean(value)] => *value,
+                    _ => return None,
+                };
+                label(if value { &flag.on } else { &flag.off }, flag.expand_label)
+            }
+            ("steptext" | "stepmax", [Value::Text(name), rest @ ..]) => {
+                let step = local
+                    .steps
+                    .and_then(|steps| steps.get(name))
+                    .or_else(|| scenario.steps?.get(name))?;
+                if function == "stepmax" {
+                    return rest
+                        .is_empty()
+                        .then(|| Value::integer(step.labels.len() as i64 - 1));
+                }
+                let index = match rest {
+                    [] => i64::from(step.value),
+                    // Reboot truncates the Decimal to an integer before checking bounds.
+                    [Value::Number(value)] => i64::try_from(value.trunc().0).ok()?,
+                    _ => return None,
+                };
+                label(
+                    step.labels.get(usize::try_from(index).ok()?)?,
+                    step.expand_label,
+                )
+            }
+            _ => None,
         }
     }
 }
@@ -354,21 +406,18 @@ pub(crate) fn condition(
     variables: &Variables,
     steps: Option<&HashMap<String, ClassicStep>>,
     flags: Option<&HashMap<String, Flag>>,
-    reference: &Reference<'_>,
+    reference: &ScopedReference<'_>,
 ) -> bool {
+    let tables = Tables {
+        variants: Some(variables),
+        steps,
+        flags,
+    };
     evaluate_with_references(
         expression,
         -1,
-        &|kind, name| {
-            Tables {
-                variants: Some(variables),
-                steps,
-                flags,
-            }
-            .get(kind, name)
-            .ok_or_else(|| kind.missing())
-        },
-        reference,
+        &|kind, name| tables.get(kind, name).ok_or_else(|| kind.missing()),
+        &|name, args| reference(name, args, tables),
     ) == Ok(Value::Boolean(true))
 }
 
@@ -385,6 +434,7 @@ fn evaluate(expression: &str, variables: &Variables, round: i64) -> Option<Value
 
 type Lookup<'a> = dyn Fn(VariableKind, &str) -> Result<Value, EvaluationError> + 'a;
 type Reference<'a> = dyn Fn(&str, &[Value]) -> Option<Value> + 'a;
+type ScopedReference<'a> = dyn Fn(&str, &[Value], Tables<'_>) -> Option<Value> + 'a;
 
 #[cfg(test)]
 fn evaluate_scoped(
@@ -1079,7 +1129,7 @@ mod tests {
             flag: "flag".into(),
         };
         let rolls = RefCell::new([4, 5, 2].into_iter());
-        let roll = |name: &str, arguments: &[Value]| {
+        let roll = |name: &str, arguments: &[Value], _: super::Tables<'_>| {
             assert_eq!(name, "testroll");
             assert!(arguments.is_empty());
             Some(Value::integer(

@@ -145,7 +145,18 @@ impl EventState {
                 }
                 Ok(value)
             },
-            &|name, arguments| WsnReferences::for_event(self).get(name, arguments),
+            &|name, arguments| {
+                WsnReferences::for_event(self).get_scoped(
+                    name,
+                    arguments,
+                    local,
+                    if self.foreign_card() {
+                        Tables::default()
+                    } else {
+                        scenario
+                    },
+                )
+            },
         )
     }
 
