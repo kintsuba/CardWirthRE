@@ -717,6 +717,7 @@ pub(crate) enum Kind {
     Start,
     Battle(u32),
     ChangeArea(i32),
+    WsnChangeEnvironment(crate::wsn::EnvironmentChange),
     BreakEffect,
     Music(String),
     Sound(String),
@@ -2567,6 +2568,7 @@ impl Conversation {
                     }
                 }
                 Kind::Start | Kind::Message(_, _) => (),
+                Kind::WsnChangeEnvironment(change) => change.apply(&mut scene.party_environment),
                 Kind::ChangeArea(id) => {
                     self.area_change = Some(*id);
                     return Ok(());

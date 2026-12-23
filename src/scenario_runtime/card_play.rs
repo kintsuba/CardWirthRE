@@ -1592,6 +1592,7 @@ impl Session {
     ) -> Result<Value, String> {
         let mut state = self.pocket_action_state(slot)?;
         state.restrictions.check_pocket_action(action)?;
+        state.party_environment.check_pocket_action(action)?;
         if action == PocketAction::Use {
             return self.play_field_card(state, slot, index, false, target);
         }
@@ -1622,6 +1623,7 @@ impl Session {
     ) -> Result<Value, String> {
         let mut state = self.pocket_action_state(slot)?;
         state.restrictions.check_pocket_action(action)?;
+        state.party_environment.check_pocket_action(action)?;
         let healed = match action {
             PocketAction::Equip => {
                 state.equip_item(slot, index)?;

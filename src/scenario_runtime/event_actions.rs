@@ -38,6 +38,7 @@ fn convert_action(node: &event::Node) -> Action {
     match &node.kind {
         Kind::Start => Action::Start,
         Kind::ChangeArea(id) => Action::ChangeClassicArea(*id),
+        Kind::WsnChangeEnvironment(change) => Action::WsnChangeEnvironment(*change),
         Kind::End { complete } => Action::End {
             complete: *complete,
         },

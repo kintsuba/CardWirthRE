@@ -547,13 +547,19 @@ pub(crate) fn scenario_identity(files: &Files) -> Result<[String; 2], String> {
     ])
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct PartyEnvironment {
+    pub(crate) disable_backpack: bool,
     pub(crate) disable_game_over: bool,
     pub(crate) disable_run_away: bool,
 }
 
 impl PartyEnvironment {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
     pub(crate) fn read(files: &Files) -> Result<Self, String> {
         let xml = files.summary()?;
         let doc = parse(&xml, "Summary.xml")?;
@@ -562,13 +568,64 @@ impl PartyEnvironment {
             return Ok(Self::default());
         };
         Ok(Self {
+            disable_backpack: text(environment, "Backpack") == "Disable",
             disable_game_over: text(environment, "GameOver") == "Disable",
             disable_run_away: text(environment, "RunAway") == "Disable",
         })
     }
 
+    pub(crate) fn check_backpack(self) -> Result<(), String> {
+        if self.disable_backpack {
+            return Err("the scenario has disabled backpack access".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_pocket_action(self, action: crate::skill::PocketAction) -> Result<(), String> {
+        if action != crate::skill::PocketAction::Use {
+            self.check_backpack()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn can_game_over(self, status: &[crate::skill::MemberStatus]) -> bool {
         !self.disable_game_over || status.iter().all(|member| member.vanished)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct EnvironmentChange {
+    backpack: Option<bool>,
+    game_over: Option<bool>,
+    run_away: Option<bool>,
+}
+
+impl EnvironmentChange {
+    fn read(xml: Xml<'_, '_>) -> Self {
+        // Each field is a disable flag; any unspecified/unrecognized value is unchanged,
+        // as in Reboot's ChangeEnvironmentContent.
+        let disable = |name| match xml.attribute(name) {
+            Some("Enable") => Some(false),
+            Some("Disable") => Some(true),
+            _ => None,
+        };
+        Self {
+            backpack: disable("backpack"),
+            game_over: disable("gameover"),
+            run_away: disable("runaway"),
+        }
+    }
+
+    pub(crate) fn apply(self, environment: &mut PartyEnvironment) {
+        if let Some(value) = self.backpack {
+            environment.disable_backpack = value;
+        }
+        if let Some(value) = self.game_over {
+            environment.disable_game_over = value;
+        }
+        if let Some(value) = self.run_away {
+            environment.disable_run_away = value;
+        }
     }
 }
 
@@ -1422,6 +1479,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             }
         }
         ("Change", "Area") => Kind::ChangeArea(number(attr("id"), "area ID")?),
+        ("Change", "Environment") => Kind::WsnChangeEnvironment(EnvironmentChange::read(xml)),
         ("Redisplay", "") => Kind::Redisplay,
         ("Play", "Bgm") => Kind::WsnAudio(crate::wsn_audio::Audio::read(
             xml,

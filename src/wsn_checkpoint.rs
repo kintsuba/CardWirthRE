@@ -57,6 +57,8 @@ struct Checkpoint {
     selection: Option<Selected>,
     background: Vec<Rc<BackgroundCell>>,
     party_visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    party_environment: Option<wsn::PartyEnvironment>,
     #[serde(default)]
     card_positions: crate::wsn_card_move::SavedPositions,
     #[serde(default)]
@@ -191,6 +193,8 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         selection,
         background: scene.backgrounds.clone(),
         party_visible: scene.party_visible,
+        party_environment: (scene.wsn_files.is_some() || !scene.party_environment.is_default())
+            .then_some(scene.party_environment),
         card_positions: scene.wsn_card_layout.saved.clone(),
         visual_playback: scene.visual_playback,
         info_cards: scene.info_cards.clone(),
@@ -305,6 +309,9 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         scene.wsn_identity = Some([summary.title.clone(), summary.author]);
         scene.party_environment = wsn::PartyEnvironment::read(&files)?;
         scene.wsn_files = Some(files);
+    }
+    if let Some(environment) = saved.party_environment {
+        scene.party_environment = environment;
     }
     let (area_path, (entry, cards)) = crate::open_area(&directory, saved.area, &mut scene)?
         .ok_or("missing area in checkpoint")?;

@@ -488,7 +488,7 @@ Classic の再描画命令では、フラグが変わって初めて表示され
 {"version":1,"command":"close_camp"}
 ```
 
-`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いていて `restrictions.backpack` が `false` のときに利用できます。セッションがない場合や条件を満たさない場合はエラーです。
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
 
 ### 冒険の保存・再開
 

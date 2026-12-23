@@ -790,6 +790,8 @@ struct Checkpoint {
     moved_menu_cards: HashMap<usize, MenuPosition>,
     info_cards: Vec<InfoCard>,
     restrictions: Restrictions,
+    #[serde(default, skip_serializing_if = "crate::wsn::PartyEnvironment::is_default")]
+    party_environment: crate::wsn::PartyEnvironment,
     party_visible: bool,
     music: String,
     camp_open: bool,
@@ -930,6 +932,7 @@ impl Session {
             moved_menu_cards: state.moved_menu_cards.clone(),
             info_cards: state.info_cards.clone(),
             restrictions: state.restrictions,
+            party_environment: state.party_environment,
             party_visible: state.party_visible,
             music: state.music.clone(),
             camp_open: self.camp_open,
@@ -1110,6 +1113,7 @@ pub(crate) fn resume_next(
     state.moved_menu_cards = checkpoint.moved_menu_cards;
     state.info_cards = checkpoint.info_cards;
     state.restrictions = checkpoint.restrictions;
+    state.party_environment = checkpoint.party_environment;
     state.party_visible = checkpoint.party_visible;
     state.play_music(&checkpoint.music);
     state.card_activation = checkpoint

@@ -317,6 +317,7 @@ impl EventState {
                     }
                 }
                 Action::ChangeArea(id) => return Ok(Outcome::AreaChange(*id)),
+                Action::WsnChangeEnvironment(change) => change.apply(&mut self.party_environment),
                 Action::ChangeClassicArea(id) => return Ok(Outcome::ClassicAreaChange(*id)),
                 Action::StartBattle(id) => return Ok(Outcome::BattleStart(*id)),
                 Action::BadEnd => {

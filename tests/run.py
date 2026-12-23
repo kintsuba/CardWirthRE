@@ -39,6 +39,7 @@ SUITES = (
     "wsn_step_value",
     "wsn_flag_value",
     "wsn_completion_stamp",
+    "wsn_environment",
     "wsn_common_functions",
     "wsn_status",
     "wsn_branch_battle",

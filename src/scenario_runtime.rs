@@ -243,6 +243,7 @@ enum Action {
     EventEffect(EventEffect),
     ChangeArea(u32),
     ChangeClassicArea(i32),
+    WsnChangeEnvironment(crate::wsn::EnvironmentChange),
     StartBattle(u32),
     BranchArea,
     BranchBattle,

@@ -162,6 +162,7 @@ impl Session {
         if self.state.restrictions.backpack() {
             return Err("the scenario has disabled backpack access".into());
         }
+        self.state.party_environment.check_backpack()?;
         Ok(&self.state.inn_state.party)
     }
 
@@ -855,6 +856,9 @@ impl Session {
         }
         if !finished {
             view["restrictions"] = state.restrictions.view();
+            if state.party_environment.disable_backpack {
+                view["restrictions"]["backpack"] = json!(true);
+            }
             if !state.classic && self.inn.is_some() {
                 view["can_save"] = json!(Self::can_save_next(
                     &state,

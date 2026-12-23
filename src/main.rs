@@ -274,6 +274,15 @@ fn write_area_framing(session: &AreaSession, result: &mut Value) {
 
 fn view(session: &AreaSession) -> Result<Value, String> {
     let mut result = area_view(session)?;
+    if result["finished"] != true
+        && (session.scene.wsn_files.is_some() || session.scene.party_environment.disable_backpack)
+    {
+        result["restrictions"] = json!({
+            "backpack": session.scene.party_environment.disable_backpack,
+            "camp": false,
+            "save": false,
+        });
+    }
     write_area_framing(session, &mut result);
     session.scene.captures.write_epoch(&mut result);
     if !session.conversation.ends_scenario() {
@@ -758,6 +767,7 @@ fn area_skill_action(
     if result["phase"] != "area" || result["finished"] == true {
         return Err("not in area".into());
     }
+    session.scene.party_environment.check_pocket_action(action)?;
     let status = session
         .status
         .get_mut(slot)
@@ -1872,6 +1882,7 @@ fn handle(
                     if view["phase"] != "area" || view["finished"] == true {
                         return Err("not in area".into());
                     }
+                    session.scene.party_environment.check_backpack()?;
                     &session.inn_state.party
                 }
                 Session::Area(_) => return Err("not in area".into()),
