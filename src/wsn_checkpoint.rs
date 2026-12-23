@@ -314,6 +314,26 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         .parent()
         .ok_or("missing WSN scenario directory")?
         .to_owned();
+    // The original engines only suspend outside a running event or battle.
+    // Keep REIWA's extended mid-interaction checkpoints exact; apply the
+    // deliberate legacy marker only when returning to an idle area.
+    let mut legacy_redraw = false;
+    if format == Format::Classic && saved.conversation.is_none() && saved.battle.is_none() {
+        if let Ok(defaults) = &summary.flags {
+            legacy_redraw |= crate::scenario::reset_marked_resume_values(
+                &mut saved.flags,
+                defaults,
+                |value, initial| value.value = initial.value,
+            );
+        }
+        if let Ok(defaults) = &summary.steps {
+            legacy_redraw |= crate::scenario::reset_marked_resume_values(
+                &mut saved.steps,
+                defaults,
+                |value, initial| value.value = initial.value,
+            );
+        }
+    }
     let mut scene = Scene::new(Ok(saved.flags));
     if let Some(files) = files {
         scene.wsn_identity = Some([summary.title.clone(), summary.author]);
@@ -357,6 +377,13 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         saved.selection
     };
     conversation.set_selection(scene.valid_selection(preserved_selection, &saved.status));
+    if legacy_redraw {
+        let selected = match conversation.selection() {
+            Some(Selected::Party(slot)) => Some(slot),
+            _ => None,
+        };
+        scene.redisplay(&saved.inn_state, &saved.status, selected);
+    }
     let runtime = if let Some(battle) = saved.battle.take() {
         Some(battle.restore(
             &area_path,

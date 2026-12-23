@@ -23,6 +23,30 @@ impl Format {
     }
 }
 
+/// Classic/NEXT authors deliberately start a variable name (or its final
+/// hierarchy component) with '=' to trigger legacy save/reload initialization.
+/// A literal '=' elsewhere, for example Map_(x,y)=(0,0), is not a marker.
+pub(crate) fn reset_marked_resume_values<T>(
+    saved: &mut HashMap<String, T>,
+    defaults: &HashMap<String, T>,
+    reset: impl Fn(&mut T, &T),
+) -> bool {
+    let mut marked = false;
+    for (name, value) in saved {
+        if name
+            .rsplit('\\')
+            .next()
+            .is_some_and(|leaf| leaf.starts_with('='))
+        {
+            if let Some(initial) = defaults.get(name) {
+                reset(value, initial);
+                marked = true;
+            }
+        }
+    }
+    marked
+}
+
 /// Menu information and initial scenario variables.
 #[derive(Debug)]
 pub struct Summary {

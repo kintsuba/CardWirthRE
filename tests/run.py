@@ -64,6 +64,7 @@ SUITES = (
     "jpdc_ordered_many",
     "jpdc_nested_order",
     "suspend_area",
+    "resume_variable_markers",
     "script_wait",
     "keyboard_progress",
     "scenario_import",

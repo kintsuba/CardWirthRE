@@ -1126,6 +1126,23 @@ pub(crate) fn resume_next(
         None => None,
         _ => return Err("invalid selection in NEXT checkpoint".into()),
     };
+    // Only the idle-area resume corresponds to the legacy suspend semantics.
+    // NEXT already evaluates saved background flags dynamically, so restoring
+    // their initial values also rebuilds the visible menu/background on advance.
+    if checkpoint.pending.is_none() && state.battle.is_none() && checkpoint.activation.is_none() {
+        if let (Some(saved), Ok(defaults)) = (&mut checkpoint.variables, &summary.next_variables) {
+            crate::scenario::reset_marked_resume_values(
+                &mut saved.flags,
+                &defaults.flags,
+                |value, initial| value.value = initial.value,
+            );
+            crate::scenario::reset_marked_resume_values(
+                &mut saved.steps,
+                &defaults.steps,
+                |value, initial| value.value = initial.value,
+            );
+        }
+    }
     state.variables = checkpoint.variables;
     state.backgrounds = checkpoint.backgrounds;
     state.moved_menu_cards = checkpoint.moved_menu_cards;
