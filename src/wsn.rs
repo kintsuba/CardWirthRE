@@ -19,6 +19,9 @@ use crate::scenario_runtime::{BackgroundCell, BackgroundContent, WsnText};
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_EVENT_DEPTH: usize = 64;
 pub(crate) const EVENT_ACTION_LIMIT: usize = 16_384;
+// Finite maze generation and initialization can require many more actions than
+// card quantities. Keep a separate bounded execution budget for WSN.
+pub(crate) const EVENT_EXECUTION_LIMIT: usize = 65_536;
 
 pub(crate) fn is_path(path: &Path) -> bool {
     path.extension()

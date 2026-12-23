@@ -1704,7 +1704,7 @@ impl Conversation {
                 continue;
             };
             work.actions += 1;
-            if wsn && work.actions > crate::wsn::EVENT_ACTION_LIMIT {
+            if wsn && work.actions > crate::wsn::EVENT_EXECUTION_LIMIT {
                 return Err("WSN event exceeds supported action count".into());
             }
             if !wsn {

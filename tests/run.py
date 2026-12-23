@@ -33,6 +33,7 @@ SUITES = (
     "next_combat_cards",
     "scenario_catalog",
     "wsn_scenario",
+    "wsn_event_budget",
     "wsn_owned_scopes",
     "wsn_selected_loss",
     "wsn_expanded_coupon",

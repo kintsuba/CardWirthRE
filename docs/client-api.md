@@ -105,7 +105,9 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### start
 
-`path`（文字列）に `list` が返したパスを渡します。必要称号条件を満たさないパーティの開始は `scenario.requirements_unmet` で拒否します（中断済みの冒険の `resume` および検証用の `preview` にこの出発時の制限は適用しません）。成功するとプレイセッションが開き、最初の画面の応答を返します。WSNで未対応の命令に達すると、たとえば `unsupported WSN content Effect (効果)` や `unsupported WSN event content: Branch/Status` のように命令名を含むエラーを返します。
+`path`（文字列）に `list` が返したパスを渡します。必要称号条件を満たさないパーティの開始は `scenario.requirements_unmet` で拒否します（中断済みの冒険の `resume` および検証用の `preview` にこの出発時の制限は適用しません）。成功するとプレイセッションが開き、最初の画面の応答を返します。WSN の有限な迷路生成などを許容するため、イベント実行の処理数上限は 65,536 命令です。上限を超えると `WSN event exceeds supported action count` を返します。カードの取得・廃棄個数の制限や Classic／NEXT の実行上限は変更しません。
+
+WSNで未対応の命令に達すると、たとえば `unsupported WSN content Effect (効果)` や `unsupported WSN event content: Branch/Status` のように命令名を含むエラーを返します。
 
 | 主な任意項目 | 型 | 意味 |
 | --- | --- | --- |
