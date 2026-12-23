@@ -705,6 +705,7 @@ impl SavedPending {
 
 pub(super) fn checkpoint_view(view: &Value) -> Value {
     let mut result = view.clone();
+    crate::clear_numeric_view(&mut result);
     if let Some(fields) = result.as_object_mut() {
         for key in [
             "bgm",

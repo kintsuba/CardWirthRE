@@ -76,7 +76,7 @@ pub(crate) use classic_binary::{import_classic_party_profiles, read_classic_beas
 pub(crate) use companions::{CompanionStart, Companions};
 pub(crate) use event_cards::{dismiss_unconscious_summons, write_summons, SkillLearning};
 pub(crate) use event_effect::{
-    read_classic_effect, read_wsn_effect, EffectTargetScope, EventEffect, EFFECT_TARGET,
+    read_classic_effect, read_wsn_effect, life_change_view, EffectTargetScope, EventEffect, EFFECT_TARGET,
 };
 pub(crate) use inventory::{
     commit_pending_vanish, item_view, load_party_beasts, recover_vanished_items, save_party_beasts,

@@ -139,6 +139,14 @@ pub(super) enum SavedAttachment {
 }
 
 impl CombatCard {
+    pub(super) fn numeric_view(&self) -> Value {
+        let mut view = self.selection.effect.numeric_view();
+        view["owner_enhancements"] = json!(self.owner_enhancements);
+        view["price"] = json!(self.price);
+        view["max_uses"] = json!(self.limit);
+        view
+    }
+
     pub(super) fn new_instance(&self) -> Self {
         let mut card = self.clone();
         if let Some(local) = card
@@ -1118,6 +1126,7 @@ impl EventState {
                 let target_healed = after.saturating_sub(hp);
                 let target_damage = hp.saturating_sub(after);
                 card.healed += target_healed;
+                self.record_life_change(target, hp, after);
                 if absorbed > 0 {
                     let actor = match card.actor {
                         Selected::Party(slot) => &mut self.status[usize::from(slot)],
@@ -1126,7 +1135,10 @@ impl EventState {
                         }
                     };
                     if actor.matches_life_status(LifeStatus::Alive) {
+                        let before = actor.hp();
                         card.healed += actor.heal_fixed(absorbed);
+                        let after = actor.hp();
+                        self.record_life_change(card.actor, before, after);
                     }
                 }
                 card.damage += target_damage;
@@ -1491,7 +1503,13 @@ pub(crate) fn skill_status_view(
     let mut view = status.view(member, fallback_name);
     if let Some(member) = member.filter(|_| !status.vanished) {
         for (index, card) in member.skills.iter().enumerate() {
-            let target = read_owned_skill(card).and_then(|skill| skill.effect.target(false));
+            let definition = read_owned_skill(card);
+            if crate::numeric_display() {
+                if let Ok(skill) = &definition {
+                    view["skills"][index]["numeric_details"] = skill.effect.numeric_view();
+                }
+            }
+            let target = definition.and_then(|skill| skill.effect.target(false));
             if !matches!(target, Ok("none")) {
                 view["skills"][index]["target"] = json!(target.ok());
             }
@@ -1527,6 +1545,13 @@ pub(super) fn write_item_use_view(
 ) {
     view["remaining_uses"] = json!(definition.remaining(remaining_uses));
     view["max_uses"] = json!(definition.max_uses);
+    if crate::numeric_display() {
+        let mut numeric = definition.effect.numeric_view();
+        numeric["owner_enhancements"] = json!(definition.owner_enhancements);
+        numeric["price"] = json!(definition.price);
+        numeric["max_uses"] = json!(definition.max_uses);
+        view["numeric_details"] = numeric;
+    }
     let usable = definition.effect.check_supported().is_ok()
         && (!definition.effect.motions.as_ref().unwrap().is_empty()
             || !definition.events.is_empty());
@@ -1558,6 +1583,23 @@ pub(super) struct CardEffect {
 }
 
 impl CardEffect {
+    pub(super) fn numeric_view(&self) -> Value {
+        json!({
+            "physical": self.physical, "mental": self.mental, "success_rate": self.success_rate,
+            "attribute": self.attribute.map(|a| match a {
+                EffectAttribute::Physical => "physical",
+                EffectAttribute::Magic => "magic",
+                EffectAttribute::MagicalPhysical => "magical_physical",
+                EffectAttribute::PhysicalMagic => "physical_magic",
+                EffectAttribute::None => "none",
+            }),
+            "check": self.check,
+            "target": self.target,
+            "all": self.all, "spell": self.spell, "enhancements": self.enhancements,
+            "motions": self.motions.as_ref().map(|motions| motions.iter().map(AttributedMotion::numeric_view).collect::<Vec<_>>()),
+        })
+    }
+
     fn check_supported(&self) -> Result<(), String> {
         if self.target <= 4 && self.attribute.is_some() && self.check <= 2 && self.motions.is_some()
         {

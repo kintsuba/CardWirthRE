@@ -11,7 +11,7 @@ from skill_roundtrip import NAME, next_menu, skill_wid
 from suspend_area import classic_battle_fixture, wsn_battle_fixture
 
 
-def next_fixture(folder):
+def next_fixture(folder, reversed_duration=1):
     write_summary(folder, 70000, "暴露中の敵の所持札を確認します。")
     write_next_area(folder, next_node(0), [
         next_menu("番兵と戦う", next_node(2, payload=b"\1"), 250),
@@ -34,7 +34,7 @@ def next_fixture(folder):
     for cast_id, name, duration, reversed_, has_cards in (
         (1, "暴露された番兵", 1, False, True),
         (2, "未暴露の番兵", 0, False, True),
-        (3, "反転した番兵", 1, True, True),
+        (3, "反転した番兵", reversed_duration, True, True),
         (4, "手ぶらの番兵", 1, False, False),
         (5, "非表示の番兵", 1, False, True),
     ):

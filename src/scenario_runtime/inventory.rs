@@ -6,6 +6,7 @@ struct Metadata {
     recycle: bool,
     level: Option<i32>,
     rarity: Option<u8>,
+    numeric: Option<Value>,
 }
 
 impl Metadata {
@@ -16,6 +17,13 @@ impl Metadata {
                 uses: item.remaining(remaining),
                 rarity: item.rarity,
                 recycle: item.recycle,
+                numeric: crate::numeric_display().then(|| {
+                    let mut view = item.effect.numeric_view();
+                    view["owner_enhancements"] = json!(item.owner_enhancements);
+                    view["price"] = json!(item.price);
+                    view["max_uses"] = json!(item.max_uses);
+                    view
+                }),
                 ..Self::default()
             },
         )
@@ -27,6 +35,7 @@ impl Metadata {
             recycle: false,
             level: definition.map(|skill| skill.level),
             rarity: definition.and_then(|skill| skill.rarity),
+            numeric: if crate::numeric_display() { definition.map(|skill| skill.effect.numeric_view()) } else { None },
         }
     }
 
@@ -41,6 +50,7 @@ impl Metadata {
             }),
             uses: card.and_then(|beast| beast.uses),
             rarity: card.and_then(|beast| beast.rarity),
+            numeric: if crate::numeric_display() { card.map(CombatCard::numeric_view) } else { None },
             ..Self::default()
         }
     }
@@ -59,6 +69,9 @@ fn card_view(
     let mut view = json!({"kind":kind,"index":index,"name":name,"quantity":quantity,
         "description":description,"remaining_uses":metadata.uses,"movable":movable,
         "rarity":match metadata.rarity { Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None }});
+    if let Some(numeric) = metadata.numeric {
+        view["numeric_details"] = numeric;
+    }
     if metadata.recycle {
         view["recycle"] = json!(true);
     }
@@ -292,6 +305,9 @@ pub(super) fn enemy_owned_cards(cast: &CastState) -> Vec<Value> {
             });
             if kind == "skill" {
                 view["skill_level"] = json!(card.selection.level);
+            }
+            if crate::numeric_display() {
+                view["numeric_details"] = card.numeric_view();
             }
             let origin = card.authored_by.as_ref().or_else(|| {
                 card.selection.wsn.as_ref().and_then(|scope| scope.scenario.as_ref())

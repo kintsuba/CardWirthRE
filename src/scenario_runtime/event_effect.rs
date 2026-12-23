@@ -429,6 +429,7 @@ impl EventEffect {
         party_beasts: &mut PartyBeasts,
         sounds: &mut Vec<String>,
         compatibility: event::ClassicCompatibility,
+        party_visible: bool,
         mut visual_events: Option<&mut Vec<Value>>,
     ) -> Result<Vec<u8>, String> {
         let mut vanished = Vec::new();
@@ -476,6 +477,7 @@ impl EventEffect {
                 EffectOutcome::Applied => false,
             };
             sounds.extend(self.sound.iter().cloned());
+            let before = status.hp();
             let mut changed = false;
             for motion in &self.motions {
                 if !can_apply_motion(&motion.motion, status) {
@@ -543,6 +545,13 @@ impl EventEffect {
                     "no_effect"
                 };
                 events.push(effect_visual_view(visual, Selected::Party(slot), outcome));
+            }
+            if party_visible {
+                if let Some(events) = &mut visual_events {
+                    if let Some(event) = life_change_view(Selected::Party(slot), before, status.hp()) {
+                        events.push(event);
+                    }
+                }
             }
         }
         Ok(vanished)
@@ -896,6 +905,9 @@ impl EventState {
             6,
         )?;
         self.record_effect_visual(effect.visual, target, &result);
+        if let Some((before, after)) = result.life_change() {
+            self.record_life_change(target, before, after);
+        }
         if let Some(sound) = effect.sound.as_ref().filter(|_| result.plays_event_sound()) {
             self.play_sound(sound);
         }
@@ -961,6 +973,7 @@ pub(super) struct AppliedEffect {
     pub(super) absorbed: u32,
     pub(super) passed: bool,
     resisted: bool,
+    life_change: Option<(u32, u32)>,
 }
 
 pub(super) enum TargetEffect {
@@ -980,6 +993,13 @@ impl TargetEffect {
             Self::Resolved(effect) if effect.resisted => "resisted",
             Self::Resolved(effect) if effect.changed => "applied",
             Self::Resolved(_) => "no_effect",
+        }
+    }
+
+    fn life_change(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Resolved(effect) => effect.life_change,
+            _ => None,
         }
     }
 
@@ -1033,6 +1053,7 @@ mod display_outcome_tests {
                     passed: true,
                     resisted: true,
                     absorbed: 0,
+                    life_change: None,
                 }),
                 "resisted",
                 true,
@@ -1044,6 +1065,7 @@ mod display_outcome_tests {
                     passed: true,
                     resisted: false,
                     absorbed: 0,
+                    life_change: None,
                 }),
                 "no_effect",
                 true,
@@ -1111,6 +1133,40 @@ pub(super) struct AttributedMotion {
 }
 
 impl AttributedMotion {
+    pub(super) fn numeric_view(&self) -> Value {
+        use CharacterMotion::*;
+        let life_action = |action| match action { 0 => "heal", 1 => "damage", 2 => "absorb", _ => "unknown" };
+        let mut view = match &self.motion {
+            Heal(amount) => json!({"kind":"heal","mode":"normal","amount":amount}),
+            Damage(amount) => json!({"kind":"damage","mode":"normal","amount":amount}),
+            Absorb(amount) => json!({"kind":"absorb","mode":"normal","amount":amount}),
+            FullHeal => json!({"kind":"heal","mode":"full"}),
+            FullDamage { absorb } => json!({"kind":if *absorb {"absorb"} else {"damage"}, "mode":"full"}),
+            LevelRatio { action, amount } => json!({"kind":life_action(*action),"mode":"level_ratio","amount":amount}),
+            WsnLifeRoll { action, amount, scale_by_level } => json!({"kind":life_action(*action),"mode":if *scale_by_level {"level_ratio"} else {"fixed_roll"},"amount":amount}),
+            LevelRatioCondition { action, amount } => json!({"kind":"condition","mode":"level_ratio","action":action,"amount":amount}),
+            Enhance(kind, value, turns) => json!({"kind":"enhance","enhancement": (["action","avoidance","resistance","defense"][*kind as usize]),"value":value,"turns":turns}),
+            Status(StatusMotion::Poison(value)) => json!({"kind":"poison","value":value}),
+            Status(StatusMotion::Paralysis(value)) => json!({"kind":"paralysis","value":value}),
+            Status(StatusMotion::Mentality(kind, turns)) => json!({"kind":"mentality","mentality":kind.map(Mentality::key),"turns":turns}),
+            Status(StatusMotion::Timed(kind, turns)) => json!({"kind": (["bind","silence","face_up","antimagic"][*kind as usize]),"turns":turns}),
+            DealCard(_) => json!({"kind":"deal_card"}),
+            DiscardHand => json!({"kind":"discard_hand"}),
+            RestoreSkills => json!({"kind":"restore_skills"}),
+            LoseSkills => json!({"kind":"lose_skills"}),
+            Summon(cards) => json!({"kind":"summon","count":cards.len()}),
+            DismissSummons => json!({"kind":"dismiss_summons"}),
+            VanishTarget => json!({"kind":"vanish_target"}),
+            CancelAction => json!({"kind":"cancel_action"}),
+        };
+        view["element"] = json!(match self.element {
+            MotionElement::All => "all", MotionElement::Health => "health",
+            MotionElement::Mind => "mind", MotionElement::Miracle => "miracle",
+            MotionElement::Arcane => "arcane", MotionElement::Fire => "fire", MotionElement::Ice => "ice",
+        });
+        view
+    }
+
     fn against(
         &self,
         profile: BattleProfile,
@@ -1371,7 +1427,31 @@ fn effect_visual_view(visual: EffectVisual, target: Selected, outcome: &'static 
     })
 }
 
+pub(crate) fn life_change_view(target: Selected, before: u32, after: u32) -> Option<Value> {
+    (crate::numeric_display() && before != after).then(|| json!({
+        "kind": "life_change", "target": battle_round::fighter_view(target),
+        "damage": before.saturating_sub(after), "hp_recovered": after.saturating_sub(before),
+    }))
+}
+
 impl EventState {
+    pub(super) fn record_life_change(&mut self, target: Selected, before: u32, after: u32) {
+        if self.visual_playback.is_none() { return; }
+        let Some(event) = life_change_view(target, before, after) else { return; };
+        if self.fighter_reversed(target) { return; }
+        let visible = match target {
+            Selected::Party(_) => self.party_visible,
+            Selected::Enemy(id) => self.battle.clone().and_then(|battle| {
+                battle.enemies.get(id).and_then(|enemy| self.enemy_visible(id, enemy).ok())
+            }).unwrap_or(false),
+            Selected::Companion(id) => self.classic_companions.get(id)
+                .is_some_and(|companion| !companion.state.withdrawn),
+        };
+        if visible {
+            self.visual_playback.as_mut().unwrap().push(event);
+        }
+    }
+
     pub(super) fn record_effect_visual(
         &mut self,
         visual: Option<EffectVisual>,
@@ -1452,6 +1532,9 @@ impl EventState {
             }
             let result = self.apply_target_effect(fighter, motions, check, attribute, 0, 6)?;
             self.record_effect_visual(visual, fighter, &result);
+            if let Some((before, after)) = result.life_change() {
+                self.record_life_change(fighter, before, after);
+            }
             if let Selected::Party(slot) = fighter {
                 if self.status[usize::from(slot)].vanished {
                     self.recover_vanished_card_owner(slot, false)?;
@@ -1487,6 +1570,7 @@ impl EventState {
         aptitude: i32,
     ) -> Result<TargetEffect, String> {
         let bonuses = self.defense_cards(target)?;
+        let report_life = crate::numeric_display() && self.visual_playback.is_some();
         let classic = self.classic;
         let compatibility = self.classic_compatibility;
         // In Classic 1.50 an area erase leaves the NPC selectable, even in later battles.
@@ -1534,6 +1618,7 @@ impl EventState {
             EffectOutcome::Resisted => true,
             EffectOutcome::Applied => false,
         };
+        let before = report_life.then(|| status.hp());
         let mut party_member = party_member;
         let mut enemy_skills = enemy_skills;
         let mut deck = deck;
@@ -1612,6 +1697,9 @@ impl EventState {
                 }
             }
         }
+        // Capture the value while we still hold the status. A vanishing
+        // companion can leave the cast list during the following operation.
+        let life_change = before.map(|hp| (hp, status.hp()));
         if cancelled {
             self.battle_round.cancel_action(target);
         }
@@ -1634,6 +1722,7 @@ impl EventState {
             absorbed,
             passed,
             resisted,
+            life_change,
         }))
     }
 }

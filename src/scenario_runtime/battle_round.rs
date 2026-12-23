@@ -183,6 +183,17 @@ impl BattleProfile {
         }
     }
 
+    fn numeric_view(self, status: &MemberStatus) -> Value {
+        json!({
+            "physical": {"dexterity": self.dexterity, "agility": self.agility,
+                "intelligence": self.intelligence, "strength": self.strength, "vitality": self.vitality, "mind": self.mind},
+            "mental": {"aggressive": self.aggressive, "cheerful": self.cheerful,
+                "brave": self.brave, "cautious": self.cautious, "trickish": self.trickish},
+            "innate": {"avoidance": self.avoidance, "resistance": self.resistance, "defense": self.defense},
+            "status": status.numeric_view(),
+        })
+    }
+
     pub(super) fn aptitude(self, physical: i32, mental: i32) -> i32 {
         let base = match physical {
             0 => self.dexterity,
@@ -204,14 +215,23 @@ impl BattleProfile {
         (base + trait_value * mental.signum()).clamp(-65536, 65536)
     }
 
-    fn attack(self, id: i8) -> (i32, i32, i32) {
+    fn offensive_parameters(id: i8) -> (i32, i32, i32, i32) {
+        // Same aptitude indices as authored cards; the action equation uses
+        // an unbounded sum of the two specific abilities below.
         match id {
-            1 => (self.strength + self.brave, 0, 2),
-            2 => (self.strength + self.aggressive, -2, 4),
-            3 => (self.dexterity + self.brave, 2, 3),
-            4 => (self.dexterity + self.trickish, 2, 0),
+            1 => (3, 3, 0, 2), 2 => (3, 1, -2, 4),
+            3 => (0, 3, 2, 3), 4 => (0, 5, 2, 0),
             _ => unreachable!("only offensive action cards have attack parameters"),
         }
+    }
+
+    fn attack(self, id: i8) -> (i32, i32, i32) {
+        let (physical, mental, accuracy, power) = Self::offensive_parameters(id);
+        let base = match physical { 3 => self.strength, 0 => self.dexterity, _ => unreachable!() };
+        let mindset = match mental {
+            1 => self.aggressive, 3 => self.brave, 5 => self.trickish, _ => unreachable!(),
+        };
+        (base + mindset, accuracy, power)
     }
 
     fn initiative(self) -> i32 {
@@ -1013,8 +1033,17 @@ impl EventState {
     }
 
     pub(super) fn elapse_party_time(&mut self) {
+        let before = crate::numeric_display().then(|| self.status.iter().map(MemberStatus::hp).collect::<Vec<_>>());
         let beasts = self.classic.then_some(&mut self.party_beasts);
         self.inn_state.party.elapse_time(&mut self.status, beasts);
+        if let Some(before) = before {
+            for (slot, hp) in before.into_iter().enumerate() {
+                let after = self.status[slot].hp();
+                if !self.fighter_reversed(Selected::Party(slot as u8)) {
+                    self.record_life_change(Selected::Party(slot as u8), hp, after);
+                }
+            }
+        }
     }
 
     fn party_battle_card(&self, slot: usize, card: &BattleCard) -> Result<CardSelection, String> {
@@ -1048,6 +1077,28 @@ impl EventState {
 
     fn battle_card_view(&self, member: usize, card: &BattleCard) -> Value {
         let mut view = card.view();
+        if crate::numeric_display() {
+            let numeric = match card {
+                BattleCard::Action(id @ 1..=4) => {
+                    let (physical, mental, accuracy, ratio) = BattleProfile::offensive_parameters(*id);
+                    let motion = if ratio > 0 {
+                        json!({"kind":"damage","mode":"level_ratio","amount":ratio,"element":"all"})
+                    } else { json!({"kind":"deal_card","element":"mind"}) };
+                    Some(json!({"physical":physical,"mental":mental,"accuracy_modifier":accuracy,
+                        "target":3,"all":false,"attribute":"physical","check":0,"motions":[motion]}))
+                }
+                BattleCard::Action(id @ 5..=6) => Some(json!({
+                    "owner_enhancements": BattleCard::action_bonus(*id)
+                })),
+                BattleCard::Action(0) => Some(json!({"motions":[{"kind":"discard_hand"}]})),
+                BattleCard::Beast { slot, .. } => self.party_beasts.get(&(member as u8))
+                    .and_then(|beasts| beasts.get(*slot as usize)).map(CombatCard::numeric_view),
+                _ => None,
+            };
+            if let Some(numeric) = numeric {
+                view["numeric_details"] = numeric;
+            }
+        }
         if let BattleCard::Item { slot, .. } = card {
             if let Some((definition, item)) = self.battle_item(member, *slot).and_then(|item| {
                 ItemUse::for_equipped(item)
@@ -1055,6 +1106,13 @@ impl EventState {
                     .map(|definition| (definition, item))
             }) {
                 view["remaining_uses"] = json!(definition.remaining(item.remaining_uses()));
+                if crate::numeric_display() {
+                    let mut numeric = definition.effect.numeric_view();
+                    numeric["owner_enhancements"] = json!(definition.owner_enhancements);
+                    numeric["price"] = json!(definition.price);
+                    numeric["max_uses"] = json!(definition.max_uses);
+                    view["numeric_details"] = numeric;
+                }
                 if definition.recycle {
                     view["recycle"] = json!(true);
                 }
@@ -1090,6 +1148,9 @@ impl EventState {
                 let definition = read_owned_skill(skill).ok();
                 if let Some(skill) = &definition {
                     view["max_uses"] = json!(skill_use_limit(self.status[member].level, skill.level));
+                    if crate::numeric_display() {
+                        view["numeric_details"] = skill.effect.numeric_view();
+                    }
                 }
                 let wsn_description = skill.wsn.as_ref().and(definition);
                 inventory::write_hand_details(
@@ -1415,8 +1476,7 @@ impl EventState {
 
     fn apply_action_bonuses(&mut self, action: &QueuedAction) -> Result<(), String> {
         let bonuses = match action.card {
-            BattleCard::Action(5) => Some([0, 0, 5]),
-            BattleCard::Action(6) => Some([5, 0, 0]),
+            BattleCard::Action(id) => BattleCard::action_bonus(id),
             BattleCard::Item { .. } | BattleCard::Skill { .. } => match action.actor {
                 Selected::Party(slot) => self
                     .party_battle_card(usize::from(slot), &action.card)
@@ -1623,15 +1683,33 @@ impl EventState {
                 }
             }
             self.elapse_party_time();
+            let mut companion_changes = Vec::new();
             for companion in &mut self.classic_companions.0 {
                 if !companion.state.status.vanished && !companion.state.withdrawn {
+                    let before = companion.state.status.hp();
                     companion.state.elapse_time(Some(companion.profile));
+                    if crate::numeric_display() {
+                        companion_changes.push((companion.id, before, companion.state.status.hp()));
+                    }
+                }
+            }
+            for (id, before, after) in companion_changes {
+                let target = Selected::Companion(id);
+                if !self.fighter_reversed(target) {
+                    self.record_life_change(target, before, after);
                 }
             }
             for (index, enemy) in battle.enemies.iter().enumerate() {
                 if self.enemy_visible(index, enemy)? {
                     let profile = self.classic.then_some(enemy.profile);
-                    self.enemy_state(index)?.elapse_time(profile);
+                    let status = self.enemy_state(index)?;
+                    let before = status.status.hp();
+                    status.elapse_time(profile);
+                    let after = status.status.hp();
+                    let target = Selected::Enemy(index);
+                    if !self.fighter_reversed(target) {
+                        self.record_life_change(target, before, after);
+                    }
                 }
             }
         }
@@ -1811,6 +1889,7 @@ impl EventState {
                             actor_level + half_aptitude(aptitude) + accuracy,
                         ),
                     };
+                let before = status.hp();
                 if immune {
                     log["effect"] = json!("immune");
                 } else if defended {
@@ -1827,6 +1906,7 @@ impl EventState {
                         false,
                     ));
                 }
+                let after = status.hp();
                 if !immune && !defended {
                     // The default action cards specify horizontal for the three
                     // attacks, and vertical for the fourth action (feint).
@@ -1837,6 +1917,7 @@ impl EventState {
                     };
                     self.record_card_effect(visual, target, "applied");
                 }
+                self.record_life_change(target, before, after);
             } else {
                 log["effect"] = json!("target_inactive");
             }
@@ -1999,6 +2080,10 @@ pub(super) enum BattleCard {
 }
 
 impl BattleCard {
+    fn action_bonus(id: i8) -> Option<[i32; 3]> {
+        match id { 5 => Some([0, 0, 5]), 6 => Some([5, 0, 0]), _ => None }
+    }
+
     fn valid_checkpoint(&self) -> bool {
         !matches!(self, Self::Action(id) if !(-1..=7).contains(id))
     }
@@ -2314,9 +2399,32 @@ impl EventState {
             if turns > 0 {
                 status.write_life_view(&mut view);
                 if !reversed {
+                    if crate::numeric_display() {
+                        view["numeric_details"] = enemy.profile.numeric_view(status);
+                    }
                     if let Some(cast) = cast {
                         view["owned_cards"] = json!(inventory::enemy_owned_cards(cast));
                     }
+                }
+            }
+            if crate::numeric_debug() && !reversed {
+                // An additional read must not initialize a live deck, or
+                // accidentally change the public fields of the normal view.
+                let preview = if cast.is_none() {
+                    find_wid(&self.directory, enemy.cast_id, Header::Cast)
+                        .ok()
+                        .and_then(|wid| read_next_cast_state(&wid.bytes[wid.offset..]).ok())
+                        .map(|(_, cast)| cast)
+                } else { None };
+                let cast = cast.or(preview.as_ref());
+                if !cast.is_some_and(|cast| cast.coupons.contains_key("：Ｒ")) {
+                    let status = cast.map_or(status, |cast| &cast.status);
+                    let mut debug = json!({"numeric_details": enemy.profile.numeric_view(status)});
+                    status.write_life_view(&mut debug);
+                    if let Some(cast) = cast {
+                        debug["owned_cards"] = json!(inventory::enemy_owned_cards(cast));
+                    }
+                    view["debug_details"] = debug;
                 }
             }
             enemies.push(view);

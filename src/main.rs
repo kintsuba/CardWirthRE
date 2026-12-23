@@ -1289,6 +1289,31 @@ fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session
 
 thread_local! {
     static PROGRESS_EVENTS: std::cell::RefCell<Option<Vec<Value>>> = const { std::cell::RefCell::new(None) };
+    // Request-scoped opt in; this is presentation only and never part of a checkpoint.
+    static NUMERIC_DISPLAY: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn numeric_display() -> bool {
+    NUMERIC_DISPLAY.get() != 0
+}
+
+pub(crate) fn numeric_debug() -> bool {
+    NUMERIC_DISPLAY.get() == 2
+}
+
+fn clear_numeric_view(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("numeric_details");
+            map.remove("debug_details");
+            for child in map.values_mut() { clear_numeric_view(child); }
+        }
+        Value::Array(items) if items.first().is_some_and(|item| item.is_object() || item.is_array() || item.is_null()) => {
+            items.retain(|item| item["kind"] != "life_change");
+            for child in items { clear_numeric_view(child); }
+        }
+        _ => {}
+    }
 }
 
 pub(crate) fn record_area_entered(id: i64) {
@@ -1417,6 +1442,24 @@ fn handle(
             let (width, height, png) =
                 effect_booster::render(summary, files, path, mask, captures)?;
             Ok(json!({"width": width, "height": height, "png": png}))
+        }
+        Some("numeric_snapshot") => {
+            match session.as_ref().ok_or("no active session")? {
+                Session::Next { session, .. } => session.numeric_snapshot(),
+                Session::Area(session) => {
+                    if let Some(battle) = &session.battle {
+                        return battle.numeric_snapshot();
+                    }
+                    if session.terminal || session.conversation.ends_scenario() {
+                        return Err("no active adventure".into());
+                    }
+                    let mut view = json!({});
+                    if session.scene.party_visible {
+                        session.inn_state.party.write_classic_view(&mut view, &session.status);
+                    }
+                    Ok(json!({"members": view.get("members").cloned().unwrap_or_else(|| json!([]))}))
+                }
+            }
         }
         Some("inspect_member") => {
             let slot = req["member_slot"]
@@ -2151,6 +2194,11 @@ fn main() -> io::Result<()> {
         let result = serde_json::from_str::<Value>(&line?)
             .map_err(|e| e.to_string())
             .and_then(|req| {
+                NUMERIC_DISPLAY.set(match req["numeric_display"].as_str() {
+                    Some("numeric") => 1,
+                    Some("debug") => 2,
+                    _ => 0,
+                });
                 let track = req["progress_events"] == true;
                 PROGRESS_EVENTS.with_borrow_mut(|events| *events = track.then(Vec::new));
                 handle(req, &mut session, &mut archive_audio)
@@ -2160,6 +2208,23 @@ fn main() -> io::Result<()> {
             Ok(mut result) => {
                 if let (Some(events), Some(response)) = (events, result.as_object_mut()) {
                     response.insert("progress_events".into(), json!(events));
+                }
+                if !numeric_display() {
+                    clear_numeric_view(&mut result);
+                } else if !numeric_debug() {
+                    fn strip_debug(value: &mut Value) {
+                        match value {
+                            Value::Object(map) => {
+                                map.remove("debug_details");
+                                for child in map.values_mut() { strip_debug(child); }
+                            }
+                            Value::Array(items) if items.first().is_some_and(|item| item.is_object() || item.is_array() || item.is_null()) => {
+                                for child in items { strip_debug(child); }
+                            }
+                            _ => {}
+                        }
+                    }
+                    strip_debug(&mut result);
                 }
                 json!({"version":1,"result":result})
             }

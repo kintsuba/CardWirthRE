@@ -1117,7 +1117,29 @@ python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); fr
 
 現在の冒険セッションで本人の所持札も見る場合は、`{"version":1,"command":"inspect_member","member_slot":0}` を送ります。宿では `{"version":1,"command":"inn_inspect_member","inn_path":"inn.json","member_slot":0}` か、登録済み冒険者の `adventurer_id` を指定します。指定できるのは本人のパーティ枠または宿に登録された冒険者だけです。敵や同行キャストは取得できません。これらの操作では宿・シナリオを書き換えません。
 
-応答は `{"details":{"name":"...","level":2,"titles":[]},"cards":[]}` です。`details` の `ep`、`sex`、`age`、`aptitude`、`portrait`、`conditions` は判明している場合のみ返します。既存のセーブに記録されていない自己紹介は補いません。称号の内部値や非表示クーポン、状態異常の残りターン数・強度はこの詳細には含めません。カードは `inn_inventory.pockets` と同じ形で、元の札の記録にある場合のみ `scenario` と `author` を返します。端末上の素材・シナリオのパスは出典にしません。
+応答は `{"details":{"name":"...","level":2,"titles":[]},"cards":[]}` です。`details` の `ep`、`sex`、`age`、`aptitude`、`portrait`、`conditions` は判明している場合のみ返します。既存のセーブに記録されていない自己紹介は補いません。称号の内部値や非表示クーポン、標準表示の詳細には状態異常の残りターン数・強度を含めません。カードは `inn_inventory.pockets` と同じ形で、元の札の記録にある場合のみ `scenario` と `author` を返します。端末上の素材・シナリオのパスは出典にしません。
+
+### 数値表示（任意のクライアント表示設定）
+
+要求ごとに `numeric_display` を追加できます。`"standard"` または省略は従来通り、`"numeric"` は数値詳細、`"debug"` は可視敵の内部データも取得します。この設定は計算・乱数・シナリオ進行・宿の保存には影響しません。古いクライアントは追加のキーを送信する必要がありません。
+
+```json
+{"version":1,"command":"inn_inspect_member","inn_path":"inn.json","member_slot":0,"numeric_display":"numeric"}
+{"version":1,"command":"numeric_snapshot","numeric_display":"debug"}
+```
+
+`numeric_snapshot` は進行中のみ利用できる読み取り専用の要求です。操作・演出の再生や保存を伴わず、可視の `members`、戦闘中の `battle`、手札選択できるラウンドの `battle_hands` を返します。既に表示済みのデータに対応するフィールドを更新し、返されなかったフィールドを破棄する必要はありません。新しい詳細が必要な場合は設定を切り替えた時に再取得してください。
+
+- `members[].details.numeric_details`、`adventurers[].details.numeric_details`：判明した能力値のみ。 `physical` は dexterity/agility/intelligence/strength/vitality/mind、`mental` は aggressive/cheerful/brave/cautious/trickish、`innate` は avoidance/resistance/defense。冒険中は `status` に hp/max_hp/poison/paralysis/mentality/mentality_turns/bind_turns/silence_turns/face_up_turns/antimagic_turns と、 action/avoidance/resistance/defense ごとの `enhancements`（各 value, turns）を格納します。宿の静的詳細に現在HPは生成しません。
+- `battle.enemies[].numeric_details`：暴露され、反転していない敵のみ、上と同じ能力値・状態。 `debug` の場合、可視かつ反転していない敵にのみ `debug_details`（hp, max_hp, level, numeric_details, 取得できた場合 owned_cards）を追加します。従来の敵の hp/owned_cards は暴露と連動したままです。
+- 所持札・手札等の `numeric_details`：取得できたカード定義を返します。physical は身体能力の上記順序で0〜5、mental は上記精神能力の順序で1〜5（負数は逆方向、0はなし）。success_rate は判定への補正で、成功確率そのものではありません。attribute は physical/magic/magical_physical/physical_magic/none、check は0=回避・1=抵抗・2=判定なし、target は0=なし・1=使用者・2=味方・3=敵・4=両方、all と spell は真偽値。enhancements と owner_enhancements は回避/抵抗/防御の補正配列です。価格、最大使用回数は得られる場合に追加します。
+- `motions` の各要素は kind、element と、該当する場合は amount、mode（normal/full/level_ratio/fixed_roll）、value/turns 等を含みます。表示値はカード定義であり、実際のダメージや回復の確定値ではありません。効果処理が未対応なら null、不明な値・イベント固有の処理は推測しません。標準アクション札は攻撃・渾身の一撃・会心の一撃・フェイントのレベル比と判定補正、防御・見切りの補正、カード交換の効果を返します。それ以外は数値定義を追加しません。
+
+開始時に `visual_playback:true` を指定してあり、かつ操作時の要求が numeric/debug の場合、`visual_events[]` にHPが実際に増減した対象の演出通知も入ります。 `damage` と `hp_recovered` は増減の絶対値で、変化なしでは通知しません。吸収は被害側と回復側の独立した通知、全体効果は対象別の通知です。表示できない対象に新規通知を出さず、中断保存から過去の通知を再生しません。クライアントは既存のカード演出と組み合わせ、表示中の対象カード上に表示できます。
+
+```json
+{"kind":"life_change","target":{"side":"party","id":0},"damage":0,"hp_recovered":12}
+```
 
 ### scenario_material
 

@@ -382,7 +382,14 @@ pub(crate) fn write_summons(view: &mut Value, party_beasts: &PartyBeasts, slot: 
         .into_iter()
         .flatten()
         .filter(|card| !card.exhausted_beast())
-        .map(|card| json!({"name": card.selection.name, "remaining_uses": card.uses}))
+        .map(|card| {
+            let mut view = json!({"name": card.selection.name, "remaining_uses": card.uses});
+            if crate::numeric_display() {
+                view["numeric_details"] = card.numeric_view();
+                view["max_uses"] = json!(card.limit);
+            }
+            view
+        })
         .collect();
     if !active.is_empty() {
         view["beasts"] = json!(active);

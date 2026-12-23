@@ -28,6 +28,7 @@ SUITES = (
     "next_transfer_inn",
     "inspector",
     "enemy_owned_cards",
+    "numeric_display",
     "skill_roundtrip",
     "next_opening",
     "next_combat_cards",

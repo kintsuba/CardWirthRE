@@ -96,7 +96,7 @@ pub(crate) enum Mentality {
 }
 
 impl Mentality {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Sleep => "sleep",
             Self::Confuse => "confuse",
@@ -542,6 +542,24 @@ impl MemberStatus {
                 view[key] = json!(turns);
             }
         }
+    }
+
+    pub(crate) fn numeric_view(&self) -> Value {
+        let enhancements = ["action", "avoidance", "resistance", "defense"]
+            .into_iter()
+            .zip(self.enhancements)
+            .map(|(key, (value, turns))| (key.to_owned(), json!({"value": value, "turns": turns})))
+            .collect::<serde_json::Map<_, _>>();
+        json!({
+            "hp": self.hp, "max_hp": self.max_hp, "poison": self.poison,
+            "paralysis": self.paralysis, "mentality": self.mentality.map(|(kind, _)| kind.key()),
+            "mentality_turns": self.mentality.map_or(0, |(_, turns)| turns),
+            "bind_turns": self.condition_turns(TimedCondition::Bind),
+            "silence_turns": self.condition_turns(TimedCondition::Silence),
+            "face_up_turns": self.condition_turns(TimedCondition::FaceUp),
+            "antimagic_turns": self.condition_turns(TimedCondition::AntiMagic),
+            "enhancements": enhancements,
+        })
     }
 
     pub(crate) fn public_conditions(&self) -> Vec<&'static str> {

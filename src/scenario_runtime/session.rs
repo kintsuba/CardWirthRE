@@ -133,6 +133,25 @@ impl Session {
         &self.state.summary
     }
 
+    pub(crate) fn numeric_snapshot(&self) -> Result<Value, String> {
+        if self.finished {
+            return Err("no active adventure".into());
+        }
+        let mut state = self.state.clone();
+        let mut party = json!({});
+        if state.party_visible {
+            state.inn_state.party.write_classic_view(&mut party, &state.status);
+        }
+        let mut result = json!({"members": party.get("members").cloned().unwrap_or_else(|| json!([]))});
+        if let Some(battle) = state.battle.clone() {
+            result["battle"] = state.battle_view(&battle)?;
+            if state.party_visible && state.battle_round.number > 0 && !state.battle_round.resolving {
+                result["battle_hands"] = state.round_view()["battle_hands"].clone();
+            }
+        }
+        Ok(result)
+    }
+
     pub(crate) fn inspect_member(&self, slot: usize) -> Result<Value, String> {
         if self.finished || !self.state.party_visible {
             return Err("adventurer is not visible".into());
@@ -1046,6 +1065,7 @@ impl Session {
                 ] {
                     object.remove(key);
                 }
+                crate::clear_numeric_view(&mut snapshot);
                 pending.checkpoint_view = Some(snapshot);
             }
         }

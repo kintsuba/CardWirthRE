@@ -57,6 +57,12 @@ pub(crate) fn details(member: &Member, status: Option<&crate::skill::MemberStatu
     if let Some(status) = status {
         details["conditions"] = json!(status.public_conditions());
     }
+    if crate::numeric_display() {
+        let numeric = super::super::event::member_numeric_view(member, status);
+        if numeric.as_object().is_some_and(|fields| !fields.is_empty()) {
+            details["numeric_details"] = numeric;
+        }
+    }
     details
 }
 

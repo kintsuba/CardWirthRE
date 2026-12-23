@@ -502,6 +502,24 @@ impl InnateTraits {
     }
 }
 
+pub(crate) fn member_numeric_view(member: &Member, status: Option<&MemberStatus>) -> serde_json::Value {
+    let mut view = serde_json::json!({});
+    if let Some(values) = &member.aptitudes {
+        let [dexterity, agility, intelligence, strength, vitality, mind] = values.physical;
+        let [aggressive, cheerful, brave, cautious, trickish] = values.mental;
+        view["physical"] = serde_json::json!({"dexterity": dexterity, "agility": agility,
+            "intelligence": intelligence, "strength": strength, "vitality": vitality, "mind": mind});
+        view["mental"] = serde_json::json!({"aggressive": aggressive, "cheerful": cheerful,
+            "brave": brave, "cautious": cautious, "trickish": trickish});
+        view["innate"] = serde_json::json!({"avoidance": values.innate.avoidance,
+            "resistance": values.innate.resistance, "defense": values.innate.defense});
+    }
+    if let Some(status) = status {
+        view["status"] = status.numeric_view();
+    }
+    view
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct LifeAdjustment {
     level: u8,
@@ -1926,9 +1944,19 @@ impl Conversation {
                     self.waits_ms.push(millis);
                 }
                 Kind::ElapseTime => {
+                    let before = (scene.visual_playback && scene.party_visible && crate::numeric_display())
+                        .then(|| status.iter().map(MemberStatus::hp).collect::<Vec<_>>());
                     inn_state
                         .party
                         .elapse_time(status, Some(&mut scene.party_beasts));
+                    if let Some(before) = before {
+                        for (slot, hp) in before.into_iter().enumerate() {
+                            if let Some(event) = scenario_runtime::life_change_view(
+                                scenario_runtime::Selected::Party(slot as u8), hp, status[slot].hp()) {
+                                scene.visual_events.push(event);
+                            }
+                        }
+                    }
                     if scene.party_environment.can_game_over(status)
                         && inn_state.party.classic_game_over(status)
                     {
@@ -2467,6 +2495,7 @@ impl Conversation {
                         &mut scene.party_beasts,
                         &mut self.sounds,
                         scene.compatibility,
+                        scene.party_visible,
                         scene.visual_playback.then_some(&mut scene.visual_events),
                     )?;
                     if scene.wsn_files.is_some() {
