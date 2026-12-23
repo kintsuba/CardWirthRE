@@ -371,6 +371,7 @@ pub(super) trait WsnCardSearch {
     fn item_enemies(&mut self) -> Result<Vec<Selected>, String>;
     fn card_identity(&self, kind: WsnCardKind, id: u32) -> Result<Option<(String, String)>, String>;
     fn party(&self) -> &Party;
+    fn party_beasts(&self, slot: u8) -> &[CombatCard];
     fn cast(&mut self, target: Selected) -> Result<&CastState, String>;
 }
 
@@ -408,6 +409,10 @@ impl WsnCardSearch for EventState {
 
     fn party(&self) -> &Party {
         &self.inn_state.party
+    }
+
+    fn party_beasts(&self, slot: u8) -> &[CombatCard] {
+        self.party_beasts.get(&slot).map_or(&[], Vec::as_slice)
     }
 
     fn cast(&mut self, target: Selected) -> Result<&CastState, String> {
@@ -508,6 +513,17 @@ fn count_wsn_cards(
     name: &str,
     description: &str,
 ) -> Result<u32, String> {
+    if kind == WsnCardKind::Beast {
+        let count = |beasts: &[CombatCard]| beasts.iter()
+            .filter(|card| !card.exhausted_beast() && card.matches_identity(name, description)).count() as u32;
+        return match holder {
+            None => search.party().backpack.iter().try_fold(0_u32, |count, card| {
+                Ok(count.saturating_add(matching_beast_quantity(card, name, description)?))
+            }),
+            Some(Selected::Party(slot)) => Ok(count(search.party_beasts(slot))),
+            Some(cast) => Ok(count(&search.cast(cast)?.beasts)),
+        };
+    }
     if kind == WsnCardKind::Skill {
         let matches = |skill: &SkillDefinition| skill.name == name && skill.description == description;
         return match holder {
@@ -984,15 +1000,8 @@ impl EventState {
     }
 
     pub(super) fn give_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
-        if let Some(path) = &self.wsn_files {
-            if quantity != 0 {
-                if let Some(card) = wsn_content::load_granted_beast(path, id)? {
-                    if let Some(target) = self.card_search_selection() {
-                        self.grant_beasts_to(target, &card, quantity)?;
-                    }
-                }
-            }
-            return Ok(());
+        if self.wsn_files.is_some() {
+            return self.give_wsn_beast(id, quantity, scope);
         }
         if self.classic {
             return self.give_classic_beast(id, quantity, scope);
@@ -1049,6 +1058,47 @@ impl EventState {
         }
         if overflow > 0 {
             self.give_shared_card(id, overflow, Header::Beast)?;
+        }
+        Ok(())
+    }
+
+    fn give_wsn_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
+        if quantity == 0 { return Ok(()); }
+        if quantity > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+            return Err("WSN beast grant exceeds supported quantity".into());
+        }
+        let files = self.wsn_files.clone().ok_or("missing WSN scenario")?;
+        let Some(card) = wsn_content::load_granted_beast(&files, id)? else { return Ok(()); };
+        let mut overflow = 0_u32;
+        let mut grant = |state: &mut Self, target: Option<Selected>, count| -> Result<(), String> {
+            let unassigned = match target {
+                Some(target) => state.grant_beasts_to(target, &card, count)?,
+                None => count,
+            };
+            overflow = overflow.checked_add(unassigned).ok_or("WSN beast quantity overflow")?;
+            Ok(())
+        };
+        if scope == 1 {
+            for _ in 0..quantity {
+                for target in self.wsn_grant_targets(scope)? { grant(self, target, 1)?; }
+            }
+        } else {
+            for target in self.wsn_grant_targets(scope)? { grant(self, target, quantity)?; }
+        }
+        if overflow != 0 {
+            let mut item = wsn_content::stored_beast(&card).ok_or("missing WSN beast attachment")?;
+            item.quantity = overflow;
+            let backpack = &mut self.inn_state.party.backpack;
+            if let Some(stack) = backpack.iter_mut().find_map(|entry| match entry {
+                BackpackCard::ClassicBeast(stack) if stack.id == item.id
+                    && stack.origin == item.origin && stack.wsn == item.wsn
+                    && stack.remaining_uses == item.remaining_uses => Some(stack),
+                _ => None,
+            }) {
+                stack.quantity = stack.quantity.checked_add(overflow).ok_or("WSN beast quantity overflow")?;
+            } else {
+                backpack.push(BackpackCard::ClassicBeast(item));
+            }
         }
         Ok(())
     }

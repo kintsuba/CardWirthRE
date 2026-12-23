@@ -179,11 +179,16 @@ pub(crate) struct WsnCardBranch {
 pub(crate) enum WsnCardKind {
     Item,
     Skill,
+    Beast,
 }
 
 impl WsnCardKind {
     pub(crate) fn resource(self) -> &'static str {
-        match self { Self::Item => "ItemCard", Self::Skill => "SkillCard" }
+        match self {
+            Self::Item => "ItemCard",
+            Self::Skill => "SkillCard",
+            Self::Beast => "BeastCard",
+        }
     }
 }
 

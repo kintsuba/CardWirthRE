@@ -227,6 +227,10 @@ impl event_cards::WsnCardSearch for AreaCardSearch<'_> {
         &self.cards.inn.party
     }
 
+    fn party_beasts(&self, slot: u8) -> &[CombatCard] {
+        self.cards.scene.party_beasts.get(&slot).map_or(&[], Vec::as_slice)
+    }
+
     fn cast(&mut self, target: Selected) -> Result<&CastState, String> {
         self.cards.cast(target)
     }

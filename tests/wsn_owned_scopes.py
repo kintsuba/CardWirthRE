@@ -61,7 +61,30 @@ def check_skills(root):
     assert result.get("result", {}).get("message") == "yes", result
 
 
+def check_beasts(root):
+    path = root / "beasts.wsn"
+    for source, expected in [
+        (grant("Beast", "Field", 2) + branch("Beast", "Party", 1, "yes", "no"), "yes"),
+        (grant("Beast", "Field", 2) + branch("Beast", "Backpack", 4, "yes", "no"), "yes"),
+        (grant("Beast", "PartyAndBackpack") + branch("Beast", "PartyAndBackpack", 3, "yes", "no"), "yes"),
+        (grant("Beast", "Backpack") + branch("Beast", "Backpack", 1, "yes", "no", invert=True), "no"),
+        (branch("Beast", "Backpack", 1, "yes", "no", invert=True), "yes"),
+        (grant("Beast", "Random") + branch("Beast", "Random", 1, "yes", "no"), "yes"),
+        (grant("Beast", "Selected") + branch("Beast", "Selected", 1, "yes", "no", invert=True), "no"),
+        ('<Get type="Cast" id="2"/>' + grant("Beast", "Npc") + branch("Beast", "Npc", 1, "yes", "no"), "yes"),
+        ('<Get type="Cast" id="2"/>' + grant("Beast", "Npc") + branch("Beast", "Field", 1, "yes", "no"), "no"),
+    ]:
+        fixture(path, source, kind="Beast")
+        reply, = engine_requests(dict(command="start", path=str(path), member_levels=[1, 1]))
+        assert reply.get("result", {}).get("message") == expected, (source, reply)
+    fixture(path, '<Start type="Battle" id="1"/>', kind="Beast",
+        battle=grant("Beast", "Field", 1) + branch("Beast", "Enemy", 1, "yes", "no"))
+    result, = engine_requests(dict(command="start", path=str(path), member_levels=[1]))
+    assert result.get("result", {}).get("message") == "yes", result
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         check_skills(Path(directory))
-    print("WSN ownership scopes and skill grant tests passed")
+        check_beasts(Path(directory))
+    print("WSN ownership scopes and skill/beast grant tests passed")

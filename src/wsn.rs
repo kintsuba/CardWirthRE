@@ -1248,12 +1248,10 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 bool_value(xml.attribute("invert").unwrap_or("False"), "status invert")?,
             )
         }
-        ("Branch" | "Lose", "Beast") | ("Get", "Beast")
-            if tag != "Get" || attr("targets") == "Selected" =>
+        ("Lose" | "Get", "Beast") =>
         {
             Kind::BeastCard {
                 operation: match tag {
-                    "Branch" => crate::scenario_runtime::CardOperation::Branch,
                     "Get" => crate::scenario_runtime::CardOperation::Grant,
                     _ => crate::scenario_runtime::CardOperation::Remove,
                 },
@@ -1263,7 +1261,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 quantity: number(xml.attribute("number").unwrap_or("1"), "beast quantity")?
                     .try_into()
                     .map_err(|_| "negative beast quantity")?,
-                scope: match card_scope() {
+                scope: match card_scope().or_else(|| if tag == "Get" { match attr("targets") { "Enemy" => Some(6), "Npc" => Some(7), "FieldCasts" => Some(8), _ => None } } else { None }) {
                     Some(scope) => scope,
                     None => return Ok(unsupported()),
                 },
@@ -1577,7 +1575,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 None => return Ok(unsupported()),
             },
         },
-        ("Branch", "Item" | "Skill") => {
+        ("Branch", "Item" | "Skill" | "Beast") => {
             use crate::scenario_runtime::{WsnCardBranch, WsnCardKind, WsnCardScope};
             let scope = match attr("targets") {
                 "Selected" => WsnCardScope::Selected,
@@ -1598,7 +1596,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 return Ok(unsupported());
             }
             Kind::WsnCardBranch(WsnCardBranch {
-                kind: if ty == "Skill" { WsnCardKind::Skill } else { WsnCardKind::Item },
+                kind: match ty { "Skill" => WsnCardKind::Skill, "Beast" => WsnCardKind::Beast, _ => WsnCardKind::Item },
                 id: number(xml.attribute("id").unwrap_or("0"), "item ID")? as u32,
                 quantity: number(xml.attribute("number").unwrap_or("0"), "item quantity")?.max(0)
                     as u32,
