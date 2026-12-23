@@ -743,6 +743,7 @@ pub(crate) enum Kind {
     SubstituteFlag(String, String),
     WsnSubstituteFlag(String, String),
     CompareFlags(String, String),
+    WsnCompareFlags(String, String),
     BranchPartyNumber(i32),
     BranchCast(i32),
     WsnJoinCast(u32, scenario_runtime::CompanionStart),
@@ -2029,7 +2030,7 @@ impl Conversation {
                     );
                     next = self.child(node, scene, (inn_state, status), |_| true)?;
                 }
-                Kind::CompareFlags(first, second) => {
+                Kind::CompareFlags(first, second) | Kind::WsnCompareFlags(first, second) => {
                     let flags = scene.flags.as_ref().map_err(Clone::clone)?;
                     next = match (flags.get(first), flags.get(second)) {
                         (Some(first), Some(second)) => self.boolean_child(

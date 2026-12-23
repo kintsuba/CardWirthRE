@@ -436,6 +436,7 @@ enum Action {
     },
     WsnSubstituteFlag(String, String),
     CompareFlags(String, String),
+    WsnCompareFlags(String, String),
     BranchFlag(String),
     CheckFlag(String),
     CheckStep {

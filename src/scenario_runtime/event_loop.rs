@@ -1058,6 +1058,16 @@ impl EventState {
                         }
                     }
                 }
+                Action::WsnCompareFlags(first, second) => {
+                    let first = self.event_flag(first)?.map(|flag| flag.value);
+                    let second = self.event_flag(second)?.map(|flag| flag.value);
+                    if let (Some(first), Some(second)) = (first, second) {
+                        frame.next = self.boolean_branch(&node, first == second)?;
+                    } else if !self.foreign_card() {
+                        frame.next = None;
+                    }
+                    // Reboot uses the first child for an undefined foreign-card flag.
+                }
                 Action::CompareFlags(first, second) => {
                     let flags = &self.variables()?.flags;
                     frame.next = if let (Some(first), Some(second)) =

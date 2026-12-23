@@ -1437,6 +1437,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Wait", "") => Kind::Wait(value("wait value")?),
         ("Elapse", "Time") => Kind::ElapseTime,
         ("Branch", "Flag") => Kind::BranchFlag(flag()),
+        ("Branch", "FlagValue") => {
+            Kind::WsnCompareFlags(attr("from").to_owned(), attr("to").to_owned())
+        }
         ("Check", "Flag") => Kind::CheckFlag(flag()),
         ("Set", "Variant") => Kind::SetWsnVariable(crate::wsn_expression::Assignment {
             expression: text(xml, "Expression").to_owned(),

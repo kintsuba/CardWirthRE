@@ -107,6 +107,7 @@ fn convert_action(node: &event::Node) -> Action {
             Action::WsnSubstituteFlag(source.clone(), destination.clone())
         }
         Kind::CompareFlags(first, second) => Action::CompareFlags(first.clone(), second.clone()),
+        Kind::WsnCompareFlags(first, second) => Action::WsnCompareFlags(first.clone(), second.clone()),
         Kind::CheckFlag(name) => Action::CheckFlag(name.clone()),
         Kind::BranchPartyNumber(minimum) => Action::BranchClassicPartyNumber(*minimum),
         Kind::BranchCast(id) => Action::BranchCast(u32::try_from(*id).ok()),
