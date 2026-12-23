@@ -24,6 +24,14 @@ fn boolean(v: bool) -> &'static str {
     }
 }
 
+fn write_entries<'a>(xml: &mut String, tag: &str, values: impl IntoIterator<Item = &'a String>) {
+    write!(xml, "<{tag}s>").unwrap();
+    for value in values {
+        write!(xml, "<{tag}>{}</{tag}>", esc(value)).unwrap();
+    }
+    write!(xml, "</{tag}s>").unwrap();
+}
+
 fn environment(s: &InnState) -> Result<String, String> {
     let name = esc(s.name.as_deref().ok_or("宿名がありません。")?);
     let active = if s.has_party() {
@@ -35,16 +43,8 @@ fn environment(s: &InnState) -> Result<String, String> {
         r#"<Environment dataVersion="1"><Property><Name>{name}</Name><Skin>Classic</Skin><Type>MedievalFantasy</Type><ImagePaths/><Cashbox>{}</Cashbox><NowSelectingParty autoload="True">{active}</NowSelectingParty></Property>"#,
         s.shared_money
     );
-    for (tag, values) in [
-        ("CompleteStamp", s.completion_stamps.iter().collect::<Vec<_>>()),
-        ("Gossip", s.gossips.iter().collect::<Vec<_>>()),
-    ] {
-        write!(xml, "<{tag}s>").unwrap();
-        for v in values {
-            write!(xml, "<{tag}>{}</{tag}>", esc(v)).unwrap();
-        }
-        write!(xml, "</{tag}s>").unwrap();
-    }
+    write_entries(&mut xml, "CompleteStamp", &s.completion_stamps);
+    write_entries(&mut xml, "Gossip", &s.gossips);
     xml.push_str("<SavedVariables>");
     for (title, authors) in &s.wsn_scenario_variables {
         for (author, v) in authors {

@@ -1282,13 +1282,10 @@ impl Conversation {
         let mut result = Vec::new();
         let mut total = 0usize;
         for (spec, source) in node.message_layers.iter().zip(&self.message_talkers) {
-            let mut variants = Vec::new();
-            let (image, slot) = match source {
+            let (image, variants) = match source {
                 Source::Static => {
-                    let (image, raster_variants) = crate::wsn::portrait_variants(files, &spec.path, files.scaled_images()?)?;
-                    variants = raster_variants;
-                    (image, None)
-                },
+                    crate::wsn::portrait_variants(files, &spec.path, files.scaled_images()?)?
+                }
                 Source::Character(scenario_runtime::Selected::Party(slot)) => {
                     result.extend(talk_portraits::dynamic_views(spec, *source,
                         talk_portraits::party_art(party, *slot), Some(*slot)));
@@ -1314,7 +1311,7 @@ impl Conversation {
             if total > talk_portraits::MAX_BYTES {
                 return Err("WSN message portrait bytes exceed supported limit".into());
             }
-            result.push(spec.view_variants(*source, image, slot, 1, variants));
+            result.push(spec.view_variants(*source, image, None, 1, variants));
         }
         talk_portraits::cap_views(&mut result)?;
         Ok(result)

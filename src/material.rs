@@ -608,15 +608,6 @@ pub(crate) fn read_shared_action_card_variants(id: i8) -> Option<(Vec<u8>, Vec<c
     }
     None
 }
-pub(crate) fn read_scenario_material(
-    summary: &Path,
-    files: Option<&crate::wsn::Files>,
-    path: &str,
-    kind: MaterialKind,
-    limit: usize,
-) -> Result<Option<Vec<u8>>, String> {
-    Ok(read_scenario_data(summary, files, path, kind, limit)?.map(|data| data.bytes))
-}
 
 pub(crate) fn read_scenario_data(
     summary: &Path,

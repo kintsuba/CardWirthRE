@@ -429,13 +429,13 @@ pub(super) enum PreviousMusic {
 
 mod fighter_enhancements {
     use super::*;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
 
     pub(super) fn serialize<S: Serializer>(
         items: &HashMap<Selected, [i32; 3]>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        items.iter().collect::<Vec<_>>().serialize(serializer)
+        serializer.collect_seq(items)
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
