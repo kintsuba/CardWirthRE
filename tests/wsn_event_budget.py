@@ -12,9 +12,9 @@ def event(contents, ignition=1):
             f'<Contents>{contents}</Contents></Event></Events>')
 
 def finite_event():
-    # 200 returns from a small local routine, each with 100 distinct actions.
+    # 1000 returns from a small local routine, each with 100 distinct actions.
     return ('<ContentsLine><Start name="entry"/>'
-            + '<Call type="Start" call="work"/>' * 200
+            + '<Call type="Start" call="work"/>' * 1000
             + '<Talk type="Message"><Text>done</Text></Talk></ContentsLine>'
             + '<ContentsLine><Start name="work"/>'
             + '<Get type="Money" value="1"/>' * 100 + '</ContentsLine>')
@@ -46,11 +46,11 @@ def main():
             result, = engine_requests(start)
             assert "result" in result, (battle,result)
             s=result["result"]
-            assert s.get("message")=="done" and s.get("money")==20000,(battle,s)
+            assert s.get("message")=="done" and s.get("money")==100000,(battle,s)
             write_fixture(p, runaway_event(), battle)
             result, = engine_requests(start)
             assert "WSN event exceeds supported action count" in result.get("error",""),(battle,result)
-    print("WSN exploration and battle: 20,000 finite actions complete; runaway jumps remain bounded.")
+    print("WSN exploration and battle: 100,000 finite actions complete; runaway jumps remain bounded.")
 
 if __name__=="__main__":
     main()

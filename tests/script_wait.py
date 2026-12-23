@@ -154,7 +154,7 @@ def check_scene_budget(folder, format, waits):
     with Client() as client:
         reply = client.send("start", **start)
         if waits:
-            for _ in range(65):
+            for _ in range(257):
                 view = reply["result"]
                 assert view["phase"] == "wait"
                 reply = client.send("ack_wait", wait_id=view["wait_id"])
@@ -214,7 +214,7 @@ def check_battle_wait(folder, format):
 def check_next_action_budget(folder):
     """A long cutscene may yield repeatedly, but each segment and the event remain bounded."""
     step = next_text("Frames")
-    slices = 160  # 160 * 128 no-ops exceeds the 16,384-action synchronous budget.
+    slices = 160  # 160 * 1024 no-ops exceeds the 131,072-action synchronous budget.
 
     def build(name, delay, repeat_forever=False, first_wait=False):
         case = folder / name
@@ -223,7 +223,7 @@ def check_next_action_budget(folder):
         again = next_node(1, payload=next_text("Start"))
         loop = next_node(41, children=[again], payload=step)
         loop = next_node(10, children=[loop], payload=compact(delay))
-        for _ in range(128):
+        for _ in range(1024):
             loop = next_node(0, children=[loop])
         # Observable state changes detect both repeating and skipping an iteration.
         loop = next_node(31, "Default", [loop], compact(1))

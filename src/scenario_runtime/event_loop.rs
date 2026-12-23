@@ -62,6 +62,7 @@ pub(super) struct Choice {
 pub(super) struct Pending {
     pub(super) next_message_actions: usize,
     pub(super) next_message_last_wait_actions: usize,
+    pub(super) message_scene_changes: usize,
     pub(super) input: PendingInput,
     pub(super) frames: Vec<Frame>,
     pub(super) checkpoint_view: Option<Value>,
@@ -194,21 +195,14 @@ impl EventState {
         continuing: &mut crate::script_wait::Work,
     ) -> Result<Outcome, String> {
         let wsn = self.is_wsn_event();
-        let mut legacy_work = crate::script_wait::Work::default();
         let is_next = !self.classic && !wsn;
-        let work = if is_next || self.yield_waits || self.capture_stage || self.captures.playback {
-            continuing
-        } else {
-            &mut legacy_work
-        };
+        let work = continuing;
         while let Some((frame, callers)) = frames.split_last_mut() {
             self.scenario_ignition = frame.scenario_ignition;
             let has_caller = !callers.is_empty();
-            if is_next {
-                // Older checkpoints may carry NEXT's former cumulative jump count.
-                frame.depth = callers.len();
-            }
-            if frame.depth >= 64 {
+            // Count real caller frames, not tail links or historical checkpoint depth.
+            frame.depth = callers.len();
+            if frame.depth > crate::script_wait::EVENT_CALL_DEPTH_LIMIT {
                 return Err(if self.classic && !wsn {
                     "classic event exceeds supported call depth"
                 } else if is_next {
@@ -250,17 +244,13 @@ impl EventState {
                 frames.pop();
                 continue;
             };
-            work.actions += 1;
-            if wsn && work.actions > crate::wsn::EVENT_EXECUTION_LIMIT {
-                return Err("WSN event exceeds supported action count".into());
-            }
-            if self.classic && !wsn {
-                event::check_classic_work(work.actions)?;
-            } else if is_next
-                && !crate::script_wait::valid_next_budget(work.actions, work.next_last_wait_actions)
-            {
-                return Err("NEXT event exceeds supported action count".into());
-            }
+            work.charge_action(if wsn {
+                "WSN event exceeds supported action count"
+            } else if is_next {
+                "NEXT event exceeds supported action count"
+            } else {
+                "classic event exceeds supported action count"
+            })?;
             frame.next = Some(Continuation::Children(node.clone()));
             match &node.action {
                 Action::Start => {}
@@ -1144,23 +1134,28 @@ impl EventState {
                     }
                 }
                 Action::ClassicPackage { id, call } => {
-                    let package = match &self.wsn_files {
-                        Some(_) if self.foreign_card() => None,
-                        Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => {
-                            self.classic_packages
-                                .load(&self.directory, *id, &mut work.packages)?
-                        }
+                    if self.wsn_files.is_some() && self.foreign_card() {
+                        continue;
+                    }
+                    let source = next_checkpoint::FrameSource::ClassicPackage(*id);
+                    let shared = callers.iter().chain(std::iter::once(&*frame))
+                        .find(|f| f.checkpoint_source.as_ref() == Some(&source))
+                        .map(|f| f.roots.clone());
+                    let roots = if shared.is_some() {
+                        shared
+                    } else {
+                        match &self.wsn_files {
+                            Some(path) => crate::wsn::read_package(path, *id)?,
+                            None => self.classic_packages.load(&self.directory, *id, &mut work.packages)?,
+                        }.map(|package| event_actions::event_roots(&package))
                     };
-                    if let Some(package) = package {
+                    if let Some(roots) = roots {
                         let returns = (*call || has_caller) && !node.children.is_empty();
                         let target_frame = Frame {
                             depth: frame.depth + usize::from(returns),
                             scenario_ignition: wsn || frame.scenario_ignition,
-                            checkpoint_source: Some(next_checkpoint::FrameSource::ClassicPackage(
-                                *id,
-                            )),
-                            ..Frame::entry(event_actions::event_roots(&package))
+                            checkpoint_source: Some(source),
+                            ..Frame::entry(roots)
                         };
                         if returns {
                             frames.push(target_frame);
@@ -1170,12 +1165,21 @@ impl EventState {
                     }
                 }
                 Action::Package { id, call } => {
-                    let wid = find_wid(&self.directory, *id, Header::Package)?;
-                    let roots = package(&wid).map_err(|error| at(&wid.path, error))?;
+                    let source = next_checkpoint::FrameSource::Package(*id);
+                    let (roots, package_path) = if let Some(shared) =
+                        callers.iter().chain(std::iter::once(&*frame))
+                            .find(|f| f.checkpoint_source.as_ref() == Some(&source))
+                    {
+                        (shared.roots.clone(), shared.package_path.clone())
+                    } else {
+                        let wid = find_wid(&self.directory, *id, Header::Package)?;
+                        (package(&wid).map_err(|error| at(&wid.path, error))?,
+                            Some(Rc::from(wid.path.as_path())))
+                    };
                     let target_frame = Frame {
                         depth: frame.depth + usize::from(*call),
-                        package_path: Some(Rc::from(wid.path.as_path())),
-                        checkpoint_source: Some(next_checkpoint::FrameSource::Package(*id)),
+                        package_path,
+                        checkpoint_source: Some(source),
                         ..Frame::entry(roots)
                     };
                     if *call {

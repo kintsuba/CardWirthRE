@@ -50,6 +50,8 @@ struct Checkpoint {
     version: u32,
     path: PathBuf,
     area: i32,
+    #[serde(default = "default_scene_budget")]
+    remaining_scene_changes: usize,
     inn_state: InnState,
     status: Vec<MemberStatus>,
     members: Vec<MemberProgress>,
@@ -83,6 +85,10 @@ struct Checkpoint {
     area_selection: Option<Selected>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     captures: Option<crate::jpdc::SavedCaptures>,
+}
+
+fn default_scene_budget() -> usize {
+    crate::script_wait::SCENE_CHANGE_LIMIT
 }
 
 pub(crate) fn format(value: &Value) -> Format {
@@ -169,6 +175,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         },
         path,
         area: scene.area_id,
+        remaining_scene_changes: session.wait_area_budget,
         inn_state: inn_state.clone(),
         status: status.clone(),
         members: inn_state
@@ -231,6 +238,9 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     }
     let mut saved: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid area checkpoint: {error}"))?;
+    if saved.remaining_scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
+        return Err("invalid checkpoint scene-change count".into());
+    }
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the checkpoint".into());
     }
@@ -393,7 +403,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         battle: None,
         terminal: false,
         wiped_inn: None,
-        wait_area_budget: 64,
+        wait_area_budget: saved.remaining_scene_changes,
         music: saved.music,
     };
     let mut result = if let Some((battle, result)) = runtime {

@@ -428,12 +428,16 @@ impl Session {
             return Err("stale or unknown wait ID".into());
         }
         let mut work = work.clone();
-        if !self.state.classic && !self.state.is_wsn_event() {
-            // Re-entering after an authored delay starts a new execution slice,
-            // but does not reset the cumulative event or scene-change limits.
-            work.next_last_wait_actions = work.actions;
-        }
+        // An acknowledged authored delay begins a new slice for every format,
+        // without resetting cumulative event or scene-change limits.
+        work.start_slice();
         self.advance_with_work(self.state.clone(), pending.frames.clone(), work)
+    }
+
+    pub(crate) fn is_auto_advance_choice(&self, id: usize) -> bool {
+        self.pending.as_ref().and_then(|pending| pending.checkpoint_view.as_ref())
+            .and_then(|view| view.get("auto_advance_choice"))
+            .and_then(Value::as_u64) == Some(id as u64)
     }
 
     pub fn choose(&mut self, id: usize) -> Result<Value, String> {
@@ -490,7 +494,8 @@ impl Session {
         }
         let work = crate::script_wait::Work {
             actions: pending.next_message_actions,
-            next_last_wait_actions: pending.next_message_last_wait_actions,
+            last_wait_actions: pending.next_message_last_wait_actions,
+            scene_changes: pending.message_scene_changes,
             ..Default::default()
         };
         self.advance_with_work(state, frames, work)
@@ -585,7 +590,7 @@ impl Session {
                         Battle::load(&state.directory, id)?
                     };
                     work.scene_changes += 1;
-                    if work.scene_changes > 64 {
+                    if work.scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
                         return Err("too many event scene changes".into());
                     }
                     state.enter_battle(battle);
@@ -602,6 +607,7 @@ impl Session {
                         Some(Pending {
                             next_message_actions: 0,
                             next_message_last_wait_actions: 0,
+                            message_scene_changes: 0,
                             input: PendingInput::Capture(capture, work),
                             frames,
                             checkpoint_view: None,
@@ -621,6 +627,7 @@ impl Session {
                         Some(Pending {
                             next_message_actions: 0,
                             next_message_last_wait_actions: 0,
+                            message_scene_changes: 0,
                             input: PendingInput::Wait(wait, work),
                             frames,
                             checkpoint_view: None,
@@ -633,7 +640,7 @@ impl Session {
                     let input = PendingInput::Message(choices);
                     // Synthesized Continue is a presentation boundary, not a new event.
                     let next_message_actions =
-                        if !state.classic && view.get("auto_advance_choice").is_some() {
+                        if view.get("auto_advance_choice").is_some() {
                             work.actions
                         } else {
                             0
@@ -644,8 +651,9 @@ impl Session {
                             next_message_last_wait_actions: if next_message_actions == 0 {
                                 0
                             } else {
-                                work.next_last_wait_actions
+                                work.last_wait_actions
                             },
+                            message_scene_changes: if next_message_actions == 0 { 0 } else { work.scene_changes },
                             input,
                             frames,
                             checkpoint_view: None,
@@ -677,6 +685,7 @@ impl Session {
                         Some(Pending {
                             next_message_actions: 0,
                             next_message_last_wait_actions: 0,
+                            message_scene_changes: 0,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -694,6 +703,7 @@ impl Session {
                         Some(Pending {
                             next_message_actions: 0,
                             next_message_last_wait_actions: 0,
+                            message_scene_changes: 0,
                             input,
                             frames,
                             checkpoint_view: None,
@@ -833,7 +843,7 @@ impl Session {
                 }
             }
             work.scene_changes += 1;
-            if work.scene_changes > 64 {
+            if work.scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
                 return Err(at(&area.path, "NEXT scene changes exceed supported depth"));
             }
         };

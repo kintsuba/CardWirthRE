@@ -66,6 +66,8 @@ pub fn inspect(path: &Path) -> Result<Summary, String> {
 }
 
 pub(crate) const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+// Shared binary parser work allowance; Classic also charges embedded event records.
+pub(crate) const MAX_EVENT_PARSE_WORK: usize = 65_536;
 
 pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     if crate::wsn::is_path(path) {

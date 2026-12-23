@@ -1091,7 +1091,7 @@ impl EventState {
 
     fn give_wsn_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
         if quantity == 0 { return Ok(()); }
-        if quantity > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+        if quantity > crate::wsn::MAX_CARD_OPERATION_QUANTITY as u32 {
             return Err("WSN beast grant exceeds supported quantity".into());
         }
         let files = self.wsn_files.clone().ok_or("missing WSN scenario")?;
@@ -1113,7 +1113,7 @@ impl EventState {
             for target in self.wsn_grant_targets(scope)? { grant(self, target, quantity)?; }
         }
         if overflow != 0 {
-            if overflow > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+            if overflow > crate::wsn::MAX_CARD_OPERATION_QUANTITY as u32 {
                 return Err("WSN beast grant exceeds supported quantity".into());
             }
             let item = wsn_content::stored_beast(&card).ok_or("missing WSN beast attachment")?;
@@ -1926,7 +1926,7 @@ impl EventState {
 
     fn give_wsn_skill(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
         if quantity == 0 { return Ok(()); }
-        if quantity > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+        if quantity > crate::wsn::MAX_CARD_OPERATION_QUANTITY as u32 {
             return Err("WSN skill grant exceeds supported quantity".into());
         }
         let path = self.wsn_files.clone().ok_or("no WSN scenario path")?;
@@ -1964,7 +1964,7 @@ impl EventState {
                 }
             };
             overflow = overflow.checked_add(unassigned).ok_or("WSN skill grant exceeds supported quantity")?;
-            if overflow > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+            if overflow > crate::wsn::MAX_CARD_OPERATION_QUANTITY as u32 {
                 return Err("WSN skill grant exceeds supported quantity".into());
             }
             Ok(())

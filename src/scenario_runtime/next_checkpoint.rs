@@ -324,7 +324,7 @@ impl SavedBattle {
 
 // Only references to original bounded parser output are saved. In particular,
 // opening an inn must not execute an event to reach a suspended dialogue.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub(super) enum FrameSource {
     Area(usize),
     Menu(usize),
@@ -387,6 +387,7 @@ impl FrameSource {
         &self,
         area: &Area,
         state: &EventState,
+        package_work: &mut event::ClassicPackageWork,
     ) -> Result<(Roots, Option<Rc<Path>>), String> {
         let roots = match *self {
             Self::Area(index) => area.events.get(index).map(|event| event.roots.clone()),
@@ -417,7 +418,7 @@ impl FrameSource {
                     None => state.classic_packages.load(
                         &state.directory,
                         id,
-                        &mut event::ClassicPackageWork::default(),
+                        package_work,
                     )?,
                 }
                 .ok_or("missing Classic or WSN checkpoint event package")?;
@@ -496,6 +497,8 @@ struct SavedPending {
     next_message_actions: usize,
     #[serde(default, skip_serializing_if = "actions_zero")]
     next_message_last_wait_actions: usize,
+    #[serde(default, skip_serializing_if = "actions_zero")]
+    message_scene_changes: usize,
     frames: Vec<SavedFrame>,
     input: SavedInput,
     view: Value,
@@ -568,6 +571,7 @@ impl SavedPending {
         Ok(Self {
             next_message_actions: pending.next_message_actions,
             next_message_last_wait_actions: pending.next_message_last_wait_actions,
+            message_scene_changes: pending.message_scene_changes,
             frames,
             input,
             view: pending
@@ -578,17 +582,27 @@ impl SavedPending {
     }
 
     fn restore(self, state: &EventState, area: &Area) -> Result<Pending, String> {
-        if self.frames.is_empty() || self.frames.len() > 64 {
+        if self.frames.is_empty() || self.frames.len() > crate::script_wait::EVENT_CALL_DEPTH_LIMIT + 1 {
             return Err("invalid NEXT checkpoint frame count".into());
         }
+        // Several callers may refer to the same (large) parsed definition.
+        // Reuse immutable roots, never their continuation or execution state.
+        let mut restored = std::collections::HashMap::<FrameSource, (Roots, Option<Rc<Path>>)>::new();
+        let mut package_work = event::ClassicPackageWork::default();
         let frames = self
             .frames
             .into_iter()
             .map(|frame| {
-                if frame.depth >= 64 {
+                if frame.depth > crate::script_wait::EVENT_CALL_DEPTH_LIMIT {
                     return Err("invalid NEXT checkpoint frame depth".into());
                 }
-                let (roots, package_path) = frame.source.restore(area, state)?;
+                let (roots, package_path) = if let Some(saved) = restored.get(&frame.source) {
+                    saved.clone()
+                } else {
+                    let saved = frame.source.restore(area, state, &mut package_work)?;
+                    restored.insert(frame.source.clone(), saved.clone());
+                    saved
+                };
                 let next = frame
                     .next
                     .map(|(children, index)| {
@@ -669,15 +683,19 @@ impl SavedPending {
         if self.view["phase"] != expected {
             return Err("invalid NEXT interaction display phase".into());
         }
-        if !crate::script_wait::valid_next_budget(
+        if !crate::script_wait::valid_event_budget(
             self.next_message_actions,
             self.next_message_last_wait_actions,
         ) {
             return Err("invalid NEXT checkpoint action count".into());
         }
+        if self.message_scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
+            return Err("invalid NEXT checkpoint scene-change count".into());
+        }
         Ok(Pending {
             next_message_actions: self.next_message_actions,
             next_message_last_wait_actions: self.next_message_last_wait_actions,
+            message_scene_changes: self.message_scene_changes,
             input,
             frames,
             checkpoint_view: Some(checkpoint_view(&self.view)),

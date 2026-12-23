@@ -9,7 +9,7 @@ pub(super) fn read_cast_image(mut input: &[u8]) -> Result<Rc<[u8]>, String> {
     let size = usize::try_from(read_i32(&mut input, LABEL)?)
         .map_err(|_| format!("invalid length for {LABEL}"))?;
     let bytes = take(&mut input, size, LABEL)?;
-    if bytes.len() > 2 * 1024 * 1024 {
+    if bytes.len() > crate::scenario::MAX_IMAGE_BYTES {
         return Ok(Rc::from([]));
     }
     Ok(Rc::from(embedded_image_parts(bytes).0))
@@ -449,7 +449,7 @@ fn tree_at_depth(input: &mut &[u8], embedded_depth: u8) -> Result<Roots, String>
 
 // WID encodes an ordinary sequential event as nested single-child nodes.
 // Bound total structural work instead of rejecting a long sequence as recursion.
-const MAX_EVENT_TREE_NODES: usize = 16_384;
+const MAX_EVENT_TREE_NODES: usize = crate::scenario::MAX_EVENT_PARSE_WORK;
 const EVENT_TREE_BUDGET_ERROR: &str = "NEXT event tree exceeds supported node count";
 
 fn read_roots(
@@ -1595,7 +1595,7 @@ mod tests {
             bytes
         };
         // A long opening sequence and its short sibling root share one input budget.
-        let mut bytes = header(1).repeat(511);
+        let mut bytes = header(1).repeat(MAX_EVENT_TREE_NODES - 2);
         bytes.extend(header(0));
         bytes.extend(header(0));
         let mut input = bytes.as_slice();
@@ -1607,11 +1607,11 @@ mod tests {
             count += 1;
             node = child;
         }
-        assert_eq!(count, 512);
+        assert_eq!(count, MAX_EVENT_TREE_NODES - 1);
         assert!(roots[1].children.is_empty());
         drop(roots);
         assert_eq!(
-            read_roots(&mut bytes.as_slice(), 0, 2, 512)
+            read_roots(&mut bytes.as_slice(), 0, 2, MAX_EVENT_TREE_NODES - 1)
                 .err()
                 .as_deref(),
             Some(EVENT_TREE_BUDGET_ERROR)
@@ -1719,7 +1719,7 @@ mod tests {
             assert_eq!(work.actions, 81);
 
             // The same ordinary event must respect the current action budget in either mode.
-            work.actions = crate::script_wait::NEXT_EVENT_ACTION_LIMIT;
+            work.actions = crate::script_wait::EVENT_ACTION_LIMIT;
             let Err(error) =
                 preview.walk(&mut vec![Frame::entry(Rc::clone(&roots))], &area, &mut work)
             else {

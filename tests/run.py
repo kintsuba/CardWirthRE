@@ -34,6 +34,7 @@ SUITES = (
     "scenario_catalog",
     "wsn_scenario",
     "wsn_event_budget",
+    "event_limits",
     "wsn_owned_scopes",
     "wsn_selected_loss",
     "wsn_expanded_coupon",

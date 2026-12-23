@@ -30,18 +30,37 @@ impl ScriptWait {
 #[derive(Clone, Default)]
 pub(crate) struct Work {
     pub(crate) actions: usize,
-    pub(crate) next_last_wait_actions: usize,
+    pub(crate) last_wait_actions: usize,
     pub(crate) packages: crate::event::ClassicPackageWork,
     pub(crate) scene_changes: usize,
 }
 
-pub(crate) const NEXT_EVENT_ACTION_LIMIT: usize = 16_384;
-const NEXT_EVENT_TOTAL_ACTION_LIMIT: usize = 8 * NEXT_EVENT_ACTION_LIMIT;
+// Runtime safety budgets, not scenario-format constraints.
+// Slice: uninterrupted execution. Total: includes actual presentation waits.
+pub(crate) const EVENT_ACTION_LIMIT: usize = 131_072;
+pub(crate) const EVENT_TOTAL_ACTION_LIMIT: usize = 8 * EVENT_ACTION_LIMIT;
+// Root frame is at depth zero; only actual return frames increase the depth.
+pub(crate) const EVENT_CALL_DEPTH_LIMIT: usize = 256;
+pub(crate) const SCENE_CHANGE_LIMIT: usize = 256;
 
-pub(crate) fn valid_next_budget(actions: usize, last_wait_actions: usize) -> bool {
-    actions <= NEXT_EVENT_TOTAL_ACTION_LIMIT
+pub(crate) fn valid_event_budget(actions: usize, last_wait_actions: usize) -> bool {
+    actions <= EVENT_TOTAL_ACTION_LIMIT
         && last_wait_actions <= actions
-        && actions - last_wait_actions <= NEXT_EVENT_ACTION_LIMIT
+        && actions - last_wait_actions <= EVENT_ACTION_LIMIT
+}
+
+impl Work {
+    pub(crate) fn charge_action(&mut self, error: &str) -> Result<(), String> {
+        self.actions += 1;
+        if !valid_event_budget(self.actions, self.last_wait_actions) {
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn start_slice(&mut self) {
+        self.last_wait_actions = self.actions;
+    }
 }
 
 #[cfg(test)]
@@ -49,15 +68,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn next_wait_keeps_both_slice_and_total_limits() {
-        let slice = NEXT_EVENT_ACTION_LIMIT;
-        let total = NEXT_EVENT_TOTAL_ACTION_LIMIT;
-        assert!(valid_next_budget(slice, 0));
-        assert!(!valid_next_budget(slice + 1, 0));
-        assert!(valid_next_budget(slice + 1, slice));
-        assert!(!valid_next_budget(2 * slice + 1, slice));
-        assert!(valid_next_budget(total, total - 1));
-        assert!(!valid_next_budget(total + 1, total));
-        assert!(!valid_next_budget(0, 1));
+    fn event_wait_keeps_both_slice_and_total_limits() {
+        let slice = EVENT_ACTION_LIMIT;
+        let total = EVENT_TOTAL_ACTION_LIMIT;
+        assert!(valid_event_budget(slice, 0));
+        assert!(!valid_event_budget(slice + 1, 0));
+        assert!(valid_event_budget(slice + 1, slice));
+        assert!(!valid_event_budget(2 * slice + 1, slice));
+        assert!(valid_event_budget(total, total - 1));
+        assert!(!valid_event_budget(total + 1, total));
+        assert!(!valid_event_budget(0, 1));
     }
 }

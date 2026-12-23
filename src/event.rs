@@ -20,6 +20,8 @@ pub struct Conversation {
     current: Option<usize>,
     returns: Vec<EventReturn>,
     jump_depth: usize,
+    message_actions: usize,
+    message_last_wait_actions: usize,
     selected: Option<scenario_runtime::Selected>,
     dialogue_line: Option<(u8, usize)>,
     message_speaker: Option<u8>,
@@ -65,7 +67,7 @@ struct EventTree {
 
 /// A checkpoint stores only an index into an unchanged source, never
 /// interpreter nodes that could be injected through a save file.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub(crate) enum ConversationSource {
     Entry(u64),
     Menu(usize, u64),
@@ -86,6 +88,10 @@ pub(crate) struct ConversationPause {
     current: usize,
     returns: Vec<(ConversationSource, usize, usize)>,
     jump_depth: usize,
+    #[serde(default)]
+    message_actions: usize,
+    #[serde(default)]
+    message_last_wait_actions: usize,
     dialogue_line: Option<(u8, usize)>,
     message_speaker: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +135,8 @@ impl Conversation {
                 .map(|frame| (frame.tree.source.unwrap(), frame.next, frame.depth))
                 .collect(),
             jump_depth: self.jump_depth,
+            message_actions: self.message_actions,
+            message_last_wait_actions: self.message_last_wait_actions,
             dialogue_line: self.dialogue_line,
             message_speaker: self.message_speaker,
             message_talkers: self.message_talkers.clone(),
@@ -148,11 +156,22 @@ impl ConversationPause {
         status: &[MemberStatus],
     ) -> Result<Conversation, String> {
         use ConversationSource::*;
-        if self.returns.len() > 63 || self.jump_depth > 63 {
+        if self.returns.len() > crate::script_wait::EVENT_CALL_DEPTH_LIMIT
+            || self.jump_depth > crate::script_wait::EVENT_CALL_DEPTH_LIMIT
+        {
             return Err("invalid conversation call stack in checkpoint".into());
         }
+        if !crate::script_wait::valid_event_budget(
+            self.message_actions, self.message_last_wait_actions,
+        ) {
+            return Err("invalid conversation action count in checkpoint".into());
+        }
         let mut budget = ClassicPackageWork::default();
+        let mut restored = HashMap::<ConversationSource, Arc<EventTree>>::new();
         let mut load = |source: ConversationSource| -> Result<Arc<EventTree>, String> {
+            if let Some(tree) = restored.get(&source) {
+                return Ok(tree.clone());
+            }
             let conversation = match source {
                 Entry(_) => Some(entry.clone()),
                 Menu(id, _) => cards.get(id).and_then(|c| c.click.clone()),
@@ -161,10 +180,12 @@ impl ConversationPause {
                     None => scene.classic_packages.load(directory, id, &mut budget)?,
                 },
             };
-            conversation
+            let tree = conversation
                 .map(|conversation| conversation.tree)
                 .filter(|tree| tree.source == Some(source))
-                .ok_or_else(|| "the scenario event changed since suspension".into())
+                .ok_or("the scenario event changed since suspension")?;
+            restored.insert(source, tree.clone());
+            Ok(tree)
         };
         let tree = load(self.tree)?;
         let node = tree
@@ -217,6 +238,8 @@ impl ConversationPause {
         conversation.current = Some(self.current);
         conversation.returns = returns;
         conversation.jump_depth = self.jump_depth;
+        conversation.message_actions = self.message_actions;
+        conversation.message_last_wait_actions = self.message_last_wait_actions;
         conversation.dialogue_line = self.dialogue_line;
         conversation.message_speaker = self.message_speaker;
         conversation.message_talkers = self.message_talkers;
@@ -1221,6 +1244,25 @@ impl Conversation {
         self.seek(self.current, inn_state, status, directory, scene)
     }
 
+    pub(crate) fn execution_work(&self) -> crate::script_wait::Work {
+        crate::script_wait::Work {
+            actions: self.message_actions,
+            last_wait_actions: self.message_last_wait_actions,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn start_continuing(
+        &mut self,
+        inn_state: &mut InnState,
+        status: &mut [MemberStatus],
+        directory: &Path,
+        scene: &mut Scene,
+        work: crate::script_wait::Work,
+    ) -> Result<(), String> {
+        self.seek_with_work(self.current, inn_state, status, directory, scene, work)
+    }
+
     pub fn ends_scenario(&self) -> bool {
         self.completion.is_some()
     }
@@ -1416,6 +1458,17 @@ impl Conversation {
         )
     }
 
+    pub(crate) fn is_auto_advance_choice(
+        &self,
+        id: usize,
+        scene: &Scene,
+        party: scenario_runtime::AreaParty<'_>,
+    ) -> Result<bool, String> {
+        Ok(self.member_selection.is_none()
+            && self.skill_learning.is_none()
+            && self.choices(scene, party)?.auto_advance == Some(id))
+    }
+
     pub(crate) fn pending_capture(&self) -> Option<&crate::jpdc::Plan> {
         self.pending_capture.as_ref().map(|capture| &capture.plan)
     }
@@ -1589,10 +1642,11 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
-        let (wait, next, work) = self.pending_wait.clone().ok_or("no pending wait")?;
+        let (wait, next, mut work) = self.pending_wait.clone().ok_or("no pending wait")?;
         if wait.id != id {
             return Err("stale or unknown wait ID".into());
         }
+        work.start_slice();
         self.seek_with_work(next, inn_state, status, directory, scene, work)
     }
 
@@ -1644,13 +1698,22 @@ impl Conversation {
                 scene,
             );
         }
-        let (_, _, next) = self
-            .choices(scene, (inn_state, status))?
+        let choices = self.choices(scene, (inn_state, status))?;
+        let (_, _, next) = choices
             .entries
             .into_iter()
             .find(|(id, _, _)| *id == choice)
             .ok_or("invalid choice")?;
-        self.seek(next, inn_state, status, directory, scene)
+        let work = if choices.auto_advance == Some(choice) {
+            crate::script_wait::Work {
+                actions: self.message_actions,
+                last_wait_actions: self.message_last_wait_actions,
+                ..Default::default()
+            }
+        } else {
+            Default::default()
+        };
+        self.seek_with_work(next, inn_state, status, directory, scene, work)
     }
 
     fn seek(
@@ -1682,6 +1745,8 @@ impl Conversation {
     ) -> Result<(), String> {
         self.pending_wait = None;
         self.pending_capture = None;
+        self.message_actions = work.actions;
+        self.message_last_wait_actions = work.last_wait_actions;
         self.bgm.clear();
         self.sounds.clear();
         self.audio.clear();
@@ -1703,13 +1768,13 @@ impl Conversation {
                 next = Some(return_to.next);
                 continue;
             };
-            work.actions += 1;
-            if wsn && work.actions > crate::wsn::EVENT_EXECUTION_LIMIT {
-                return Err("WSN event exceeds supported action count".into());
-            }
-            if !wsn {
-                check_classic_work(work.actions)?;
-            }
+            work.charge_action(if wsn {
+                "WSN event exceeds supported action count"
+            } else {
+                "classic event exceeds supported action count"
+            })?;
+            self.message_actions = work.actions;
+            self.message_last_wait_actions = work.last_wait_actions;
             let tree = Arc::clone(&self.tree);
             let node = &tree.nodes[id];
             next = self.child(node, scene, (inn_state, status), |_| true)?;
@@ -2172,11 +2237,18 @@ impl Conversation {
                     }
                 }
                 Kind::Package { id, call } => {
-                    let package = match &scene.wsn_files {
-                        Some(path) => crate::wsn::read_package(path, *id)?,
-                        None => scene
-                            .classic_packages
-                            .load(directory, *id, &mut work.packages)?,
+                    // Recursion to a package already in the active call stack
+                    // need not parse another copy of the same immutable tree.
+                    let shared = std::iter::once(&self.tree)
+                        .chain(self.returns.iter().map(|frame| &frame.tree))
+                        .find(|tree| matches!(tree.source, Some(ConversationSource::Package(package_id, _)) if package_id == *id));
+                    let package = if let Some(tree) = shared {
+                        Some(conversation_from_tree(tree.clone()))
+                    } else {
+                        match &scene.wsn_files {
+                            Some(path) => crate::wsn::read_package(path, *id)?,
+                            None => scene.classic_packages.load(directory, *id, &mut work.packages)?,
+                        }
                     };
                     if let Some(package) = package {
                         // Reboot gives package links a continuation inside an active call.
@@ -2596,7 +2668,7 @@ impl Conversation {
         if next.is_none() {
             return Ok(());
         }
-        if self.jump_depth >= 63 {
+        if self.jump_depth >= crate::script_wait::EVENT_CALL_DEPTH_LIMIT {
             return Err("classic event exceeds supported call depth".into());
         }
         if let Some(next) = next {
@@ -3417,6 +3489,8 @@ fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
         tree,
         returns: Vec::new(),
         jump_depth: 0,
+        message_actions: 0,
+        message_last_wait_actions: 0,
         selected: None,
         dialogue_line: None,
         message_speaker: None,
@@ -3464,6 +3538,7 @@ pub(crate) struct ClassicPackageWork {
 }
 
 const CLASSIC_PACKAGE_FILE_LIMIT: usize = 32 * 1024 * 1024;
+const CLASSIC_PACKAGE_LOAD_LIMIT: usize = 512;
 
 fn classic_package_index(directory: &Path) -> Result<HashMap<i32, PathBuf>, String> {
     use std::io::{Read, Seek, SeekFrom};
@@ -3557,7 +3632,7 @@ impl ClassicPackages {
             return Ok(None);
         };
         work.loads += 1;
-        if work.loads > 64 {
+        if work.loads > CLASSIC_PACKAGE_LOAD_LIMIT {
             return Err("classic package reads/parses exceed supported count".into());
         }
         let file = fs::File::open(&path)
@@ -3650,13 +3725,6 @@ pub(crate) fn read_battle_events(
         .collect()
 }
 
-pub(crate) fn check_classic_work(actions: usize) -> Result<(), String> {
-    if actions > 16_384 {
-        return Err("classic event exceeds supported action count".into());
-    }
-    Ok(())
-}
-
 fn read_simple_event(input: &mut &[u8]) -> Result<Conversation, String> {
     read_card_event(input, &mut ClassicBudget::new(input), 0)
 }
@@ -3671,7 +3739,7 @@ pub(crate) struct ClassicBudget {
 impl ClassicBudget {
     pub(crate) fn new(input: &[u8]) -> Self {
         Self {
-            remaining: 65_536,
+            remaining: crate::scenario::MAX_EVENT_PARSE_WORK,
             minimum_left: input.len().saturating_sub(32 * 1024 * 1024),
         }
     }

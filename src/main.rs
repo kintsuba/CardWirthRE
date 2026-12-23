@@ -194,7 +194,7 @@ fn open_event(
         battle: None,
         terminal: false,
         wiped_inn: None,
-        wait_area_budget: 64,
+        wait_area_budget: script_wait::SCENE_CHANGE_LIMIT,
         music: String::new(),
     })
 }
@@ -353,13 +353,35 @@ fn view(session: &AreaSession) -> Result<Value, String> {
 }
 
 fn advance_area(session: &mut AreaSession) -> Result<Value, String> {
-    advance_area_with_budget(session, &mut 64)
+    let mut budget = script_wait::SCENE_CHANGE_LIMIT;
+    advance_area_with_budget(session, &mut budget)
 }
 
 fn advance_area_with_budget(
     session: &mut AreaSession,
     area_budget: &mut usize,
 ) -> Result<Value, String> {
+    advance_area_inner(session, area_budget, 0)
+}
+
+// Unlike logical event calls, these two bridge functions still call each other
+// on the native stack. Bound that implementation detail separately from the
+// (iterative) scenario area-transition limit.
+const AREA_BRIDGE_DEPTH_LIMIT: usize = 64;
+
+fn check_area_bridge_depth(depth: usize) -> Result<(), String> {
+    if depth >= AREA_BRIDGE_DEPTH_LIMIT {
+        return Err("area effect continuation exceeds supported native depth".into());
+    }
+    Ok(())
+}
+
+fn advance_area_inner(
+    session: &mut AreaSession,
+    area_budget: &mut usize,
+    native_depth: usize,
+) -> Result<Value, String> {
+    check_area_bridge_depth(native_depth)?;
     let mut bgm = Vec::new();
     let mut sounds = Vec::new();
     let mut audio = Vec::new();
@@ -395,11 +417,13 @@ fn advance_area_with_budget(
             &session.status,
             conversation.selected_slot(),
         );
-        conversation.start(
+        let work = session.conversation.execution_work();
+        conversation.start_continuing(
             &mut session.inn_state,
             &mut session.status,
             &session.directory,
             &mut session.scene,
+            work,
         )?;
         session.conversation = conversation;
         session.cards = cards;
@@ -460,7 +484,7 @@ fn advance_area_with_budget(
             session.apply_runtime_state(runtime.into_area_state());
             session.resume_effect()?;
             if session.conversation.area_change.is_some() {
-                let mut result = advance_area_with_budget(session, area_budget)?;
+                let mut result = advance_area_inner(session, area_budget, native_depth + 1)?;
                 prepend_classic_signals(&mut result, "bgm", &json!(bgm));
                 prepend_classic_signals(&mut result, "sounds", &json!(sounds));
                 prepend_classic_signals(&mut result, "audio", &Value::Array(audio));
@@ -470,7 +494,7 @@ fn advance_area_with_budget(
             continue;
         }
         let mut result =
-            finish_area_action_with_budget(session, runtime, result, true, area_budget)?;
+            finish_area_action_inner(session, runtime, result, true, area_budget, native_depth + 1)?;
         prepend_classic_signals(&mut result, "bgm", &json!(bgm));
         prepend_classic_signals(&mut result, "sounds", &json!(sounds));
         prepend_classic_signals(&mut result, "audio", &Value::Array(audio));
@@ -508,7 +532,7 @@ fn advance_area_with_budget(
                 .map(|signal| json!(signal)),
         );
         let mut result =
-            finish_area_action_with_budget(session, battle, result, false, area_budget)?;
+            finish_area_action_inner(session, battle, result, false, area_budget, native_depth + 1)?;
         for (key, signals) in [
             ("bgm", json!(bgm)),
             ("sounds", json!(sounds)),
@@ -557,12 +581,14 @@ fn advance_area_with_budget(
         scenario_runtime::commit_pending_vanish(&mut session.inn_state.party, &mut session.status)?;
     }
     let mut result = view(session)?;
-    if matches!(
+    session.wait_area_budget = if matches!(
         result["phase"].as_str(),
         Some("wait" | "capture_stage" | "effect_booster_playback")
-    ) {
-        session.wait_area_budget = *area_budget;
-    }
+    ) || result.get("auto_advance_choice").is_some() {
+        *area_budget
+    } else {
+        script_wait::SCENE_CHANGE_LIMIT
+    };
     if session.scene.visual_playback {
         result["visual_events"] = json!(std::mem::take(&mut session.scene.visual_events));
     }
@@ -623,7 +649,8 @@ fn finish_area_action(
     result: Value,
     resume: bool,
 ) -> Result<Value, String> {
-    finish_area_action_with_budget(session, battle, result, resume, &mut 64)
+    let mut budget = script_wait::SCENE_CHANGE_LIMIT;
+    finish_area_action_with_budget(session, battle, result, resume, &mut budget)
 }
 
 fn finish_area_action_with_budget(
@@ -633,6 +660,18 @@ fn finish_area_action_with_budget(
     resume: bool,
     area_budget: &mut usize,
 ) -> Result<Value, String> {
+    finish_area_action_inner(session, battle, result, resume, area_budget, 0)
+}
+
+fn finish_area_action_inner(
+    session: &mut AreaSession,
+    battle: scenario_runtime::Session,
+    result: Value,
+    resume: bool,
+    area_budget: &mut usize,
+    native_depth: usize,
+) -> Result<Value, String> {
+    check_area_bridge_depth(native_depth)?;
     let mut result = next_view(&session.title, result, &battle);
     write_area_framing(session, &mut result);
     prepend_classic_signals(
@@ -679,11 +718,18 @@ fn finish_area_action_with_budget(
                 result["scene_frame_required"] = json!(true);
             }
         }
+        session.wait_area_budget = if matches!(
+            result["phase"].as_str(),
+            Some("wait" | "capture_stage" | "effect_booster_playback")
+        ) || result.get("auto_advance_choice").is_some() {
+            *area_budget
+        } else {
+            script_wait::SCENE_CHANGE_LIMIT
+        };
         if matches!(
             result["phase"].as_str(),
             Some("wait" | "capture_stage" | "effect_booster_playback")
         ) {
-            session.wait_area_budget = *area_budget;
             if result["battle"].is_null() {
                 result["scene_cards"] = json!(visible_cards_view(session)?);
             }
@@ -714,7 +760,7 @@ fn finish_area_action_with_budget(
         updated.resume_effect()?;
     }
     // Keep the previous session and its pending input until area entry succeeds.
-    let mut next = advance_area_with_budget(&mut updated, area_budget)?;
+    let mut next = advance_area_inner(&mut updated, area_budget, native_depth + 1)?;
     *session = updated;
     for key in [
         "battle_actions",
@@ -2033,9 +2079,23 @@ fn handle(
                 if command == "click" {
                     return Err("not in area".into());
                 }
+                let mut budget = if battle.is_auto_advance_choice(id) {
+                    session.wait_area_budget
+                } else {
+                    script_wait::SCENE_CHANGE_LIMIT
+                };
                 let result = battle.choose(id)?;
-                return finish_area_action(session, battle, result, true);
+                return finish_area_action_with_budget(session, battle, result, true, &mut budget);
             }
+            let mut budget = if command == "choose"
+                && session.conversation.is_auto_advance_choice(
+                    id, &session.scene, (&session.inn_state, &session.status),
+                )?
+            {
+                session.wait_area_budget
+            } else {
+                script_wait::SCENE_CHANGE_LIMIT
+            };
             let mut updated = session.clone();
             let next = if command == "click" {
                 if session.conversation.awaits_choice() || session.conversation.ends_scenario() {
@@ -2075,7 +2135,7 @@ fn handle(
                 next
             };
             updated.conversation = next;
-            let result = advance_area(&mut updated)?;
+            let result = advance_area_with_budget(&mut updated, &mut budget)?;
             *session = updated;
             Ok(result)
         }
