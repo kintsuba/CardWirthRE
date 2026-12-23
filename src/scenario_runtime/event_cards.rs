@@ -1086,19 +1086,14 @@ impl EventState {
             for target in self.wsn_grant_targets(scope)? { grant(self, target, quantity)?; }
         }
         if overflow != 0 {
-            let mut item = wsn_content::stored_beast(&card).ok_or("missing WSN beast attachment")?;
-            item.quantity = overflow;
-            let backpack = &mut self.inn_state.party.backpack;
-            if let Some(stack) = backpack.iter_mut().find_map(|entry| match entry {
-                BackpackCard::ClassicBeast(stack) if stack.id == item.id
-                    && stack.origin == item.origin && stack.wsn == item.wsn
-                    && stack.remaining_uses == item.remaining_uses => Some(stack),
-                _ => None,
-            }) {
-                stack.quantity = stack.quantity.checked_add(overflow).ok_or("WSN beast quantity overflow")?;
-            } else {
-                backpack.push(BackpackCard::ClassicBeast(item));
+            if overflow > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+                return Err("WSN beast grant exceeds supported quantity".into());
             }
+            let item = wsn_content::stored_beast(&card).ok_or("missing WSN beast attachment")?;
+            // WSN card instances retain independent local variables and remaining uses.
+            // Inn validation requires each stored attachment to have quantity 1.
+            self.inn_state.party.backpack.extend(std::iter::repeat_n(
+                BackpackCard::ClassicBeast(item), overflow as usize));
         }
         Ok(())
     }

@@ -1,5 +1,6 @@
 """WSN grants and ownership branches must consider individual and shared pockets."""
 from pathlib import Path
+import json
 import tempfile
 from zipfile import ZipFile
 
@@ -80,6 +81,16 @@ def check_beasts(root):
     fixture(path, '<Start type="Battle" id="1"/>', kind="Beast",
         battle=grant("Beast", "Field", 1) + branch("Beast", "Enemy", 1, "yes", "no"))
     result, = engine_requests(dict(command="start", path=str(path), member_levels=[1]))
+    assert result.get("result", {}).get("message") == "yes", result
+    # Multiple granted WSN attachments must remain individual save entries.
+    inn = root / "beast-inn.json"
+    inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn", version=7,
+        party=dict(money=0, backpack=[], members=[dict(name="Test", level=1, coupons={})]))), encoding="utf8")
+    fixture(path, grant("Beast", "Backpack", 2) + '<End complete="False"/>', kind="Beast")
+    result, = engine_requests(dict(command="start", path=str(path), inn_path=str(inn)))
+    assert result.get("result", {}).get("inn_saved"), result
+    fixture(path, branch("Beast", "Backpack", 2, "yes", "no"), kind="Beast")
+    result, = engine_requests(dict(command="start", path=str(path), inn_path=str(inn)))
     assert result.get("result", {}).get("message") == "yes", result
 
 
