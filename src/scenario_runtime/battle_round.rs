@@ -2407,7 +2407,7 @@ impl EventState {
                     }
                 }
             }
-            if crate::numeric_debug() && !reversed {
+            if crate::numeric_debug() {
                 // An additional read must not initialize a live deck, or
                 // accidentally change the public fields of the normal view.
                 let preview = if cast.is_none() {
@@ -2417,15 +2417,18 @@ impl EventState {
                         .map(|(_, cast)| cast)
                 } else { None };
                 let cast = cast.or(preview.as_ref());
-                if !cast.is_some_and(|cast| cast.coupons.contains_key("：Ｒ")) {
-                    let status = cast.map_or(status, |cast| &cast.status);
-                    let mut debug = json!({"numeric_details": enemy.profile.numeric_view(status)});
+                let status = cast.map_or(status, |cast| &cast.status);
+                // Reversal does not alter HP presentation. It still excludes
+                // detailed abilities and owned cards, even in debug mode.
+                let mut debug = json!({"hp": status.hp(), "max_hp": status.max_hp()});
+                if !reversed && !cast.is_some_and(|cast| cast.coupons.contains_key("：Ｒ")) {
+                    debug["numeric_details"] = enemy.profile.numeric_view(status);
                     status.write_life_view(&mut debug);
                     if let Some(cast) = cast {
                         debug["owned_cards"] = json!(inventory::enemy_owned_cards(cast));
                     }
-                    view["debug_details"] = debug;
                 }
+                view["debug_details"] = debug;
             }
             enemies.push(view);
         }

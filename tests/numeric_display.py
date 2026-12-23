@@ -43,15 +43,18 @@ def enemy_views(root, reversed_duration=1):
         assert exposed["owned_cards"][0]["numeric_details"]["motions"]
         assert "numeric_details" not in concealed and "hp" not in concealed
         assert "debug_details" not in concealed and "owned_cards" not in concealed
-        assert "numeric_details" not in reversed_
+        assert "numeric_details" not in reversed_ and "owned_cards" not in reversed_
+        assert ("hp" in reversed_) == bool(reversed_duration)
         debug = c.result("numeric_snapshot", numeric_display="debug")["battle"]["enemies"]
         assert [row["id"] for row in debug] == [row["id"] for row in baseline]
         assert debug[1]["debug_details"]["hp"] == 100
         assert len(debug[1]["debug_details"]["owned_cards"]) == 3
         assert "hp" not in debug[1] and "owned_cards" not in debug[1]
-        assert "debug_details" not in debug[2]
+        assert debug[2]["debug_details"] == {"hp": 100, "max_hp": 100}, debug[2]
+        assert "owned_cards" not in debug[2]
         again = c.result("numeric_snapshot", numeric_display="numeric")
         assert "debug_details" not in again["battle"]["enemies"][1]
+        assert "debug_details" not in again["battle"]["enemies"][2]
         no_new_fields(c.result("numeric_snapshot"))
         later = c.result("start_battle_round")
         no_new_fields(later)
