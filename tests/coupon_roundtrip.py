@@ -15,7 +15,7 @@ CHOOSE = {"command": "choose", "id": 0}
 
 
 def without_details(rows):
-    return [{k: v for k, v in row.items() if k != "details"} for row in rows]
+    return [{k: v for k, v in row.items() if k not in ("details", "card_status")} for row in rows]
 
 def compact(n):
     result = bytearray()

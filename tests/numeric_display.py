@@ -4,19 +4,22 @@ from pathlib import Path
 import tempfile
 
 from coupon_roundtrip import CHOOSE, write_summary, write_classic_area, next_message, next_node, write_next_area
-from dialogue import message
+from dialogue import message, classic_effect, node
 from enemy_owned_cards import next_fixture
 from jpdc_checkpoint import make_inn
-from next_combat_cards import write_fixture, card, life_motion, HEAL, ATTACK, cast
+from next_combat_cards import write_fixture, card, life_motion, HEAL, ATTACK, cast, effect
 from skill_roundtrip import next_menu
 from script_wait import Client
 from suspend_area import classic_battle_fixture, wsn_battle_fixture
+from wsn_status import fixture as wsn_fixture, line as wsn_line
 
 
 def no_new_fields(value):
     if isinstance(value, dict):
         assert "numeric_details" not in value and "debug_details" not in value, value
         assert value.get("kind") != "life_change", value
+        if status := value.get("card_status"):
+            assert "hp" not in status and "max_hp" not in status, status
         for child in value.values():
             no_new_fields(child)
     elif isinstance(value, list):
@@ -104,12 +107,15 @@ def checkpoint_modes(root, fixture, expected_hp):
     with Client() as c:
         start = c.result("start", path=str(path), inn_path=str(inn), numeric_display="debug")
         assert start["message"] == "Battle opening"
+        assert start["members"][0]["card_status"]["hp_segments"] == 5
+        assert start["members"][0]["card_status"]["hp"] == start["members"][0]["card_status"]["max_hp"]
         enemy = start["battle"]["enemies"][0]
         assert "hp" not in enemy and enemy["debug_details"]["max_hp"] == expected_hp, enemy
         assert c.result("suspend")["phase"] == "suspended"
     with Client() as c:
         restored = c.result("resume", inn_path=str(inn))
         assert restored["message"] == "Battle opening", restored
+        assert restored["members"][0]["card_status"]["hp_segments"] == 5
         no_new_fields(restored)
         debug = c.result("numeric_snapshot", numeric_display="debug")
         assert debug["battle"]["enemies"][0]["debug_details"]["max_hp"] == expected_hp
@@ -118,6 +124,75 @@ def checkpoint_modes(root, fixture, expected_hp):
         assert ready["phase"] == "battle"
         assert "debug_details" not in ready["battle"]["enemies"][0]
         assert "hp" not in ready["battle"]["enemies"][0]
+
+
+def field_card_status(root, format_):
+    root.mkdir()
+    inn = root / "inn.json"
+    inn.write_text(json.dumps({"format": "reiwa-cardwirth-inn", "version": 7,
+        "party": {"members": [{"name": "First", "coupons": {}, "level": 2},
+                              {"name": "Second", "coupons": {}, "level": 2}],
+                  "money": 0, "backpack": []}}), encoding="utf8")
+    before = inn.read_bytes()
+    if format_ == "Classic":
+        scenario = root / "scenario"
+        write_summary(scenario, 40000, "Field gauge")
+        recovery = classic_effect(6, [life_motion(0, 0, 2)], message("", "Recovered"))
+        action = classic_effect(6, [life_motion(1, 8)], message("", "Damaged", [recovery]))
+        write_classic_area(scenario, action)
+        path = scenario / "Summary.wsm"
+    elif format_ == "NEXT":
+        scenario = root / "scenario"
+        write_summary(scenario, 70000, "Field gauge")
+        recovery = effect(2, life_motion(0, 0, 2), next_message("Recovered"))
+        action = effect(2, life_motion(1, 8), next_message("Damaged", recovery))
+        write_next_area(scenario, action)
+        path = scenario / "Summary.wsm"
+    else:
+        path = root / "field.wsn"
+        def motion(kind, mode, value):
+            return f'<Motion type="{kind}" damagetype="{mode}" value="{value}"/>'
+        def effect_xml(motions):
+            return ('<Effect targetm="Party" resisttype="Unfail" effecttype="None">'
+                    f'<Motions>{motions}</Motions></Effect>')
+        def talk(text):
+            return f'<Talk type="Message"><Text>{text}</Text></Talk>'
+        wsn_fixture(path, wsn_line(
+            effect_xml(motion("Damage", "Fixed", 8) + '<Motion type="Bind" duration="10"/>')
+            + talk("Damaged") + effect_xml(motion("Heal", "Max", 0) + '<Motion type="DisBind"/>')
+            + talk("Recovered")))
+
+    def statuses(response):
+        return [member["card_status"] for member in response["members"]]
+
+    def assert_standard(rows, *expected):
+        assert all("hp" not in row and "max_hp" not in row for row in rows), rows
+        assert [row["injury"] for row in rows] == list(expected), rows
+
+    with Client() as c:
+        opened = c.result("start", path=str(path), inn_path=str(inn))
+        assert opened["phase"] == "message" and opened["message"] == "Damaged", opened
+        standard = statuses(opened)
+        assert_standard(standard, "injured", "injured")
+        assert all(0 < row["hp_segments"] <= 5 for row in standard), standard
+        if format_ == "Py":
+            assert all("bind" in row["status_effects"] for row in standard), standard
+        for mode in ("numeric", "debug", "numeric"):
+            rows = statuses(c.result("numeric_snapshot", numeric_display=mode))
+            for row, coarse in zip(rows, standard):
+                assert (row["hp"] * 5 + row["max_hp"] - 1) // row["max_hp"] == coarse["hp_segments"], row
+                assert {k: v for k, v in row.items() if k not in ("hp", "max_hp")} == coarse
+        assert statuses(c.result("numeric_snapshot")) == standard
+        recovered = c.result("choose", id=0, numeric_display="numeric")
+        assert recovered["message"] == "Recovered", recovered
+        rows = statuses(recovered)
+        assert all(row["hp"] == row["max_hp"] and row["hp_segments"] == 5
+                   and row["injury"] == "healthy" and not row["status_effects"] for row in rows), rows
+        area = c.result("choose", id=0)
+        assert area["phase"] == "area", area
+        assert_standard(statuses(area), "healthy", "healthy")
+        assert all(row["hp_segments"] == 5 for row in statuses(area))
+    assert inn.read_bytes() == before
 
 
 def companion_vanish(root):
@@ -197,6 +272,8 @@ if __name__ == "__main__":
         inn_profile(path / "profiles")
         checkpoint_modes(path / "classic", classic_battle_fixture, 17)
         checkpoint_modes(path / "wsn", wsn_battle_fixture, 12)
+        for format_ in ("Classic", "NEXT", "Py"):
+            field_card_status(path / ("field-" + format_), format_)
         companion_vanish(path / "vanish")
         battle_changes(path / "effects")
         battle_changes(path / "absorb", absorb=True)

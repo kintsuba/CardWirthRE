@@ -3183,6 +3183,30 @@ impl Party {
         }
     }
 
+    pub(crate) fn write_card_statuses(
+        &self,
+        view: &mut serde_json::Value,
+        status: &[MemberStatus],
+        visible: bool,
+    ) {
+        let Some(rows) = view.get_mut("members").and_then(serde_json::Value::as_array_mut) else {
+            return;
+        };
+        for (slot, row) in rows.iter_mut().enumerate() {
+            let Some(current) = status.get(slot).filter(|_| visible) else {
+                if let Some(object) = row.as_object_mut() {
+                    object.remove("card_status");
+                }
+                continue;
+            };
+            if current.vanished {
+                // Leave the vacant slot in its original position.
+                *row = serde_json::json!({"vanished": true});
+            }
+            row["card_status"] = current.card_status(self.member_reversed(slot as u8));
+        }
+    }
+
     pub(crate) fn hide_inspector_profiles(view: &mut serde_json::Value) {
         if let Some(members) = view
             .get_mut("members")

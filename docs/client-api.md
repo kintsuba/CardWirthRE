@@ -1130,6 +1130,13 @@ python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); fr
 
 `numeric_snapshot` は進行中のみ利用できる読み取り専用の要求です。操作・演出の再生や保存を伴わず、可視の `members`、戦闘中の `battle`、手札選択できるラウンドの `battle_hands` を返します。既に表示済みのデータに対応するフィールドを更新し、返されなかったフィールドを破棄する必要はありません。新しい詳細が必要な場合は設定を切り替えた時に再取得してください。
 
+- `members[].card_status`：探索・会話・戦闘中のキャラクターカード表示用です。状態は入力待ちの場合も最新です。標準表示は `hp_segments`（現在HPの割合を5段階に切り上げ、意識不明は0）、`injury`（healthy/injured/heavy/unconscious）、`status_effects`（戦闘の公開用識別子と同じ配列）を返します。numeric/debug の場合のみ `hp` と `max_hp` が加わります。反転した冒険者のカードには `{"reversed":true}`、消滅した枠には `{"vanished":true}` のみを返し、非表示のパーティーと冒険終了後の表示には追加しません。`numeric_snapshot` で表示設定変更時に再取得でき、宿の保存には含めません。宿のない匿名パーティー等で `members` 自体が存在しない場合は省略します。
+
+  ```json
+  {"card_status":{"hp_segments":5,"injury":"healthy","status_effects":[]}}
+  {"card_status":{"hp_segments":5,"injury":"healthy","status_effects":[],"hp":24,"max_hp":24}}
+  ```
+
 - `members[].details.numeric_details`、`adventurers[].details.numeric_details`：判明した能力値のみ。 `physical` は dexterity/agility/intelligence/strength/vitality/mind、`mental` は aggressive/cheerful/brave/cautious/trickish、`innate` は avoidance/resistance/defense。冒険中は `status` に hp/max_hp/poison/paralysis/mentality/mentality_turns/bind_turns/silence_turns/face_up_turns/antimagic_turns と、 action/avoidance/resistance/defense ごとの `enhancements`（各 value, turns）を格納します。宿の静的詳細に現在HPは生成しません。
 - `battle.enemies[].numeric_details`：暴露され、反転していない敵のみ、上と同じ能力値・状態。 `debug` の場合、可視の敵に `debug_details`（hp, max_hp, 反転していない場合 level, numeric_details, 取得できた場合 owned_cards）を追加します。反転していてもHP値は表示できますが、能力値と所有カードは追加しません。従来の敵の hp/owned_cards は暴露と連動したままです。
 - 所持札・手札等の `numeric_details`：取得できたカード定義を返します。physical は身体能力の上記順序で0〜5、mental は上記精神能力の順序で1〜5（負数は逆方向、0はなし）。success_rate は判定への補正で、成功確率そのものではありません。attribute は physical/magic/magical_physical/physical_magic/none、check は0=回避・1=抵抗・2=判定なし、target は0=なし・1=使用者・2=味方・3=敵・4=両方、all と spell は真偽値。enhancements と owner_enhancements は回避/抵抗/防御の補正配列です。価格、最大使用回数は得られる場合に追加します。

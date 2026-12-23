@@ -315,6 +315,9 @@ fn view(session: &AreaSession) -> Result<Value, String> {
             .inn_state
             .party
             .write_classic_view(&mut result, &session.status);
+        session.inn_state.party.write_card_statuses(
+            &mut result, &session.status, session.scene.party_visible,
+        );
     }
     result["sounds"] = json!(session.conversation.sounds);
     if !session.scene.party_visible {
@@ -826,6 +829,12 @@ fn area_skill_action(
         .inn_state
         .party
         .write_classic_view(&mut result, &session.status);
+    session.inn_state.party.write_card_statuses(
+        &mut result, &session.status, session.scene.party_visible,
+    );
+    if !session.scene.party_visible {
+        event::Party::hide_inspector_profiles(&mut result);
+    }
     let member = &session.inn_state.party.members.as_ref().unwrap()[slot];
     result["skill_members"][slot] =
         scenario_runtime::skill_status_view(&session.status[slot], Some(member), None);
@@ -1192,6 +1201,7 @@ fn expand_selected_member<'a>(text: &'a str, name: &str) -> std::borrow::Cow<'a,
 }
 fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {
     result["title"] = json!(title);
+    session.write_party_card_statuses(&mut result);
     // Recompute from the current area on resume, including checkpoints created
     // before framing metadata was added.
     result["scene_frame_required"] = json!(session.scene_frame_required());
@@ -1306,6 +1316,10 @@ fn clear_numeric_view(value: &mut Value) {
         Value::Object(map) => {
             map.remove("numeric_details");
             map.remove("debug_details");
+            if let Some(status) = map.get_mut("card_status").and_then(Value::as_object_mut) {
+                status.remove("hp");
+                status.remove("max_hp");
+            }
             for child in map.values_mut() { clear_numeric_view(child); }
         }
         Value::Array(items) if items.first().is_some_and(|item| item.is_object() || item.is_array() || item.is_null()) => {
@@ -1456,6 +1470,7 @@ fn handle(
                     let mut view = json!({});
                     if session.scene.party_visible {
                         session.inn_state.party.write_classic_view(&mut view, &session.status);
+                        session.inn_state.party.write_card_statuses(&mut view, &session.status, true);
                     }
                     Ok(json!({"members": view.get("members").cloned().unwrap_or_else(|| json!([]))}))
                 }

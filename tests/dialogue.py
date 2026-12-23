@@ -171,11 +171,13 @@ def check_classic_scene(directory):
     opened, shown, area, closed, after = [reply["result"] for reply in (opened, shown, area, closed, after)]
     assert opened["message"] == "パーティーを隠しました。" and not opened["party_visible"]
     assert len(opened["members"]) == 2
+    assert all("card_status" not in member for member in opened["members"])
     base, shade = opened["background_layers"]
     assert base["image_path"] == "Black.bmp"
     assert shade["image_path"] == "Shade.bmp" and shade["x"] == -4 and shade["mask"]
     assert shown["message"] == "カードを表示しました。" and shown["party_visible"]
     assert shown["background_layers"] == [base, shade]
+    assert all(member["card_status"]["hp_segments"] == 5 for member in shown["members"])
     assert [card["label"] for card in area["cards"]] == ["扉を閉じる", "案内人"]
     _, _, color, text, portrait_layer = area["background_layers"]
     assert color["rgba"] == [80, 40, 25, 255] and color["end_rgba"] == [150, 120, 90, 255]
@@ -184,6 +186,7 @@ def check_classic_scene(directory):
                                   width=74, height=94, mask=True, foreground=False)
     assert closed["message"] == "背景を差し替えました。" and not closed["party_visible"]
     assert closed["background"]["image_path"] == "New.bmp"
+    assert all("card_status" not in member for member in closed["members"])
     assert after["background_layers"] == closed["background_layers"] and after["party_visible"]
     assert [card["label"] for card in after["cards"]] == ["案内人"]
     assert [(c["id"], c["layer"]) for c in area["cards"]] == [(0, 100), (1, 100)]

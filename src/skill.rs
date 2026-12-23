@@ -520,6 +520,36 @@ impl MemberStatus {
         }
     }
 
+    // Presentation-only field status, independent of whether a battle or
+    // input selection is active. Keep the standard gauge quantized.
+    pub(crate) fn card_status(&self, reversed: bool) -> Value {
+        if self.vanished {
+            return json!({"vanished": true});
+        }
+        if reversed {
+            return json!({"reversed": true});
+        }
+        let maximum = u64::from(self.max_hp);
+        let hp = u64::from(self.hp.min(self.max_hp));
+        let segments = if maximum == 0 { 0 } else { (hp * 5).div_ceil(maximum) };
+        let injury = if self.matches_life_status(LifeStatus::Unconscious) {
+            "unconscious"
+        } else if self.matches_life_status(LifeStatus::HeavyInjured) {
+            "heavy"
+        } else if self.matches_life_status(LifeStatus::Injured) {
+            "injured"
+        } else {
+            "healthy"
+        };
+        let mut view = json!({"hp_segments": segments, "injury": injury, "status_effects": []});
+        self.write_status_icons(&mut view);
+        if crate::numeric_display() {
+            view["hp"] = json!(self.hp);
+            view["max_hp"] = json!(self.max_hp);
+        }
+        view
+    }
+
     pub(crate) fn write_life_view(&self, view: &mut Value) {
         view["level"] = json!(self.level);
         view["hp"] = json!(self.hp);
@@ -689,6 +719,24 @@ fn roll_amount(base: u32, cap: u32, dice: &RandomState) -> u32 {
 #[cfg(test)]
 mod status_icon_tests {
     use super::*;
+
+    #[test]
+    fn field_gauge_uses_five_pips_and_omits_reversed_or_vanished_details() {
+        for (hp, max, pips, injury) in [
+            (0, 24, 0, "unconscious"), (1, 24, 1, "heavy"),
+            (5, 24, 2, "injured"), (23, 24, 5, "injured"),
+            (24, 24, 5, "healthy"),
+            (u32::MAX, u32::MAX, 5, "healthy"),
+        ] {
+            let mut status = MemberStatus::for_cast(1, hp, max, 5);
+            assert_eq!(status.card_status(false), json!({
+                "hp_segments":pips, "injury":injury, "status_effects":["poison"]
+            }));
+            assert_eq!(status.card_status(true), json!({"reversed":true}));
+            status.vanished = true;
+            assert_eq!(status.card_status(false), json!({"vanished":true}));
+        }
+    }
 
     #[test]
     fn public_effects_do_not_expose_magnitudes_or_expired_bonuses() {

@@ -1808,7 +1808,10 @@ def check_attachment_and_vanish_fixture(folder):
     assert removed["message"] == "称号が消えました。", removed
     assert down["skill_members"][0]["reversed"] and not down["skill_members"][1].get("reversed")
     assert not down["skill_members"][0]["active"]
+    assert down["members"][0]["card_status"] == {"reversed": True}
+    assert down["members"][1]["card_status"]["hp_segments"] == 5
     assert not up["skill_members"][0].get("reversed")
+    assert up["members"][0]["card_status"]["hp_segments"] == 5
     assert reward["skill_members"][0]["beasts"] == [{"name": "常駐の守り手", "remaining_uses": None}]
     assert empty_battle["phase"] == "battle" and empty_battle["battle_round"] == 1
     assert not empty_battle["battle"]["enemies"] and "battle_result" not in empty_battle
@@ -1827,6 +1830,8 @@ def check_attachment_and_vanish_fixture(folder):
     )
     assert found["message"] == "先頭に常駐の守り手がいます。"
     assert vanished["skill_members"][0]["vanished"] and returned["inn_saved"]
+    assert vanished["members"][0] == {"vanished": True, "card_status": {"vanished": True}}
+    assert "card_status" not in returned["members"][0]
     members = json.loads(save.read_text(encoding="utf-8"))["party"]["members"]
     assert [member["name"] for member in members] == ["ソラ"]
     album = engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]

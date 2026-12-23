@@ -141,6 +141,7 @@ impl Session {
         let mut party = json!({});
         if state.party_visible {
             state.inn_state.party.write_classic_view(&mut party, &state.status);
+            state.inn_state.party.write_card_statuses(&mut party, &state.status, true);
         }
         let mut result = json!({"members": party.get("members").cloned().unwrap_or_else(|| json!([]))});
         if let Some(battle) = state.battle.clone() {
@@ -150,6 +151,25 @@ impl Session {
             }
         }
         Ok(result)
+    }
+
+    // Render from live state on every public response, including restored
+    // interactions and EffectBooster frames. Never persist a display mode.
+    pub(crate) fn write_party_card_statuses(&self, view: &mut Value) {
+        if !self.finished {
+            let party = &self.state.inn_state.party;
+            // Classic/Py battle bridges have no separate inn handle. Expose
+            // the real party slots even when the old inventory view was absent.
+            if view.get("members").is_none() && party.members.is_some() {
+                let mut rows = json!({});
+                party.write_classic_view(&mut rows, &self.state.status);
+                if !self.state.party_visible {
+                    Party::hide_inspector_profiles(&mut rows);
+                }
+                view["members"] = rows["members"].take();
+            }
+            party.write_card_statuses(view, &self.state.status, self.state.party_visible);
+        }
     }
 
     pub(crate) fn inspect_member(&self, slot: usize) -> Result<Value, String> {

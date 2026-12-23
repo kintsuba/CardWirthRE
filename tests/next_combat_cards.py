@@ -1222,7 +1222,7 @@ def verify_classic_vanish_target(folder):
     _, menu, removed, returned = engine_requests(saved_start, click, choose_second, end_click)
     assert any(choice["id"] == 1 for choice in menu["choices"]), menu
     assert [member.get("name") for member in removed["skill_members"]] == ["隊長", None, "三人目"], removed
-    assert removed["skill_members"][1]["vanished"] and removed["members"][1] == {"vanished": True}
+    assert removed["skill_members"][1]["vanished"] and removed["members"][1] == {"vanished": True, "card_status": {"vanished": True}}
     assert returned["inn_saved"]
     def saved_members():
         return [member["name"] for member in json.loads(save.read_text(encoding="utf-8"))["party"]["members"]]
