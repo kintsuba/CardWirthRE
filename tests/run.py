@@ -31,6 +31,7 @@ SUITES = (
     "skill_roundtrip",
     "next_opening",
     "next_combat_cards",
+    "next_empty_effect",
     "scenario_catalog",
     "wsn_scenario",
     "wsn_event_budget",

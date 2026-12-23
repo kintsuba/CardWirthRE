@@ -1127,7 +1127,9 @@ fn read_effect(input: &mut &[u8], embedded_depth: u8) -> Result<Action, String> 
     let sound = read_effect_sound(input)?;
     let visual = event_effect::EffectVisual::from_binary(byte(input, "NEXT effect visual")?);
     let motions = read_motions(input, embedded_depth)?;
-    if matches!(options, [0..=3, 0..=4, 0..=2]) && !motions.is_empty() {
+    // An empty motion list is legal: an authored effect can be presentation-only.
+    // Keep the original target, check, sound and visual; reject unknown motions as before.
+    if matches!(options, [0..=3, 0..=4, 0..=2]) {
         if let Some(motions) = motions.into_iter().collect() {
             let check = (options[2] != 2).then_some(EffectCheck {
                 resistance: options[2] == 1,
