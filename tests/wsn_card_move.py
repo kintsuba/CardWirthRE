@@ -37,7 +37,7 @@ def fixture(path, *, battle=False):
     opening = line(
         move(positiontype="Relative", x=20, y=-10, scale=80, layer=120, cardspeed=5)
         + move(positiontype="Percentage", x=50, y=25, cardspeed=0, overridecardspeed="True")
-        + hidden)
+        + hidden + '<Talk type="Message"><Text>Moved cards remain visible</Text></Talk>')
     change = '<Change type="Area" id="2"/>'
     start_battle = '<Start type="Battle" id="1"/>'
     cards = (card("First", 100, 200, speed=3, click=start_battle if battle else change) +
@@ -86,7 +86,7 @@ def verify(root):
     suspend = dict(command="suspend")
     fixture(path)
     first, saved = result(start, suspend)
-    assert [position(c) for c in first["cards"]] == [(60,15,80,120),(100,25,80,120),(25,30,100,100)], first
+    assert [position(c) for c in first["scene_cards"]] == [(60,15,80,120),(100,25,80,120),(25,30,100,100)], first
     frames = first["visual_events"]
     assert len(frames)==2, frames
     assert all(f["kind"]=="menu_cards" and f["wsn"] and f["animation"]=="flip" for f in frames)
@@ -94,8 +94,8 @@ def verify(root):
     assert all([c["id"] for c in f["cards"]]==[0] for f in frames), frames
     assert [position(f["scene"]["cards"][0]) for f in frames] == [(120,190,80,120),(60,15,80,120)]
     assert all([c["id"] for c in f["scene"]["cards"]]==[0,2] for f in frames)
-    restored, retained, reset, back = result(resume, click, click, click)
-    assert [position(c) for c in restored["cards"]] == [(60,15,80,120),(100,25,80,120),(25,30,100,100)]
+    restored, idle, retained, reset, back = result(resume, dict(command="choose", id=0), click, click, click)
+    assert [position(c) for c in restored["scene_cards"]] == [(60,15,80,120),(100,25,80,120),(25,30,100,100)]
     assert not restored.get("visual_events"), restored
     assert position(retained["cards"][0]) == (60,15,80,120)
     assert position(reset["cards"][0]) == (400,10,100,100)

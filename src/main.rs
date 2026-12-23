@@ -662,6 +662,13 @@ fn finish_area_action_with_budget(
         return Ok(result);
     }
     if result["phase"] != "area" {
+        if result["phase"] == "message" && result["battle"].is_null() && wsn_grouped_table(session) {
+            let state = battle.area_snapshot();
+            result["scene_cards"] = json!(wsn_visible_cards_view(&state.scene, &state.inn_state.party)?);
+            if state.scene.wsn_card_layout.has_menu_moves() {
+                result["scene_frame_required"] = json!(true);
+            }
+        }
         if matches!(
             result["phase"].as_str(),
             Some("wait" | "capture_stage" | "effect_booster_playback")
@@ -812,16 +819,26 @@ fn area_card_action(
     finish_area_action(session, zone, result, true)
 }
 
+fn wsn_grouped_table(session: &AreaSession) -> bool {
+    session.scene.wsn_files.is_some()
+        && (session.scene.wsn_card_layout.has_menu_moves()
+            || session.cards.as_ref().is_ok_and(|cards| cards.iter().any(|card| !card.group.is_empty())))
+}
+
+fn wsn_visible_cards_view(scene: &event::Scene, party: &event::Party) -> Result<Vec<Value>, String> {
+    let flags = scene.flags.as_ref().map_err(Clone::clone)?;
+    Ok(scene.wsn_card_layout.menu_view(
+        |flag| flags.get(flag).is_none_or(|f| f.value),
+        scene.compatibility.card_layer(None),
+        party,
+        |name| scene.expand_wsn_text(name),
+    ))
+}
+
 fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
     if session.scene.wsn_files.is_some() {
         session.cards.as_ref().map_err(Clone::clone)?;
-        let flags = session.scene.flags.as_ref().map_err(Clone::clone)?;
-        return Ok(session.scene.wsn_card_layout.menu_view(
-            |flag| flags.get(flag).is_none_or(|f| f.value),
-            session.scene.compatibility.card_layer(None),
-            &session.inn_state.party,
-            |name| session.scene.expand_wsn_text(name),
-        ));
+        return wsn_visible_cards_view(&session.scene, &session.inn_state.party);
     }
     Ok(visible_cards(session)?
             .into_iter()
@@ -1046,6 +1063,11 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         "bgm":conversation.bgm,"portrait":portrait,"choices":choices});
     if let Some(choice) = replies.auto_advance {
         result["auto_advance_choice"] = json!(choice);
+    }
+    // A grouped WSN table can intentionally illustrate the dialogue itself
+    // (e.g. animals represented by moving menu cards). Keep it display-only.
+    if wsn_grouped_table(session) {
+        result["scene_cards"] = json!(visible_cards_view(session)?);
     }
     if wsn_path.is_some() {
         result["selection_columns"] = json!(conversation.selection_columns());
@@ -1479,7 +1501,10 @@ fn handle(
                 }
             }
             if inn.checkpoint().is_some_and(wsn_checkpoint::is_area) {
-                let (mut opened, result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
+                let (mut opened, mut result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
+                if result["phase"] == "message" && result["battle"].is_null() && wsn_grouped_table(&opened) {
+                    result["scene_cards"] = json!(visible_cards_view(&opened)?);
+                }
                 opened.scene.yield_waits = req["yield_waits"] == true;
                 opened.scene.capture_stage = req["capture_stage"] == true;
                 opened.scene.captures.playback = req["effect_booster_playback"] == true;
