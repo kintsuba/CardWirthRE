@@ -56,10 +56,10 @@ mod wsn_keycode;
 mod wsn_references;
 
 pub(crate) use area_queries::{
-    area_wsn_coupon_branch, area_wsn_card_branch, area_wsn_keycode_branch,
+    area_wsn_coupon_branch, area_wsn_card_branch, area_wsn_keycode_branch, area_expand_wsn_coupon_name,
 };
 pub(crate) use area_session::{
-    area_beasts, area_has_keycode, area_items, area_skills, area_lose_wsn_selected_card, select_area_cast, AreaSkillResult,
+    area_beasts, area_has_keycode, area_items, area_skills, area_lose_wsn_selected_card, area_change_wsn_expanded_coupon, select_area_cast, AreaSkillResult,
     AreaState,
 };
 pub(crate) use background::{
@@ -88,7 +88,7 @@ pub(crate) use next_binary::{
 pub(crate) use next_checkpoint::{resume_next, AreaBattlePause, WsnFighters};
 pub use session::open_next;
 pub(crate) use wsn_content::load_wsn_item;
-pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponScope};
+pub(crate) use wsn_coupon::{WsnCouponBranch, WsnCouponChange, WsnCouponScope};
 pub(crate) use wsn_keycode::{PortraitArt, WsnKeycodeBranch, WsnKeycodeScope, WsnSelectedCard};
 pub(crate) use wsn_references::{AreaParty, WsnReferences};
 
@@ -342,6 +342,7 @@ enum Action {
         scope: u8,
     },
     WsnCouponBranch(WsnCouponBranch),
+    ChangeWsnExpandedCoupon(WsnCouponChange),
     WsnKeycodeBranch(WsnKeycodeBranch),
     WsnCardBranch(WsnCardBranch),
     LoseWsnSelectedCard(WsnCardKind),

@@ -815,6 +815,7 @@ pub(crate) enum Kind {
         scope: u8,
     },
     WsnCouponBranch(scenario_runtime::WsnCouponBranch),
+    ChangeWsnExpandedCoupon(scenario_runtime::WsnCouponChange),
     WsnKeycodeBranch(scenario_runtime::WsnKeycodeBranch),
     WsnCardBranch(scenario_runtime::WsnCardBranch),
     LoseWsnSelectedCard(scenario_runtime::WsnCardKind),
@@ -2351,6 +2352,12 @@ impl Conversation {
                             }
                         }
                     }
+                }
+                Kind::ChangeWsnExpandedCoupon(change) => {
+                    let name = scenario_runtime::area_expand_wsn_coupon_name(
+                        scene, (inn_state, status), self.selected, &change.name);
+                    self.selected = scenario_runtime::area_change_wsn_expanded_coupon(
+                        directory, scene, inn_state, status, self.selected, change, &name)?;
                 }
                 Kind::ChangeWsnCouponHolders {
                     holding,

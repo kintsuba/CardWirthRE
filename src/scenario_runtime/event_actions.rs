@@ -163,6 +163,7 @@ fn convert_action(node: &event::Node) -> Action {
         Kind::BranchMoney(amount) => Action::BranchMoney((*amount).max(0) as u32),
         Kind::WsnKeycodeBranch(branch) => Action::WsnKeycodeBranch(branch.clone()),
         Kind::WsnCouponBranch(branch) => Action::WsnCouponBranch(branch.clone()),
+        Kind::ChangeWsnExpandedCoupon(change) => Action::ChangeWsnExpandedCoupon(change.clone()),
         Kind::BranchCoupon { name, scope } => Action::BranchClassicCoupon {
             name: name.clone(),
             scope: *scope,

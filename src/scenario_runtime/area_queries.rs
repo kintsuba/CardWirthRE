@@ -2,6 +2,12 @@
 
 use super::*;
 
+pub(crate) fn area_expand_wsn_coupon_name(
+    scene: &event::Scene, party: AreaParty<'_>, selected: Option<Selected>, name: &str,
+) -> String {
+    wsn_coupon::CouponSearch::expand_name(&AreaCardReferences { scene, inn: party.0, status: party.1 }, name, selected)
+}
+
 pub(crate) fn area_wsn_coupon_branch<'a>(
     scene: &event::Scene,
     party: AreaParty<'_>,

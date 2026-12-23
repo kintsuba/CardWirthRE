@@ -1733,11 +1733,28 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             })
         }
         ("Get" | "Lose", "Coupon")
-            if !bool_value(
+            if bool_value(
                 xml.attribute("spchars").unwrap_or("False"),
                 "coupon spchars",
             )? =>
         {
+            use crate::scenario_runtime::{EffectTargetScope, WsnCouponChange};
+            if attr("targets") == "Backpack" {
+                return Ok(Kind::Start);
+            }
+            let Some(scope) = EffectTargetScope::read(attr("targets")) else {
+                return Ok(unsupported());
+            };
+            Kind::ChangeWsnExpandedCoupon(WsnCouponChange {
+                scope,
+                name: attr("coupon").to_owned(),
+                holding: attr("holdingcoupon").to_owned(),
+                value: (tag == "Get")
+                    .then(|| number(xml.attribute("value").unwrap_or("0"), "coupon value"))
+                    .transpose()?,
+            })
+        }
+        ("Get" | "Lose", "Coupon") => {
             let name = attr("coupon").to_owned();
             if name == crate::scenario_runtime::EFFECT_TARGET {
                 return Ok(

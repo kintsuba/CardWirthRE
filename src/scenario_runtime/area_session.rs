@@ -184,6 +184,14 @@ pub(crate) fn area_has_keycode(
     )
 }
 
+pub(crate) fn area_change_wsn_expanded_coupon(
+    directory: &Path, scene: &mut event::Scene, inn: &mut InnState,
+    status: &[MemberStatus], selected: Option<Selected>, change: &WsnCouponChange, name: &str,
+) -> Result<Option<Selected>, String> {
+    with_area_cards(directory, scene, inn, status, selected, CardOperation::Grant,
+        |state| state.apply_wsn_expanded_coupon(change, name)).map(|(_, selected)| selected)
+}
+
 pub(crate) fn area_lose_wsn_selected_card(
     directory: &Path, scene: &mut event::Scene, inn: &mut InnState,
     status: &[MemberStatus], selected: Option<Selected>, kind: WsnCardKind,

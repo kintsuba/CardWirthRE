@@ -279,28 +279,31 @@ pub(super) fn expand_wsn_text(
     local: Tables<'_>,
     scenario: Tables<'_>,
 ) -> String {
+    expand_wsn_text_once(text, names, local, scenario, true)
+}
+
+fn expand_wsn_text_once(
+    text: &str,
+    names: Option<&ClassicBackgroundNames<'_>>,
+    local: Tables<'_>,
+    scenario: Tables<'_>,
+    nested: bool,
+) -> String {
     let markers: &[_] = if names.is_some() {
         &['%', '$', '@', '#']
     } else {
         &['%', '$', '@']
     };
-    scenario::expand_variables(text, markers, |marker, name| match marker {
-        '#' => names?.lookup(name).map(Cow::Borrowed),
-        '%' => local
-            .flags
-            .and_then(|flags| flags.get(name))
-            .or_else(|| scenario.flags?.get(name))
-            .map(|flag| Cow::Borrowed(flag.label())),
-        '$' => local
-            .steps
-            .and_then(|steps| steps.get(name))
-            .or_else(|| scenario.steps?.get(name))
-            .map(|step| Cow::Borrowed(step.label())),
-        _ => local
-            .variants
-            .and_then(|variants| variants.get(name))
-            .or_else(|| scenario.variants?.get(name))
-            .map(|value| Cow::Owned(value.display())),
+    scenario::expand_variables(text, markers, |marker, name| {
+        if marker == '#' {
+            return names?.lookup(name).map(Cow::Borrowed);
+        }
+        let value = display_wsn_value(local, scenario, marker, name)?;
+        if nested && value.expand {
+            Some(Cow::Owned(expand_wsn_text_once(&value.value, names, local, scenario, false)))
+        } else {
+            Some(value.value)
+        }
     })
 }
 

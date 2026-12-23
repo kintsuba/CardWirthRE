@@ -11,6 +11,14 @@ pub(crate) enum WsnCouponScope {
 }
 
 #[derive(Clone)]
+pub(crate) struct WsnCouponChange {
+    pub(crate) scope: EffectTargetScope,
+    pub(crate) name: String,
+    pub(crate) holding: String,
+    pub(crate) value: Option<i32>,
+}
+
+#[derive(Clone)]
 pub(crate) struct WsnCouponBranch {
     pub(crate) scope: WsnCouponScope,
     pub(crate) names: Vec<String>,
@@ -168,6 +176,48 @@ pub(super) fn companion_coupon_targets(
 }
 
 impl EventState {
+    pub(super) fn change_wsn_expanded_coupon(&mut self, change: &WsnCouponChange) -> Result<(), String> {
+        let name = CouponSearch::expand_name(self, &change.name, self.selected);
+        self.apply_wsn_expanded_coupon(change, &name)
+    }
+
+    pub(super) fn apply_wsn_expanded_coupon(&mut self, change: &WsnCouponChange, name: &str) -> Result<(), String> {
+        use EffectTargetScope::*;
+        // Apply the same special-coupon restrictions after expansion as Py does.
+        if name == EFFECT_TARGET {
+            return self.change_wsn_effect_targets(change.scope, &change.holding, change.value.is_some());
+        }
+        if name.is_empty() || name.starts_with('＠') { return Ok(()); }
+        if matches!(change.scope, CouponHolder) && change.holding.is_empty() { return Ok(()); }
+        let mut targets: Vec<super::Selected> = match change.scope {
+            Selected => {
+                self.selected = self.resolve_classic_member(self.selected);
+                self.selected.into_iter().collect()
+            }
+            Random => event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                .map(super::Selected::Party).into_iter().collect(),
+            Party | Field | CouponHolder => self.member_candidates(true).into_iter().map(super::Selected::Party).collect(),
+            Enemy | Npc => Vec::new(),
+        };
+        if matches!(change.scope, Field | Enemy | CouponHolder) {
+            targets.extend(self.visible_card_search_enemies()?.into_iter().map(super::Selected::Enemy));
+        }
+        if matches!(change.scope, Npc) {
+            targets.extend(companion_coupon_targets(&self.classic_companions));
+        }
+        for target in targets {
+            if matches!(change.scope, CouponHolder)
+                && (self.fighter_reversed(target) || !self.fighter_has_coupon(target, &change.holding)?) {
+                continue;
+            }
+            match target {
+                super::Selected::Party(slot) => self.register_members()[usize::from(slot)].change_coupon(name, change.value),
+                cast => self.cast_state(cast)?.change_coupon(name, change.value),
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn wsn_coupon_branch(
         &mut self,
         node: &Node,

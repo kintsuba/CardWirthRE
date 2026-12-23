@@ -556,6 +556,7 @@ impl EventState {
                     let found = self.branch_coupon_in_format(name, *scope, false, true)?;
                     frame.next = self.boolean_branch(&node, found)?;
                 }
+                Action::ChangeWsnExpandedCoupon(change) => self.change_wsn_expanded_coupon(change)?,
                 Action::ChangeClassicCoupon { name, value, scope } => {
                     self.change_classic_coupon(name, *value, *scope)?;
                 }
