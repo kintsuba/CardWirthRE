@@ -1635,13 +1635,13 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Branch", "CompleteStamp") => Kind::InnRecord(InnRecordCommand::Branch(
             InnRecord::CompletionStamp(attr("scenario").to_owned()),
         )),
-        ("Get", "CompleteStamp") if !attr("scenario").is_empty() => {
+        ("Get" | "Lose", "CompleteStamp") if !attr("scenario").is_empty() => {
             Kind::InnRecord(InnRecordCommand::Change {
                 record: InnRecord::CompletionStamp(attr("scenario").to_owned()),
-                add: true,
+                add: tag == "Get",
             })
         }
-        ("Get", "CompleteStamp") => Kind::Start,
+        ("Get" | "Lose", "CompleteStamp") => Kind::Start,
         ("Branch", "Gossip") => Kind::InnRecord(InnRecordCommand::Branch(InnRecord::Gossip(
             attr("gossip").to_owned(),
         ))),
