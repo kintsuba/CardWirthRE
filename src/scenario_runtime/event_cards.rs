@@ -102,6 +102,32 @@ impl PartyRemovalReason {
     }
 }
 
+// A selected WSN card is a pocket position, not a card name. Keep the position
+// synchronized when another event removes a preceding card.
+fn rebase_selected_pocket(selected: &mut Option<WsnSelectedCard>, owner: Selected,
+    kind: wsn_keycode::Kind, index: usize, compact: bool) {
+    let Some(card) = selected.as_mut() else { return; };
+    if card.owner != Some(owner) || card.kind != kind { return; }
+    let slot = match card.source.as_mut() {
+        Some(BattleCard::Skill {slot,..} | BattleCard::Item {slot,..} | BattleCard::Beast {slot,..}) => slot,
+        _ => return,
+    };
+    if *slot as usize == index {
+        *selected = None;
+    } else if compact && (*slot as usize) > index {
+        *slot -= 1;
+    }
+}
+
+fn rebase_selected_backpack(selected: &mut Option<WsnSelectedCard>, index: usize, compact: bool) {
+    let Some(slot) = selected.as_mut().and_then(|card| card.backpack_index.as_mut()) else { return; };
+    if *slot == index {
+        *selected = None;
+    } else if compact && *slot > index {
+        *slot -= 1;
+    }
+}
+
 fn finish_party_pocket_removal(
     removal: PocketRemoval,
     reason: PartyRemovalReason,
@@ -661,6 +687,7 @@ impl EventState {
         match uses {
             Some(1) if !definition.recycle => {
                 items.remove(index);
+                rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot as u8), wsn_keycode::Kind::Item, index, true);
                 finish_party_pocket_removal(
                     PocketRemoval::item(index),
                     PartyRemovalReason::Consumed,
@@ -1269,6 +1296,110 @@ impl EventState {
         )
     }
 
+    pub(super) fn lose_wsn_selected_card(&mut self, kind: WsnCardKind) -> Result<(), String> {
+        use wsn_keycode::Kind;
+        let expected = match kind {
+            WsnCardKind::Item => Kind::Item,
+            WsnCardKind::Skill => Kind::Skill,
+            WsnCardKind::Beast => Kind::Beast,
+        };
+        let Some(card) = self.wsn_selected_card.clone().filter(|card| card.kind == expected) else {
+            return Ok(());
+        };
+        if let Some(index) = card.backpack_index {
+            let backpack = &mut self.inn_state.party.backpack;
+            let Some(entry) = backpack.get_mut(index) else { return Ok(()); };
+            let remove = match entry {
+                BackpackCard::NextSkill(skill) if expected == Kind::Skill && skill.name == card.name => true,
+                BackpackCard::ClassicItem(item) if expected == Kind::Item && item.name == card.name => {
+                    item.quantity = item.quantity.saturating_sub(1); item.quantity == 0
+                }
+                BackpackCard::NextItem(item) if expected == Kind::Item && item.name == card.name => {
+                    item.quantity = item.quantity.saturating_sub(1); item.quantity == 0
+                }
+                BackpackCard::ClassicBeast(item) if expected == Kind::Beast && item.name == card.name => {
+                    item.quantity = item.quantity.saturating_sub(1); item.quantity == 0
+                }
+                BackpackCard::NextBeast(item) if expected == Kind::Beast && item.name == card.name => {
+                    item.quantity = item.quantity.saturating_sub(1); item.quantity == 0
+                }
+                _ => return Ok(()),
+            };
+            if remove { backpack.remove(index); }
+            self.wsn_selected_card = self.card_activation.as_ref().and_then(|active| active.in_use_card.clone());
+            return Ok(());
+        }
+        let Some(owner) = card.owner else { return Ok(()); };
+        let index = match (&card.source, expected) {
+            (Some(BattleCard::Item {slot,..}), Kind::Item)
+            | (Some(BattleCard::Skill {slot,..}), Kind::Skill)
+            | (Some(BattleCard::Beast {slot,..}), Kind::Beast) => *slot as usize,
+            _ => return Ok(()),
+        };
+        if expected == Kind::Beast {
+            let compact = self.battle.is_none();
+            let beasts = match owner {
+                Selected::Party(slot) => self.party_beasts.entry(slot).or_default(),
+                cast => &mut self.cast_state(cast)?.beasts,
+            };
+            if !beasts.get(index).is_some_and(|beast| !beast.exhausted_beast() && beast.selection.name == card.name) {
+                return Ok(());
+            }
+            if compact {
+                beasts.remove(index);
+            } else {
+                // Queued beast actions refer to these slots; disable just this one.
+                let beast = &mut beasts[index];
+                beast.attached = false; beast.uses = Some(0); beast.saved_attachment = None;
+            }
+        } else {
+            let removal = if expected == Kind::Item { PocketRemoval::item(index) } else { PocketRemoval::skill(index) };
+            match owner {
+                Selected::Party(slot) => {
+                    let slot = usize::from(slot);
+                    let Some(member) = self.inn_state.party.members.as_mut().and_then(|members| members.get_mut(slot)) else {
+                        return Ok(());
+                    };
+                    if expected == Kind::Item {
+                        if !member.items.get(index).is_some_and(|item| item.name() == card.name) { return Ok(()); }
+                        member.items.remove(index);
+                    } else {
+                        if !member.skills.get(index).is_some_and(|skill| skill.name == card.name) { return Ok(()); }
+                        member.skills.remove(index);
+                    }
+                    finish_party_pocket_removal(removal, PartyRemovalReason::Event, slot,
+                        &mut self.card_activation, &mut self.battle_round, &mut self.battle_decks);
+                }
+                target => {
+                    let cast = self.cast_state(target)?;
+                    let pocket = if expected == Kind::Item { &cast.item_cards } else { &cast.skill_cards };
+                    if !pocket.get(index).is_some_and(|entry| entry.selection.name == card.name) {
+                        return Ok(());
+                    }
+                    let cast = match target {
+                        Selected::Enemy(index) => self.enemy_states.get_mut(&index).unwrap(),
+                        Selected::Companion(id) => self.classic_companions.state_mut(id)?,
+                        Selected::Party(_) => unreachable!(),
+                    };
+                    self.battle_round.remove_cast_pocket_card(cast, target, removal);
+                }
+            }
+        }
+        // An active card can still be referenced by the running event, but its
+        // physical pocket position is no longer valid.
+        if let Some(active) = &mut self.card_activation {
+            if let Some(in_use) = &mut active.in_use_card {
+                if (expected == Kind::Beast || !matches!(owner, Selected::Party(_)))
+                    && in_use.owner == Some(owner) && in_use.kind == expected
+                    && in_use.source.as_ref() == card.source.as_ref() {
+                    in_use.source = None;
+                }
+            }
+        }
+        self.wsn_selected_card = self.card_activation.as_ref().and_then(|active| active.in_use_card.clone());
+        Ok(())
+    }
+
     pub(super) fn remove_beast(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
         if scope > if self.classic { 5 } else { 7 } {
             return Err(format!("unsupported beast removal scope {scope}"));
@@ -1278,7 +1409,8 @@ impl EventState {
         };
         let mut remaining = (quantity != 0).then_some(quantity);
         let remove = |beasts: &mut [CombatCard], remaining: &mut Option<u32>| {
-            for card in beasts {
+            let mut removed = Vec::new();
+            for (index, card) in beasts.iter_mut().enumerate() {
                 if *remaining == Some(0) {
                     break;
                 }
@@ -1288,8 +1420,10 @@ impl EventState {
                     card.uses = Some(0);
                     card.saved_attachment = None;
                     *remaining = remaining.map(|count| count - 1);
+                    removed.push(index);
                 }
             }
+            removed
         };
         let target = self.card_loss_target(scope);
         if matches!(scope, 2 | 4 | 5) {
@@ -1300,12 +1434,16 @@ impl EventState {
             };
             for slot in slots {
                 if let Some(beasts) = self.party_beasts.get_mut(&slot) {
-                    remove(beasts, &mut remaining);
+                    for index in remove(beasts, &mut remaining) {
+                        rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot), wsn_keycode::Kind::Beast, index, false);
+                    }
                 }
             }
         } else if let Some(Selected::Party(slot)) = target {
             if let Some(beasts) = self.party_beasts.get_mut(&slot) {
-                remove(beasts, &mut remaining);
+                for index in remove(beasts, &mut remaining) {
+                    rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot), wsn_keycode::Kind::Beast, index, false);
+                }
             }
         }
         if scope >= 3 && remaining != Some(0) {
@@ -1318,13 +1456,21 @@ impl EventState {
             Vec::new()
         };
         for target in casts {
-            remove(&mut self.cast_state(target)?.beasts, &mut remaining);
+            let positions = remove(&mut self.cast_state(target)?.beasts, &mut remaining);
+            for index in positions {
+                rebase_selected_pocket(&mut self.wsn_selected_card, target, wsn_keycode::Kind::Beast, index, false);
+            }
             if remaining == Some(0) {
                 break;
             }
         }
         if self.battle.is_none() {
-            self.party_beasts.retain(|_, beasts| {
+            self.party_beasts.retain(|&slot, beasts| {
+                for (index, card) in beasts.iter().enumerate().rev() {
+                    if card.exhausted_beast() {
+                        rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot), wsn_keycode::Kind::Beast, index, true);
+                    }
+                }
                 beasts.retain(|card| !card.exhausted_beast());
                 !beasts.is_empty()
             });
@@ -1395,6 +1541,7 @@ impl EventState {
                 while index < member.items.len() && remaining != Some(0) {
                     if equipped_item_matches(&member.items[index], &name, &description)? {
                         member.items.remove(index);
+                        rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot as u8), wsn_keycode::Kind::Item, index, true);
                         finish_party_pocket_removal(
                             PocketRemoval::item(index),
                             PartyRemovalReason::Event,
@@ -1436,6 +1583,7 @@ impl EventState {
                     Selected::Party(_) => unreachable!("adventurers have separate storage"),
                 };
                 for slot in matches.into_iter().rev() {
+                    rebase_selected_pocket(&mut self.wsn_selected_card, target, wsn_keycode::Kind::Item, slot, true);
                     self.battle_round.remove_cast_pocket_card(
                         cast,
                         target,
@@ -1475,6 +1623,9 @@ impl EventState {
             let removed = count.min(remaining.unwrap_or(count));
             updates.push((index, count - removed));
             remaining = remaining.map(|remaining| remaining - removed);
+        }
+        for &(index, count) in updates.iter().rev() {
+            rebase_selected_backpack(&mut self.wsn_selected_card, index, count == 0);
         }
         let mut updates = updates.into_iter().peekable();
         let mut index = 0;
@@ -1943,7 +2094,7 @@ impl EventState {
             quantity as usize
         };
         let mut remaining = limit;
-        let remove_shared = |backpack: &mut Vec<BackpackCard>, remaining: &mut usize| {
+        let remove_shared = |backpack: &mut Vec<BackpackCard>, selected: &mut Option<WsnSelectedCard>, remaining: &mut usize| {
             let mut positions = Vec::new();
             for (index, card) in backpack.iter().enumerate() {
                 if positions.len() == *remaining {
@@ -1958,12 +2109,13 @@ impl EventState {
             *remaining -= positions.len();
             for index in positions.into_iter().rev() {
                 backpack.remove(index);
+                rebase_selected_backpack(selected, index, true);
             }
             Ok::<(), String>(())
         };
         let shared_first = matches!(scope, 3 | 6 | 7);
         if shared_first {
-            remove_shared(&mut self.inn_state.party.backpack, &mut remaining)?;
+            remove_shared(&mut self.inn_state.party.backpack, &mut self.wsn_selected_card, &mut remaining)?;
         }
         let members = match target {
             Some(Selected::Party(slot)) => vec![slot],
@@ -2007,6 +2159,7 @@ impl EventState {
             }
             for position in positions.into_iter().rev() {
                 member.skills.remove(position);
+                rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot), wsn_keycode::Kind::Skill, position, true);
                 finish_party_pocket_removal(
                     PocketRemoval::skill(position),
                     PartyRemovalReason::Event,
@@ -2018,7 +2171,7 @@ impl EventState {
             }
         }
         if matches!(scope, 4 | 5) {
-            remove_shared(&mut self.inn_state.party.backpack, &mut remaining)?;
+            remove_shared(&mut self.inn_state.party.backpack, &mut self.wsn_selected_card, &mut remaining)?;
         }
         if remaining == 0 {
             return Ok(());
@@ -2042,6 +2195,7 @@ impl EventState {
                 .collect();
             remaining -= positions.len();
             for index in positions.into_iter().rev() {
+                rebase_selected_pocket(&mut self.wsn_selected_card, target, wsn_keycode::Kind::Skill, index, true);
                 self.battle_round.remove_cast_pocket_card(
                     cast,
                     target,

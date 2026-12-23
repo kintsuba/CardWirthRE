@@ -817,6 +817,7 @@ pub(crate) enum Kind {
     WsnCouponBranch(scenario_runtime::WsnCouponBranch),
     WsnKeycodeBranch(scenario_runtime::WsnKeycodeBranch),
     WsnCardBranch(scenario_runtime::WsnCardBranch),
+    LoseWsnSelectedCard(scenario_runtime::WsnCardKind),
     SearchItem {
         remove: bool,
         id: u32,
@@ -2519,6 +2520,10 @@ impl Conversation {
                     )?;
                     selection.apply_to(&mut self.selected);
                     next = self.boolean_child(node, found, scene, (inn_state, status))?;
+                }
+                Kind::LoseWsnSelectedCard(kind) => {
+                    scenario_runtime::area_lose_wsn_selected_card(
+                        directory, scene, inn_state, status, self.selected, *kind)?;
                 }
                 Kind::WsnCardBranch(branch) => {
                     let (found, selection) = scenario_runtime::area_wsn_card_branch(

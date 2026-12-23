@@ -584,6 +584,7 @@ pub(super) fn find_party_keycode(
     }
     if branch.beast {
         for (index, beast) in party_beasts.get(&slot).into_iter().flatten().enumerate() {
+            if beast.exhausted_beast() { continue; }
             let source = BattleCard::Beast {
                 slot: index as u32,
                 name: beast.selection.name.as_str().into(),
@@ -612,6 +613,7 @@ pub(super) fn find_cast_keycode(
             continue;
         }
         for (index, card) in cards.iter().enumerate() {
+            if kind == Kind::Beast && card.exhausted_beast() { continue; }
             let slot = index as u32;
             let name = card.selection.name.as_str().into();
             let source = match kind {

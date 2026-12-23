@@ -1248,6 +1248,14 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 bool_value(xml.attribute("invert").unwrap_or("False"), "status invert")?,
             )
         }
+        ("Lose", "Skill" | "Item" | "Beast") if attr("targets") == "SelectedCard" => {
+            use crate::scenario_runtime::WsnCardKind;
+            Kind::LoseWsnSelectedCard(match ty {
+                "Skill" => WsnCardKind::Skill,
+                "Item" => WsnCardKind::Item,
+                _ => WsnCardKind::Beast,
+            })
+        }
         ("Lose" | "Get", "Beast") =>
         {
             Kind::BeastCard {

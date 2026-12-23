@@ -215,6 +215,7 @@ impl CombatCard {
 
 #[derive(Clone)]
 pub(super) struct CardActivation {
+    pub(super) in_use_card: Option<WsnSelectedCard>,
     pub(super) materials: Option<event::owned_materials::MaterialSet>,
     actor: Selected,
     pub(super) targets: event_effect::EffectTargets,
@@ -344,6 +345,8 @@ fn linked_wsn_revision(data: &event::WsnItem, origin: &Path) -> Result<Option<u6
 #[derive(serde::Deserialize, serde::Serialize)]
 pub(super) struct SavedActivation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    in_use_card: Option<WsnSelectedCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     materials: Option<event::owned_materials::MaterialSet>,
     source: CheckpointCard,
     actor: Selected,
@@ -390,7 +393,8 @@ impl SavedActivation {
             } else {
                 None
             };
-        if local.is_some() && card.charge.is_none() && wsn_beast_slot.is_none() {
+        if local.is_some() && card.charge.is_none() && wsn_beast_slot.is_none()
+            && !card.in_use_card.as_ref().is_some_and(|card| card.source.is_none()) {
             return Err("cannot restore this card-local variable owner".into());
         }
         let field = match card.field {
@@ -402,6 +406,7 @@ impl SavedActivation {
         };
         Ok(Self {
             source,
+            in_use_card: card.in_use_card.clone(),
             materials: card.materials.clone(),
             actor: card.actor,
             targets: card.targets.clone(),
@@ -516,6 +521,7 @@ impl SavedActivation {
             _ => return Err("invalid active WSN card local variables".into()),
         }
         Ok(CardActivation {
+            in_use_card: self.in_use_card,
             materials: self.materials.or_else(|| scope.as_ref().and_then(|scope| scope.materials.clone())),
             actor: self.actor,
             targets: self.targets,
@@ -583,6 +589,17 @@ impl CardActivation {
         reason: PartyRemovalReason,
     ) {
         self.charge = reason.charge_after(removal, member, self.charge);
+        if let Some(card) = &mut self.in_use_card {
+            if card.owner == Some(Selected::Party(member as u8)) {
+                let index = match card.source.as_mut() {
+                    Some(BattleCard::Skill {slot,..}) => removal.rebase(super::event_cards::PocketKind::Skill, *slot as usize).map(|index| (slot,index)),
+                    Some(BattleCard::Item {slot,..}) => removal.rebase(super::event_cards::PocketKind::Item, *slot as usize).map(|index| (slot,index)),
+                    _ => return,
+                };
+                if let Some((slot,index)) = index { *slot = index as u32; }
+                else { card.source = None; }
+            }
+        }
     }
 }
 
@@ -856,7 +873,7 @@ impl EventState {
         if battle_card.is_some() && kind != Kind::Beast {
             self.fighter_mut(actor)?.1.used = Some(selected_card.clone());
         }
-        self.wsn_selected_card = Some(selected_card);
+        self.wsn_selected_card = Some(selected_card.clone());
         let roots = if misfire {
             None
         } else {
@@ -878,6 +895,7 @@ impl EventState {
         let next_source = self.next_card_source(actor, battle_card.or(field_card.as_ref()));
         let next_roots = next_source.as_ref().and(roots.clone());
         self.card_activation = Some(CardActivation {
+            in_use_card: Some(selected_card),
             materials: card.materials,
             wsn_scope: card.wsn,
             foreign_wsn,

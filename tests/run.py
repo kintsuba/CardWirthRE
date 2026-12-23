@@ -34,6 +34,7 @@ SUITES = (
     "scenario_catalog",
     "wsn_scenario",
     "wsn_owned_scopes",
+    "wsn_selected_loss",
     "wsn_step_value",
     "wsn_common_functions",
     "wsn_status",

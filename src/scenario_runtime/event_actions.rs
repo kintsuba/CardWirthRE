@@ -236,6 +236,7 @@ fn convert_action(node: &event::Node) -> Action {
             scope: *scope,
         },
         Kind::WsnCardBranch(branch) => Action::WsnCardBranch(*branch),
+        Kind::LoseWsnSelectedCard(kind) => Action::LoseWsnSelectedCard(*kind),
         Kind::SearchItem {
             remove,
             id,

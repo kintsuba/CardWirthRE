@@ -184,6 +184,14 @@ pub(crate) fn area_has_keycode(
     )
 }
 
+pub(crate) fn area_lose_wsn_selected_card(
+    directory: &Path, scene: &mut event::Scene, inn: &mut InnState,
+    status: &[MemberStatus], selected: Option<Selected>, kind: WsnCardKind,
+) -> Result<(), String> {
+    with_area_cards(directory, scene, inn, status, selected, CardOperation::Remove,
+        |state| state.lose_wsn_selected_card(kind)).map(|_| ())
+}
+
 pub(crate) fn area_items(
     directory: &Path,
     scene: &mut event::Scene,
@@ -323,7 +331,7 @@ fn with_area_cards<T>(
         wsn_identity: scene.wsn_identity.clone(),
         party_environment: scene.party_environment,
         wsn_music: Default::default(),
-        wsn_selected_card: None,
+        wsn_selected_card: scene.wsn_selected_card.clone(),
         wsn_card_layout: scene.wsn_card_layout.clone(),
         wsn_variables: HashMap::new(),
         flags: Err(String::new()),
@@ -355,6 +363,7 @@ fn with_area_cards<T>(
         inn_state.party = state.inn_state.party;
         scene.companions = state.classic_companions;
         scene.party_beasts = state.party_beasts;
+        scene.wsn_selected_card = state.wsn_selected_card;
     }
     result.map(|value| (value, state.selected))
 }

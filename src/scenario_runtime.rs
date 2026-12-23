@@ -59,7 +59,7 @@ pub(crate) use area_queries::{
     area_wsn_coupon_branch, area_wsn_card_branch, area_wsn_keycode_branch,
 };
 pub(crate) use area_session::{
-    area_beasts, area_has_keycode, area_items, area_skills, select_area_cast, AreaSkillResult,
+    area_beasts, area_has_keycode, area_items, area_skills, area_lose_wsn_selected_card, select_area_cast, AreaSkillResult,
     AreaState,
 };
 pub(crate) use background::{
@@ -344,6 +344,7 @@ enum Action {
     WsnCouponBranch(WsnCouponBranch),
     WsnKeycodeBranch(WsnKeycodeBranch),
     WsnCardBranch(WsnCardBranch),
+    LoseWsnSelectedCard(WsnCardKind),
     BranchItem {
         id: u32,
         quantity: u32,

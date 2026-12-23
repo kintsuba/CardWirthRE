@@ -702,6 +702,7 @@ impl EventState {
                         return Ok(Outcome::SkillLearning(learning));
                     }
                 }
+                Action::LoseWsnSelectedCard(kind) => self.lose_wsn_selected_card(*kind)?,
                 Action::WsnCardBranch(branch) => {
                     let found = self.wsn_card_branch(*branch)?;
                     frame.next = self.boolean_branch(&node, found)?;
