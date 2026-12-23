@@ -734,6 +734,29 @@ impl Evaluator<'_> {
                     .ok_or(InvalidExpression)?
                     .trunc(),
             ),
+            ("value", [Ready(Value::Number(value))]) => Value::Number(*value),
+            ("value", [Ready(Value::Text(value))]) => {
+                let value = value.trim();
+                // Reboot accepts only a plain decimal string (not +, exponent or
+                // inf/NaN, and at least one ASCII digit).
+                let digits = value.strip_prefix('-').unwrap_or(value);
+                if digits.is_empty()
+                    || !digits.chars().any(|c| c.is_ascii_digit())
+                    || digits.chars().any(|c| !c.is_ascii_digit() && c != '.')
+                    || digits.matches('.').count() > 1
+                {
+                    return Err(InvalidExpression);
+                }
+                Value::Number(Number::parse(value).ok_or(InvalidExpression)?)
+            }
+            ("len" | "find" | "left" | "right" | "mid", _) => {
+                return Self::text_call(name, arguments).map(Ready);
+            }
+            ("dice", [times, sides]) => {
+                let times = times.clone().index(0)?;
+                let sides = sides.clone().index(0)?;
+                Self::roll_dice(times, sides, crate::scenario_runtime::random_below)?
+            }
             ("min" | "max", [_, ..]) => {
                 let mut values = arguments.into_iter().map(Evaluated::number);
                 let mut best = values.next().ok_or(InvalidExpression)??;
@@ -757,6 +780,73 @@ impl Evaluator<'_> {
             }
         };
         Ok(Ready(result))
+    }
+
+    fn text_call(name: &str, arguments: Vec<Evaluated<'_>>) -> EvalResult<Value> {
+        use Evaluated::Ready;
+        let count = arguments.len();
+        let mut args = arguments.into_iter();
+        let Some(Ready(Value::Text(text))) = args.next() else {
+            return Err(InvalidExpression);
+        };
+        let length = text.chars().count();
+        match (name, count) {
+            ("len", 1) => Ok(Value::integer(length as i64)),
+            ("find", 2 | 3) => {
+                let Some(Ready(Value::Text(target))) = args.next() else {
+                    return Err(InvalidExpression);
+                };
+                let start = args.next().map(|i| i.index(0)).transpose()?.unwrap_or(1);
+                let Some(start) = start.checked_sub(1) else {
+                    return Ok(Value::integer(0));
+                };
+                // Python string indexes are Unicode code points, not UTF-8 bytes.
+                let Some((byte, _)) = target.char_indices().nth(start) else {
+                    return Ok(Value::integer(0));
+                };
+                let result = target[byte..].find(&text).map_or(0, |offset| {
+                    start + target[byte..byte + offset].chars().count() + 1
+                });
+                Ok(Value::integer(result as i64))
+            }
+            ("left" | "right", 2) => {
+                let take = args.next().ok_or(InvalidExpression)?.index(0)?.min(length);
+                let skip = if name == "right" { length - take } else { 0 };
+                Ok(Value::Text(text.chars().skip(skip).take(take).collect()))
+            }
+            ("mid", 2 | 3) => {
+                let start = args.next().ok_or(InvalidExpression)?.index(1)? - 1;
+                if start >= length {
+                    return Ok(Value::Text(String::new()));
+                }
+                let take = args
+                    .next()
+                    .map(|i| i.index(0))
+                    .transpose()?
+                    .unwrap_or(length);
+                Ok(Value::Text(text.chars().skip(start).take(take).collect()))
+            }
+            _ => Err(InvalidExpression),
+        }
+    }
+
+    fn roll_dice(
+        times: usize,
+        sides: usize,
+        mut roll_below: impl FnMut(u32) -> u32,
+    ) -> EvalResult<Value> {
+        if times == 0 || sides == 0 {
+            return Ok(Value::integer(0));
+        }
+        // Bound authored work rather than hanging on pathological expressions.
+        if times > 1_048_576 {
+            return Err(InvalidExpression);
+        }
+        let sides = u32::try_from(sides).map_err(|_| InvalidExpression)?;
+        let sum = (0..times)
+            .map(|_| i64::from(roll_below(sides)) + 1)
+            .sum::<i64>();
+        Ok(Value::integer(sum))
     }
 
     fn list_call<'a>(
@@ -957,7 +1047,9 @@ fn binary(operator: &str, left: Value, right: Value) -> Option<Value> {
 mod tests {
     use std::cell::RefCell;
 
-    use super::{evaluate, Assignment, ClassicStep, Flag, HashMap, Number, Value, Variables};
+    use super::{
+        evaluate, Assignment, ClassicStep, Evaluator, Flag, HashMap, Number, Value, Variables,
+    };
 
     #[test]
     fn assignment_evaluates_once_per_existing_destination_in_write_order() {
@@ -1060,5 +1152,73 @@ mod tests {
         ] {
             assert_eq!(evaluate(expression, &variables, 0), None, "{expression}");
         }
+    }
+
+    #[test]
+    fn text_numeric_and_dice_functions_match_reboot() {
+        let variables = Variables::new();
+        for expression in [
+            r#"LEN("日本😀") = 3"#,
+            r#"LEN("") = 0"#,
+            r#"FIND("本", "日本本") = 2"#,
+            r#"FIND("本", "日本本", 3.9) = 3"#,
+            r#"FIND("", "日本", 2) = 2"#,
+            r#"FIND("", "") = 0"#,
+            r#"FIND("", "日本", 3) = 0"#,
+            r#"FIND("日", "日本", 0.9) = 0"#,
+            r#"FIND("無", "日本") = 0"#,
+            r#"LEFT("日本😀", 2.9) = "日本""#,
+            r#"RIGHT("日本😀", 2) = "本😀""#,
+            r#"RIGHT("日本", 20) = "日本""#,
+            r#"RIGHT("日本", 0) = """#,
+            r#"MID("日本😀", 2) = "本😀""#,
+            r#"MID("日本😀", 2.9, 1.9) = "本""#,
+            r#"MID("日本", 3, FALSE) = """#,
+            r#"LEN(MID("日本", 2, 0)) = 0"#,
+            r#"VALUE(" -0.25 ") = -0.25"#,
+            r#"VALUE(".25") = 0.25"#,
+            r#"VALUE("1.") = 1"#,
+            r#"VALUE(0.1234567890123456789) = 0.1234567890123456789"#,
+            r#"DICE(3.9, 1.9) = 3"#,
+            r#"DICE(0, 6) = 0"#,
+            r#"DICE(6, 0.9) = 0"#,
+            r#"DICE(2, 6) >= 2 AND DICE(2, 6) <= 12"#,
+        ] {
+            assert_eq!(
+                evaluate(expression, &variables, 0),
+                Some(Value::Boolean(true)),
+                "{expression}"
+            );
+        }
+        for expression in [
+            "LEN(5)",
+            r#"LEN("a","b")"#,
+            r#"FIND("a","b",-0.1)"#,
+            r#"LEFT("a",-1)"#,
+            "RIGHT(TRUE,1)",
+            r#"MID("abc",0)"#,
+            r#"MID("abc",1,FALSE)"#,
+            r#"VALUE("+1")"#,
+            r#"VALUE("1e3")"#,
+            r#"VALUE(".")"#,
+            r#"VALUE("１")"#,
+            r#"VALUE("1.2.3")"#,
+            "VALUE(FALSE)",
+            "DICE(2,-1)",
+            "DICE(1)",
+            "DICE(TRUE,6)",
+            "DICE(1048577,6)",
+        ] {
+            assert_eq!(evaluate(expression, &variables, 0), None, "{expression}");
+        }
+        let mut rolls = [0, 5, 2].into_iter();
+        assert_eq!(
+            Evaluator::roll_dice(3, 6, |sides| {
+                assert_eq!(sides, 6);
+                rolls.next().unwrap()
+            }),
+            Ok(Value::integer(10))
+        );
+        assert_eq!(rolls.next(), None);
     }
 }
