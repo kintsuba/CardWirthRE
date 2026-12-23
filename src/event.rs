@@ -819,7 +819,7 @@ pub(crate) enum Kind {
         average: bool,
         minimum: i32,
     },
-    BranchStatus(LifeStatus, StatusTarget),
+    BranchStatus(LifeStatus, StatusTarget, bool),
     BranchRound(i32, std::cmp::Ordering),
     Blocked(u8),
     WsnUnsupported(String),
@@ -853,6 +853,7 @@ impl StatusTarget {
     pub(crate) fn party_branch(
         self,
         condition: LifeStatus,
+        invert: bool,
         status: &[MemberStatus],
         members: Option<&[Member]>,
         selected: &mut Option<scenario_runtime::Selected>,
@@ -862,7 +863,7 @@ impl StatusTarget {
         let decisive = candidates
             .iter()
             .copied()
-            .find(|&slot| status[usize::from(slot)].matches_life_status(condition) == any);
+            .find(|&slot| (status[usize::from(slot)].matches_life_status(condition) ^ invert) == any);
         if let Some(slot) = decisive {
             *selected = Some(scenario_runtime::Selected::Party(slot));
             any
@@ -1903,16 +1904,16 @@ impl Conversation {
                         (inn_state, status),
                     )?;
                 }
-                Kind::BranchStatus(condition, target) => {
+                Kind::BranchStatus(condition, target, invert) => {
                     let condition = scene.compatibility.status(*condition);
                     let members = inn_state.party.members.as_deref();
                     let result = if matches!(target, StatusTarget::Selected) {
                         self.selected_status(status, &inn_state.party, scene)
                             .is_some_and(|(member, reversed)| {
-                                member.matches_classic_life_status(condition, reversed)
+                                member.matches_classic_life_status(condition, reversed) ^ *invert
                             })
                     } else {
-                        target.party_branch(condition, status, members, &mut self.selected)
+                        target.party_branch(condition, *invert, status, members, &mut self.selected)
                     };
                     next = self.boolean_child(node, result, scene, (inn_state, status))?;
                 }
@@ -3876,6 +3877,7 @@ fn read_node_properties(
         47 => Kind::BranchStatus(
             LifeStatus::read(take(input, 1, "branch status")?[0])?,
             StatusTarget::read(take(input, 1, "status scope")?[0])?,
+            false,
         ),
         48 => Kind::BranchPartyNumber(read_i32(input, "minimum party size")?),
         49 | 50 => Kind::PartyVisibility(opcode == 49),

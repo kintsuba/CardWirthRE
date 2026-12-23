@@ -75,7 +75,9 @@ fn convert_action(node: &event::Node) -> Action {
             average: *average,
             minimum: *minimum,
         },
-        Kind::BranchStatus(condition, target) => Action::BranchClassicStatus(*condition, *target),
+        Kind::BranchStatus(condition, target, invert) => {
+            Action::BranchClassicStatus(*condition, *target, *invert)
+        },
         Kind::BranchRound(reference, comparison) => Action::BranchRound {
             reference: i64::from(*reference),
             comparison: *comparison,

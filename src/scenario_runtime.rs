@@ -399,7 +399,7 @@ enum Action {
         status: u8,
         scope: u8,
     },
-    BranchClassicStatus(LifeStatus, event::StatusTarget),
+    BranchClassicStatus(LifeStatus, event::StatusTarget, bool),
     SetStep(String, i32),
     StepUp(String),
     StepDown(String),

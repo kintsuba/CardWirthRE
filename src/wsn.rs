@@ -1094,6 +1094,14 @@ pub(crate) fn life_status(name: &str) -> Option<crate::skill::LifeStatus> {
         "Silence",
         "FaceUp",
         "AntiMagic",
+        "UpAction",
+        "UpAvoid",
+        "UpResist",
+        "UpDefense",
+        "DownAction",
+        "DownAvoid",
+        "DownResist",
+        "DownDefense",
     ]
     .iter()
     .position(|value| value.eq_ignore_ascii_case(name))
@@ -1199,7 +1207,11 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 "Party" => event::StatusTarget::AllPartyMembers,
                 _ => return Ok(unsupported()),
             };
-            Kind::BranchStatus(status, target)
+            Kind::BranchStatus(
+                status,
+                target,
+                bool_value(xml.attribute("invert").unwrap_or("False"), "status invert")?,
+            )
         }
         ("Branch" | "Lose", "Beast") | ("Get", "Beast")
             if tag != "Get" || attr("targets") == "Selected" =>

@@ -479,14 +479,6 @@ fn invocation_status(name: &str) -> Option<LifeStatus> {
             "normal" => LifeStatus::Normal,
             "petrified" => LifeStatus::Petrified,
             "injuredall" => LifeStatus::InjuredAll,
-            "upaction" => LifeStatus::Enhanced(Enhancement::Action, true),
-            "upavoid" => LifeStatus::Enhanced(Enhancement::Avoidance, true),
-            "upresist" => LifeStatus::Enhanced(Enhancement::Resistance, true),
-            "updefense" => LifeStatus::Enhanced(Enhancement::Defense, true),
-            "downaction" => LifeStatus::Enhanced(Enhancement::Action, false),
-            "downavoid" => LifeStatus::Enhanced(Enhancement::Avoidance, false),
-            "downresist" => LifeStatus::Enhanced(Enhancement::Resistance, false),
-            "downdefense" => LifeStatus::Enhanced(Enhancement::Defense, false),
             _ => return None,
         })
     })

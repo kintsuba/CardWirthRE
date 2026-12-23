@@ -756,7 +756,7 @@ impl EventState {
                     let result = self.branch_status(*status, *scope)?;
                     frame.next = self.boolean_branch(&node, result)?;
                 }
-                Action::BranchClassicStatus(condition, target) => {
+                Action::BranchClassicStatus(condition, target, invert) => {
                     let condition = self.classic_compatibility.status(*condition);
                     let result = if matches!(target, event::StatusTarget::Selected) {
                         if let Some(fighter) = self.classic_selected_member() {
@@ -765,13 +765,14 @@ impl EventState {
                                 Selected::Party(slot) => &self.status[usize::from(slot)],
                                 cast => &self.cast_state(cast)?.status,
                             };
-                            status.matches_classic_life_status(condition, reversed)
+                            status.matches_classic_life_status(condition, reversed) ^ *invert
                         } else {
                             false
                         }
                     } else {
                         target.party_branch(
                             condition,
+                            *invert,
                             &self.status,
                             self.inn_state.party.members.as_deref(),
                             &mut self.selected,
