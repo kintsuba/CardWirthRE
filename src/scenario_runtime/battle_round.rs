@@ -801,11 +801,25 @@ impl EventState {
                     .then_some(index)
             })
             .collect();
+        if self.wsn_files.is_some() {
+            let saved = &mut self.wsn_card_layout.saved;
+            saved.enemies.clear();
+            saved.retain_groups(battle.enemies.iter().map(|e| e.group.as_str()));
+            let mut indices = HashMap::<&str, usize>::new();
+            for (id, enemy) in battle.enemies.iter().enumerate() {
+                let index = indices.entry(&enemy.group).or_default();
+                if let Some(pos) = saved.group_position(&enemy.group, *index) {
+                    saved.enemies.insert(id, pos);
+                }
+                *index += 1;
+            }
+        }
         self.battle = Some(battle);
     }
 
     pub(super) fn finish_battle(&mut self, won: bool, result_event_battle_id: Option<u32>) {
         self.leave_battle();
+        if self.wsn_files.is_some() { self.wsn_card_layout.restore_area_groups(); }
         if won && !self.classic {
             self.elapse_party_time();
         }
@@ -873,6 +887,7 @@ impl EventState {
                 .retain(|name, _| !name.starts_with('；'));
         }
         self.enemy_states.clear();
+        self.wsn_card_layout.saved.enemies.clear();
         self.battle_decks.clear();
         self.battle_round.number = 0;
         self.battle_round.resolving = false;
@@ -2231,6 +2246,11 @@ impl EventState {
 
     pub(super) fn battle_view(&mut self, battle: &Battle) -> Result<Value, String> {
         let mut enemies = Vec::new();
+        let wsn_fixed = self.wsn_files.is_some() && !self.wsn_card_layout.saved.enemies.is_empty();
+        let positions = if wsn_fixed {
+            let visible = self.wsn_visible_enemies(battle)?;
+            self.wsn_enemy_positions(battle, &visible)
+        } else { Vec::new() };
         for (id, enemy) in battle.enemies.iter().enumerate() {
             if !self.enemy_visible(id, enemy)? {
                 continue;
@@ -2246,6 +2266,10 @@ impl EventState {
                 "portrait_slot": enemy.portrait_slot,
                 "layer": self.classic_compatibility.card_layer(enemy.layer),
             });
+            if let Some(pos) = positions.get(id) {
+                view["x"] = json!(pos.x); view["y"] = json!(pos.y);
+                view["scale"] = json!(pos.scale); view["layer"] = json!(pos.layer);
+            }
             if !enemy.image.is_empty() {
                 view["image"] = json!(enemy.image);
             }
@@ -2298,7 +2322,7 @@ impl EventState {
             enemies.push(view);
         }
         Ok(json!({
-            "id": battle.id, "name": battle.name, "auto_arrange": battle.auto_arrange,
+            "id": battle.id, "name": battle.name, "auto_arrange": battle.auto_arrange && !wsn_fixed,
             "enemies": enemies,
         }))
     }

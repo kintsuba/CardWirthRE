@@ -1490,6 +1490,8 @@ impl Battle {
             };
             enemies.push(Enemy {
                 layer: None,
+                group: String::new(),
+                dealing_speed: None,
                 cast_id,
                 name,
                 flag,
@@ -1637,6 +1639,7 @@ mod tests {
             battle_round: BattleRound::default(),
             card_activation: None,
             wsn_selected_card: None,
+            wsn_card_layout: Default::default(),
             effect_targets: None,
             party_beasts: HashMap::new(),
             field_card_report: None,

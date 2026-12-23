@@ -21,6 +21,7 @@ mod wsn;
 mod wsn_art;
 mod wsn_audio;
 mod wsn_checkpoint;
+mod wsn_card_move;
 mod wsn_expression;
 mod wsn_variables;
 
@@ -262,10 +263,10 @@ fn write_area_framing(session: &AreaSession, result: &mut Value) {
     // Classic and WSN auto-layout cards do not use the authored coordinate plane.
     // Look at every definition, but do not send hidden card data to the client.
     if result["battle"].is_null()
-        && session
+        && (session.scene.wsn_card_layout.has_menu_moves() || session
             .cards
             .as_ref()
-            .is_ok_and(|cards| cards.iter().any(|card| card.placement.is_some()))
+            .is_ok_and(|cards| cards.iter().any(|card| card.placement.is_some())))
     {
         result["scene_frame_required"] = json!(true);
     }
@@ -812,6 +813,16 @@ fn area_card_action(
 }
 
 fn visible_cards_view(session: &AreaSession) -> Result<Vec<Value>, String> {
+    if session.scene.wsn_files.is_some() {
+        session.cards.as_ref().map_err(Clone::clone)?;
+        let flags = session.scene.flags.as_ref().map_err(Clone::clone)?;
+        return Ok(session.scene.wsn_card_layout.menu_view(
+            |flag| flags.get(flag).is_none_or(|f| f.value),
+            session.scene.compatibility.card_layer(None),
+            &session.inn_state.party,
+            |name| session.scene.expand_wsn_text(name),
+        ));
+    }
     Ok(visible_cards(session)?
             .into_iter()
             .map(|(id, card)| {

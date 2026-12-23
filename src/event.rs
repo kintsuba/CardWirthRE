@@ -235,6 +235,7 @@ pub(crate) struct Scene {
     pub(crate) party_environment: crate::wsn::PartyEnvironment,
     pub(crate) wsn_music: crate::wsn_audio::Music,
     pub(crate) wsn_selected_card: Option<scenario_runtime::WsnSelectedCard>,
+    pub(crate) wsn_card_layout: crate::wsn_card_move::Layout,
     pub(crate) wsn_variables: crate::wsn_expression::Variables,
     pub(crate) flags: Result<HashMap<String, Flag>, String>,
     pub(crate) steps: Result<HashMap<String, ClassicStep>, String>,
@@ -345,6 +346,7 @@ impl Scene {
             party_environment: Default::default(),
             wsn_music: Default::default(),
             wsn_selected_card: None,
+            wsn_card_layout: Default::default(),
             wsn_variables: HashMap::new(),
             flags,
             steps: Ok(HashMap::new()),
@@ -755,6 +757,7 @@ pub(crate) enum Kind {
     ChangeBackground(Vec<Rc<BackgroundCell>>),
     WsnBackground(Vec<crate::wsn::Background>),
     WsnMoveBackground(crate::wsn::BackgroundMove),
+    WsnMoveCard(crate::wsn_card_move::CardMove),
     WsnReplaceBackground {
         name: String,
         cells: Vec<crate::wsn::Background>,
@@ -2186,6 +2189,28 @@ impl Conversation {
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
+                }
+                Kind::WsnMoveCard(movement) => {
+                    let flags = scene.flags.as_ref().map_err(Clone::clone)?;
+                    let default_layer = scene.compatibility.card_layer(None);
+                    let moved = scene.wsn_card_layout.move_menu(movement,
+                        |flag| flags.get(flag).is_none_or(|f| f.value), default_layer);
+                    if scene.visual_playback && !moved.is_empty() {
+                        let cards = scene.wsn_card_layout.menu_view(
+                            |flag| flags.get(flag).is_none_or(|f| f.value),
+                            default_layer, &inn_state.party, |name| scene.expand_wsn_text(name));
+                        let mut snapshot = serde_json::json!({"scene_frame_required":true, "cards":cards});
+                        scenario_runtime::write_background_view(
+                            &mut snapshot, &scene.backgrounds, |_| true,
+                            &scenario_runtime::BackgroundVariables {
+                                flags: Some(flags), steps: scene.steps.as_ref().ok(),
+                                common: Some(&scene.wsn_variables),
+                            }, None);
+                        scene.visual_events.push(serde_json::json!({
+                            "kind":"menu_cards","animation":"flip","wsn":true,
+                            "cards":moved,"scene":snapshot,
+                        }));
+                    }
                 }
                 Kind::WsnMoveBackground(movement) => {
                     if scenario_runtime::move_wsn_background(&mut scene.backgrounds, movement) {

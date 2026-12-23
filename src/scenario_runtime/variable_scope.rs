@@ -121,7 +121,7 @@ impl EventState {
             })
     }
 
-    fn scenario_wsn_tables(&self) -> Tables<'_> {
+    pub(super) fn scenario_wsn_tables(&self) -> Tables<'_> {
         Tables {
             variants: Some(&self.wsn_variables),
             flags: self.variables.as_ref().map(|variables| &variables.flags),

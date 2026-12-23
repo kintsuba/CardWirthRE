@@ -512,6 +512,7 @@ impl EventState {
                     self.replace_background(name, &[]);
                 }
                 Action::ReplaceBackground(name, cells) => self.replace_background(name, cells),
+                Action::WsnMoveCard(movement) => self.move_wsn_cards(movement)?,
                 Action::MoveMenuCards {
                     group,
                     position,

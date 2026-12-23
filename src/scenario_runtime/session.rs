@@ -1114,6 +1114,7 @@ impl EventState {
             battle_round: BattleRound::default(),
             card_activation: None,
             wsn_selected_card: None,
+            wsn_card_layout: Default::default(),
             effect_targets: None,
             party_beasts: PartyBeasts::new(),
             field_card_report: None,

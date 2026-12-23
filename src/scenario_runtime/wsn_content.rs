@@ -95,6 +95,8 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
             .map(|scale| scale.trim_end_matches('%'));
         enemies.push(Enemy {
             layer: wsn::card_layer(props)?,
+            group: text(props, "CardGroup").to_owned(),
+            dealing_speed: wsn::card_dealing_speed(text(props, "DealingSpeed"))?,
             cast_id: cast_id as u32,
             name: name.clone(),
             flag: text(props, "Flag").to_owned(),

@@ -386,6 +386,16 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 開始時に `visual_playback: true` を指定すると、`visual_events[]` に `{"kind":"card_effect","style":"reverse","outcome":"applied","target":{"side":"party","id":0}}` のような通知が入ります。対象の `id` はパーティなら枠番号、敵なら配置番号、同行キャストならキャストIDです。作者が指定した `reverse`（反転）、`horizontal`（横揺れ）、`vertical`（縦揺れ）のみを通知し、演出なし・未対応値・回避した場合の通知はありません。状態変化がなくても、抵抗や効果なしのときに演出することがあります。開始時のオプションは中断後も引き継ぎます。以前の保存データも `resume` に `visual_playback: true` を指定すると、再開後に発生する演出を通知します。再生済みの通知は保存・再送しません。この通知にはシーンのスナップショットを含まないため、クライアントは表示中の対象札で再生します。
 
+WSN の `Move/Card` では、非表示の対象札も含めて移動先・倍率・レイヤーを更新します。最終値は通常の `cards` / `scene_cards` または `battle.enemies` の `x`、`y`、`scale`、`layer` に反映されます。自動配置で再配置が指定された場合も作者座標を使うため、探索では `scene_frame_required: true`、戦闘では `battle.auto_arrange: false` になります。WSN の割合移動は元の Py と Reboot の挙動に従い、移動後の x から y を計算します。例：座標 (100,200) に (50%,25%) を指定すると (50,12) になります。NEXT の移動計算は変わりません。
+
+`visual_playback: true` の場合、WSN の表示札だけが、作者指定の退場・再登場を表す次の通知に含まれます。通知の `scene` には操作直後の表示札と描画の情報が入ります。移動時に隠れていた札の通知はなく、後から表示された場合は更新済みの座標で描きます。
+
+```json
+{"kind":"menu_cards","wsn":true,"animation":"flip","cards":[{"id":0,"from":{"x":100,"y":200,"scale":100,"layer":100},"to":{"x":50,"y":12,"scale":80,"layer":120},"speed":5}],"scene":{"scene_frame_required":true,"cards":[{"id":0,"label":"例","x":50,"y":12,"scale":80,"layer":120}]}}
+```
+
+戦闘では `kind: "wsn_enemy_cards"`、 `scene.battle.enemies` を使います。各 `id` は配置番号です。`speed` は作者の有効な速度指定（0～10、大きいほどゆっくり）または `null`（通常の設定）で、0 はアニメーションを待たずに移動先を反映します。札自体の指定よりイベント側の強制指定を優先します。中断は移動先の状態を保存し、過去の通知を再送しません。
+
 ### シナリオの待機を表示する
 
 `start` または `resume` に `yield_waits: true` を付けると、Classic・NEXT・Py の正の待機時間で進行がいったん止まります。選択肢や次のイベントはまだ実行しません。指定のない接続では従来どおり `waits_ms` をまとめて返し、待機の前後もまとめて処理します。

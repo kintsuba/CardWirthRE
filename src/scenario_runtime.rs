@@ -229,6 +229,7 @@ enum Action {
     BranchArea,
     BranchBattle,
     WsnBranchBattle,
+    WsnMoveCard(crate::wsn_card_move::CardMove),
     BranchIsBattle,
     SelectMember {
         all: bool,
@@ -503,6 +504,8 @@ enum BattleMusic {
 
 struct Enemy {
     layer: Option<u32>,
+    group: String,
+    dealing_speed: Option<u8>,
     cast_id: u32,
     name: String,
     flag: String,
@@ -585,6 +588,7 @@ struct EventState {
     status: Vec<MemberStatus>,
     card_activation: Option<CardActivation>,
     wsn_selected_card: Option<WsnSelectedCard>,
+    wsn_card_layout: crate::wsn_card_move::Layout,
     effect_targets: Option<event_effect::EffectTargets>,
     party_beasts: PartyBeasts,
     field_card_report: Option<(&'static str, Value)>,
@@ -792,6 +796,7 @@ mod tests {
                 battle_round: BattleRound::default(),
                 card_activation: None,
                 wsn_selected_card: None,
+                wsn_card_layout: Default::default(),
                 effect_targets: None,
                 party_beasts: HashMap::new(),
                 field_card_report: None,
@@ -886,6 +891,7 @@ mod tests {
             battle_round: BattleRound::default(),
             card_activation: None,
             wsn_selected_card: None,
+            wsn_card_layout: Default::default(),
             effect_targets: None,
             party_beasts: HashMap::new(),
             field_card_report: None,

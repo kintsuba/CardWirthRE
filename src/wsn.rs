@@ -360,6 +360,14 @@ pub(crate) fn child<'a, 'input>(node: Xml<'a, 'input>, name: &str) -> Option<Xml
     node.children().find(|node| node.has_tag_name(name))
 }
 
+pub(crate) fn card_dealing_speed(value: &str) -> Result<Option<u8>, String> {
+    if matches!(value, "" | "Default" | "-1") {
+        Ok(None)
+    } else {
+        Ok(Some(number(value, "card dealing speed")?.clamp(0, 10) as u8))
+    }
+}
+
 pub(crate) fn card_layer(property: Xml<'_, '_>) -> Result<Option<u32>, String> {
     match text(property, "Layer").trim() {
         "" => Ok(None),
@@ -696,6 +704,8 @@ pub(crate) fn open_area(
                 image_layers: image_layers(files, property, true, files.scaled_images()?)?,
                 layer: card_layer(property)?,
                 placement,
+                group: text(property, "CardGroup").to_owned(),
+                dealing_speed: card_dealing_speed(text(property, "DealingSpeed"))?,
                 image_path,
                 click: triggered(card)?.map(|mut event| {
                     event.set_source(crate::event::ConversationSource::Menu(id, stamp));
@@ -703,7 +713,8 @@ pub(crate) fn open_area(
                 }),
             })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>();
+    if let Ok(cards) = &cards { scene.wsn_card_layout.install_area(cards); }
     scene.area_id = id;
     let cells = elements(child(root, "BgImages"))
         .filter(|cell| Background::supports(*cell))
@@ -1166,6 +1177,29 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ("Effect", "Break") => Kind::BreakEffect,
         ("Branch", "Area") => Kind::BranchArea,
         ("Branch", "Battle") => Kind::WsnBranchBattle,
+        ("Move", "Card") => {
+            use crate::wsn_card_move::{CardMove, CoordinateMode};
+            let mode = match xml.attribute("positiontype").unwrap_or("None") {
+                "None" => CoordinateMode::Keep,
+                "Absolute" => CoordinateMode::Absolute,
+                "Relative" => CoordinateMode::Relative,
+                "Percentage" => CoordinateMode::Percentage,
+                _ => return Ok(unsupported()),
+            };
+            let x = number(xml.attribute("x").unwrap_or("0"), "card move x")?;
+            let y = number(xml.attribute("y").unwrap_or("0"), "card move y")?;
+            let scale = number(xml.attribute("scale").unwrap_or("-1"), "card move scale")?;
+            let layer = number(xml.attribute("layer").unwrap_or("-1"), "card move layer")?;
+            let speed = card_dealing_speed(attr("cardspeed"))?;
+            Kind::WsnMoveCard(CardMove {
+                group: attr("cardgroup").to_owned(),
+                mode, x, y,
+                scale: (scale != -1).then(|| if scale > 0 { scale.clamp(1, 1000) as u32 } else { 100 }),
+                layer: u32::try_from(layer).ok().map(|n| n.min(0x000f_ffff)),
+                speed,
+                force_speed: bool_value(xml.attribute("overridecardspeed").unwrap_or("False"), "override card speed")?,
+            })
+        }
         ("Branch", "IsBattle") => Kind::BranchIsBattle,
         ("Get", "Cast") => {
             use crate::scenario_runtime::CompanionStart;

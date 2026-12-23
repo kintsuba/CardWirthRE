@@ -72,6 +72,7 @@ fn convert_action(node: &event::Node) -> Action {
         Kind::BranchArea => Action::BranchArea,
         Kind::BranchBattle => Action::BranchBattle,
         Kind::WsnBranchBattle => Action::WsnBranchBattle,
+        Kind::WsnMoveCard(movement) => Action::WsnMoveCard(movement.clone()),
         Kind::BranchLevel { average, minimum } => Action::BranchClassicLevel {
             average: *average,
             minimum: *minimum,

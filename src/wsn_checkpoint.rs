@@ -58,6 +58,8 @@ struct Checkpoint {
     background: Vec<Rc<BackgroundCell>>,
     party_visible: bool,
     #[serde(default)]
+    card_positions: crate::wsn_card_move::SavedPositions,
+    #[serde(default)]
     visual_playback: bool,
     info_cards: Vec<InfoCard>,
     fighters: WsnFighters,
@@ -189,6 +191,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         selection,
         background: scene.backgrounds.clone(),
         party_visible: scene.party_visible,
+        card_positions: scene.wsn_card_layout.saved.clone(),
         visual_playback: scene.visual_playback,
         info_cards: scene.info_cards.clone(),
         fighters: WsnFighters::capture(scene)?,
@@ -305,6 +308,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     }
     let (area_path, (entry, cards)) = crate::open_area(&directory, saved.area, &mut scene)?
         .ok_or("missing area in checkpoint")?;
+    scene.wsn_card_layout.saved = saved.card_positions;
     scene.steps = Ok(saved.steps);
     scene.wsn_variables = saved.variants;
     scene.wsn_selected_card = saved.selected_card;

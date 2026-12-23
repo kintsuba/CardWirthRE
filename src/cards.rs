@@ -20,6 +20,8 @@ pub struct Card {
     pub image_layers: Vec<crate::wsn_art::Layer>,
     pub layer: Option<u32>,
     pub placement: Option<CardPlacement>,
+    pub group: String,
+    pub dealing_speed: Option<u8>,
     pub click: Option<Conversation>,
 }
 
@@ -215,6 +217,8 @@ fn read_card(input: &mut &[u8], custom_position: bool) -> Result<Card, String> {
         image_layers: Vec::new(),
         layer: None,
         placement: custom_position.then_some(CardPlacement { x, y, scale }),
+        group: String::new(),
+        dealing_speed: None,
         click,
     })
 }
