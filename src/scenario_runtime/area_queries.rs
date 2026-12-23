@@ -193,12 +193,11 @@ pub(crate) fn area_wsn_keycode_branch(
     Ok((result.found, result.member))
 }
 
-struct AreaItemSearch<'a> {
+struct AreaCardSearch<'a> {
     cards: AreaCardReferences<'a>,
-    directory: &'a Path,
 }
 
-impl event_cards::WsnItemSearch for AreaItemSearch<'_> {
+impl event_cards::WsnCardSearch for AreaCardSearch<'_> {
     fn selected_target(&self, selected: Option<Selected>) -> Option<Selected> {
         self.cards.selected_target(selected)
     }
@@ -220,12 +219,8 @@ impl event_cards::WsnItemSearch for AreaItemSearch<'_> {
         Ok(Vec::new())
     }
 
-    fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
-        event_cards::classic_item_identity(
-            self.directory,
-            self.cards.scene.wsn_files.as_deref(),
-            id,
-        )
+    fn card_identity(&self, kind: WsnCardKind, id: u32) -> Result<Option<(String, String)>, String> {
+        wsn_content::card_identity(self.cards.scene.wsn_files.as_deref().ok_or("missing WSN scenario")?, kind.resource(), id)
     }
 
     fn party(&self) -> &Party {
@@ -237,21 +232,20 @@ impl event_cards::WsnItemSearch for AreaItemSearch<'_> {
     }
 }
 
-pub(crate) fn area_wsn_item_branch(
-    directory: &Path,
+pub(crate) fn area_wsn_card_branch(
+    _directory: &Path,
     scene: &event::Scene,
     party: AreaParty<'_>,
     selected: Option<Selected>,
-    branch: WsnItemBranch,
+    branch: WsnCardBranch,
 ) -> Result<(bool, SelectionUpdate<Selected>), String> {
-    event_cards::wsn_item_branch(
-        &mut AreaItemSearch {
+    event_cards::wsn_card_branch(
+        &mut AreaCardSearch {
             cards: AreaCardReferences {
                 scene,
                 inn: party.0,
                 status: party.1,
             },
-            directory,
         },
         branch,
         selected,

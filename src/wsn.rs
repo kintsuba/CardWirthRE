@@ -1548,31 +1548,8 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                     .collect::<Result<_, String>>()?,
             })
         }
-        ("Branch", "Skill") => {
-            let Some(scope @ 0..=2) = card_scope() else {
-                return Ok(unsupported());
-            };
-            if bool_value(
-                xml.attribute("invert").unwrap_or("False"),
-                "invert skill branch",
-            )? || bool_value(
-                xml.attribute("selectcard").unwrap_or("False"),
-                "select skill",
-            )? {
-                return Ok(unsupported());
-            }
-            Kind::SkillCard {
-                operation: crate::scenario_runtime::CardOperation::Branch,
-                id: number(attr("id"), "skill ID")?
-                    .try_into()
-                    .map_err(|_| "negative skill ID")?,
-                quantity: number(xml.attribute("number").unwrap_or("0"), "skill quantity")?.max(0)
-                    as u32,
-                scope,
-            }
-        }
         ("Lose", "Skill") | ("Get", "Skill")
-            if tag == "Lose" || matches!(attr("targets"), "Selected" | "Backpack") =>
+            if tag == "Lose" || card_scope().is_some() || matches!(attr("targets"), "Enemy" | "Npc" | "FieldCasts") =>
         {
             Kind::SkillCard {
                 operation: if tag == "Get" {
@@ -1586,7 +1563,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 quantity: number(xml.attribute("number").unwrap_or("1"), "skill quantity")?
                     .try_into()
                     .map_err(|_| "negative skill quantity")?,
-                scope: match card_scope() {
+                scope: match card_scope().or_else(|| if tag == "Get" { match attr("targets") { "Enemy" => Some(6), "Npc" => Some(7), "FieldCasts" => Some(8), _ => None } } else { None }) {
                     Some(scope) => scope,
                     None => return Ok(unsupported()),
                 },
@@ -1600,18 +1577,18 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 None => return Ok(unsupported()),
             },
         },
-        ("Branch", "Item") => {
-            use crate::scenario_runtime::{WsnItemBranch, WsnItemScope};
+        ("Branch", "Item" | "Skill") => {
+            use crate::scenario_runtime::{WsnCardBranch, WsnCardKind, WsnCardScope};
             let scope = match attr("targets") {
-                "Selected" => WsnItemScope::Selected,
-                "Random" => WsnItemScope::Random,
-                "Party" => WsnItemScope::Party,
-                "Backpack" => WsnItemScope::Backpack,
-                "PartyAndBackpack" => WsnItemScope::PartyAndBackpack,
-                "Field" => WsnItemScope::Field,
-                "Enemy" => WsnItemScope::Enemy,
-                "Npc" => WsnItemScope::Companions,
-                "FieldCasts" => WsnItemScope::FieldCasts,
+                "Selected" => WsnCardScope::Selected,
+                "Random" => WsnCardScope::Random,
+                "Party" => WsnCardScope::Party,
+                "Backpack" => WsnCardScope::Backpack,
+                "PartyAndBackpack" => WsnCardScope::PartyAndBackpack,
+                "Field" => WsnCardScope::Field,
+                "Enemy" => WsnCardScope::Enemy,
+                "Npc" => WsnCardScope::Companions,
+                "FieldCasts" => WsnCardScope::FieldCasts,
                 _ => return Ok(unsupported()),
             };
             if bool_value(
@@ -1620,7 +1597,8 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             )? {
                 return Ok(unsupported());
             }
-            Kind::WsnItemBranch(WsnItemBranch {
+            Kind::WsnCardBranch(WsnCardBranch {
+                kind: if ty == "Skill" { WsnCardKind::Skill } else { WsnCardKind::Item },
                 id: number(xml.attribute("id").unwrap_or("0"), "item ID")? as u32,
                 quantity: number(xml.attribute("number").unwrap_or("0"), "item quantity")?.max(0)
                     as u32,

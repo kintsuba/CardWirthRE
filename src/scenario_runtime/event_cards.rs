@@ -363,18 +363,18 @@ pub(crate) fn write_summons(view: &mut Value, party_beasts: &PartyBeasts, slot: 
     }
 }
 
-pub(super) trait WsnItemSearch {
+pub(super) trait WsnCardSearch {
     fn selected_target(&self, selected: Option<Selected>) -> Option<Selected>;
     fn party_candidates(&self) -> Vec<u8>;
     fn random_party_member(&self) -> Option<Selected>;
     fn companions(&self) -> &Companions;
     fn item_enemies(&mut self) -> Result<Vec<Selected>, String>;
-    fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String>;
+    fn card_identity(&self, kind: WsnCardKind, id: u32) -> Result<Option<(String, String)>, String>;
     fn party(&self) -> &Party;
     fn cast(&mut self, target: Selected) -> Result<&CastState, String>;
 }
 
-impl WsnItemSearch for EventState {
+impl WsnCardSearch for EventState {
     fn selected_target(&self, selected: Option<Selected>) -> Option<Selected> {
         self.resolve_classic_member(selected)
     }
@@ -401,8 +401,9 @@ impl WsnItemSearch for EventState {
             .collect())
     }
 
-    fn item_identity(&self, id: u32) -> Result<Option<(String, String)>, String> {
-        EventState::item_identity(self, id)
+    fn card_identity(&self, kind: WsnCardKind, id: u32) -> Result<Option<(String, String)>, String> {
+        let files = self.wsn_files.as_ref().ok_or("missing WSN scenario")?;
+        wsn_content::card_identity(files, kind.resource(), id)
     }
 
     fn party(&self) -> &Party {
@@ -422,31 +423,32 @@ fn companion_item_targets(companions: &Companions) -> impl Iterator<Item = Selec
         .map(|cast| Selected::Companion(cast.id))
 }
 
-pub(super) fn wsn_item_branch(
-    search: &mut impl WsnItemSearch,
-    branch: WsnItemBranch,
+pub(super) fn wsn_card_branch(
+    search: &mut impl WsnCardSearch,
+    branch: WsnCardBranch,
     initial: Option<Selected>,
 ) -> Result<(bool, SelectionUpdate<Selected>), String> {
     let mut selected = initial;
     let result = |found, selected| Ok((found, SelectionUpdate::between(initial, selected)));
-    use WsnItemScope::{
+    use WsnCardScope::{
         Backpack, Companions, Enemy, Field, FieldCasts, Party, PartyAndBackpack, Random,
     };
-    let WsnItemBranch {
+    let WsnCardBranch {
+        kind,
         id,
         quantity,
         scope,
         invert,
     } = branch;
-    let Some((name, description)) = search.item_identity(id)? else {
+    let Some((name, description)) = search.card_identity(kind, id)? else {
         return result(false, selected);
     };
-    if scope == WsnItemScope::Selected {
+    if scope == WsnCardScope::Selected {
         selected = search.selected_target(selected);
         let Some(target) = selected else {
             return result(false, selected);
         };
-        let count = count_wsn_items(search, Some(target), &name, &description)?;
+        let count = count_wsn_cards(search, kind, Some(target), &name, &description)?;
         return result((count >= quantity) != invert, selected);
     }
     // None represents the backpack. Field tests each holder separately.
@@ -472,7 +474,7 @@ pub(super) fn wsn_item_branch(
     let mut total = 0_u32;
     let mut first_member = None;
     for holder in holders {
-        let count = count_wsn_items(search, holder, &name, &description)?;
+        let count = count_wsn_cards(search, kind, holder, &name, &description)?;
         let found = (count >= quantity) != invert;
         match scope {
             Party if !found => {
@@ -499,12 +501,27 @@ pub(super) fn wsn_item_branch(
     }
 }
 
-fn count_wsn_items(
-    search: &mut impl WsnItemSearch,
+fn count_wsn_cards(
+    search: &mut impl WsnCardSearch,
+    kind: WsnCardKind,
     holder: Option<Selected>,
     name: &str,
     description: &str,
 ) -> Result<u32, String> {
+    if kind == WsnCardKind::Skill {
+        let matches = |skill: &SkillDefinition| skill.name == name && skill.description == description;
+        return match holder {
+            None => EventState::count_skill_matches(
+                search.party().backpack.iter().filter_map(|card| {
+                    if let BackpackCard::NextSkill(skill) = card { Some(skill) } else { None }
+                }), u32::MAX, &matches),
+            Some(Selected::Party(slot)) => EventState::count_skill_matches(
+                search.party().members.as_ref().and_then(|members| members.get(usize::from(slot)))
+                    .into_iter().flat_map(|member| &member.skills), u32::MAX, &matches),
+            Some(cast) => Ok(search.cast(cast)?.skill_cards.iter()
+                .filter(|card| card.matches_identity(name, description)).count() as u32),
+        };
+    }
     match holder {
         None => search
             .party()
@@ -906,9 +923,9 @@ impl EventState {
         Ok(())
     }
 
-    pub(super) fn wsn_item_branch(&mut self, branch: WsnItemBranch) -> Result<bool, String> {
+    pub(super) fn wsn_card_branch(&mut self, branch: WsnCardBranch) -> Result<bool, String> {
         let selected = self.selected;
-        let (found, selection) = wsn_item_branch(self, branch, selected)?;
+        let (found, selection) = wsn_card_branch(self, branch, selected)?;
         selection.apply_to(&mut self.selected);
         Ok(found)
     }
@@ -1619,7 +1636,7 @@ impl EventState {
         scope: u8,
     ) -> Result<Option<SkillLearning>, String> {
         if self.wsn_files.is_some() {
-            self.give_wsn_skill(id, quantity, scope == 3)?;
+            self.give_wsn_skill(id, quantity, scope)?;
             return Ok(None);
         }
         if scope > if self.classic { 5 } else { 7 } {
@@ -1691,84 +1708,79 @@ impl EventState {
         )
     }
 
-    fn give_wsn_skill(&mut self, id: u32, quantity: u32, backpack: bool) -> Result<(), String> {
-        if backpack {
-            if quantity > crate::wsn::EVENT_ACTION_LIMIT as u32 {
-                return Err("WSN skill grant exceeds supported quantity".into());
-            }
-            let path = self.wsn_files.clone().ok_or("no WSN scenario path")?;
-            if let Some(stored) = wsn_content::load_owned_card(&path, "SkillCard", id as i32)? {
-                self.inn_state.party.backpack.extend(std::iter::repeat_n(
-                    BackpackCard::NextSkill(BackpackSkill {
-                        materials: None,
-                        id,
-                        name: stored.name,
-                        origin: stored.origin,
-                        wid: Default::default(),
-                        wsn: stored.wsn,
-                        learned: false,
-                        remaining_uses: None,
-                        return_uses: None,
-                    }),
-                    quantity as usize,
-                ));
-            }
-            return Ok(());
-        }
-        if quantity == 0 {
-            return Ok(());
-        }
-        let Some(target) = self
-            .card_search_selection()
-            .or_else(|| self.classic_selected_member())
-        else {
-            return Ok(());
+    fn wsn_grant_targets(&mut self, scope: u8) -> Result<Vec<Option<Selected>>, String> {
+        let mut targets = match scope {
+            0 => self.resolve_classic_member(self.selected).into_iter().map(Some).collect(),
+            1 => event::classic_random_member(&self.status, self.inn_state.party.members.as_deref())
+                .map(Selected::Party).into_iter().map(Some).collect(),
+            2 | 4 | 5 | 8 => self.classic_card_candidates().into_iter()
+                .map(|slot| Some(Selected::Party(slot))).collect(),
+            3 | 6 | 7 => Vec::new(),
+            _ => return Err(format!("unsupported WSN card grant scope {scope}")),
         };
+        if scope == 0 && self.selected.is_none() { self.selected = targets.first().copied().flatten(); }
+        if matches!(scope, 3 | 4 | 5) { targets.push(None); }
+        if matches!(scope, 5 | 6 | 8) {
+            targets.extend(self.visible_card_search_enemies()?.into_iter()
+                .map(Selected::Enemy).filter(|&enemy| !self.fighter_reversed(enemy)).map(Some));
+        }
+        if scope == 7 { targets.extend(companion_item_targets(&self.classic_companions).map(Some)); }
+        Ok(targets)
+    }
+
+    fn give_wsn_skill(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
+        if quantity == 0 { return Ok(()); }
+        if quantity > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+            return Err("WSN skill grant exceeds supported quantity".into());
+        }
         let path = self.wsn_files.clone().ok_or("no WSN scenario path")?;
-        let Selected::Party(slot) = target else {
-            let level = self.cast_state(target)?.status.level;
-            if let Some(card) = wsn_content::load_combat_card(&path, "SkillCard", id, level)? {
-                let cast = self.cast_state(target)?;
-                let free =
-                    event::item_pocket_capacity(level).saturating_sub(cast.skill_cards.len());
-                cast.skill_cards
-                    .extend((0..free.min(quantity as usize)).map(|_| card.new_instance()));
-            }
-            return Ok(());
-        };
         let Some(stored) = wsn_content::load_owned_card(&path, "SkillCard", id as i32)? else {
             return Ok(());
         };
-        let mut skill = BackpackSkill {
-            materials: None,
-            id,
-            name: stored.name,
-            origin: stored.origin,
-            wid: Default::default(),
-            wsn: stored.wsn,
-            learned: false,
-            remaining_uses: None,
-            return_uses: None,
+        let skill = BackpackSkill {
+            materials: None, id, name: stored.name, origin: stored.origin,
+            wid: Default::default(), wsn: stored.wsn, learned: false,
+            remaining_uses: None, return_uses: None,
         };
         let definition = read_owned_skill(&skill)?;
-        let member = &mut self.register_members()[usize::from(slot)];
-        let free = member
-            .pocket_capacity()
-            .saturating_sub(member.equipped_card_count());
-        let count = quantity.min(free as u32);
-        let overflow = quantity - count;
-        skill.remaining_uses = Some(skill_use_limit(member.level, definition.level));
-        member
-            .skills
-            .extend(std::iter::repeat_n(skill.clone(), count as usize));
-        skill.remaining_uses = None;
-        if overflow > crate::wsn::EVENT_ACTION_LIMIT as u32 {
-            return Err("WSN skill grant exceeds supported quantity".into());
+        let mut overflow = 0_u32;
+        let mut grant = |state: &mut Self, target: Option<Selected>, count: u32| -> Result<(), String> {
+            let unassigned = match target {
+                None => count,
+                Some(Selected::Party(slot)) => {
+                    let member = &mut state.register_members()[usize::from(slot)];
+                    let free = member.pocket_capacity().saturating_sub(member.equipped_card_count());
+                    let equipped = count.min(free as u32);
+                    let mut equipped_skill = skill.clone();
+                    equipped_skill.remaining_uses = Some(skill_use_limit(member.level, definition.level));
+                    member.skills.extend(std::iter::repeat_n(equipped_skill, equipped as usize));
+                    count - equipped
+                }
+                Some(cast) => {
+                    let level = state.cast_state(cast)?.status.level;
+                    let card = wsn_content::load_combat_card(&path, "SkillCard", id, level)?
+                        .ok_or("missing WSN skill")?;
+                    let cast = state.cast_state(cast)?;
+                    let free = event::item_pocket_capacity(level).saturating_sub(cast.skill_cards.len());
+                    let equipped = count.min(free as u32);
+                    cast.skill_cards.extend((0..equipped).map(|_| card.new_instance()));
+                    count - equipped
+                }
+            };
+            overflow = overflow.checked_add(unassigned).ok_or("WSN skill grant exceeds supported quantity")?;
+            if overflow > crate::wsn::EVENT_ACTION_LIMIT as u32 {
+                return Err("WSN skill grant exceeds supported quantity".into());
+            }
+            Ok(())
+        };
+        if scope == 1 {
+            for _ in 0..quantity {
+                for target in self.wsn_grant_targets(scope)? { grant(self, target, 1)?; }
+            }
+        } else {
+            for target in self.wsn_grant_targets(scope)? { grant(self, target, quantity)?; }
         }
-        self.inn_state.party.backpack.extend(std::iter::repeat_n(
-            BackpackCard::NextSkill(skill),
-            overflow as usize,
-        ));
+        self.inn_state.party.backpack.extend(std::iter::repeat_n(BackpackCard::NextSkill(skill), overflow as usize));
         Ok(())
     }
 

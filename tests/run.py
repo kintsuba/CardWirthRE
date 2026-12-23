@@ -33,6 +33,7 @@ SUITES = (
     "next_combat_cards",
     "scenario_catalog",
     "wsn_scenario",
+    "wsn_owned_scopes",
     "wsn_step_value",
     "wsn_common_functions",
     "wsn_status",

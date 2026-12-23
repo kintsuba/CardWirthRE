@@ -235,7 +235,7 @@ fn convert_action(node: &event::Node) -> Action {
             quantity: *quantity,
             scope: *scope,
         },
-        Kind::WsnItemBranch(branch) => Action::WsnItemBranch(*branch),
+        Kind::WsnCardBranch(branch) => Action::WsnCardBranch(*branch),
         Kind::SearchItem {
             remove,
             id,

@@ -702,8 +702,8 @@ impl EventState {
                         return Ok(Outcome::SkillLearning(learning));
                     }
                 }
-                Action::WsnItemBranch(branch) => {
-                    let found = self.wsn_item_branch(*branch)?;
+                Action::WsnCardBranch(branch) => {
+                    let found = self.wsn_card_branch(*branch)?;
                     frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::BranchItem {

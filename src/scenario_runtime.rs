@@ -56,7 +56,7 @@ mod wsn_keycode;
 mod wsn_references;
 
 pub(crate) use area_queries::{
-    area_wsn_coupon_branch, area_wsn_item_branch, area_wsn_keycode_branch,
+    area_wsn_coupon_branch, area_wsn_card_branch, area_wsn_keycode_branch,
 };
 pub(crate) use area_session::{
     area_beasts, area_has_keycode, area_items, area_skills, select_area_cast, AreaSkillResult,
@@ -167,15 +167,28 @@ impl Drop for Node {
 type Roots = Rc<[Rc<Node>]>;
 
 #[derive(Clone, Copy)]
-pub(crate) struct WsnItemBranch {
+pub(crate) struct WsnCardBranch {
+    pub(crate) kind: WsnCardKind,
     pub(crate) id: u32,
     pub(crate) quantity: u32,
-    pub(crate) scope: WsnItemScope,
+    pub(crate) scope: WsnCardScope,
     pub(crate) invert: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WsnItemScope {
+pub(crate) enum WsnCardKind {
+    Item,
+    Skill,
+}
+
+impl WsnCardKind {
+    pub(crate) fn resource(self) -> &'static str {
+        match self { Self::Item => "ItemCard", Self::Skill => "SkillCard" }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WsnCardScope {
     Selected,
     Random,
     Party,
@@ -325,7 +338,7 @@ enum Action {
     },
     WsnCouponBranch(WsnCouponBranch),
     WsnKeycodeBranch(WsnKeycodeBranch),
-    WsnItemBranch(WsnItemBranch),
+    WsnCardBranch(WsnCardBranch),
     BranchItem {
         id: u32,
         quantity: u32,

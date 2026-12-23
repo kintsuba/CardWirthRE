@@ -816,7 +816,7 @@ pub(crate) enum Kind {
     },
     WsnCouponBranch(scenario_runtime::WsnCouponBranch),
     WsnKeycodeBranch(scenario_runtime::WsnKeycodeBranch),
-    WsnItemBranch(scenario_runtime::WsnItemBranch),
+    WsnCardBranch(scenario_runtime::WsnCardBranch),
     SearchItem {
         remove: bool,
         id: u32,
@@ -2520,8 +2520,8 @@ impl Conversation {
                     selection.apply_to(&mut self.selected);
                     next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
-                Kind::WsnItemBranch(branch) => {
-                    let (found, selection) = scenario_runtime::area_wsn_item_branch(
+                Kind::WsnCardBranch(branch) => {
+                    let (found, selection) = scenario_runtime::area_wsn_card_branch(
                         directory,
                         scene,
                         (inn_state, status),
