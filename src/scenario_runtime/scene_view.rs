@@ -1,6 +1,7 @@
 //! Scenario menu layout and visual updates.
 
 use super::*;
+use crate::card_layout::{AutoLayout, VisibleCards};
 
 pub(super) enum CoordinateTransform {
     Absolute(i32, i32),
@@ -37,21 +38,8 @@ impl CoordinateTransform {
 impl MenuPosition {
     // Reboot set_autospread for normal 80×110 menu cards.
     fn auto(index: usize, count: usize) -> Self {
-        let (index, count, y) = if count <= 6 {
-            (index, count, 85)
-        } else {
-            let first_row = count.div_ceil(2);
-            if index < first_row {
-                (index, first_row, 27)
-            } else {
-                (index - first_row, count - first_row, 142)
-            }
-        };
-        Self {
-            x: (637 - 85 * count as i32).div_euclid(2) + 85 * index as i32,
-            y,
-            scale: 100,
-        }
+        let (x, y) = AutoLayout::Menu.coordinates(index, count);
+        Self { x, y, scale: 100 }
     }
 }
 
@@ -105,7 +93,7 @@ impl EventState {
             let old = positions[id];
             let new = command.apply(old);
             self.wsn_card_layout.saved.enemies.insert(id, new);
-            if visible.contains(&id) {
+            if visible.contains(id) {
                 moves.push(command.move_signal(id, old, new, enemy.dealing_speed));
             }
         }
@@ -123,22 +111,22 @@ impl EventState {
         }
     }
 
-    pub(super) fn wsn_visible_enemies(&mut self, battle: &Battle) -> Result<Vec<usize>, String> {
-        let mut visible = Vec::new();
+    pub(super) fn wsn_visible_enemies(&mut self, battle: &Battle) -> Result<VisibleCards, String> {
+        let mut visible = VisibleCards::new(battle.enemies.len());
         for (id, enemy) in battle.enemies.iter().enumerate() {
-            if self.enemy_visible(id, enemy)? { visible.push(id); }
+            if self.enemy_visible(id, enemy)? { visible.show(id); }
         }
         Ok(visible)
     }
 
-    pub(super) fn wsn_enemy_positions(&self, battle: &Battle, visible: &[usize]) -> Vec<crate::wsn_card_move::Position> {
+    pub(super) fn wsn_enemy_positions(&self, battle: &Battle, visible: &VisibleCards) -> Vec<crate::wsn_card_move::Position> {
         use crate::wsn_card_move::Position;
         battle.enemies.iter().enumerate().map(|(id, enemy)| {
             let layer = self.classic_compatibility.card_layer(enemy.layer);
             self.wsn_card_layout.saved.enemies.get(&id).copied().unwrap_or_else(|| {
                 if battle.auto_arrange {
-                    visible.iter().position(|&v| v == id).map_or(
-                        Position::new(0,0,100,layer), |i| Position::auto_enemy(i,visible.len(),layer))
+                    let (x, y) = visible.coordinates(id, AutoLayout::Enemy);
+                    Position::new(x, y, 100, layer)
                 } else {
                     Position::new(enemy.x, enemy.y, enemy.scale as i32, layer)
                 }

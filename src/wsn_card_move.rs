@@ -1,3 +1,4 @@
+use crate::card_layout::{AutoLayout, VisibleCards};
 use crate::{cards::Card, event::Party};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,28 +15,6 @@ pub(crate) struct Position {
 impl Position {
     pub(crate) fn new(x: i32, y: i32, scale: i32, layer: u32) -> Self {
         Self { x, y, scale: if scale > 0 { scale.clamp(1, 1000) as u32 } else { 100 }, layer }
-    }
-
-    pub(crate) fn auto_enemy(index: usize, count: usize, layer: u32) -> Self {
-        let (index, count, y) = if count <= 6 {
-            (index, count, 75)
-        } else {
-            let first = count.div_ceil(2);
-            if index < first { (index, first, 7) } else { (index-first, count-first, 142) }
-        };
-        Self::new((637 - 100 * count as i32).div_euclid(2) + 100 * index as i32, y, 100, layer)
-    }
-
-    // Reboot uses normal 80x110 cards in its auto-layout area. Hidden cards
-    // have their original (0,0) position until displayed.
-    pub(crate) fn auto(index: usize, count: usize, layer: u32) -> Self {
-        let (index, count, y) = if count <= 6 {
-            (index, count, 85)
-        } else {
-            let first = count.div_ceil(2);
-            if index < first { (index, first, 27) } else { (index - first, count - first, 142) }
-        };
-        Self::new((637 - 85 * count as i32).div_euclid(2) + 85 * index as i32, y, 100, layer)
     }
 }
 
@@ -132,7 +111,7 @@ impl Layout {
 
     pub(crate) fn has_menu_moves(&self) -> bool { !self.saved.menus.is_empty() }
 
-    fn menu_positions(&self, visible: &[usize], default_layer: u32) -> Vec<(usize, Position, bool)> {
+    fn menu_positions(&self, visible: &VisibleCards, default_layer: u32) -> Vec<(usize, Position, bool)> {
         let mut indices = HashMap::<&str, usize>::new();
         self.cards.iter().enumerate().map(|(id, card)| {
             let index = indices.entry(&card.group).or_default();
@@ -141,8 +120,10 @@ impl Layout {
             let authored = card.layer.unwrap_or(default_layer);
             let moved = self.saved.group_position(&card.group, key);
             let position = moved.or_else(|| card.placement.map(|p| Position::new(p.x,p.y,p.scale,authored)))
-                .unwrap_or_else(|| visible.iter().position(|&v| v==id)
-                    .map_or(Position::new(0,0,100,authored), |i| Position::auto(i,visible.len(),authored)));
+                .unwrap_or_else(|| {
+                    let (x, y) = visible.coordinates(id, AutoLayout::Menu);
+                    Position::new(x, y, 100, authored)
+                });
             (key, position, moved.is_some() || card.placement.is_some())
         }).collect()
     }
@@ -158,16 +139,21 @@ impl Layout {
             let (index, old, _) = positions[id];
             let new = command.apply(old);
             self.saved.menus.entry(card.group.clone()).or_default().insert(index, new);
-            if visible.contains(&id) {
+            if visible.contains(id) {
                 moves.push(command.move_signal(id, old, new, card.dealing_speed));
             }
         }
         moves
     }
 
-    fn visible_ids(&self, visible: impl Fn(&str) -> bool) -> Vec<usize> {
-        self.cards.iter().enumerate().filter(|(_, c)| c.flag.is_empty() || visible(&c.flag))
-            .map(|(id, _)| id).collect()
+    fn visible_ids(&self, visible: impl Fn(&str) -> bool) -> VisibleCards {
+        let mut cards = VisibleCards::new(self.cards.len());
+        for (id, card) in self.cards.iter().enumerate() {
+            if card.flag.is_empty() || visible(&card.flag) {
+                cards.show(id);
+            }
+        }
+        cards
     }
 
     pub(crate) fn menu_view(&self, visible: impl Fn(&str) -> bool, default_layer: u32,
@@ -175,8 +161,7 @@ impl Layout {
         let visible = self.visible_ids(visible);
         let positions = self.menu_positions(&visible, default_layer);
         let fixed = self.has_menu_moves();
-        visible.into_iter().map(|id| {
-            let card = &self.cards[id];
+        self.cards.iter().enumerate().filter(|(id, _)| visible.contains(*id)).map(|(id, card)| {
             let label = if card.expand_variables { expand(&card.name) } else { card.name.clone() };
             let (_, pos, positioned) = positions[id];
             let mut view = json!({"id":id,"label":label,"description":card.description,
