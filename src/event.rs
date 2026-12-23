@@ -815,6 +815,7 @@ pub(crate) enum Kind {
     BranchIsBattle,
     BranchArea,
     BranchBattle,
+    WsnBranchBattle,
     BranchLevel {
         average: bool,
         minimum: i32,
@@ -1884,7 +1885,7 @@ impl Conversation {
                         })
                     })?;
                 }
-                Kind::BranchBattle => {
+                Kind::BranchBattle | Kind::WsnBranchBattle => {
                     next = self.child(node, scene, (inn_state, status), |name| {
                         classic_value_label(name) == Some(-1)
                     })?;

@@ -333,6 +333,24 @@ impl EventState {
                 Action::BranchIsBattle => {
                     frame.next = self.boolean_branch(&node, self.battle.is_some())?;
                 }
+                Action::WsnBranchBattle => {
+                    // A card from another scenario cannot resolve a battle ID against
+                    // the host scenario. Reboot takes its first available child.
+                    let target = if self.foreign_card() {
+                        self.child(&node, |_| true)?
+                    } else {
+                        let id = self.battle
+                            .as_ref()
+                            .map(|battle| battle.id)
+                            .or(self.battle_round.result_battle_id)
+                            .and_then(|id| i32::try_from(id).ok())
+                            .unwrap_or(-1);
+                        crate::event_commands::classic_value_branch(id, |value| {
+                            self.child(&node, |name| event::classic_value_label(name) == Some(value))
+                        })?
+                    };
+                    frame.next = target.map(Continuation::Node);
+                }
                 Action::BranchArea | Action::BranchBattle => {
                     // The current area remains the originating area while in battle.
                     let id = if matches!(node.action, Action::BranchArea) {

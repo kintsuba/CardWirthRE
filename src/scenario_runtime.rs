@@ -228,6 +228,7 @@ enum Action {
     StartBattle(u32),
     BranchArea,
     BranchBattle,
+    WsnBranchBattle,
     BranchIsBattle,
     SelectMember {
         all: bool,

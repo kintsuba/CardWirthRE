@@ -71,6 +71,7 @@ fn convert_action(node: &event::Node) -> Action {
         Kind::SelectRatedMember(selection) => Action::SelectRatedMember(selection.clone()),
         Kind::BranchArea => Action::BranchArea,
         Kind::BranchBattle => Action::BranchBattle,
+        Kind::WsnBranchBattle => Action::WsnBranchBattle,
         Kind::BranchLevel { average, minimum } => Action::BranchClassicLevel {
             average: *average,
             minimum: *minimum,

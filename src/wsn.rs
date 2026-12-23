@@ -1165,6 +1165,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
         ),
         ("Effect", "Break") => Kind::BreakEffect,
         ("Branch", "Area") => Kind::BranchArea,
+        ("Branch", "Battle") => Kind::WsnBranchBattle,
         ("Branch", "IsBattle") => Kind::BranchIsBattle,
         ("Get", "Cast") => {
             use crate::scenario_runtime::CompanionStart;

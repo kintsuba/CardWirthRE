@@ -35,6 +35,7 @@ SUITES = (
     "wsn_scenario",
     "wsn_step_value",
     "wsn_status",
+    "wsn_branch_battle",
     "background_inheritance",
     "scene_framing",
     "owned_materials",
