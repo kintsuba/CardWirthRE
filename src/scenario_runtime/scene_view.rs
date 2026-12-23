@@ -63,46 +63,64 @@ impl EventState {
     ) -> Result<(), String> {
         if command.is_noop() { return Ok(()); }
         if let Some(battle) = self.battle.clone() {
-            let visible = self.wsn_visible_enemies(&battle)?;
-            let positions = self.wsn_enemy_positions(&battle, &visible);
-            let mut moves = Vec::new();
-            for (id, enemy) in battle.enemies.iter().enumerate() {
-                if enemy.group != command.group || self.fighter_vanished(Selected::Enemy(id)) {
-                    continue;
-                }
-                let old = positions[id];
-                let new = command.apply(old);
-                self.wsn_card_layout.saved.enemies.insert(id, new);
-                if visible.contains(&id) {
-                    moves.push(command.move_signal(id, old, new, enemy.dealing_speed));
-                }
-            }
+            let moves = self.move_wsn_enemies(command, &battle)?;
             if self.visual_playback.is_some() && !moves.is_empty() {
-                let mut scene = json!({"scene_frame_required": true, "battle": self.battle_view(&battle)?});
-                self.write_background_view(&mut scene);
-                self.visual_playback.as_mut().unwrap().push(json!({
-                    "kind":"wsn_enemy_cards", "animation":"flip", "cards":moves, "scene":scene,
-                }));
+                let scene = json!({"battle": self.battle_view(&battle)?});
+                self.record_wsn_move(json!({"kind": "wsn_enemy_cards"}), moves, scene);
             }
             return Ok(());
         }
         let flags = self.variables()?.flags.clone();
         let default_layer = self.classic_compatibility.card_layer(None);
-        let moved = self.wsn_card_layout.move_menu(command,
-            |flag| flags.get(flag).is_none_or(|f| f.value), default_layer);
-        if self.visual_playback.is_some() && !moved.is_empty() {
+        let visible = |flag: &str| flags.get(flag).is_none_or(|f| f.value);
+        let moves = self.wsn_card_layout.move_menu(command,
+            visible, default_layer);
+        if self.visual_playback.is_some() && !moves.is_empty() {
             let cards = self.wsn_card_layout.menu_view(
-                |flag| flags.get(flag).is_none_or(|f| f.value),
+                visible,
                 default_layer, &self.inn_state.party,
                 |name| super::variable_scope::expand_wsn_text(
                     name, None, Default::default(), self.scenario_wsn_tables()));
-            let mut scene = json!({"scene_frame_required": true, "cards":cards});
-            self.write_background_view(&mut scene);
-            self.visual_playback.as_mut().unwrap().push(json!({
-                "kind":"menu_cards","animation":"flip","wsn":true,"cards":moved,"scene":scene,
-            }));
+            self.record_wsn_move(
+                json!({"kind": "menu_cards", "wsn": true}),
+                moves,
+                json!({"cards": cards}),
+            );
         }
         Ok(())
+    }
+
+    fn move_wsn_enemies(
+        &mut self,
+        command: &crate::wsn_card_move::CardMove,
+        battle: &Battle,
+    ) -> Result<Vec<Value>, String> {
+        let visible = self.wsn_visible_enemies(battle)?;
+        let positions = self.wsn_enemy_positions(battle, &visible);
+        let mut moves = Vec::new();
+        for (id, enemy) in battle.enemies.iter().enumerate() {
+            if enemy.group != command.group || self.fighter_vanished(Selected::Enemy(id)) {
+                continue;
+            }
+            let old = positions[id];
+            let new = command.apply(old);
+            self.wsn_card_layout.saved.enemies.insert(id, new);
+            if visible.contains(&id) {
+                moves.push(command.move_signal(id, old, new, enemy.dealing_speed));
+            }
+        }
+        Ok(moves)
+    }
+
+    fn record_wsn_move(&mut self, mut frame: Value, moves: Vec<Value>, mut scene: Value) {
+        scene["scene_frame_required"] = Value::Bool(true);
+        self.write_background_view(&mut scene);
+        frame["animation"] = json!("flip");
+        frame["cards"] = Value::Array(moves);
+        frame["scene"] = scene;
+        if let Some(playback) = &mut self.visual_playback {
+            playback.push(frame);
+        }
     }
 
     pub(super) fn wsn_visible_enemies(&mut self, battle: &Battle) -> Result<Vec<usize>, String> {
