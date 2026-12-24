@@ -212,7 +212,7 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
     })
 }
 
-pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,skin:&crate::skin::Definition)->Result<Member,String>{
+pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,skin:&crate::skin::Definition,mut genealogy:super::genealogy::Genealogy)->Result<Member,String>{
     use crate::skin::Feature;
     use crate::event::InnateTraits;
     if profile.skin_id.is_some(){return Err("skin_id cannot be supplied in an adventurer profile".into());}
@@ -225,6 +225,8 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
     let period=find(&rules.periods,&profile.age,"age")?;
     let nature=find(&rules.natures,&profile.aptitude,"aptitude")?;
     if nature.attributes.get("special").is_some_and(|v|v.eq_ignore_ascii_case("true")){return Err("special nature requires inherited genealogy".into());}
+    let (nature, gene) = genealogy.resolve(nature,&rules.natures)?;
+    profile.aptitude = nature.name.clone();
     let race=profile.race.as_ref().map(|name|rules.races.iter().find(|r|r.name==*name).ok_or("unknown race")).transpose()?;
     let mut physical=race.map_or([6.0;6],|r|r.physical.map(f64::from));
     let max=physical.map(|v|v+6.0);
@@ -241,11 +243,12 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
         for (v,d) in mental.iter_mut().zip(f.mental){*v+=d;}
     }
     let limit=nature.attributes.get("levelMax").map(|v|v.parse::<i32>()).transpose().map_err(|_|"invalid levelMax")?.unwrap_or(10);
-    let mut ordered=Vec::new();
+    let mut ordered=genealogy.titles;
     fn put(ordered:&mut Vec<(String,i32)>,name:String,value:i32){
-        if let Some(entry)=ordered.iter_mut().find(|(n,_)|*n==name){entry.1=value;}else{ordered.push((name,value));}
+        if let Some(entry)=ordered.iter_mut().find(|(n,_)|*n==name){if name=="＠レベル上限"{entry.1=entry.1.max(value);}}else{ordered.push((name,value));}
     }
     put(&mut ordered,"＠レベル上限".into(),limit);
+    put(&mut ordered,gene,0);
     put(&mut ordered,format!("＿{}",sex.name),0);
     put(&mut ordered,format!("＿{}",period.name),0);
     if let Some(r)=race{
@@ -257,7 +260,7 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
     for (n,v) in &period.coupons {put(&mut ordered,n.clone(),*v);}
     let limit=ordered.iter().find(|(n,_)|n=="＠レベル上限").map(|(_,v)|*v).unwrap_or(limit);
     if !(1..=255).contains(&limit){return Err("unsupported level limit".into());}
-    let total=ordered.iter().filter(|(n,_)|!n.starts_with(['＠','：','；'])).map(|(_,v)|i64::from(*v)).sum::<i64>();
+    let total=ordered.iter().filter(|(n,_)|!n.starts_with('＠')).map(|(_,v)|i64::from(*v)).sum::<i64>();
     let coefficient=race.map_or(1.0,|r|r.level_coefficient);
     let mut level=1u8;
     for lv in 1..limit {if (f64::from(lv*(lv+1))*coefficient).trunc()<=total as f64{level=(lv+1) as u8;}else{break;}}

@@ -547,7 +547,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### skin_list
 
-Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。dataVersion 10～12の定義・登録・称号・素材・アクションカードおよび独立したシステムエリア・状態変数を部分的に扱います。世代交代・特殊型遺伝・一部のシステム操作は未対応のため `support_level` は `partial` です。スキン定義ファイルを変更しません。
+Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。dataVersion 10～12の定義・登録・称号・素材・アクションカードおよび独立したシステムエリア・状態変数を部分的に扱います。年代進行・引退UI・一部のシステム操作は未対応のため `support_level` は `partial` です。スキン定義ファイルを変更しません。
 
 ```json
 {"version":1,"command":"skin_list"}
@@ -563,7 +563,7 @@ Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT
 ```
 
 新規宿は `inn_create` にオプション `skin_id` を渡せます。その場合はスキンのInitialCashが既定の共有資金になります。未指定なら以前の挙動を維持します。明示した `initial_shared_money` を優先します。
-選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。特殊型の遺伝・親の生成は未対応です。 選択スキンのCW120VocationLevelはカード効果の継続時間に反映します。種族のCoefficient（level/ep）を冒険者に保持し、Py入出力でも保持します。明示的なスキン宿および非標準係数を持つ移行済み冒険者は、正常な冒険帰還時に経験点・レベル上限からレベル増加とEP獲得を計算します（レベルダウンなし）。既定の旧RE宿の通常レベルアップはこの対応範囲外です。成長係数を表現できないNEXTへの書き出しは拒否します。未知の定義名は拒否します。冒険開始時に選択中のMessagesのnumber_1_coupon / number_1_coupon_2を反映し、番号称号の取得・剥奪と中断復帰に連動します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlは原文を保持してPyに復元し、システムエリア実行時に現在値を読み書きします。選択スキンのResource/Xml/ActionCardの-1〜7をIDで読み、山札数・対象・実際の効果・キーコード・使用時イベントを反映します。独自のArea/Package/システム命令は未対応です。スキンのアクションカードの手札応答にはskin_action:true、descriptionと利用可能な画像（skin_image_base64、256KiB以下）を追加し、通常の数値詳細も定義から取得します。
+選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。明示選択したスキンで、`inn_get.skin.parent_candidates.fathers/mothers` に待機冒険者とアルバムの有資格候補（`reference`、`name`、`level`、`ep`、`cost`）を返します。`inn_register_adventurer` のトップレベル `father` / `mother` は省略・nullまたは候補のreference（`{ "kind":"adventurer", "id":1 }` / `{ "kind":"album", "index":0 }`）。親のEP・性別・年代と宿revisionを検証し、遺伝子の回転・XOR・特殊型判定と親のEP/子数更新を同一保存操作内で行います。特殊型を直接profileで指定することはできません。IWAの親選択画面と年代進行・引退UIは別段階です。 選択スキンのCW120VocationLevelはカード効果の継続時間に反映します。種族のCoefficient（level/ep）を冒険者に保持し、Py入出力でも保持します。明示的なスキン宿および非標準係数を持つ移行済み冒険者は、正常な冒険帰還時に経験点・レベル上限からレベル増加とEP獲得を計算します（レベルダウンなし）。既定の旧RE宿の通常レベルアップはこの対応範囲外です。成長係数を表現できないNEXTへの書き出しは拒否します。未知の定義名は拒否します。冒険開始時に選択中のMessagesのnumber_1_coupon / number_1_coupon_2を反映し、番号称号の取得・剥奪と中断復帰に連動します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlは原文を保持してPyに復元し、システムエリア実行時に現在値を読み書きします。選択スキンのResource/Xml/ActionCardの-1〜7をIDで読み、山札数・対象・実際の効果・キーコード・使用時イベントを反映します。独自のArea/Package/システム命令は未対応です。スキンのアクションカードの手札応答にはskin_action:true、descriptionと利用可能な画像（skin_image_base64、256KiB以下）を追加し、通常の数値詳細も定義から取得します。
 
 ### skin_system_open / skin_system_close / skin_system_cancel
 

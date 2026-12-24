@@ -1,4 +1,5 @@
 mod adventurer;
+mod genealogy;
 pub(crate) mod edit;
 pub(crate) mod migration;
 mod snapshot;
@@ -239,15 +240,23 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 .last_adventurer_id
                 .checked_add(1)
                 .ok_or("inn has exhausted its adventurer IDs")?;
+            let father: Option<genealogy::ParentRef> = serde_json::from_value(request["father"].clone()).map_err(|e| format!("invalid father: {e}"))?;
+            let mother: Option<genealogy::ParentRef> = serde_json::from_value(request["mother"].clone()).map_err(|e| format!("invalid mother: {e}"))?;
+            let has_parents = father.is_some() || mother.is_some();
             let member = if let Some(selection)=&state.skin {
                 let definition=crate::skin::load(&selection.id)?;
                 if definition.selection.world != selection.world {return Err("skin type changed".into());}
                 if definition.registration.sexes.is_empty() && selection.id=="Classic" {
+                    if has_parents { return Err("genealogy requires installed skin registration rules".into()); }
                     make_adventurer(request_name(request)?,id,profile)?
                 } else {
-                    adventurer::make_variant_adventurer(request_name(request)?,id,profile,&definition)?
+                    let genes = genealogy::prepare(&mut state,&definition,father,mother)?;
+                    adventurer::make_variant_adventurer(request_name(request)?,id,profile,&definition,genes)?
                 }
-            } else { make_adventurer(request_name(request)?, id, profile)? };
+            } else {
+                if has_parents { return Err("genealogy requires an explicitly selected skin".into()); }
+                make_adventurer(request_name(request)?, id, profile)?
+            };
             state.adventurers.push(member);
             state.last_adventurer_id = id;
         }
@@ -362,6 +371,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
     if let Some(skin) = &state.skin {
         view["skin"] = crate::skin::view(skin);
         if view["skin"]["available"] == true {
+            if let Ok(Some(definition)) = state.skin_definition() { view["skin"]["parent_candidates"] = genealogy::candidates(state,definition); }
             match crate::skin_variables::SkinVariables::load(skin, state.skin_variables_xml.as_deref()) {
                 Ok(Some(variables)) => view["skin"]["system_variables"] = json!({"key": variables.key, "values": variables.values()}),
                 Ok(None) => {},
