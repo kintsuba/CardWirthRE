@@ -75,6 +75,20 @@ def run(root):
     assert storage["result"]["skin_command"]=={"command":"MoveCard","arg":"STOREHOUSE"},storage
     opened,blocked,cancelled=engine_requests(dict(op,area_id=10001),back,cmd("skin_system_cancel"))
     assert "skin_background" not in opened["result"] and "error" in blocked,(opened,blocked)
+    for home,expected in ((1,{"command":"ShowDialog","arg":"RETURNTITLE"}),(2,{"command":"LoadParty","arg":""})):
+        opened,acted,cancelled=engine_requests(dict(op,area_id=home),back,cmd("skin_system_cancel"))
+        assert opened["result"]["skin_background"] and acted["result"]["skin_command"]==expected,(opened,acted)
+    for area,action,expected in (
+        (10003,'<BackgroundAction id="2">ChangeArea</BackgroundAction>',2),
+        (10004,'<BackgroundAction id="1">CallPackage</BackgroundAction>',10004),
+        (10005,'<BackgroundAction>ReturnTitle</BackgroundAction>',{"command":"ShowDialog","arg":"RETURNTITLE"}),
+        (10006,'<BackgroundAction>Close</BackgroundAction>',{"command":"ShowDialog","arg":"CLOSE"}),
+    ):
+        (xml/"Area"/f"{area}.xml").write_text(f'<Area><Property><Id>{area}</Id><Name>Custom</Name>{action}</Property></Area>',encoding="utf8")
+        opened,acted,cancelled=engine_requests(dict(op,area_id=area),back,cmd("skin_system_cancel"))
+        assert opened["result"]["skin_background"],opened
+        if isinstance(expected,dict):assert acted["result"]["skin_command"]==expected,acted
+        else:assert acted["result"]["system_area_id"]==expected,acted
     # Departure scripts run before the scenario, but remain transactional until
     # normal adventure completion; cancelling never changes the inn file.
     departure=xml/"Yado"/"4.xml"

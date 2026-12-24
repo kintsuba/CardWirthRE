@@ -1,3 +1,4 @@
+mod protocol;
 mod card_layout;
 mod cards;
 mod dialogue_glyphs;
@@ -1463,8 +1464,14 @@ fn dispatch(
     archive_audio: &mut material::ArchiveAudioCache,
     departure: Option<(Option<inn::Inn>, inn::InnState)>,
 ) -> Result<Value, String> {
-    if req["version"].as_u64() != Some(1) {
+    if req["version"].as_u64() != Some(protocol::VERSION) {
         return Err("unsupported protocol version".into());
+    }
+    if req["command"].as_str() == Some("hello") {
+        return protocol::hello(&req);
+    }
+    if req["command"].as_str() == Some("inn_preflight") {
+        return inn::preflight(&req);
     }
     if let Some(command) = req["command"].as_str() {
         if matches!(session.as_ref(), Some(Session::Area(active)) if active.is_skin_system())
@@ -2474,10 +2481,10 @@ fn run_protocol() -> io::Result<()> {
                     }
                     strip_debug(&mut result);
                 }
-                json!({"version":1,"result":result})
+                json!({"version":protocol::VERSION,"result":result})
             }
             Err(error) => {
-                let mut failure = json!({"version":1});
+                let mut failure = json!({"version":protocol::VERSION});
                 error_code::attach(&mut failure, &error);
                 failure
             }

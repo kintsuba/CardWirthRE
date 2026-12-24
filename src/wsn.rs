@@ -789,17 +789,30 @@ fn system_action(kind: Kind) -> Conversation {
 pub(crate) fn skin_background(files: &Files, id: i32, party: bool) -> Result<Conversation, String> {
     if !files.is_skin() { return Err("not a skin system area".into()); }
     let home = if party { 2 } else { 1 };
-    if (-3..=-1).contains(&id) { return Ok(system_action(Kind::ChangeArea(home))); }
+    if (-3..=-1).contains(&id) {
+        if files.resource("Area", home)?.is_none() { return Err("missing skin home area".into()); }
+        return Ok(system_action(Kind::ChangeArea(home)));
+    }
+    if matches!(id, 1 | 3) {
+        return Ok(system_action(Kind::SkinPost("ShowDialog".into(), "RETURNTITLE".into())));
+    }
+    if id == 2 {
+        return Ok(system_action(Kind::SkinPost("LoadParty".into(), String::new())));
+    }
     if !(10001..=20000).contains(&id) { return Err("no skin background action".into()); }
     let (file, xml) = files.resource("Area", id)?.ok_or("missing skin area")?;
     let doc = parse(&xml, &file)?;
     let prop = child(doc.root_element(), "Property").ok_or("missing skin area property")?;
     let action = child(prop, "BackgroundAction").ok_or("no skin background action")?;
-    let target = || number(action.attribute("id").unwrap_or(""), "background action ID");
+    let target = |kind| {
+        let id = number(action.attribute("id").unwrap_or(""), "background action ID")?;
+        if id == 0 || files.resource(kind, id)?.is_none() { return Err("missing background action target".into()); }
+        Ok::<i32, String>(id)
+    };
     Ok(system_action(match action.text().unwrap_or("").trim() {
-        "ChangeArea" => Kind::ChangeArea(target()?),
-        "CallPackage" => Kind::Package { id: target()?, call: true },
-        "ReturnSystemArea" => Kind::ChangeArea(home),
+        "ChangeArea" => Kind::ChangeArea(target("Area")?),
+        "CallPackage" => Kind::Package { id: target("Package")?, call: true },
+        "ReturnSystemArea" if files.resource("Area", home)?.is_some() => Kind::ChangeArea(home),
         "ReturnTitle" => Kind::SkinPost("ShowDialog".into(), "RETURNTITLE".into()),
         "Close" => Kind::SkinPost("ShowDialog".into(), "CLOSE".into()),
         _ => return Err("no skin background action".into()),

@@ -91,6 +91,7 @@ fn classify(message: &str) -> (&'static str, Value) {
         "no active adventure session" | "no active classic session" | "no active NEXT session" | "no adventure session" | "scenario already finished" => "adventure.inactive",
         "not in area" => "adventure.not_in_area",
         "invalid card target" => "battle.target",
+        _ if message.starts_with("invalid area checkpoint:") || message.starts_with("invalid NEXT checkpoint:") => "adventure.save_invalid",
         _ if ["invalid inn save:", "invalid inn party:", "invalid inn storage:"]
             .iter().any(|part| message.contains(part)) => "inn.invalid",
         _ => "engine.unknown",

@@ -2,6 +2,8 @@
 
 IWAや独自UIからCardWirthREを呼び出すための通信リファレンスです。プロトコル版は `1` です。エンジンがゲームの進行・判定・保存を担当し、クライアントは応答を描画してプレイヤーの操作を伝えます。
 
+[検索できるAPIリファレンス](api/index.html) · [JSON Schema](api/protocol-v1.schema.json) · [互換方針と全コマンドの棚卸し](client-api-compatibility.md)
+
 ## コマンド一覧
 
 | 分類 | コマンド | 用途 |
@@ -63,8 +65,26 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | snapshot | `snapshot.conflict`、`snapshot.name`、`snapshot.missing`、`snapshot.suspended` |
 | party | `party.full`、`party.empty`、`party.member`、`party.money` |
 | inventory | `inventory.skill_full`、`inventory.item_full`、`inventory.beast_full`、`inventory.bound`、`inventory.learned`、`inventory.missing` |
-| adventure | `adventure.no_save`、`adventure.save_version`、`adventure.inactive`、`adventure.not_in_area` |
+| adventure | `adventure.no_save`、`adventure.save_version`、`adventure.save_invalid`、`adventure.inactive`、`adventure.not_in_area` |
 | battle | `battle.target` |
+
+### hello
+
+接続時に最初に送る読み取り専用の要求。既存v1クライアントは省略して従来どおり操作できる。要求の外側の `version:1` は将来版でも使う起動時の共通形式。対応しない版しか提示されない場合は `engine.version`、hello自体が存在しない旧REでは `engine.unknown_command`。どちらも宿や冒険を変更しない。
+
+```json
+{"version":1,"command":"hello","supported_versions":[1],"client_capabilities":["visual_playback","yield_waits"]}
+```
+
+応答（実エンジンから採取）
+
+```json
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","effect_booster_playback","effect_booster_blend_capture","numeric_display"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_image","scenario_material","set_battle_action","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+```
+
+応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（提供能力）、`selected_capabilities`（双方が提示した能力の共通部分）が入る。コマンド一覧は [manifest](client-api-manifest.json) と一致する。描画能力は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`numeric_display`。blend captureはcaptureとplaybackの両方が必要。クライアントは選択された能力の開始フラグだけを送る。Classic/NEXT/WSNの個々のイベントへの対応は別問題である。
+
+IWAはhelloに対応しない旧REを安全側に拒否する（v1番号の一致だけで互換とは判断しない）。新REは既存v1コマンドを維持する。任意コマンドの欠落時は当該操作を無効化し、進行に不可欠なものが欠ければ開始を拒否する。
 
 ## シナリオを開いて遊ぶ
 
@@ -591,7 +611,7 @@ WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `sk
 {"version":1,"command":"skin_background"}
 ```
 
-実験的な宿システムの背景操作。待機中のareaで `skin_background:true` が返った場合にのみ送ります。特殊エリア -1〜-3 の帰還とカスタムエリアのBackgroundAction（ChangeArea、CallPackage、ReturnSystemArea、ReturnTitle、Close）を処理し、通常のarea/messageまたはskin_commandを返します。通常冒険では利用不可。システムの大型メニューカードは `large_menu:true`、debugOnlyカードは非表示です。
+実験的な宿システムの背景操作。待機中のareaで `skin_background:true` が返った場合にのみ送ります。通常宿1・3のタイトル復帰確認、2のパーティ操作、特殊エリア -1〜-3 の帰還とカスタムエリアのBackgroundAction（ChangeArea、CallPackage、ReturnSystemArea、ReturnTitle、Close）を処理し、通常のarea/messageまたはskin_commandを返します。通常冒険では利用不可。システムの大型メニューカードは `large_menu:true`、debugOnlyカードは非表示です。
 
 明示選択したスキンの宿では `start` 時にYadoのID 4（04_StartScenario）があれば先に実行され、未完了時は `skin_departure:true`、`can_save:false` を返します。Post/EventのStartScenarioで本編に移り、このフラグは消えます。開始前の取消（skin_system_cancel）は宿の変更を保存しません。本編前の演出や全システムイベントの完全再現は対象外です。
 
@@ -630,6 +650,24 @@ WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `sk
   }
 }
 ```
+
+### inn_preflight
+
+既存宿に対する非変更の事前検査。初回アクセスやエンジン差し替えの直後、編集セッションを開始する前に行う。 `inn_path` は必須。 `edit_id` を指定すると確定済み宿と既存の作業用宿を読み、作業用の状態を検査する。任意の `revision` は期待する現在のリビジョン。 `slot` (1〜100) を指定すると選択した手動保存点も読み取り検査する。
+
+```json
+{"version":1,"command":"inn_preflight","inn_path":"inn.json"}
+```
+
+応答（実エンジンから採取）
+
+```json
+{"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":13,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
+```
+
+成功時の `result` は `compatible:true`、`inn_format`、`save_version`（宿の版）、`max_read_version`、`revision`、`checkpoint`（なしならnull、あればformat/version）、`editing`、slot指定時は `snapshot`（slot/save_version）。不明な宿形式や中断版、破損データ、存在しない宿・作業用宿・保存点、revision不一致はerrorで拒否する。保存・スキン読み込み・シナリオ開始・移行は行わない。読み取り可能な構造と版の確認であり、シナリオ変更後の再開成功、別の旧版による書き込み互換、競合の不存在を保証しない。
+
+IWAは起動中にエンジン実体を差し替えない。帰宿または明示的な中断・編集確定/破棄、IWA終了後にエンジンを選び直して起動する。新しい接続は事前検査を行い、宿の状態を読み直す。保存に成功したか不明な通信は自動で再送しない。
 
 ### inn_get
 
@@ -1157,6 +1195,28 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 ```
 
 `inn_get` または `inn_inventory` の `revision` を渡します。両方の残高は0以上かつ `max_money`（現在9,999,999）以下です。パーティがいない場合、現在の残高や上限で設定できない金額、古いリビジョン、冒険中の同じ宿、および中断データのある宿では更新しません。成功時は更新後の `inn_get` と同じ形式です。
+
+## その他のコマンドの最小要求例
+
+以下は各操作が可能な状態で送る代表的な最小要求です。id・対象・パス・revisionは直前の実際の応答に従います。全例を連続実行するものではありません。各オプションと結果の条件は上の対応する節を参照してください。
+
+```json
+{"version":1,"command":"accept_defeat"}
+{"version":1,"command":"equip_item","member_slot":0,"backpack_index":0}
+{"version":1,"command":"equip_skill","member_slot":0,"backpack_index":0}
+{"version":1,"command":"finish_skill_moves"}
+{"version":1,"command":"inspect_skin_import","path":"C:/Skins/Example/Skin.xml"}
+{"version":1,"command":"import_skin","path":"C:/Skins/Example/Skin.xml","source_revision":"<inspection token>"}
+{"version":1,"command":"inspect_member","member_slot":0}
+{"version":1,"command":"preview","path":"Scenario/Example/Summary.wsm"}
+{"version":1,"command":"skin_system_open","inn_path":"inn.json","area_id":1}
+{"version":1,"command":"skin_system_close"}
+{"version":1,"command":"skin_system_cancel"}
+{"version":1,"command":"unequip_item","member_slot":0,"item_index":0}
+{"version":1,"command":"unequip_skill","member_slot":0,"skill_index":0}
+{"version":1,"command":"use_item","member_slot":0,"item_index":0}
+{"version":1,"command":"use_skill","member_slot":0,"skill_index":0}
+```
 
 ## 通信例を再現する
 

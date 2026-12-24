@@ -981,6 +981,23 @@ impl Session {
     }
 }
 
+fn validate_version(value: &Value) -> Result<(), String> {
+    if value.get("format").is_some() && value["format"].as_str() != Some("next") {
+        return Err("unsupported NEXT checkpoint version".into());
+    }
+    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
+    {
+        return Err("unsupported NEXT checkpoint version".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn inspect_next_checkpoint(value: &Value) -> Result<(), String> {
+    validate_version(value)?;
+    serde_json::from_value::<Checkpoint>(value.clone())
+        .map(|_| ()).map_err(|error| format!("invalid NEXT checkpoint: {error}"))
+}
+
 pub(crate) fn resume_next(
     inn: Inn,
     enable_visual_playback: bool,
@@ -989,10 +1006,7 @@ pub(crate) fn resume_next(
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved NEXT adventure")?;
-    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
-    {
-        return Err("unsupported NEXT checkpoint version".into());
-    }
+    validate_version(value)?;
     let mut checkpoint: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid NEXT checkpoint: {error}"))?;
     checkpoint.inn_state.pin_skin_revision()?;

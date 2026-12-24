@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: Check public API schema and static reference
+        run: python -X utf8 tools/generate-client-api.py --check
       - name: Run Rust and Python tests
         env:
           RUSTUP_TOOLCHAIN: stable
