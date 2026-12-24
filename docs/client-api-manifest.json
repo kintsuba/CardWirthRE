@@ -82,6 +82,11 @@
       "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
     },
     {
+      "command": "hello",
+      "stability": "core",
+      "summary": "接続時の版・提供機能とクライアント描画能力の確認。宿の変更なし。"
+    },
+    {
       "command": "import_inn",
       "stability": "optional",
       "summary": "外部ファイル検査・別保存先への入出力"

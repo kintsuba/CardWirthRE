@@ -68,6 +68,18 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | adventure | `adventure.no_save`、`adventure.save_version`、`adventure.inactive`、`adventure.not_in_area` |
 | battle | `battle.target` |
 
+### hello
+
+接続時に最初に送る読み取り専用の要求。既存v1クライアントは省略して従来どおり操作できる。要求の外側の `version:1` は将来版でも使う起動時の共通形式。対応しない版しか提示されない場合は `engine.version`、hello自体が存在しない旧REでは `engine.unknown_command`。どちらも宿や冒険を変更しない。
+
+```json
+{"version":1,"command":"hello","supported_versions":[1],"client_capabilities":["visual_playback","yield_waits"]}
+```
+
+応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（提供能力）、`selected_capabilities`（双方が提示した能力の共通部分）が入る。コマンド一覧は [manifest](client-api-manifest.json) と一致する。描画能力は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`numeric_display`。blend captureはcaptureとplaybackの両方が必要。クライアントは選択された能力の開始フラグだけを送る。Classic/NEXT/WSNの個々のイベントへの対応は別問題である。
+
+IWAはhelloに対応しない旧REを安全側に拒否する（v1番号の一致だけで互換とは判断しない）。新REは既存v1コマンドを維持する。任意コマンドの欠落時は当該操作を無効化し、進行に不可欠なものが欠ければ開始を拒否する。
+
 ## シナリオを開いて遊ぶ
 
 クラシック、NEXT、WSNで共通の呼び出し方です。応答例はNEXTの検証用シナリオから採取しました。パスや表示内容、応答に現れる項目はシナリオと進行状況に応じて変わります。WSNでは一部のイベント命令に対応します。
