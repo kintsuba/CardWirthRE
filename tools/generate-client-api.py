@@ -148,6 +148,7 @@ def esc(s):
 
 
 def page(schema):
+    labels = {"core":"必須","optional":"任意","experimental":"試験的"}
     nav = []
     cards = []
     for row in ROWS:
@@ -159,21 +160,21 @@ def page(schema):
             if key in ("version","command"): continue
             label=prop.get("type"," / ".join(prop.get("enum",[])) or "詳細仕様参照")
             if isinstance(label,list): label=" / ".join(label)
-            fields.append(f'<tr><td><code>{esc(key)}</code></td><td>{esc(label)}</td><td>{"必須" if key in row["required"] else "条件付き／任意"}</td></tr>')
+            fields.append(f'<tr><td><code>{esc(key)}</code></td><td>{esc(label)}</td><td>{"必須" if key in row["required"] else "任意（条件は詳細参照）"}</td></tr>')
         examples=REQUESTS.get(c,[])
         examples_html="".join('<div class="sample"><button type="button" class="copy">コピー</button><pre>'+esc(dump(ex))+'</pre></div>' for ex in examples)
         if not examples_html:
-            examples_html='<p>この操作の詳細な条件と引数は下の仕様を参照してください。JSON例は順次追加します。</p>'
+            examples_html='<p>利用条件や引数は下の説明を参照してください。JSONの要求例は順次追加します。</p>'
         reply_html="".join('<div class="sample"><button type="button" class="copy">コピー</button><pre>'+esc(dump(ex))+'</pre></div>' for ex in RESPONSES.get(c,[])[:1])
         nav.append(f'<a data-nav="{esc(c)}" href="#{esc(c)}">{esc(c)}</a>')
         cards.append(f'''<article id="{esc(c)}" data-stability="{esc(row["stability"])}">
-<h2><code>{esc(c)}</code> <span class="badge {esc(row["stability"])}">{esc(row["stability"])}</span></h2>
-<p>{esc(row["summary"])}</p><p class="quiet">{esc(row["group"])} · {esc(row["state"])} · {esc(row["side_effect"])}</p>
+<h2><code>{esc(c)}</code> <span class="badge {esc(row["stability"])}">{esc(labels[row["stability"]])}</span></h2>
+<p>{esc(row["summary"])}</p><p class="quiet">分類：{esc(row["group"])}<br>利用条件：{esc(row["state"])}<br>データへの影響：{esc(row["side_effect"])}</p>
 <h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>{esc(c)}</td><td>必須</td></tr>{''.join(fields)}</tbody></table>
-{('<p>いずれか必須: '+esc(row.get("alternatives"))+'</p>') if "alternatives" in row else ""}
-{examples_html}<h3>応答</h3>{reply_html or '<p>共通応答形式: versionとresult、またはversionとerror。条件付き応答は詳細仕様を参照。</p>'}
-<details><summary>詳細仕様：{esc(title)}</summary><pre class="detail">{esc(body)}</pre></details>
-<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#{esc(slug)}">正本の詳細を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article>''')
+{('<p>次の組み合わせのいずれかが必要です: '+esc(row.get("alternatives"))+'</p>') if "alternatives" in row else ""}
+{examples_html}<h3>応答</h3>{reply_html or '<p>応答には version と result、または version と error が含まれます。詳しい応答内容は下の説明を参照してください。</p>'}
+<details><summary>詳しい仕様：{esc(title)}</summary><pre class="detail">{esc(body)}</pre></details>
+<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#{esc(slug)}">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article>''')
     return '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardWirthRE API v1</title>
 <style>
 :root{color-scheme:dark;--bg:#121722;--panel:#1b2333;--text:#e5ebf4;--muted:#bdc7d4;--accent:#8dd7d1}
@@ -182,8 +183,8 @@ header{position:sticky;top:0;background:#1e2839;padding:1rem 1.5rem;z-index:2;di
 .layout{display:grid;grid-template-columns:17rem minmax(0,1fr);max-width:1500px;margin:auto}nav{position:sticky;top:4.5rem;max-height:calc(100vh - 5rem);overflow:auto;padding:1rem}nav a{display:block;padding:.25rem;font:14px monospace;text-decoration:none}main{min-width:0;padding:1.2rem;max-width:1050px}article{scroll-margin-top:7rem;background:var(--panel);padding:1.2rem;margin-bottom:1.1rem;border-radius:.6rem;border:1px solid #38465a}
 h2{font-size:1.2rem;margin:0;overflow-wrap:anywhere}h3{font-size:1rem}.badge{font-size:.75rem;border:1px solid;border-radius:.3rem;padding:.13rem .4rem}.core{color:#9fe1b0}.optional{color:#a9c8ff}.experimental{color:#f8cd8f}.quiet{color:var(--muted)}pre{overflow:auto;background:#111826;padding:.9rem;border-radius:.4rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem}pre.detail{font-family:inherit}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #3a485d}.sample{position:relative}.copy{float:right;margin:.5rem;cursor:pointer}details{margin:1rem 0}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}
 @media(max-width:760px){.layout{display:block}nav{position:static;max-height:16rem;border-bottom:1px solid #38465a}header{position:static}main{padding:.7rem}article{scroll-margin-top:1rem}}
-</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="安定性"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>ローカル子プロセスのUTF-8 JSON Lines API。HTTP APIではありません。先に <a href="#hello">hello</a> で接続確認し、<a href="#inn_preflight">inn_preflight</a> で宿の形式を確認してください。<a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api-compatibility.md">互換方針</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md">通信仕様の正本</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンドmanifest</a></p>
-<p class="quiet">型一覧と応答定義は基礎契約。条件・試験機能・ゲーム進行の詳細は正本を参照してください。</p>'''+''.join(cards)+'''</main></div>
+</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="コマンドの区分"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験的</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>CardWirthREはクライアントから子プロセスとして起動し、UTF-8のJSON Linesで通信します。HTTP APIではありません。まず <a href="#hello">hello</a> で対応する通信バージョンや機能を確認し、<a href="#inn_preflight">inn_preflight</a> で宿の保存形式を確認してください。<a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api-compatibility.md">互換性について</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md">詳しい通信仕様（GitHub）</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンド一覧（JSON）</a></p>
+<p class="quiet">掲載している型と応答例は基本的なものです。コマンドの利用条件や試験的な機能、ゲームの進行に伴う応答の変化は、各項目の詳しい仕様を確認してください。</p>'''+''.join(cards)+'''</main></div>
 <script>
 const search=document.getElementById('search'), stability=document.getElementById('stability'), cards=[...document.querySelectorAll('article')], nav=[...document.querySelectorAll('[data-nav]')];
 const index=new Map(cards.map(c=>[c,c.textContent.toLowerCase()]));

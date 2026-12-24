@@ -13,7 +13,7 @@
   "$defs": {
     "request_accept_defeat": {
       "type": "object",
-      "description": "冒険中の戦闘・敗北処理",
+      "description": "全滅を受け入れ、宿に敗北結果を保存します。",
       "required": [
         "version",
         "command"
@@ -44,7 +44,7 @@
     },
     "request_ack_capture": {
       "type": "object",
-      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "description": "要求されたゲーム画面の画像データをエンジンに送ります。",
       "required": [
         "version",
         "command",
@@ -94,7 +94,7 @@
     },
     "request_ack_effect_booster_frame": {
       "type": "object",
-      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "description": "EffectBoosterの一時描画を終え、次の処理へ進みます。",
       "required": [
         "version",
         "command",
@@ -133,7 +133,7 @@
     },
     "request_ack_wait": {
       "type": "object",
-      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "description": "シナリオが指定した待機時間を終え、イベントを進めます。",
       "required": [
         "version",
         "command",
@@ -169,7 +169,7 @@
     },
     "request_adventure_inventory": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険中の荷物袋と冒険者の所有カードを取得します。",
       "required": [
         "version",
         "command"
@@ -200,7 +200,7 @@
     },
     "request_choose": {
       "type": "object",
-      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "description": "直前に表示された選択肢から一つを選びます。",
       "required": [
         "version",
         "command",
@@ -236,7 +236,7 @@
     },
     "request_click": {
       "type": "object",
-      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "description": "エリアに表示されたメニューカードをクリックします。",
       "required": [
         "version",
         "command",
@@ -272,7 +272,7 @@
     },
     "request_close_camp": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "キャンプを閉じてテーブルに戻ります。",
       "required": [
         "version",
         "command"
@@ -303,7 +303,7 @@
     },
     "request_discard_adventure": {
       "type": "object",
-      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "description": "宿に保存されている冒険の中断データを削除します。",
       "required": [
         "version",
         "command",
@@ -345,7 +345,7 @@
     },
     "request_effect_booster_image": {
       "type": "object",
-      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "description": "EffectBoosterで生成した画像を取得します。",
       "required": [
         "version",
         "command",
@@ -383,7 +383,7 @@
     },
     "request_equip_item": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険中に荷物袋のアイテムカードを冒険者に渡します。",
       "required": [
         "version",
         "command",
@@ -424,7 +424,7 @@
     },
     "request_equip_skill": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険中に荷物袋の技能カードを冒険者に渡します。",
       "required": [
         "version",
         "command",
@@ -465,7 +465,7 @@
     },
     "request_escape_battle": {
       "type": "object",
-      "description": "冒険中の戦闘・敗北処理",
+      "description": "戦闘からの逃走を試みます。",
       "required": [
         "version",
         "command"
@@ -496,7 +496,7 @@
     },
     "request_export_next_transfer_inn": {
       "type": "object",
-      "description": "外部ファイル検査・別保存先への入出力",
+      "description": "NEXTの宿選択画面で読み込めるClassic移行用フォルダーを作ります。",
       "required": [
         "version",
         "command",
@@ -542,7 +542,7 @@
     },
     "request_export_py_inn": {
       "type": "object",
-      "description": "外部ファイル検査・別保存先への入出力",
+      "description": "REの宿をPy形式で書き出します。",
       "required": [
         "version",
         "command",
@@ -588,7 +588,7 @@
     },
     "request_finish_skill_moves": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険中の技能カードの移動操作を確定します。",
       "required": [
         "version",
         "command"
@@ -619,7 +619,7 @@
     },
     "request_hello": {
       "type": "object",
-      "description": "接続時の版・提供機能とクライアント描画能力の確認。宿の変更なし。",
+      "description": "双方が対応する通信バージョン、コマンド、描画機能を確認します。",
       "required": [
         "version",
         "command"
@@ -710,7 +710,7 @@
     },
     "request_import_inn": {
       "type": "object",
-      "description": "外部ファイル検査・別保存先への入出力",
+      "description": "確認済みのPy・Classic・NEXT形式の宿をRE形式の新しい宿に変換します。",
       "required": [
         "version",
         "command",
@@ -756,7 +756,7 @@
     },
     "request_import_scenario": {
       "type": "object",
-      "description": "外部ファイル検査・別保存先への入出力",
+      "description": "確認済みのシナリオを指定先に取り込みます。",
       "required": [
         "version",
         "command",
@@ -799,7 +799,7 @@
     },
     "request_import_skin": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "確認済みのPyスキンを設定されたスキンフォルダーに導入します。",
       "required": [
         "version",
         "command",
@@ -838,7 +838,7 @@
     },
     "request_inn_add_member": {
       "type": "object",
-      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "description": "名前を指定して冒険者をパーティの末尾に追加します。",
       "required": [
         "version",
         "command",
@@ -884,7 +884,7 @@
     },
     "request_inn_album": {
       "type": "object",
-      "description": "所有カード・金額の参照/更新",
+      "description": "宿のアルバムを取得します。",
       "required": [
         "version",
         "command",
@@ -922,7 +922,7 @@
     },
     "request_inn_create": {
       "type": "object",
-      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "description": "新しい宿を作ります。",
       "required": [
         "version",
         "command",
@@ -988,7 +988,7 @@
     },
     "request_inn_delete": {
       "type": "object",
-      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "description": "指定した宿を削除します。",
       "required": [
         "version",
         "command",
@@ -1030,7 +1030,7 @@
     },
     "request_inn_dismiss_adventurer": {
       "type": "object",
-      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "description": "パーティの冒険者を宿の待機リストに戻します。",
       "required": [
         "version",
         "command",
@@ -1077,7 +1077,7 @@
     },
     "request_inn_dissolve_party": {
       "type": "object",
-      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "description": "パーティを解散して冒険者全員を待機リストに戻します。",
       "required": [
         "version",
         "command",
@@ -1119,7 +1119,7 @@
     },
     "request_inn_duplicate": {
       "type": "object",
-      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "description": "宿の複製を作ります。",
       "required": [
         "version",
         "command",
@@ -1166,7 +1166,7 @@
     },
     "request_inn_edit_begin": {
       "type": "object",
-      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "description": "宿の編集に使う作業ファイルを作ります。",
       "required": [
         "version",
         "command",
@@ -1209,7 +1209,7 @@
     },
     "request_inn_edit_commit": {
       "type": "object",
-      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "description": "作業ファイルの変更を宿に保存して編集を終えます。",
       "required": [
         "version",
         "command",
@@ -1252,7 +1252,7 @@
     },
     "request_inn_edit_discard": {
       "type": "object",
-      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "description": "作業ファイルの変更を宿へ保存せずに編集を終えます。",
       "required": [
         "version",
         "command",
@@ -1295,7 +1295,7 @@
     },
     "request_inn_edit_status": {
       "type": "object",
-      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "description": "宿の編集中の状態や、元の宿との競合の有無を取得します。",
       "required": [
         "version",
         "command",
@@ -1334,7 +1334,7 @@
     },
     "request_inn_enlist_adventurer": {
       "type": "object",
-      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "description": "待機中の冒険者をパーティの末尾に加えます。",
       "required": [
         "version",
         "command",
@@ -1381,7 +1381,7 @@
     },
     "request_inn_get": {
       "type": "object",
-      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "description": "宿の名前、冒険者、パーティなどの情報を取得します。",
       "required": [
         "version",
         "command",
@@ -1439,7 +1439,7 @@
     },
     "request_inn_grow_adventurer": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "スキンの定義に従い、待機冒険者の年代を一つ進めるか永眠させます。",
       "required": [
         "version",
         "command",
@@ -1489,7 +1489,7 @@
     },
     "request_inn_inspect_member": {
       "type": "object",
-      "description": "所有カード・金額の参照/更新",
+      "description": "宿にいる冒険者の詳細を取得します。",
       "required": [
         "version",
         "command",
@@ -1547,7 +1547,7 @@
     },
     "request_inn_inventory": {
       "type": "object",
-      "description": "所有カード・金額の参照/更新",
+      "description": "宿の荷物袋、所有カード、カード置場、所持金などを取得します。",
       "required": [
         "version",
         "command",
@@ -1585,7 +1585,7 @@
     },
     "request_inn_move_card": {
       "type": "object",
-      "description": "所有カード・金額の参照/更新",
+      "description": "共有荷物袋とパーティメンバーの所有カードの間でカードを一枚移します。",
       "required": [
         "version",
         "command",
@@ -1645,7 +1645,7 @@
     },
     "request_inn_move_cards": {
       "type": "object",
-      "description": "所有カード・金額の参照/更新",
+      "description": "共有荷物袋と所有カードの間で複数のカードをまとめて移します。",
       "required": [
         "version",
         "command",
@@ -1698,7 +1698,7 @@
     },
     "request_inn_move_storage_cards": {
       "type": "object",
-      "description": "所有カード・金額の参照/更新",
+      "description": "宿のカード置場と共有荷物袋の間でカードを移します。",
       "required": [
         "version",
         "command",
@@ -1751,7 +1751,7 @@
     },
     "request_inn_park_party": {
       "type": "object",
-      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "description": "現在のパーティを待機させます。",
       "required": [
         "version",
         "command",
@@ -1793,7 +1793,7 @@
     },
     "request_inn_preflight": {
       "type": "object",
-      "description": "既存宿・作業用宿・手動保存枠の読み取り専用互換検査。",
+      "description": "現在のエンジンで指定した宿や保存枠を読み取れるか、データを変更せずに確認します。",
       "required": [
         "version",
         "command",
@@ -1879,7 +1879,7 @@
     },
     "request_inn_register_adventurer": {
       "type": "object",
-      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "description": "プロフィールを指定して冒険者を宿帳に登録します。",
       "required": [
         "version",
         "command",
@@ -1941,7 +1941,7 @@
     },
     "request_inn_reorder": {
       "type": "object",
-      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "description": "パーティの隊列を並べ替えます。",
       "required": [
         "version",
         "command",
@@ -1991,7 +1991,7 @@
     },
     "request_inn_restore_snapshot": {
       "type": "object",
-      "description": "保存点管理、復元は別の宿",
+      "description": "手動保存枠の内容を別の宿として復元します。",
       "required": [
         "version",
         "command",
@@ -2046,7 +2046,7 @@
     },
     "request_inn_save_snapshot": {
       "type": "object",
-      "description": "保存点管理、復元は別の宿",
+      "description": "宿のデータを指定した手動保存枠に保存します。",
       "required": [
         "version",
         "command",
@@ -2096,7 +2096,7 @@
     },
     "request_inn_set_party_money": {
       "type": "object",
-      "description": "所有カード・金額の参照/更新",
+      "description": "宿の共有資金とパーティ所持金を振り分けます。",
       "required": [
         "version",
         "command",
@@ -2143,7 +2143,7 @@
     },
     "request_inn_set_skin": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "宿に使用する同じTypeのスキンを選び直します。",
       "required": [
         "version",
         "command",
@@ -2189,7 +2189,7 @@
     },
     "request_inn_snapshot_list": {
       "type": "object",
-      "description": "保存点管理、復元は別の宿",
+      "description": "使用済みの手動保存枠を一覧取得します。",
       "required": [
         "version",
         "command",
@@ -2224,7 +2224,7 @@
     },
     "request_inn_snapshot_status": {
       "type": "object",
-      "description": "保存点管理、復元は別の宿",
+      "description": "宿の手動保存枠の状態を取得します。",
       "required": [
         "version",
         "command",
@@ -2264,7 +2264,7 @@
     },
     "request_inn_switch_party": {
       "type": "object",
-      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "description": "待機中のパーティを活動中のパーティとして選びます。",
       "required": [
         "version",
         "command",
@@ -2311,7 +2311,7 @@
     },
     "request_inspect_inn_import": {
       "type": "object",
-      "description": "外部ファイル検査・別保存先への入出力",
+      "description": "Py・Classic・NEXT形式の宿を取り込めるか確認します。",
       "required": [
         "version",
         "command",
@@ -2346,7 +2346,7 @@
     },
     "request_inspect_member": {
       "type": "object",
-      "description": "表示・検証用、previewは宿を伴わない",
+      "description": "冒険中の冒険者の詳細を取得します。",
       "required": [
         "version",
         "command",
@@ -2382,7 +2382,7 @@
     },
     "request_inspect_next_transfer_inn": {
       "type": "object",
-      "description": "外部ファイル検査・別保存先への入出力",
+      "description": "宿をNEXT向けに書き出す前に、移行できる内容を確認します。",
       "required": [
         "version",
         "command",
@@ -2425,7 +2425,7 @@
     },
     "request_inspect_scenario_import": {
       "type": "object",
-      "description": "外部ファイル検査・別保存先への入出力",
+      "description": "シナリオの取り込み内容と重複の有無を確認します。",
       "required": [
         "version",
         "command",
@@ -2460,7 +2460,7 @@
     },
     "request_inspect_skin_import": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "ローカルにあるPyスキンの定義と導入できる内容を確認します。",
       "required": [
         "version",
         "command",
@@ -2495,7 +2495,7 @@
     },
     "request_list": {
       "type": "object",
-      "description": "一覧・画像の読み出し、宿指定時は受注条件も判定",
+      "description": "シナリオを一覧取得します。宿を指定した場合は受注条件も確認します。",
       "required": [
         "version",
         "command"
@@ -2564,7 +2564,7 @@
     },
     "request_numeric_snapshot": {
       "type": "object",
-      "description": "表示・検証用、previewは宿を伴わない",
+      "description": "冒険中の数値表示に使用する情報を取得します。",
       "required": [
         "version",
         "command"
@@ -2595,7 +2595,7 @@
     },
     "request_open_camp": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険中にキャンプを開きます。",
       "required": [
         "version",
         "command"
@@ -2626,7 +2626,7 @@
     },
     "request_preview": {
       "type": "object",
-      "description": "表示・検証用、previewは宿を伴わない",
+      "description": "宿を使わず検証用の冒険を開始します。",
       "required": [
         "version",
         "command",
@@ -2695,7 +2695,7 @@
     },
     "request_resume": {
       "type": "object",
-      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "description": "宿に残っている中断データから冒険を再開します。",
       "required": [
         "version",
         "command",
@@ -2748,7 +2748,7 @@
     },
     "request_save_adventure": {
       "type": "object",
-      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "description": "冒険の現在の状態を中断データに保存します。",
       "required": [
         "version",
         "command"
@@ -2779,7 +2779,7 @@
     },
     "request_scenario_image": {
       "type": "object",
-      "description": "一覧・画像の読み出し、宿指定時は受注条件も判定",
+      "description": "シナリオの貼紙に使われる挿絵を取得します。",
       "required": [
         "version",
         "command",
@@ -2827,7 +2827,7 @@
     },
     "request_scenario_material": {
       "type": "object",
-      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "description": "シナリオの画像や音声などの素材を取得します。",
       "required": [
         "version",
         "command",
@@ -2884,7 +2884,7 @@
     },
     "request_set_battle_action": {
       "type": "object",
-      "description": "冒険中の戦闘・敗北処理",
+      "description": "戦闘中に使用する手札と対象を選びます。",
       "required": [
         "version",
         "command",
@@ -2933,7 +2933,7 @@
     },
     "request_skin_list": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "導入済みのPyスキンと、その定義を一覧取得します。",
       "required": [
         "version",
         "command"
@@ -2964,7 +2964,7 @@
     },
     "request_skin_background": {
       "type": "object",
-      "description": "待機中の宿システムエリアの背景操作",
+      "description": "スキンの宿画面で背景を操作したときのイベントを進めます。",
       "required": [
         "version",
         "command"
@@ -2995,7 +2995,7 @@
     },
     "request_skin_system_cancel": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "スキンの宿画面で行った変更を保存せずに閉じます。",
       "required": [
         "version",
         "command"
@@ -3026,7 +3026,7 @@
     },
     "request_skin_system_close": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "スキンの宿画面を閉じて、完了したイベントの変更を宿に保存します。",
       "required": [
         "version",
         "command"
@@ -3057,7 +3057,7 @@
     },
     "request_skin_system_open": {
       "type": "object",
-      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "description": "選択中のスキンに固有の宿画面を開きます。",
       "required": [
         "version",
         "command",
@@ -3113,7 +3113,7 @@
     },
     "request_start": {
       "type": "object",
-      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "description": "指定したシナリオのプレイを開始します。",
       "required": [
         "version",
         "command",
@@ -3195,7 +3195,7 @@
     },
     "request_start_battle_round": {
       "type": "object",
-      "description": "冒険中の戦闘・敗北処理",
+      "description": "選択した行動で戦闘のラウンドを開始します。",
       "required": [
         "version",
         "command"
@@ -3226,7 +3226,7 @@
     },
     "request_suspend": {
       "type": "object",
-      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "description": "冒険の状態を保存して中断します。",
       "required": [
         "version",
         "command"
@@ -3257,7 +3257,7 @@
     },
     "request_unequip_item": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険者のアイテムカードを冒険中の荷物袋に戻します。",
       "required": [
         "version",
         "command",
@@ -3298,7 +3298,7 @@
     },
     "request_unequip_skill": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険者の技能カードを冒険中の荷物袋に戻します。",
       "required": [
         "version",
         "command",
@@ -3339,7 +3339,7 @@
     },
     "request_use_item": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険中にアイテムカードを使用します。",
       "required": [
         "version",
         "command",
@@ -3388,7 +3388,7 @@
     },
     "request_use_skill": {
       "type": "object",
-      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "description": "冒険中に技能カードを使用します。",
       "required": [
         "version",
         "command",

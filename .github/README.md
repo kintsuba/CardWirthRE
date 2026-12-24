@@ -1,4 +1,4 @@
-# CardWirthRE ― 新時代のCardWrithエンジン
+# CardWirthRE ― 新時代のCardWirthエンジン
 
 CardWirthREとは、令和の時代を乗り切れるCardWirthエンジンを目標に、2026年に開発を始めたエンジンです。
 
@@ -12,13 +12,13 @@ CardWirthREとは、令和の時代を乗り切れるCardWirthエンジンを目
 
 ## 開発者の皆様へ
 
-CardWirthREはシナリオを読み込みJSONを出力するという、サーバーのような働きしか行わないようになっています。
+CardWirthREはシナリオの進行、ゲーム内の判定、宿データの保存を担当し、JSON Linesでクライアントと通信します。
 
-そのため映像や音声、操作を担当するクライアントが別途必要です。
+画面表示やプレイヤーの操作、音声再生はクライアントが担当します。ブラウザなどの独自クライアントには、ローカルのエンジンと通信する仕組みが必要です。
 
 現状kintsubaはWindows版として[IWA](https://github.com/kintsuba/IWA)の開発に注力しているため、スマホ版やブラウザ版のクライアントを作ってくださる方を募集しております。API仕様は以下を参照してください。  
 
-[クライアントAPIリファレンス（GitHub Pages）](https://kintsuba.github.io/CardWirthRE/api/) · [通信仕様の正本](../docs/client-api.md) · [互換方針](../docs/client-api-compatibility.md)
+[クライアントAPIリファレンス（GitHub Pages）](https://kintsuba.github.io/CardWirthRE/api/) · [詳しい通信仕様](../docs/client-api.md) · [互換性について](../docs/client-api-compatibility.md)
 
 ## 謝辞
 

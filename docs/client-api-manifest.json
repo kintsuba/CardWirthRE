@@ -4,17 +4,17 @@
     {
       "command": "accept_defeat",
       "stability": "core",
-      "summary": "冒険中の戦闘・敗北処理",
+      "summary": "全滅を受け入れ、宿に敗北結果を保存します。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "can_accept_defeat が true の敗北画面",
+      "side_effect": "全滅したパーティとその所持金・持ち物を失い、冒険者をアルバムに記録します。"
     },
     {
       "command": "ack_capture",
       "stability": "experimental",
-      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "summary": "要求されたゲーム画面の画像データをエンジンに送ります。",
       "required": [
         "capture_id",
         "width",
@@ -23,13 +23,13 @@
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "ゲーム画面の取得を要求されたとき",
+      "side_effect": "画像を受け取り、イベント処理を続けます。"
     },
     {
       "command": "ack_effect_booster_frame",
       "stability": "experimental",
-      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "summary": "EffectBoosterの一時描画を終え、次の処理へ進みます。",
       "required": [
         "effect_booster_frame_id"
       ],
@@ -37,69 +37,69 @@
         "effect_booster_clicked"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "EffectBoosterの一時描画の完了待ち",
+      "side_effect": "次の描画またはイベント処理へ進みます。"
     },
     {
       "command": "ack_wait",
       "stability": "experimental",
-      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "summary": "シナリオが指定した待機時間を終え、イベントを進めます。",
       "required": [
         "wait_id"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "シナリオによる待機の完了待ち",
+      "side_effect": "待機後のイベント処理へ進みます。"
     },
     {
       "command": "adventure_inventory",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険中の荷物袋と冒険者の所有カードを取得します。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "Classic・WSNは操作待ちのエリア、NEXTはキャンプ中（荷物袋が禁止されていないとき）",
+      "side_effect": "読み取り専用"
     },
     {
       "command": "choose",
       "stability": "core",
-      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "summary": "直前に表示された選択肢から一つを選びます。",
       "required": [
         "id"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "選択肢が表示されているとき",
+      "side_effect": "イベントを進めます。帰宿時には宿の保存を行う場合があります。"
     },
     {
       "command": "click",
       "stability": "core",
-      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "summary": "エリアに表示されたメニューカードをクリックします。",
       "required": [
         "id"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "操作待ちのエリア",
+      "side_effect": "カードに対応するイベントを進めます。帰宿時には宿の保存を行う場合があります。"
     },
     {
       "command": "close_camp",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "キャンプを閉じてテーブルに戻ります。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "キャンプを開いているとき",
+      "side_effect": "キャンプを閉じます。"
     },
     {
       "command": "discard_adventure",
       "stability": "optional",
-      "summary": "中断データ。対応形式とセッション状態の確認が必要",
+      "summary": "宿に保存されている冒険の中断データを削除します。",
       "required": [
         "inn_path",
         "revision"
@@ -108,13 +108,13 @@
         "edit_id"
       ],
       "group": "シナリオ・冒険",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "宿に冒険の中断データがあるとき",
+      "side_effect": "中断データを削除し、出発前の宿を保持します。"
     },
     {
       "command": "effect_booster_image",
       "stability": "experimental",
-      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "summary": "EffectBoosterで生成した画像を取得します。",
       "required": [
         "path"
       ],
@@ -122,49 +122,49 @@
         "mask"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "読み取り専用"
+      "state": "EffectBoosterの画像が用意されているとき",
+      "side_effect": "宿のデータは変更しません。"
     },
     {
       "command": "equip_item",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険中に荷物袋のアイテムカードを冒険者に渡します。",
       "required": [
         "member_slot",
         "backpack_index"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "冒険中に所有カードを移動できるとき",
+      "side_effect": "冒険中の荷物袋と所有カードを更新します。"
     },
     {
       "command": "equip_skill",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険中に荷物袋の技能カードを冒険者に渡します。",
       "required": [
         "member_slot",
         "backpack_index"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "冒険中に所有カードを移動できるとき",
+      "side_effect": "冒険中の荷物袋と所有カードを更新します。"
     },
     {
       "command": "escape_battle",
       "stability": "core",
-      "summary": "冒険中の戦闘・敗北処理",
+      "summary": "戦闘からの逃走を試みます。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "can_escape が true の戦闘画面",
+      "side_effect": "逃走を試み、結果に応じて冒険を進めます。"
     },
     {
       "command": "export_next_transfer_inn",
       "stability": "optional",
-      "summary": "外部ファイル検査・別保存先への入出力",
+      "summary": "NEXTの宿選択画面で読み込めるClassic移行用フォルダーを作ります。",
       "required": [
         "inn_path",
         "revision",
@@ -174,13 +174,13 @@
         "allow_py_omissions"
       ],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "NEXTへの移行条件を満たす宿",
+      "side_effect": "新しい移行用フォルダーを作ります。元の宿は変更しません。"
     },
     {
       "command": "export_py_inn",
       "stability": "optional",
-      "summary": "外部ファイル検査・別保存先への入出力",
+      "summary": "REの宿をPy形式で書き出します。",
       "required": [
         "inn_path",
         "revision",
@@ -190,36 +190,36 @@
         "include_managed_portraits"
       ],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "Py形式への書き出し条件を満たす宿",
+      "side_effect": "指定した出力先へ書き出します。元の宿は変更しません。"
     },
     {
       "command": "finish_skill_moves",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険中の技能カードの移動操作を確定します。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "冒険中の技能カードの移動操作を終えるとき",
+      "side_effect": "冒険中のパーティを更新します。宿には保存しません。"
     },
     {
       "command": "hello",
       "stability": "core",
-      "summary": "接続時の版・提供機能とクライアント描画能力の確認。宿の変更なし。",
+      "summary": "双方が対応する通信バージョン、コマンド、描画機能を確認します。",
       "required": [],
       "optional": [
         "supported_versions",
         "client_capabilities"
       ],
       "group": "接続・互換性",
-      "state": "接続時 / セッション不要",
-      "side_effect": "読み取り専用"
+      "state": "子プロセスの起動直後、最初の要求として送信",
+      "side_effect": "宿や冒険の状態は変更しません。"
     },
     {
       "command": "import_inn",
       "stability": "optional",
-      "summary": "外部ファイル検査・別保存先への入出力",
+      "summary": "確認済みのPy・Classic・NEXT形式の宿をRE形式の新しい宿に変換します。",
       "required": [
         "source_path",
         "inn_path",
@@ -229,13 +229,13 @@
         "allow_partial"
       ],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "取り込み内容を確認し、必要な同意が済んだとき",
+      "side_effect": "新しいRE形式の宿を作ります。元の宿は変更しません。"
     },
     {
       "command": "import_scenario",
       "stability": "optional",
-      "summary": "外部ファイル検査・別保存先への入出力",
+      "summary": "確認済みのシナリオを指定先に取り込みます。",
       "required": [
         "path",
         "source_revision",
@@ -243,26 +243,26 @@
       ],
       "optional": [],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "取り込み内容を確認した後",
+      "side_effect": "指定した場所にシナリオを取り込みます。"
     },
     {
       "command": "import_skin",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "確認済みのPyスキンを設定されたスキンフォルダーに導入します。",
       "required": [
         "path",
         "source_revision"
       ],
       "optional": [],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "導入内容を確認した後",
+      "side_effect": "スキンフォルダーに新しく導入します。同名のスキンは上書きしません。"
     },
     {
       "command": "inn_add_member",
       "stability": "core",
-      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "summary": "名前を指定して冒険者をパーティの末尾に追加します。",
       "required": [
         "inn_path",
         "name",
@@ -272,13 +272,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "宿編成中（パーティに空きがあるとき）",
+      "side_effect": "宿に新しい冒険者を追加します。"
     },
     {
       "command": "inn_album",
       "stability": "optional",
-      "summary": "所有カード・金額の参照/更新",
+      "summary": "宿のアルバムを取得します。",
       "required": [
         "inn_path"
       ],
@@ -286,13 +286,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
+      "state": "対象の宿を指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inn_create",
       "stability": "core",
-      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "summary": "新しい宿を作ります。",
       "required": [
         "inn_path",
         "name"
@@ -302,13 +302,13 @@
         "skin_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "宿を作成するパスが未使用のとき",
+      "side_effect": "指定した場所に宿を作ります。"
     },
     {
       "command": "inn_delete",
       "stability": "optional",
-      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "summary": "指定した宿を削除します。",
       "required": [
         "inn_path",
         "revision"
@@ -317,13 +317,13 @@
         "snapshot_revisions"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "削除する宿を指定し、確認済みのとき",
+      "side_effect": "指定の宿を削除します。"
     },
     {
       "command": "inn_dismiss_adventurer",
       "stability": "core",
-      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "summary": "パーティの冒険者を宿の待機リストに戻します。",
       "required": [
         "inn_path",
         "member_slot",
@@ -333,13 +333,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "対象の宿とパーティメンバーを指定",
+      "side_effect": "冒険者を待機リストへ移します。"
     },
     {
       "command": "inn_dissolve_party",
       "stability": "optional",
-      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "summary": "パーティを解散して冒険者全員を待機リストに戻します。",
       "required": [
         "inn_path",
         "revision"
@@ -348,13 +348,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "解散するパーティがあるとき",
+      "side_effect": "パーティを解散し、冒険者を待機させます。"
     },
     {
       "command": "inn_duplicate",
       "stability": "optional",
-      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "summary": "宿の複製を作ります。",
       "required": [
         "inn_path",
         "destination",
@@ -363,13 +363,13 @@
       ],
       "optional": [],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "複製元の宿を指定",
+      "side_effect": "別の宿を作ります。"
     },
     {
       "command": "inn_edit_begin",
       "stability": "optional",
-      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "summary": "宿の編集に使う作業ファイルを作ります。",
       "required": [
         "inn_path",
         "edit_id",
@@ -377,13 +377,13 @@
       ],
       "optional": [],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "宿の編集を始めるとき",
+      "side_effect": "編集用ファイルを作ります。"
     },
     {
       "command": "inn_edit_commit",
       "stability": "optional",
-      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "summary": "作業ファイルの変更を宿に保存して編集を終えます。",
       "required": [
         "inn_path",
         "edit_id",
@@ -391,13 +391,13 @@
       ],
       "optional": [],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "編集中で、元の宿と競合していないとき",
+      "side_effect": "作業内容を宿に保存して、編集を終えます。"
     },
     {
       "command": "inn_edit_discard",
       "stability": "optional",
-      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "summary": "作業ファイルの変更を宿へ保存せずに編集を終えます。",
       "required": [
         "inn_path",
         "edit_id",
@@ -405,26 +405,26 @@
       ],
       "optional": [],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "編集中の変更を取り消すとき",
+      "side_effect": "作業ファイルを破棄します。元の宿は変更しません。"
     },
     {
       "command": "inn_edit_status",
       "stability": "optional",
-      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "summary": "宿の編集中の状態や、元の宿との競合の有無を取得します。",
       "required": [
         "inn_path",
         "edit_id"
       ],
       "optional": [],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
+      "state": "対象の宿と編集IDを指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inn_enlist_adventurer",
       "stability": "core",
-      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "summary": "待機中の冒険者をパーティの末尾に加えます。",
       "required": [
         "inn_path",
         "adventurer_id",
@@ -434,13 +434,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "待機冒険者がいてパーティに空きがあるとき",
+      "side_effect": "冒険者をパーティに加えます。"
     },
     {
       "command": "inn_get",
       "stability": "core",
-      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "summary": "宿の名前、冒険者、パーティなどの情報を取得します。",
       "required": [
         "inn_path"
       ],
@@ -448,13 +448,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
+      "state": "対象の宿を指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inn_grow_adventurer",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "スキンの定義に従い、待機冒険者の年代を一つ進めるか永眠させます。",
       "required": [
         "inn_path",
         "adventurer_id",
@@ -465,13 +465,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "スキンを選択した宿の、年代変更が可能な待機冒険者",
+      "side_effect": "年代を進めるか、永眠させます。"
     },
     {
       "command": "inn_inspect_member",
       "stability": "optional",
-      "summary": "所有カード・金額の参照/更新",
+      "summary": "宿にいる冒険者の詳細を取得します。",
       "required": [
         "inn_path"
       ],
@@ -481,7 +481,7 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
+      "state": "対象の宿と冒険者を指定",
       "side_effect": "読み取り専用",
       "alternatives": [
         [
@@ -495,7 +495,7 @@
     {
       "command": "inn_inventory",
       "stability": "optional",
-      "summary": "所有カード・金額の参照/更新",
+      "summary": "宿の荷物袋、所有カード、カード置場、所持金などを取得します。",
       "required": [
         "inn_path"
       ],
@@ -503,13 +503,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
+      "state": "対象の宿を指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inn_move_card",
       "stability": "optional",
-      "summary": "所有カード・金額の参照/更新",
+      "summary": "共有荷物袋とパーティメンバーの所有カードの間でカードを一枚移します。",
       "required": [
         "inn_path",
         "revision",
@@ -522,13 +522,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "対象の宿でカードを移動できるとき",
+      "side_effect": "指定したカードの移動を宿に反映します。"
     },
     {
       "command": "inn_move_cards",
       "stability": "optional",
-      "summary": "所有カード・金額の参照/更新",
+      "summary": "共有荷物袋と所有カードの間で複数のカードをまとめて移します。",
       "required": [
         "inn_path",
         "revision",
@@ -539,13 +539,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "対象の宿でカードを移動できるとき",
+      "side_effect": "指定したカードの移動をまとめて宿に反映します。"
     },
     {
       "command": "inn_move_storage_cards",
       "stability": "optional",
-      "summary": "所有カード・金額の参照/更新",
+      "summary": "宿のカード置場と共有荷物袋の間でカードを移します。",
       "required": [
         "inn_path",
         "revision",
@@ -556,13 +556,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "パーティがいて、宿のカードを移動できるとき",
+      "side_effect": "荷物袋とカード置場を更新します。"
     },
     {
       "command": "inn_park_party",
       "stability": "optional",
-      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "summary": "現在のパーティを待機させます。",
       "required": [
         "inn_path",
         "revision"
@@ -571,13 +571,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "活動中のパーティがあるとき",
+      "side_effect": "パーティを待機状態に移します。"
     },
     {
       "command": "inn_preflight",
       "stability": "core",
-      "summary": "既存宿・作業用宿・手動保存枠の読み取り専用互換検査。",
+      "summary": "現在のエンジンで指定した宿や保存枠を読み取れるか、データを変更せずに確認します。",
       "required": [
         "inn_path"
       ],
@@ -587,13 +587,13 @@
         "slot"
       ],
       "group": "接続・互換性",
-      "state": "対象宿が存在する",
+      "state": "対象の宿があるとき",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inn_register_adventurer",
       "stability": "core",
-      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "summary": "プロフィールを指定して冒険者を宿帳に登録します。",
       "required": [
         "inn_path",
         "name",
@@ -606,13 +606,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "新しい冒険者を登録するとき",
+      "side_effect": "宿帳に冒険者を追加します。"
     },
     {
       "command": "inn_reorder",
       "stability": "core",
-      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "summary": "パーティの隊列を並べ替えます。",
       "required": [
         "inn_path",
         "order",
@@ -622,13 +622,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "隊列を並べ替えるとき",
+      "side_effect": "隊列の順序を更新します。"
     },
     {
       "command": "inn_restore_snapshot",
       "stability": "optional",
-      "summary": "保存点管理、復元は別の宿",
+      "summary": "手動保存枠の内容を別の宿として復元します。",
       "required": [
         "inn_path",
         "snapshot_revision",
@@ -639,13 +639,13 @@
         "slot"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "指定の手動保存枠から復元するとき",
+      "side_effect": "別の宿を作ります。"
     },
     {
       "command": "inn_save_snapshot",
       "stability": "optional",
-      "summary": "保存点管理、復元は別の宿",
+      "summary": "宿のデータを指定した手動保存枠に保存します。",
       "required": [
         "inn_path",
         "revision"
@@ -655,13 +655,13 @@
         "snapshot_revision"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "宿を手動で保存する枠を指定",
+      "side_effect": "指定枠に現在の宿を保存します。"
     },
     {
       "command": "inn_set_party_money",
       "stability": "optional",
-      "summary": "所有カード・金額の参照/更新",
+      "summary": "宿の共有資金とパーティ所持金を振り分けます。",
       "required": [
         "inn_path",
         "revision",
@@ -671,13 +671,13 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "対象の宿で資金を変更できるとき",
+      "side_effect": "共有資金とパーティ所持金を更新します。"
     },
     {
       "command": "inn_set_skin",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "宿に使用する同じTypeのスキンを選び直します。",
       "required": [
         "inn_path",
         "skin_id",
@@ -687,25 +687,25 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "変更前後のスキンのTypeが同じで、冒険中・中断中でないとき",
+      "side_effect": "宿のスキン指定を更新します。資金や人物データは変更しません。"
     },
     {
       "command": "inn_snapshot_list",
       "stability": "optional",
-      "summary": "保存点管理、復元は別の宿",
+      "summary": "使用済みの手動保存枠を一覧取得します。",
       "required": [
         "inn_path"
       ],
       "optional": [],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
+      "state": "対象の宿を指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inn_snapshot_status",
       "stability": "optional",
-      "summary": "保存点管理、復元は別の宿",
+      "summary": "宿の手動保存枠の状態を取得します。",
       "required": [
         "inn_path"
       ],
@@ -713,13 +713,13 @@
         "slot"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
+      "state": "対象の宿を指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inn_switch_party",
       "stability": "optional",
-      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "summary": "待機中のパーティを活動中のパーティとして選びます。",
       "required": [
         "inn_path",
         "revision",
@@ -729,37 +729,37 @@
         "edit_id"
       ],
       "group": "宿・編成",
-      "state": "対象データ・要求に依存",
-      "side_effect": "対象データを更新する場合がある"
+      "state": "待機しているパーティがあるとき",
+      "side_effect": "活動中のパーティを切り替えます。"
     },
     {
       "command": "inspect_inn_import",
       "stability": "optional",
-      "summary": "外部ファイル検査・別保存先への入出力",
+      "summary": "Py・Classic・NEXT形式の宿を取り込めるか確認します。",
       "required": [
         "source_path"
       ],
       "optional": [],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
+      "state": "宿を取り込む前",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inspect_member",
       "stability": "optional",
-      "summary": "表示・検証用、previewは宿を伴わない",
+      "summary": "冒険中の冒険者の詳細を取得します。",
       "required": [
         "member_slot"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
+      "state": "冒険中の対象の冒険者を指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inspect_next_transfer_inn",
       "stability": "optional",
-      "summary": "外部ファイル検査・別保存先への入出力",
+      "summary": "宿をNEXT向けに書き出す前に、移行できる内容を確認します。",
       "required": [
         "inn_path",
         "revision",
@@ -767,37 +767,37 @@
       ],
       "optional": [],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
+      "state": "NEXT向けに書き出す前",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inspect_scenario_import",
       "stability": "optional",
-      "summary": "外部ファイル検査・別保存先への入出力",
+      "summary": "シナリオの取り込み内容と重複の有無を確認します。",
       "required": [
         "path"
       ],
       "optional": [],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
+      "state": "取り込み前のシナリオを指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "inspect_skin_import",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "ローカルにあるPyスキンの定義と導入できる内容を確認します。",
       "required": [
         "path"
       ],
       "optional": [],
       "group": "移行・取り込み",
-      "state": "対象データ・要求に依存",
+      "state": "導入前のスキンを指定",
       "side_effect": "読み取り専用"
     },
     {
       "command": "list",
       "stability": "core",
-      "summary": "一覧・画像の読み出し、宿指定時は受注条件も判定",
+      "summary": "シナリオを一覧取得します。宿を指定した場合は受注条件も確認します。",
       "required": [],
       "optional": [
         "directory",
@@ -806,7 +806,7 @@
         "additional_paths"
       ],
       "group": "シナリオ・冒険",
-      "state": "対象データ・要求に依存",
+      "state": "シナリオの一覧を取得するとき",
       "side_effect": "読み取り専用",
       "alternatives": [
         [
@@ -820,27 +820,27 @@
     {
       "command": "numeric_snapshot",
       "stability": "optional",
-      "summary": "表示・検証用、previewは宿を伴わない",
+      "summary": "冒険中の数値表示に使用する情報を取得します。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
+      "state": "冒険中の数値表示に必要な情報を取得するとき",
       "side_effect": "読み取り専用"
     },
     {
       "command": "open_camp",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険中にキャンプを開きます。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "キャンプが禁止されていない操作待ちのエリア",
+      "side_effect": "キャンプを開きます。"
     },
     {
       "command": "preview",
       "stability": "optional",
-      "summary": "表示・検証用、previewは宿を伴わない",
+      "summary": "宿を使わず検証用の冒険を開始します。",
       "required": [
         "path"
       ],
@@ -855,13 +855,13 @@
         "effect_booster_blend_capture"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "宿を指定しない検証用の開始",
+      "side_effect": "冒険の状態をプロセス内に作ります。宿には保存しません。"
     },
     {
       "command": "resume",
       "stability": "optional",
-      "summary": "中断データ。対応形式とセッション状態の確認が必要",
+      "summary": "宿に残っている中断データから冒険を再開します。",
       "required": [
         "inn_path"
       ],
@@ -874,35 +874,35 @@
         "effect_booster_blend_capture"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "宿に冒険の中断データがあるとき",
+      "side_effect": "中断データを読み込んで冒険の状態を復元します。"
     },
     {
       "command": "save_adventure",
       "stability": "optional",
-      "summary": "中断データ。対応形式とセッション状態の確認が必要",
+      "summary": "冒険の現在の状態を中断データに保存します。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "最新の応答で can_save が true のとき",
+      "side_effect": "冒険の状態を保存します。プレイは続けられます。"
     },
     {
       "command": "scenario_image",
       "stability": "core",
-      "summary": "一覧・画像の読み出し、宿指定時は受注条件も判定",
+      "summary": "シナリオの貼紙に使われる挿絵を取得します。",
       "required": [
         "path"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "対象データ・要求に依存",
+      "state": "通常は list の has_image が true の作品",
       "side_effect": "読み取り専用"
     },
     {
       "command": "scenario_material",
       "stability": "core",
-      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "summary": "シナリオの画像や音声などの素材を取得します。",
       "required": [
         "path"
       ],
@@ -910,13 +910,13 @@
         "kind"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "読み取り専用"
+      "state": "対象の素材を取得する必要があるとき",
+      "side_effect": "宿のデータは変更しません。"
     },
     {
       "command": "set_battle_action",
       "stability": "core",
-      "summary": "冒険中の戦闘・敗北処理",
+      "summary": "戦闘中に使用する手札と対象を選びます。",
       "required": [
         "member_slot",
         "hand_index"
@@ -926,53 +926,53 @@
         "target_member_slot"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "戦闘の行動選択中",
+      "side_effect": "選択した手札と対象を更新します。"
     },
     {
       "command": "skin_list",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "導入済みのPyスキンと、その定義を一覧取得します。",
       "required": [],
       "optional": [],
-      "group": "スキン（試験）",
-      "state": "対象データ・要求に依存",
+      "group": "スキン",
+      "state": "スキンの一覧を取得するとき",
       "side_effect": "読み取り専用"
     },
     {
       "command": "skin_background",
       "stability": "experimental",
-      "summary": "待機中の宿システムエリアの背景操作",
+      "summary": "スキンの宿画面で背景を操作したときのイベントを進めます。",
       "required": [],
       "optional": [],
-      "group": "スキン（試験）",
-      "state": "skin_background:true のarea",
-      "side_effect": "宿システムイベントを進める（閉じるまで未保存）"
+      "group": "スキン",
+      "state": "背景操作が可能な宿画面（skin_background:true）",
+      "side_effect": "宿のイベントを進めます。画面を閉じるまでは保存しません。"
     },
     {
       "command": "skin_system_cancel",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "スキンの宿画面で行った変更を保存せずに閉じます。",
       "required": [],
       "optional": [],
-      "group": "スキン（試験）",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "group": "スキン",
+      "state": "スキン専用の宿画面の操作を取り消すとき",
+      "side_effect": "宿の変更を保存せずに専用画面を閉じます。"
     },
     {
       "command": "skin_system_close",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "スキンの宿画面を閉じて、完了したイベントの変更を宿に保存します。",
       "required": [],
       "optional": [],
-      "group": "スキン（試験）",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "group": "スキン",
+      "state": "スキン専用の宿画面の操作を終えるとき",
+      "side_effect": "完了したイベントの変更を宿に保存し、専用画面を閉じます。"
     },
     {
       "command": "skin_system_open",
       "stability": "experimental",
-      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "summary": "選択中のスキンに固有の宿画面を開きます。",
       "required": [
         "inn_path"
       ],
@@ -985,14 +985,14 @@
         "effect_booster_playback",
         "effect_booster_blend_capture"
       ],
-      "group": "スキン（試験）",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "group": "スキン",
+      "state": "スキンを選択した宿で、冒険中・中断中でないとき",
+      "side_effect": "専用の宿画面の操作状態を作ります。宿にはまだ保存しません。"
     },
     {
       "command": "start",
       "stability": "core",
-      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "summary": "指定したシナリオのプレイを開始します。",
       "required": [
         "path"
       ],
@@ -1011,59 +1011,59 @@
         "effect_booster_blend_capture"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "シナリオを開始できるとき",
+      "side_effect": "冒険を開始します。帰宿時には宿を保存する場合があります。"
     },
     {
       "command": "start_battle_round",
       "stability": "core",
-      "summary": "冒険中の戦闘・敗北処理",
+      "summary": "選択した行動で戦闘のラウンドを開始します。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "戦闘の行動選択中",
+      "side_effect": "現在の選択でラウンドを進めます。"
     },
     {
       "command": "suspend",
       "stability": "optional",
-      "summary": "中断データ。対応形式とセッション状態の確認が必要",
+      "summary": "冒険の状態を保存して中断します。",
       "required": [],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "最新の応答で can_save が true のとき",
+      "side_effect": "冒険を中断データに保存し、セッションを閉じます。"
     },
     {
       "command": "unequip_item",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険者のアイテムカードを冒険中の荷物袋に戻します。",
       "required": [
         "member_slot",
         "item_index"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "冒険中に所有カードを移動できるとき",
+      "side_effect": "冒険中の荷物袋と所有カードを更新します。"
     },
     {
       "command": "unequip_skill",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険者の技能カードを冒険中の荷物袋に戻します。",
       "required": [
         "member_slot",
         "skill_index"
       ],
       "optional": [],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "冒険中に所有カードを移動できるとき",
+      "side_effect": "冒険中の荷物袋と所有カードを更新します。"
     },
     {
       "command": "use_item",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険中にアイテムカードを使用します。",
       "required": [
         "member_slot",
         "item_index"
@@ -1073,13 +1073,13 @@
         "target_member_slot"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "冒険中にアイテムカードを使用できるとき",
+      "side_effect": "カードの効果を適用し、イベントを進めます。"
     },
     {
       "command": "use_skill",
       "stability": "optional",
-      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "summary": "冒険中に技能カードを使用します。",
       "required": [
         "member_slot",
         "skill_index"
@@ -1089,8 +1089,8 @@
         "target_member_slot"
       ],
       "group": "シナリオ・冒険",
-      "state": "冒険セッションの進行状態に依存",
-      "side_effect": "進行状態を更新し、保存する場合がある"
+      "state": "冒険中に技能カードを使用できるとき",
+      "side_effect": "カードの効果を適用し、イベントを進めます。"
     }
   ]
 }

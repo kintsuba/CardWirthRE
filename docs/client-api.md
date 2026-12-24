@@ -1,8 +1,8 @@
 # CardWirthRE クライアントAPI
 
-IWAや独自UIからCardWirthREを呼び出すための通信リファレンスです。プロトコル版は `1` です。エンジンがゲームの進行・判定・保存を担当し、クライアントは応答を描画してプレイヤーの操作を伝えます。
+IWAや独自UIからCardWirthREを呼び出すための通信リファレンスです。対応する通信プロトコルのバージョンは `1` です。エンジンがゲームの進行、判定、保存を担当します。クライアントはエンジンから受け取った情報を画面に表示し、プレイヤーの操作をエンジンに伝えます。
 
-[検索できるAPIリファレンス](api/index.html) · [JSON Schema](api/protocol-v1.schema.json) · [互換方針と全コマンドの棚卸し](client-api-compatibility.md)
+[検索できるAPIリファレンス](https://kintsuba.github.io/CardWirthRE/api/) · [JSON Schema](api/protocol-v1.schema.json) · [互換性について](client-api-compatibility.md)
 
 ## コマンド一覧
 
@@ -15,7 +15,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [キャンプ](#冒険中のキャンプ) | キャンプとテーブルを切り替え、冒険中の荷物袋を確認する |
 | シナリオ | [戦闘](#戦闘) | 手札と対象を選び、ラウンド開始や逃走を指示する |
 | シナリオ | [冒険の保存・再開](#冒険の保存再開) | NEXTの冒険を保存し、後から再開する |
-| 宿 | [`skin_list`](#skin_list) | Pyスキンの定義を一覧する |
+| 宿 | [`skin_list`](#skin_list) | Pyスキンの定義を一覧表示する |
 | 宿 | [`inn_set_skin`](#inn_set_skin) | 宿のスキンを指定する |
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
@@ -70,21 +70,21 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 
 ### hello
 
-接続時に最初に送る読み取り専用の要求。既存v1クライアントは省略して従来どおり操作できる。要求の外側の `version:1` は将来版でも使う起動時の共通形式。対応しない版しか提示されない場合は `engine.version`、hello自体が存在しない旧REでは `engine.unknown_command`。どちらも宿や冒険を変更しない。
+接続時に最初に送る読み取り専用の要求です。既存のv1クライアントは省略して従来どおり操作できます。要求のトップレベルの `version:1` は将来のバージョンでも使う接続時の共通形式です。対応していないバージョンしか提示されない場合は `engine.version`、helloが存在しない旧REでは `engine.unknown_command` を返します。いずれの場合も宿や冒険の状態は変えません。
 
 ```json
 {"version":1,"command":"hello","supported_versions":[1],"client_capabilities":["visual_playback","yield_waits"]}
 ```
 
-応答（実エンジンから採取）
+実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","effect_booster_playback","effect_booster_blend_capture","numeric_display"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_image","scenario_material","set_battle_action","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","effect_booster_playback","effect_booster_blend_capture","numeric_display"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
-応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（提供能力）、`selected_capabilities`（双方が提示した能力の共通部分）が入る。コマンド一覧は [manifest](client-api-manifest.json) と一致する。描画能力は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`numeric_display`。blend captureはcaptureとplaybackの両方が必要。クライアントは選択された能力の開始フラグだけを送る。Classic/NEXT/WSNの個々のイベントへの対応は別問題である。
+応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`numeric_display`。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
 
-IWAはhelloに対応しない旧REを安全側に拒否する（v1番号の一致だけで互換とは判断しない）。新REは既存v1コマンドを維持する。任意コマンドの欠落時は当該操作を無効化し、進行に不可欠なものが欠ければ開始を拒否する。
+IWAはhelloに対応していない旧REとの接続を拒否します。通信バージョンがv1で一致しているだけでは互換性があるとは判断しません。新しいREでも既存のv1コマンドは引き続き使えます。任意のコマンドが使えない場合、IWAは対応する操作を無効にします。進行に必要なコマンドが使えない場合は開始できません。
 
 ## シナリオを開いて遊ぶ
 
@@ -462,7 +462,7 @@ WSN の `Move/Card` では、非表示の対象札も含めて移動先・倍率
 {"version":1,"command":"ack_effect_booster_frame","effect_booster_frame_id":21}
 ```
 
-ID は一回限りです。`choose` や `ack_wait` では進みません。最後の通知後に背景を確定し、後続のシナリオ処理に進みます。次に JPDC が来る場合は、この確定済み背景をキャプチャしてください。途中の保存・再開はできません。同一背景変更に混在する動的 JPY1 と JPDC は、後述の冒頭の取得を除いて、対象外です。初期背景の読み込みや背景セルの部分置換に専用の再生境界は追加していません。
+ID は一回限りです。`choose` や `ack_wait` では進みません。最後の通知後に背景を確定し、後続のシナリオ処理に進みます。次に JPDC が来る場合は、この確定済み背景をキャプチャしてください。途中の保存・再開はできません。同一背景変更に混在する動的 JPY1 と JPDC は、後述の冒頭の取得を除いて、対象外です。初期背景の読み込みや背景セルの部分置換では、クライアントへの専用の再生通知は行いません。
 
 `animespeed` が正なら移動先までの途中位置も、この同じ描画フレームとして順に返します。速度は 1 ステップあたりの論理座標の距離です。1–7ms の短い待機はまとめ、8ms 以上は各ステップ、負数は各表示ステップでクリックを待ちます。範囲外や過剰な演出は安全な上限で止めます。
 
@@ -499,7 +499,7 @@ Classic の再描画命令では、フラグが変わって初めて表示され
 
 元のシナリオや BMP ファイルには書き込みません。画面取得や一時描画を処理中は中断保存できませんが、処理が完了した会話・行動選択などの保存可能な場面では、仮の画像と別名も中断データに含めます。保存せずに終了すれば仮の画像は失われます。
 
-仮の画像を含む場合だけ冒険中断データが v3 になり、再開には `capture_stage: true` が必要です。EffectBooster の一時描画を有効にした冒険では `effect_booster_playback: true` も必要です。古いエンジンや機能を宣言しないクライアント、元のシナリオのイベント・演出データが変更された場合は再開を拒否し、中断データを上書きしません。再開時は新しいセッションとして画像キャッシュを空にして、応答の `effect_booster_aliases` から取り直してください。開始時背景や背景セルの部分置換には専用の処理境界を設けていません。
+仮の画像を含む場合だけ冒険中断データが v3 になり、再開には `capture_stage: true` が必要です。EffectBooster の一時描画を有効にした冒険では `effect_booster_playback: true` も必要です。古いエンジンや機能を宣言しないクライアント、元のシナリオのイベント・演出データが変更された場合は再開を拒否し、中断データを上書きしません。再開時は新しいセッションとして画像キャッシュを空にして、応答の `effect_booster_aliases` から取り直してください。開始時の背景や背景セルの部分置換では、クライアントへの専用の待機通知は行いません。
 
 ### 冒険中のキャンプ
 
@@ -567,7 +567,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### skin_list
 
-Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。dataVersion 10～12の定義・登録・称号・素材・アクションカードおよび独立したシステムエリア・状態変数を部分的に扱います。年代進行・引退UI・一部のシステム操作は未対応のため `support_level` は `partial` です。スキン定義ファイルを変更しません。
+導入済みのPyスキンを一覧表示します。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。dataVersion 10～12の定義・登録・称号・素材・アクションカードおよび独立したシステムエリア・状態変数を部分的に扱います。対応するスキンの定義や画面に制限があるため `support_level` は `partial` です。スキン定義ファイルを変更しません。
 
 ```json
 {"version":1,"command":"skin_list"}
@@ -576,24 +576,32 @@ Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT
 
 ### inn_set_skin
 
-宿の定義IDを変更します。既存のTypeと同じスキンだけを指定可能です。冒険中・中断中・古いrevisionは拒否。元の資金・人物データを変更しません。
+宿が使用するスキンのIDを変更します。現在のスキンと同じTypeのスキンだけを指定できます。冒険中や中断中、古いrevisionを指定した場合は変更できません。元の資金・人物データは変更しません。
 
 ```json
 {"version":1,"command":"inn_set_skin","inn_path":"inn.json","skin_id":"BloodWirth","revision":"取得したrevision"}
 ```
 
-新規宿は `inn_create` にオプション `skin_id` を渡せます。その場合はスキンのInitialCashが既定の共有資金になります。未指定なら以前の挙動を維持します。明示した `initial_shared_money` を優先します。
-選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。明示選択したスキンで、`inn_get.skin.parent_candidates.fathers/mothers` に待機冒険者とアルバムの有資格候補（`reference`、`name`、`level`、`ep`、`cost`）を返します。`inn_register_adventurer` のトップレベル `father` / `mother` は省略・nullまたは候補のreference（`{ "kind":"adventurer", "id":1 }` / `{ "kind":"album", "index":0 }`）。親のEP・性別・年代と宿revisionを検証し、遺伝子の回転・XOR・特殊型判定と親のEP/子数更新を同一保存操作内で行います。特殊型を直接profileで指定することはできません。IWAの冒険者登録画面で父親・母親を選択できます。待機冒険者の年代進行・永眠は以下の `inn_grow_adventurer` を参照。 選択スキンのCW120VocationLevelはカード効果の継続時間に反映します。種族のCoefficient（level/ep）を冒険者に保持し、Py入出力でも保持します。明示的なスキン宿および非標準係数を持つ移行済み冒険者は、正常な冒険帰還時に経験点・レベル上限からレベル増加とEP獲得を計算します（レベルダウンなし）。既定の旧RE宿の通常レベルアップはこの対応範囲外です。成長係数を表現できないNEXTへの書き出しは拒否します。未知の定義名は拒否します。冒険開始時に選択中のMessagesのnumber_1_coupon / number_1_coupon_2を反映し、番号称号の取得・剥奪と中断復帰に連動します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlは原文を保持してPyに復元し、システムエリア実行時に現在値を読み書きします。選択スキンのResource/Xml/ActionCardの-1〜7をIDで読み、山札数・対象・実際の効果・キーコード・使用時イベントを反映します。独自のArea/Packageと限定システム命令は `skin_system_open` で部分対応します。スキンのアクションカードの手札応答にはskin_action:true、descriptionと利用可能な画像（skin_image_base64、256KiB以下）を追加し、通常の数値詳細も定義から取得します。
+宿を新しく作るときは `inn_create` に任意の項目 `skin_id` を渡せます。その場合はスキンのInitialCashが既定の共有資金になります。未指定なら以前の挙動を維持します。明示した `initial_shared_money` を優先します。
+選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py形式への書き出しや取り込みでも引き継ぎます。
 
-Py取り込みは明示されたSkin/Type（Classic/MedievalFantasyを含む）を保持します。旧来のスキン未指定RE宿をPyへ書き出す場合だけ、Skin要素に互換用の属性 `reiwaImplicit="True"` を付けます。再取り込みでClassic/MedievalFantasyの組み合わせが維持されている場合に限り、未指定状態へ戻します。
+スキンを選択した宿で冒険者を登録するときは、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。スキンを選択した宿では、`inn_get.skin.parent_candidates.fathers/mothers` に待機冒険者とアルバムから条件を満たす親の候補（`reference`、`name`、`level`、`ep`、`cost`）を返します。`inn_register_adventurer` のトップレベル `father` / `mother` は省略するか、nullまたは候補のreference（`{ "kind":"adventurer", "id":1 }` / `{ "kind":"album", "index":0 }`）を指定します。親のEP・性別・年代と宿revisionを検証し、遺伝子の回転・XOR・特殊型判定と親のEP/子数更新を同一保存操作内で行います。特殊型を直接profileで指定することはできません。IWAの冒険者登録画面で父親・母親を選択できます。待機中の冒険者の年代変更・永眠については以下の `inn_grow_adventurer` を参照してください。
 
-冒険開始時に選択スキンの定義（Skin.xml、SkinBaseのSkin.xml、有効なActionCard XML）をSHA-256で固定します。実行中の変更および変更後の中断再開は `scenario.skin_changed`、スキン欠損は `scenario.skin_missing` で拒否し、冒険状態・保存データを更新しません。元の定義を戻すと続行できます。旧チェックポイントの初回再開は現在の定義を採用し、その後の中断保存に固定値を記録します。画像・音声素材の内容はこの固定対象外です。
+選択したスキンのCW120VocationLevelはカード効果の継続時間に反映します。種族のCoefficient（level/ep）を冒険者に保存します。Py形式の宿を取り込むときも、書き出すときも成長係数を引き継ぎます。スキンを選択した宿や、通常と異なる成長係数を持つ移行済みの冒険者では、正常に帰宿したときに経験点とレベル上限からレベル上昇とEPの獲得量を計算します（レベルは下がりません）。既定の旧RE宿の通常レベルアップはこの対応範囲外です。成長係数を表現できないNEXTへの書き出しは拒否します。不明な定義名を指定した場合はエラーになります。
 
-WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `skin_name` に返します。明示スキン宿でType不一致なら `skin_type_matches:false` / `requirements_met:false`、直接startも拒否します。skinnameは参考情報だけで同Typeスキンを排除しません。Type未指定作品と旧暗黙宿の挙動は維持します。Rebootのフォルダー別Type割当はまだ再現しません。
+冒険の開始時には、選択したスキンのMessagesのnumber_1_coupon / number_1_coupon_2を使います。番号称号の取得と剥奪、中断からの再開にも反映します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlは原文を保持してPyに書き出し、スキン専用画面の実行時に現在値を読み書きします。
+
+選択スキンのResource/Xml/ActionCardの-1〜7をIDで読み、山札数・対象・実際の効果・キーコード・使用時イベントを反映します。独自のArea/Packageと限定システム命令は `skin_system_open` で部分対応します。スキン独自のアクションカードが手札にある場合、応答にskin_action:true、descriptionと、取得できる場合は画像（skin_image_base64、256KiB以下）を追加します。通常の数値詳細も定義から取得します。
+
+Pyから宿を取り込むときは、指定されているSkin/Type（Classic/MedievalFantasyを含む）を引き継ぎます。旧来のスキン未指定RE宿をPyへ書き出す場合だけ、Skin要素に互換用の属性 `reiwaImplicit="True"` を付けます。再取り込みでClassic/MedievalFantasyの組み合わせが維持されている場合に限り、未指定状態へ戻します。
+
+冒険開始時に選択スキンの定義（Skin.xml、SkinBaseのSkin.xml、有効なActionCard XML）のSHA-256ハッシュ値を記録し、冒険中や再開時に照合します。実行中の変更および変更後の中断再開は `scenario.skin_changed`、スキン欠損は `scenario.skin_missing` で拒否し、冒険状態・保存データを更新しません。元の定義を戻すと続行できます。古い中断データを初めて再開するときは現在の定義を使い、その後に中断保存したときにハッシュ値を記録します。画像や音声素材の内容はハッシュ値による確認の対象外です。
+
+WSNのSummary.xml に Type / skinname が指定されていれば、`list` で `skin_type` / `skin_name` として返します。スキンを選択した宿と作品のTypeが一致しない場合は `skin_type_matches:false` / `requirements_met:false` を返し、直接startを送っても開始できません。skinnameは参考情報であり、同じTypeの別スキンでは遊べないという意味ではありません。Typeが未指定の作品や、スキンが未指定の旧形式の宿の動作は変わりません。RebootのフォルダーごとにTypeを割り当てる機能はまだ再現していません。
 
 ### inn_grow_adventurer
 
-明示スキンの待機冒険者にだけ、`adventurers[].age_progression`（current_age、next_ageまたはnull、retiring）を返します。対応する年代称号と能力値があることが条件です。宿revisionと待機冒険者IDを指定し、次の年代へ進めます（身体能力のみ補正、種族上限・生命点係数を維持、年代称号のみ置換）。最終年代なら `confirm_retire:true` の明示確認で永眠し、カード置場に所持カードを移し、消滅予約を除きアルバムに記録します。移動できない習得技能等があれば操作全体を拒否します。冒険中・中断中・古いrevisionは拒否します。
+スキンを選択した宿の待機中の冒険者についてのみ、`adventurers[].age_progression`（current_age、next_ageまたはnull、retiring）を返します。対応する年代称号と能力値があることが条件です。宿revisionと待機冒険者IDを指定し、次の年代へ進めます（身体能力のみ補正、種族上限・生命点係数を維持、年代称号のみ置換）。最終年代なら `confirm_retire:true` の明示確認で永眠し、カード置場に所持カードを移し、消滅予約を除きアルバムに記録します。移動できない習得技能等があれば操作全体を拒否します。冒険中・中断中・古いrevisionは拒否します。
 
 ```json
 {"version":1,"command":"inn_grow_adventurer","inn_path":"inn.json","adventurer_id":1,"revision":"取得したrevision","confirm_retire":false}
@@ -601,9 +609,9 @@ WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `sk
 
 ### inspect_skin_import / import_skin
 
-ローカルフォルダー・Skin.xml・ZIPの単一Pyスキン導入API。`inspect_skin_import` に絶対パス `path` を送ると、`source_revision`、`skin_id`、`definition`、`source_kind` を返す。プレビューでは導入先や元ファイルを変更しない。`import_skin` は同じ `path` とプレビューの `source_revision` を受け取り、設定済み `CARDWIRTH_SKIN_ROOT` 内へ新規導入して `installed_path` を返す。他の導入先は指定できない。ZIP内に複数のSkin.xmlやスキンフォルダー以外のファイルがある場合は、展開済みの単一フォルダーを指定する。SkinBaseは別途ユーザーが導入する。
+ローカルフォルダー、Skin.xml、ZIPからPyスキンを一つ導入します。`inspect_skin_import` に絶対パス `path` を送ると、`source_revision`、`skin_id`、`definition`、`source_kind` を返します。プレビューでは導入先や元ファイルを変更しません。`import_skin` は同じ `path` とプレビューの `source_revision` を受け取り、設定済み `CARDWIRTH_SKIN_ROOT` 内へ新規導入して `installed_path` を返します。他の導入先は指定できません。ZIP内に複数のSkin.xmlやスキンフォルダー以外のファイルがある場合は、展開済みの単一フォルダーを指定してください。SkinBaseは利用者が別途導入します。
 
-ステージングと検証はシナリオ導入と共通の境界（最大8192エントリ、24階層、単一ファイル128MiB、展開合計768MiB、ZIP入力512MiB）、パストラバーサル・リンク・Windows予約名・大文字小文字の衝突を拒否。実行可能ファイルやスクリプトも拒否し、Skin.xmlおよびActionCard定義を検証。変更されたプレビューや既存の同名スキンには書き込まない。既存の音源等はユーザーが指定したローカル素材のみコピーする。
+導入前の一時展開と検証にはシナリオ導入と同じ上限を使います（最大8192エントリ、24階層、1ファイル128MiB、展開合計768MiB、ZIP入力512MiB）。パストラバーサル、リンク、Windowsの予約名、大文字小文字だけが異なるファイル名の衝突は拒否します。実行可能ファイルやスクリプトも拒否し、Skin.xmlとActionCardの定義を検証します。プレビュー後に内容が変更された場合や同名のスキンが既にある場合は書き込みません。既存の音源などは利用者が指定したローカル素材だけをコピーします。
 
 ### skin_background
 
@@ -611,17 +619,17 @@ WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `sk
 {"version":1,"command":"skin_background"}
 ```
 
-実験的な宿システムの背景操作。待機中のareaで `skin_background:true` が返った場合にのみ送ります。通常宿1・3のタイトル復帰確認、2のパーティ操作、特殊エリア -1〜-3 の帰還とカスタムエリアのBackgroundAction（ChangeArea、CallPackage、ReturnSystemArea、ReturnTitle、Close）を処理し、通常のarea/messageまたはskin_commandを返します。通常冒険では利用不可。システムの大型メニューカードは `large_menu:true`、debugOnlyカードは非表示です。
+スキン専用の宿画面で背景を操作したときのイベントを進めます。試験的な機能です。待機中のareaで `skin_background:true` が返った場合にのみ送ります。通常宿1・3のタイトル復帰確認、2のパーティ操作、特殊エリア -1〜-3 の帰還とカスタムエリアのBackgroundAction（ChangeArea、CallPackage、ReturnSystemArea、ReturnTitle、Close）を処理し、通常のarea/messageまたはskin_commandを返します。通常の冒険中は利用できません。システムの大型メニューカードは `large_menu:true`、debugOnlyカードは非表示です。
 
-明示選択したスキンの宿では `start` 時にYadoのID 4（04_StartScenario）があれば先に実行され、未完了時は `skin_departure:true`、`can_save:false` を返します。Post/EventのStartScenarioで本編に移り、このフラグは消えます。開始前の取消（skin_system_cancel）は宿の変更を保存しません。本編前の演出や全システムイベントの完全再現は対象外です。
+スキンを選択した宿で `start` を呼び出すと、YadoのID 4（04_StartScenario）があれば先に実行します。このイベントが終わっていない間は `skin_departure:true`、`can_save:false` を返します。Post/EventのStartScenarioで本編に移り、このフラグは消えます。開始前の取消（skin_system_cancel）は宿の変更を保存しません。本編前の演出や全システムイベントの完全再現は対象外です。
 
 ### skin_system_open / skin_system_close / skin_system_cancel
 
-明示的に導入・選択したスキンの宿システム画面を開く実験的API。`skin_system_open` に `inn_path` と任意の `area_id`（既定1）を渡す。中断データのある宿、または同宿の冒険中には開けない。Resource/Xml/Yado、Area、Packageを選択スキン→SkinBaseから解決し、通常シナリオのリソース・変数は参照しない。結果はWSNのarea/message等と同形式で `skin_system:true`、`system_area_id` 付き。`click` / `choose` でイベントとエリア遷移を進める。`skin_system_close` が完了したイベントの入宿データとVariablesKey別SkinVariablesを保存してセッションを終了し、`skin_system_cancel` は反映せず終了する。通常冒険としての中断・戦闘開始は不可。
+導入して選択したスキン専用の宿画面を開きます。試験的な機能です。`skin_system_open` に `inn_path` と任意の `area_id`（既定1）を渡します。中断データがある宿や、その宿で冒険中の場合は開けません。Resource/Xml/Yado、Area、Packageは選択したスキンを優先し、なければSkinBaseから読み込みます。通常のシナリオの素材や変数は参照しません。応答はWSNのarea/messageなどと同じ形式で、`skin_system:true` と `system_area_id` が含まれます。`click` / `choose` でイベントやエリア移動を進めます。`skin_system_close` が完了したイベントの宿のデータとVariablesKey別SkinVariablesを保存してセッションを終了します。`skin_system_cancel` は変更を反映せずに終了します。通常の冒険のように中断したり戦闘を始めたりすることはできません。
 
-`Post type="Event"` とシステムMenuCardの `command/arg` は、許可されたクライアント操作のみ `skin_command: {command, arg}` として返す。REから任意メソッドを起動しない。クライアントは `skin_system_close` 後に対応するUI操作を行う。正常なシナリオからはクライアント命令を発行しない。未対応のクライアント操作は実行しない。IWAでは通常宿から「スキンの宿画面」を開き、生成された要求を既存の宿UIへ接続します（宿帳、パーティ編成、荷物袋、カード置場、アルバム、保存枠、貼紙など）。未対応の操作は通知して通常宿へ戻ります。
+`Post type="Event"` とシステムMenuCardの `command/arg` は、許可されたクライアント操作のみ `skin_command: {command, arg}` として返します。REは任意のクライアントメソッドを呼び出しません。クライアントは `skin_system_close` 後に対応する画面操作を行います。通常のシナリオからはクライアント操作を要求できません。未対応のクライアント操作は実行しません。IWAでは通常宿から「スキンの宿画面」を開き、応答の `skin_command` に応じ、既存の画面を開きます（宿帳、パーティ編成、荷物袋、カード置場、アルバム、保存枠、貼紙など）。未対応の操作は通知して通常宿へ戻ります。
 
-`inn_get.skin.system_variables` に現在値（`key`、`values.flags/steps/variants`）を表示。キーのないスキンは変数を持たない。同じキーのスキンは宿内で状態を共有し、異なるキーの定義とは分離。未知キー・未定義データを保持する。Py形式への出力も同じSkinVariables.xmlを用いる。
+`inn_get.skin.system_variables` に現在値（`key`、`values.flags/steps/variants`）を表示します。キーのないスキンは変数を持ちません。同じキーのスキンは宿内で状態を共有し、異なるキーの定義とは分けます。未知のキーや未定義データも保持し、Py形式への出力には同じSkinVariables.xmlを使います。
 
 ### inn_create
 
@@ -653,21 +661,21 @@ WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `sk
 
 ### inn_preflight
 
-既存宿に対する非変更の事前検査。初回アクセスやエンジン差し替えの直後、編集セッションを開始する前に行う。 `inn_path` は必須。 `edit_id` を指定すると確定済み宿と既存の作業用宿を読み、作業用の状態を検査する。任意の `revision` は期待する現在のリビジョン。 `slot` (1〜100) を指定すると選択した手動保存点も読み取り検査する。
+現在のエンジンで既存の宿を読み込めるか、保存データを変更せずに確認します。初めて宿を開くときやエンジンを差し替えた直後、編集セッションを始める前に使います。`inn_path` は必須です。`edit_id` を指定すると確定済みの宿と編集中の宿を読み込み、編集中の状態を確認します。任意の `revision` には、現在の宿のリビジョンとして想定する値を指定します（edit_idを指定したときは編集中の宿の値です）。`slot` (1〜100) を指定すると確定済みの宿のその手動保存枠も確認します。
 
 ```json
 {"version":1,"command":"inn_preflight","inn_path":"inn.json"}
 ```
 
-応答（実エンジンから採取）
+実際の応答例
 
 ```json
 {"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":13,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
 ```
 
-成功時の `result` は `compatible:true`、`inn_format`、`save_version`（宿の版）、`max_read_version`、`revision`、`checkpoint`（なしならnull、あればformat/version）、`editing`、slot指定時は `snapshot`（slot/save_version）。不明な宿形式や中断版、破損データ、存在しない宿・作業用宿・保存点、revision不一致はerrorで拒否する。保存・スキン読み込み・シナリオ開始・移行は行わない。読み取り可能な構造と版の確認であり、シナリオ変更後の再開成功、別の旧版による書き込み互換、競合の不存在を保証しない。
+成功時の `result` には `compatible:true`、`inn_format`、`save_version`（宿の版）、`max_read_version`、`revision`、`checkpoint`（なしならnull、あればformat/version）、`editing`、slot指定時は `snapshot`（slot/save_version）が含まれます。未知の宿形式や中断データのバージョン、破損データ、存在しない宿・編集中の宿・保存枠、revisionの不一致にはerrorを返します。保存、スキンの読み込み、シナリオの開始や移行は行いません。保存データの構造とバージョンを読み取れるかどうかを確認するものであり、シナリオ変更後の冒険の再開、別の旧エンジンでの書き込み互換性、競合が起きないことまでは保証しません。
 
-IWAは起動中にエンジン実体を差し替えない。帰宿または明示的な中断・編集確定/破棄、IWA終了後にエンジンを選び直して起動する。新しい接続は事前検査を行い、宿の状態を読み直す。保存に成功したか不明な通信は自動で再送しない。
+IWAの起動中はエンジンを差し替えません。帰宿するか冒険を中断し、編集中の変更があれば確定するか破棄して、IWAを終了してください。その後エンジンを選び直して起動します。新しい接続では宿を読み込めるか事前に確認し、宿の状態を読み直します。保存に成功したかどうか分からない要求は自動で再送しません。
 
 ### inn_get
 
