@@ -48,6 +48,16 @@ def run(root):
     assert len(replies) == len(rows), replies
     assert [x["error_code"] for x in replies[1:5]] == ["engine.version"]*3+["engine.unknown_command"], replies
     assert "error" in replies[0] and replies[-1]["result"]["scenarios"] == []
+    handshake = dict(version=1,command="hello",supported_versions=[1],
+                     client_capabilities=["visual_playback","effect_booster_blend_capture","future-capability"])
+    check = subprocess.run([ENGINE], input=json.dumps(handshake)+"\n", text=True,
+                           encoding="utf8", capture_output=True, check=True, timeout=15)
+    hello = envelope(json.loads(check.stdout))["result"]
+    manifest = json.loads((Path(__file__).parents[1]/"docs"/"client-api-manifest.json").read_text(encoding="utf8"))
+    assert hello["selected_version"] == 1 and hello["protocol_versions"] == [1]
+    assert set(hello["scenario_formats"]) == {"Classic","NEXT","WSN"}
+    assert set(hello["commands"]) == {r["command"] for r in manifest["commands"]}
+    assert hello["selected_capabilities"] == ["visual_playback"], hello
     classic, nxt = create_classic_use_fixture(root), create_use_fixture(root)
     inn = root / "契約テスト.json"
     p = subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
