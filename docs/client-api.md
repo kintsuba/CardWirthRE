@@ -635,6 +635,18 @@ WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `sk
 }
 ```
 
+### inn_preflight
+
+既存宿に対する非変更の事前検査。初回アクセスやエンジン差し替えの直後、編集セッションを開始する前に行う。 `inn_path` は必須。 `edit_id` を指定すると確定済み宿と既存の作業用宿を読み、作業用の状態を検査する。任意の `revision` は期待する現在のリビジョン。 `slot` (1〜100) を指定すると選択した手動保存点も読み取り検査する。
+
+```json
+{"version":1,"command":"inn_preflight","inn_path":"inn.json"}
+```
+
+成功時の `result` は `compatible:true`、`inn_format`、`save_version`（宿の版）、`max_read_version`、`revision`、`checkpoint`（なしならnull、あればformat/version）、`editing`、slot指定時は `snapshot`（slot/save_version）。不明な宿形式や中断版、破損データ、存在しない宿・作業用宿・保存点、revision不一致はerrorで拒否する。保存・スキン読み込み・シナリオ開始・移行は行わない。読み取り可能な構造と版の確認であり、シナリオ変更後の再開成功、別の旧版による書き込み互換、競合の不存在を保証しない。
+
+IWAは起動中にエンジン実体を差し替えない。帰宿または明示的な中断・編集確定/破棄、IWA終了後にエンジンを選び直して起動する。新しい接続は事前検査を行い、宿の状態を読み直す。保存に成功したか不明な通信は自動で再送しない。
+
 ### inn_get
 
 `inn_path` の宿を読み込みます。宿一覧や編成画面の初期表示、更新の競合後の読み直しに使えます。`supports_dismiss_adventurer` が `true` の場合、待機に戻す操作が使えます。

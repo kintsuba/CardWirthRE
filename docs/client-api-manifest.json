@@ -202,6 +202,11 @@
       "summary": "隊列・宿管理、複製・削除は不可逆操作に注意"
     },
     {
+      "command": "inn_preflight",
+      "stability": "core",
+      "summary": "既存宿・作業用宿・手動保存枠の読み取り専用互換検査。"
+    },
+    {
       "command": "inn_register_adventurer",
       "stability": "core",
       "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"

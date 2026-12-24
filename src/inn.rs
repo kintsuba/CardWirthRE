@@ -29,6 +29,49 @@ const ARCHIVE_WRITE_VERSION: u32 = 12;
 const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Read-only gate for a selected inn, optional edit workspace or manual save.
+pub(crate) fn preflight(request: &Value) -> Result<Value, String> {
+    let path = request["inn_path"].as_str().filter(|p| !p.is_empty()).ok_or("missing inn_path")?;
+    let (primary, _) = Inn::open(Path::new(path), None)?;
+    if !primary.exists() { return Err("inn does not exist".into()); }
+    let (inn, _) = if request.get("edit_id").is_some() {
+        Inn::open(&edit::route("inn_get", request)?, None)?
+    } else {
+        Inn::open(Path::new(path), None)?
+    };
+    let bytes = inn.original.as_ref().ok_or("inn does not exist")?;
+    let header: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let token = revision(bytes);
+    if request.get("revision").is_some() && request["revision"].as_str() != Some(token.as_str()) {
+        return Err("inn was changed by another session".into());
+    }
+    let checkpoint = if let Some(value) = inn.checkpoint() {
+        match value.get("format") {
+            Some(v) if matches!(v.as_str(), Some("classic" | "wsn")) =>
+                crate::wsn_checkpoint::inspect_checkpoint(value)?,
+            None => crate::scenario_runtime::inspect_next_checkpoint(value)?,
+            Some(v) if v.as_str() == Some("next") =>
+                crate::scenario_runtime::inspect_next_checkpoint(value)?,
+            _ => return Err("unsupported NEXT checkpoint version".into()),
+        }
+        json!({"format":value["format"].as_str().unwrap_or("next"), "version":value["version"]})
+    } else { Value::Null };
+    let mut response = json!({"compatible":true, "inn_format":FORMAT,
+        "save_version":header["version"], "max_read_version":VERSION, "revision":token,
+        "checkpoint":checkpoint, "editing":request.get("edit_id").is_some()});
+    if let Some(slot) = request.get("slot") {
+        let number = slot.as_u64().filter(|n| (1..=100).contains(n)).ok_or("slot must be an integer from 1 to 100")?;
+        let suffix = if number == 1 { ".manual-save".to_owned() } else { format!(".manual-save-{number:02}") };
+        let slot_path = primary.sibling(&suffix);
+        let slot_bytes = read_save(&slot_path)?.ok_or("inn snapshot does not exist")?;
+        let (_, checkpoint) = Inn::decode_save(&slot_path, &slot_bytes)?;
+        if checkpoint.is_some() { return Err("an inn snapshot must not contain a suspended adventure".into()); }
+        let slot_header: Value = serde_json::from_slice(&slot_bytes).map_err(|e| e.to_string())?;
+        response["snapshot"] = json!({"slot":number, "save_version":slot_header["version"]});
+    }
+    Ok(response)
+}
+
 pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     let path = Path::new(
         request["inn_path"]

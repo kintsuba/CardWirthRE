@@ -72,6 +72,28 @@ def run(root):
         assert denied.get("error_code") == "inn.conflict", denied
         assert inn.read_bytes() == before
         assert ok(p, "inn_get", inn_path=str(inn))["revision"] == added["revision"]
+        checked = ok(p, "inn_preflight", inn_path=str(inn), revision=added["revision"])
+        assert checked["compatible"] and checked["checkpoint"] is None and inn.read_bytes() == before
+        future = root / "future.json"
+        future.write_text(json.dumps(dict(json.loads(before), version=999)), encoding="utf8")
+        future_before = future.read_bytes()
+        assert request(p, "inn_preflight", inn_path=str(future)).get("error_code") == "inn.unsupported"
+        assert future.read_bytes() == future_before
+        assert request(p, "inn_preflight", inn_path=str(root/"missing.json")).get("error_code") == "inn.missing"
+        assert not (root/"missing.json").exists()
+        assert request(p, "inn_preflight", inn_path=str(inn), revision=created["revision"]).get("error_code") == "inn.conflict"
+        ok(p, "inn_save_snapshot", inn_path=str(inn), revision=added["revision"], slot=2, snapshot_revision=None)
+        snap = root / ("." + inn.name + ".manual-save-02")
+        slots_before = snap.read_bytes()
+        assert ok(p,"inn_preflight",inn_path=str(inn), slot=2)["snapshot"]["slot"] == 2
+        assert snap.read_bytes() == slots_before and inn.read_bytes() == before
+        edit_id = "a"*32
+        edited = ok(p,"inn_edit_begin",inn_path=str(inn),edit_id=edit_id,revision=added["revision"])
+        files = {f:f.read_bytes() for f in root.glob(".*.edit-*") if f.is_file()}
+        assert ok(p,"inn_preflight",inn_path=str(inn),edit_id=edit_id)["editing"]
+        assert all(f.read_bytes()==b for f,b in files.items()) and inn.read_bytes()==before
+        ok(p,"inn_edit_discard",inn_path=str(inn),edit_id=edit_id,revision=edited["revision"])
+
         catalog = ok(p, "list", directory=str(root), inn_path=str(inn))["scenarios"]
         assert {row["format"] for row in catalog} == {"Classic","NEXT"}
         for summary in (classic, nxt):
@@ -84,6 +106,19 @@ def run(root):
             assert mat == {"image":[]}, mat
             scene = ok(p, "choose", id=scene["choices"][0]["id"])
             assert scene["phase"] == "area"
+            suspended = ok(p, "suspend")
+            assert suspended["phase"] == "suspended"
+            saved = inn.read_bytes()
+            checked = ok(p, "inn_preflight", inn_path=str(inn))
+            assert checked["checkpoint"]["version"] in [1,2,3,4] and inn.read_bytes()==saved
+            bad = root / "bad-checkpoint.json"
+            bad_data = json.loads(saved)
+            bad_data["next_checkpoint"]["version"]=999
+            bad.write_text(json.dumps(bad_data),encoding="utf8")
+            bad_before = bad.read_bytes()
+            assert request(p, "inn_preflight", inn_path=str(bad)).get("error_code") == "adventure.save_version"
+            assert bad.read_bytes()==bad_before
+            assert ok(p, "resume", inn_path=str(inn))["phase"] == "area"
             done = ok(p, "click", id=1)
             assert done["finished"] is True, done
             assert ok(p, "inn_get", inn_path=str(inn))["members"][0]["name"] == "冒険者"

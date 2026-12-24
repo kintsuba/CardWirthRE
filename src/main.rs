@@ -1410,6 +1410,9 @@ fn handle(
     if req["command"].as_str() == Some("hello") {
         return protocol::hello(&req);
     }
+    if req["command"].as_str() == Some("inn_preflight") {
+        return inn::preflight(&req);
+    }
     if let Some(command) = req["command"].as_str() {
         if matches!(session.as_ref(), Some(Session::Area(active)) if active.is_skin_system())
             && matches!(command, "start" | "resume" | "suspend" | "save_adventure" | "skin_system_open" | "accept_defeat") {

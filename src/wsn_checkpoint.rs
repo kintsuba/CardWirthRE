@@ -225,10 +225,10 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
     inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
 }
 
-pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSession, Value), String> {
-    let value = inn
-        .checkpoint()
-        .ok_or("this inn has no saved area adventure")?;
+fn validate_version(value: &Value) -> Result<(), String> {
+    if !matches!(value["format"].as_str(), Some("classic" | "wsn")) {
+        return Err("unsupported area checkpoint version".into());
+    }
     let format = format(value);
     let version = value["version"].as_u64();
     if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
@@ -236,6 +236,21 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     {
         return Err("unsupported area checkpoint version".into());
     }
+    Ok(())
+}
+
+pub(crate) fn inspect_checkpoint(value: &Value) -> Result<(), String> {
+    validate_version(value)?;
+    serde_json::from_value::<Checkpoint>(value.clone())
+        .map(|_| ()).map_err(|error| format!("invalid area checkpoint: {error}"))
+}
+
+pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSession, Value), String> {
+    let value = inn
+        .checkpoint()
+        .ok_or("this inn has no saved area adventure")?;
+    validate_version(value)?;
+    let format = format(value);
     let mut saved: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid area checkpoint: {error}"))?;
     saved.inn_state.pin_skin_revision()?;
