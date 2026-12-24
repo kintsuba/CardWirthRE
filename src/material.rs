@@ -171,7 +171,23 @@ impl Drop for ArchiveAudioCache {
 /// by a scenario or an API request. Do not search other installations.
 const ROOT_ENV: &str = "CARDWIRTH_MATERIAL_ROOT";
 
+// A request owns its material context. Never change process environment
+// variables: a second inn, a preview or an import may use the same RE process.
+thread_local! {
+    static SKIN_MATERIAL_DIRS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+pub(crate) struct SkinMaterialScope(Vec<PathBuf>);
+impl SkinMaterialScope {
+    pub(crate) fn enter(selection: Option<&crate::skin::Selection>) -> Result<Self,String> {
+        let directories = selection.map(crate::skin::material_directories).transpose()?.unwrap_or_default();
+        Ok(Self(SKIN_MATERIAL_DIRS.with(|cell|cell.replace(directories))))
+    }
+}
+impl Drop for SkinMaterialScope {
+    fn drop(&mut self) { SKIN_MATERIAL_DIRS.with(|cell| { cell.replace(std::mem::take(&mut self.0)); }); }
+}
 struct MaterialRoots {
+    skin: Vec<PathBuf>,
     selected: Option<PathBuf>,
     bundled: Option<PathBuf>,
 }
@@ -179,6 +195,7 @@ struct MaterialRoots {
 impl MaterialRoots {
     fn configured() -> Self {
         Self {
+            skin: SKIN_MATERIAL_DIRS.with(|cell|cell.borrow().clone()),
             selected: std::env::var_os(ROOT_ENV)
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute()),
@@ -190,6 +207,23 @@ impl MaterialRoots {
 
     fn directories(&self, kind: MaterialKind) -> Vec<(PathBuf, PathBuf)> {
         let mut result = Vec::new();
+        // Skin and SkinBase precedence is per resource kind, after the
+        // scenario-local or owned-card material lookup in resolve_scenario_data.
+        let skin_subdirs: &[&str] = match kind {
+            MaterialKind::Image | MaterialKind::EffectScript | MaterialKind::TableWave => &["Table"],
+            MaterialKind::Music => &["Bgm","BgmAndSound"],
+            MaterialKind::Sound | MaterialKind::Wave => &["Sound","BgmAndSound"],
+        };
+        // Py checks Bgm/Sound, including its SkinBase fallback, before BgmAndSound.
+        for subdir in skin_subdirs {
+            for root in &self.skin {
+                if let Ok(directory) = root.join(subdir).canonicalize() {
+                    if directory.starts_with(root) && directory.is_dir() && !result.iter().any(|(_,d)|d == &directory) {
+                        result.push((root.clone(),directory));
+                    }
+                }
+            }
+        }
         if let Some(root) = self.selected.as_ref().and_then(|p| p.canonicalize().ok()) {
             let add = |result: &mut Vec<_>, base: &Path, relative: &str| {
                 if let Ok(directory) = base.join(relative).canonicalize() {
@@ -296,7 +330,7 @@ impl MaterialRoots {
             .ok_or("invalid material file name")?;
         let extension = validate_extension(path, kind)?;
         let mut candidates = Vec::new();
-        if !extension.is_empty() {
+        if !extension.is_empty() && (self.skin.is_empty() || relative || kind == MaterialKind::EffectScript) {
             candidates.push(file.to_owned());
         }
         if kind != MaterialKind::EffectScript {
@@ -313,7 +347,7 @@ impl MaterialRoots {
         // Keep the original four bundled system MIDI tracks as in IWA's prior
         // audio resolver; a scenario-local track still takes precedence.
         let mut directories = self.directories(kind);
-        if kind == MaterialKind::Music
+        if self.skin.is_empty() && kind == MaterialKind::Music
             && matches!(
                 file.to_ascii_lowercase().as_str(),
                 "defopen.mid" | "definn.mid" | "defbattle.mid" | "defover.mid"
@@ -561,6 +595,13 @@ pub(crate) fn read_shared_action_card_variants(id: i8) -> Option<(Vec<u8>, Vec<c
     };
     let roots = MaterialRoots::configured();
     let mut dirs = Vec::new();
+    for root in &roots.skin {
+        if let Ok(directory) = root.join("Resource/Image/Card").canonicalize() {
+            if directory.starts_with(root) && directory.is_dir() {
+                dirs.push(directory);
+            }
+        }
+    }
     if let Some(root) = roots.selected.and_then(|p| p.canonicalize().ok()) {
         for relative in [
             "Resource/Image/Card",
@@ -774,7 +815,7 @@ mod tests {
 
     #[test]
     fn built_in_solid_tables_are_exact_bounded_and_do_not_hide_other_missing_files() {
-        let roots = MaterialRoots { selected: None, bundled: None };
+        let roots = MaterialRoots { skin: Vec::new(), selected: None, bundled: None };
         for (name, shade) in [("Black.bmp", 0), ("wHiTe.PNG", 255)] {
             let image = roots.read_shared(name, MaterialKind::Image, 102).unwrap().unwrap();
             assert_eq!(image.extension, "bmp");
@@ -820,6 +861,7 @@ mod tests {
         fs::write(selected.join("Data/Midi/DefOpen.mid"), b"new").unwrap();
         fs::write(bundled.join("ClassicAudio/DefOpen.mid"), b"old").unwrap();
         let roots = MaterialRoots {
+            skin: Vec::new(),
             selected: Some(selected),
             bundled: Some(bundled),
         };

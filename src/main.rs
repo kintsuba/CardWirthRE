@@ -1373,6 +1373,21 @@ fn handle(
             req["inn_path"] = json!(inn::edit::route(if command == "list" { "inn_get" } else { command }, &req)?);
         }
     }
+    // Only active adventure requests inherit that adventure's root. An
+    // unrelated query or a new adventure starts from a cleared context.
+    let active_skin = if matches!(req["command"].as_str(), Some(
+        "scenario_material" | "effect_booster_image" | "numeric_snapshot" | "inspect_member" |
+        "set_battle_action" | "start_battle_round" | "escape_battle" | "equip_skill" | "unequip_skill" |
+        "use_skill" | "equip_item" | "unequip_item" | "use_item" | "open_camp" | "close_camp" |
+        "adventure_inventory" | "finish_skill_moves" | "ack_effect_booster_frame" | "ack_capture" |
+        "ack_wait" | "choose" | "click")) {
+        match session.as_ref() {
+            Some(Session::Area(active)) => active.inn_state.skin.as_ref(),
+            Some(Session::Next{session,..}) => session.selected_skin(),
+            None => None,
+        }
+    } else { None };
+    let _skin_scope = material::SkinMaterialScope::enter(active_skin)?;
     match req["command"].as_str() {
         Some("skin_list") => skin::list(),
         Some("list") => {
@@ -1593,7 +1608,7 @@ fn handle(
                     .filter(|s| !s.is_empty())
                     .ok_or("missing inn_path")?,
             );
-            let (inn, _) = inn::Inn::open(path, None)?;
+            let (inn, state) = inn::Inn::open(path, None)?;
             if command == "discard_adventure" {
                 let expected = req
                     .get("revision")
@@ -1607,6 +1622,7 @@ fn handle(
                 inn.discard_checkpoint(expected)?;
                 return Ok(json!({"adventure_discarded": true}));
             }
+            let _resume_scope = material::SkinMaterialScope::enter(state.skin.as_ref())?;
             let enable_visual_playback = req["visual_playback"] == true;
             // Older clients must not silently show bundled placeholder pixels
             // instead of captures from a newer checkpoint.
@@ -1753,6 +1769,7 @@ fn handle(
             } else {
                 (None, inn::InnState::new(money.unwrap_or(0)))
             };
+            let _start_scope = material::SkinMaterialScope::enter(inn_state.skin.as_ref())?;
             if let Some(name) = inn_name {
                 inn_state.name = Some(name.to_owned());
             }

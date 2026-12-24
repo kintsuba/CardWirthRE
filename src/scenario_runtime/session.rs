@@ -259,6 +259,10 @@ impl Session {
         !self.finished && self.inn.as_ref().is_some_and(|inn| inn.matches_path(path))
     }
 
+    pub(crate) fn selected_skin(&self) -> Option<&crate::skin::Selection> {
+        self.state.inn_state.skin.as_ref()
+    }
+
     pub fn inn_name(&self) -> Option<&str> {
         self.state.inn_state.name.as_deref()
     }

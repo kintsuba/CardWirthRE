@@ -493,6 +493,8 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
             }),
         Some(_) => return Err("include_managed_portraits must be a boolean".into()),
     };
+    // Preserve the selected identity even if the external skin is missing.
+    let _scope = crate::material::SkinMaterialScope::enter(state.skin.as_ref()).ok();
     let out = Output::build(&state, portrait_root)?;
     let mut report = Report::default();
     let restored = py::read(&out.files, &mut report, dst)?;

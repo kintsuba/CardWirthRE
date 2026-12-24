@@ -343,6 +343,31 @@ fn root() -> Option<PathBuf> {
         .filter(|p| p.is_absolute())
 }
 
+pub(crate) fn material_directories(selection: &Selection) -> Result<Vec<PathBuf>,String> {
+    selection.validate()?;
+    let Some(root) = root() else {
+        return if selection.id == "Classic" && selection.world == DEFAULT_TYPE { Ok(Vec::new()) }
+            else { Err("selected skin is not installed".into()) };
+    };
+    let dir = root.join(&selection.id);
+    if !dir.exists() && selection.id == "Classic" && selection.world == DEFAULT_TYPE {
+        return Ok(Vec::new());
+    }
+    plain(&root,true)?;
+    plain(&dir,true)?;
+    plain(&dir.join("Skin.xml"),false)?;
+    let canonical = dir.canonicalize().map_err(|e|e.to_string())?;
+    if !canonical.starts_with(root.canonicalize().map_err(|e|e.to_string())?) {
+        return Err("skin directory lies outside configured root".into());
+    }
+    let mut directories = vec![canonical];
+    if let Some(base) = root.parent().map(|p|p.join("SkinBase")).filter(|p|p.exists()) {
+        plain(&base,true)?;
+        directories.push(base.canonicalize().map_err(|e|e.to_string())?);
+    }
+    Ok(directories)
+}
+
 fn builtin() -> Definition {
     Definition {
         selection: Selection {
