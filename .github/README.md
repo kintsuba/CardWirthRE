@@ -18,7 +18,7 @@ CardWirthREはシナリオを読み込みJSONを出力するという、サー�
 
 現状kintsubaはWindows版として[IWA](https://github.com/kintsuba/IWA)の開発に注力しているため、スマホ版やブラウザ版のクライアントを作ってくださる方を募集しております。API仕様は以下を参照してください。  
 
-[クライアントAPIリファレンス](../docs/client-api.md)
+[クライアントAPIリファレンス（GitHub Pages）](https://kintsuba.github.io/CardWirthRE/api/) · [通信仕様の正本](../docs/client-api.md) · [互換方針](../docs/client-api-compatibility.md)
 
 ## 謝辞
 

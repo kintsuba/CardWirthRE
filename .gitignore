@@ -35,3 +35,13 @@ __pycache__/
 # Public documentation. Other Markdown files are local development notes.
 !/.github/README.md
 !/docs/client-api.md
+
+# Public API reference and GitHub Pages entry point.
+!/docs/client-api-compatibility.md
+!/docs/client-api-manifest.json
+!/docs/py-skins.md
+!/docs/.nojekyll
+!/docs/index.html
+!/docs/api/
+!/docs/api/index.html
+!/docs/api/protocol-v1.schema.json

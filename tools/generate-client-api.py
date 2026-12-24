@@ -123,13 +123,20 @@ def sections():
 
 def section_for(name):
     rows=sections()
+    token=r'(?<![a-z_])'+re.escape(name)+r'(?![a-z_])'
     for title,body in rows:
-        if re.search(r'(?<![a-z_])'+re.escape(name)+r'(?![a-z_])',title):
+        if re.search(token,title):
             return title,body
+    # Prefer a section explaining a concrete request over a general command
+    # list or the hello capability list, which mentions nearly every command.
+    example=r'"command"\s*:\s*"'+re.escape(name)+r'"'
+    matches=[(title,body) for title,body in rows if re.search(example,body)]
+    if matches:
+        return next((r for r in matches if r[0]!="その他のコマンドの最小要求例"),matches[0])
     for title,body in rows:
-        if re.search(r'(?<![a-z_])'+re.escape(name)+r'(?![a-z_])',body):
+        if title not in {"コマンド一覧","hello"} and re.search(token,body):
             return title,body
-    return ("通信の共通ルール","状態、エラー、フィールドの条件は共通仕様で確認してください。")
+    raise AssertionError(f"No documentation section for {name}")
 
 
 def dump(x):
@@ -166,7 +173,7 @@ def page(schema):
 {('<p>いずれか必須: '+esc(row.get("alternatives"))+'</p>') if "alternatives" in row else ""}
 {examples_html}<h3>応答</h3>{reply_html or '<p>共通応答形式: versionとresult、またはversionとerror。条件付き応答は詳細仕様を参照。</p>'}
 <details><summary>詳細仕様：{esc(title)}</summary><pre class="detail">{esc(body)}</pre></details>
-<p><a href="../client-api.md#{esc(slug)}">正本の詳細を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article>''')
+<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#{esc(slug)}">正本の詳細を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article>''')
     return '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardWirthRE API v1</title>
 <style>
 :root{color-scheme:dark;--bg:#121722;--panel:#1b2333;--text:#e5ebf4;--muted:#bdc7d4;--accent:#8dd7d1}
@@ -175,7 +182,7 @@ header{position:sticky;top:0;background:#1e2839;padding:1rem 1.5rem;z-index:2;di
 .layout{display:grid;grid-template-columns:17rem minmax(0,1fr);max-width:1500px;margin:auto}nav{position:sticky;top:4.5rem;max-height:calc(100vh - 5rem);overflow:auto;padding:1rem}nav a{display:block;padding:.25rem;font:14px monospace;text-decoration:none}main{min-width:0;padding:1.2rem;max-width:1050px}article{scroll-margin-top:7rem;background:var(--panel);padding:1.2rem;margin-bottom:1.1rem;border-radius:.6rem;border:1px solid #38465a}
 h2{font-size:1.2rem;margin:0;overflow-wrap:anywhere}h3{font-size:1rem}.badge{font-size:.75rem;border:1px solid;border-radius:.3rem;padding:.13rem .4rem}.core{color:#9fe1b0}.optional{color:#a9c8ff}.experimental{color:#f8cd8f}.quiet{color:var(--muted)}pre{overflow:auto;background:#111826;padding:.9rem;border-radius:.4rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem}pre.detail{font-family:inherit}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #3a485d}.sample{position:relative}.copy{float:right;margin:.5rem;cursor:pointer}details{margin:1rem 0}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}
 @media(max-width:760px){.layout{display:block}nav{position:static;max-height:16rem;border-bottom:1px solid #38465a}header{position:static}main{padding:.7rem}article{scroll-margin-top:1rem}}
-</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="安定性"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>ローカル子プロセスのUTF-8 JSON Lines API。HTTP APIではありません。先に <a href="#hello">hello</a> で接続確認し、<a href="#inn_preflight">inn_preflight</a> で宿の形式を確認してください。<a href="../client-api-compatibility.md">互換方針</a> · <a href="../client-api.md">通信仕様の正本</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンドmanifest</a></p>
+</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="安定性"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>ローカル子プロセスのUTF-8 JSON Lines API。HTTP APIではありません。先に <a href="#hello">hello</a> で接続確認し、<a href="#inn_preflight">inn_preflight</a> で宿の形式を確認してください。<a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api-compatibility.md">互換方針</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md">通信仕様の正本</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンドmanifest</a></p>
 <p class="quiet">型一覧と応答定義は基礎契約。条件・試験機能・ゲーム進行の詳細は正本を参照してください。</p>'''+''.join(cards)+'''</main></div>
 <script>
 const search=document.getElementById('search'), stability=document.getElementById('stability'), cards=[...document.querySelectorAll('article')], nav=[...document.querySelectorAll('[data-nav]')];
@@ -193,6 +200,11 @@ def main():
     parser.add_argument("--check",action="store_true")
     args=parser.parse_args()
     check_dispatch()
+    # Regression: a command's detail must not be confused with the handshake.
+    assert section_for("ack_wait")[0]=="シナリオの待機を表示する"
+    assert section_for("inn_edit_begin")[0]=="宿の手動編集セッション"
+    assert section_for("inspect_member")[0]=="冒険者と所持札の詳細"
+    assert all(section_for(row["command"])[0]!="hello" for row in ROWS if row["command"]!="hello")
     schema=make_schema()
     files={"protocol-v1.schema.json":dump(schema)+"\n","index.html":page(schema)}
     if args.check:
