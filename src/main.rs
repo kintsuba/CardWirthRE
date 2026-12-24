@@ -2316,6 +2316,22 @@ fn handle(
 }
 
 fn main() -> io::Result<()> {
+    // The Windows main thread's default stack is too small for nested NEXT
+    // capture/playback state transitions in debug builds. Keep one bounded
+    // protocol worker (matching the typical Unix main stack) without changing
+    // event, parser, frame or resource budgets.
+    match std::thread::Builder::new()
+        .name("cardwirth-protocol".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(run_protocol)?
+        .join()
+    {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+fn run_protocol() -> io::Result<()> {
     let mut output = io::stdout().lock();
     let mut session = None;
     let mut archive_audio = material::ArchiveAudioCache::default();
