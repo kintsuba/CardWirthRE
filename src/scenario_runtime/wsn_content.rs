@@ -289,6 +289,31 @@ fn resolve_card(
     read_card(doc.root_element(), Some(files), level, depth)
 }
 
+/// Parse a skin-owned card without inheriting the current scenario's XML links.
+pub(super) fn skin_action_selection(id:i8, level:u8)->Result<Option<CardSelection>,String>{
+    let Some(action)=crate::material::skin_action(id) else {return Ok(None);};
+    let doc=wsn::parse(&action.xml,"skin action")?;
+    let root=doc.root_element();
+    // Packages/area transitions need the separate skin-system event namespace.
+    // Do not resolve these through a coincidentally matching scenario ID.
+    for node in root.descendants().filter(|n|n.is_element()){
+        let tag=node.tag_name().name();
+        let kind=node.attribute("type").unwrap_or("");
+        if (matches!(tag,"Call"|"Link") && kind=="Package") ||
+            (tag=="Change" && kind=="Area") || tag=="Post" {
+            return Err("skin action event requires skin system area/package support".into());
+        }
+    }
+    let mut card=read_card(root,None,level,0)?.selection;
+    card.effect.check_supported()?;
+    // Action sound paths belong to the skin, not the scenario. Relative names
+    // resolve via the active material scope; silence remains silence.
+    for sound in [&mut card.effect.sound,&mut card.effect.effect_sound]{
+        if let Some(EffectSound::Path(path))=sound{*sound=Some(EffectSound::Shared(path.clone()));}
+    }
+    Ok(Some(card))
+}
+
 pub(super) fn read_card(
     root: Xml<'_, '_>,
     files: Option<&Files>,
@@ -331,6 +356,7 @@ pub(super) fn read_card(
     let uses = integer(use_limit.and_then(|node| node.text()), 0, "card uses")?.max(0) as u32;
     let mut attached = false;
     let (uses, limit, owner_enhancements) = match kind {
+        "ActionCard" => (Some(uses), Some(uses), [0; 3]),
         "SkillCard" => {
             let uses = u32::from(skill_use_limit(owner_level, level));
             (Some(uses), Some(uses), [0; 3])
@@ -495,7 +521,7 @@ pub(super) fn effect_attribute(value: &str) -> Option<EffectAttribute> {
         "Magic" => Some(EffectAttribute::Magic),
         "MagicalPhysic" => Some(EffectAttribute::MagicalPhysical),
         "PhysicalMagic" => Some(EffectAttribute::PhysicalMagic),
-        "" | "None" => Some(EffectAttribute::None),
+        "" | "None" | "Normal" => Some(EffectAttribute::None),
         _ => None,
     }
 }
@@ -552,7 +578,9 @@ pub(super) fn motions(
                     "Max" => CharacterMotion::FullDamage {
                         absorb: action == 2,
                     },
-                    "Fixed" => life_motion(action, value()?.max(1) as u32),
+                    "Fixed" => CharacterMotion::WsnResolvedLife {
+                        action, amount: value()?.max(1) as u32, ignore_defense: true,
+                    },
                     "Normal" | "LevelRatio" => CharacterMotion::WsnLifeRoll {
                         action,
                         amount: value()?.max(0) as u32,

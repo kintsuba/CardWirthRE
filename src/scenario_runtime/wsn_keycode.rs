@@ -75,6 +75,7 @@ impl WsnSelectedCard {
     }
 
     pub(super) fn action(id: i8) -> Self {
+        if let Some(action)=crate::material::skin_action(id){return Self::new(action.name,action.keycodes,Kind::Action);}
         let codes: &[_] = match id {
             -1 => &["ペナルティ"],
             0 => &["手札の交換"],

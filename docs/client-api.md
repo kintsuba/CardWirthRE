@@ -563,7 +563,7 @@ Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT
 ```
 
 新規宿は `inn_create` にオプション `skin_id` を渡せます。その場合はスキンのInitialCashが既定の共有資金になります。未指定なら以前の挙動を維持します。明示した `initial_shared_money` を優先します。
-選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。特殊型の遺伝・親の生成は未対応です。未知の定義名は拒否します。冒険開始時に選択中のMessagesのnumber_1_coupon / number_1_coupon_2を反映し、番号称号の取得・剥奪と中断復帰に連動します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlはこの段階では実行せず、原文を保持してPyに復元します。
+選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。特殊型の遺伝・親の生成は未対応です。未知の定義名は拒否します。冒険開始時に選択中のMessagesのnumber_1_coupon / number_1_coupon_2を反映し、番号称号の取得・剥奪と中断復帰に連動します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlはこの段階では実行せず、原文を保持してPyに復元します。選択スキンのResource/Xml/ActionCardの-1〜7をIDで読み、山札数・対象・実際の効果・キーコード・使用時イベントを反映します。独自のArea/Package/システム命令は未対応です。スキンのアクションカードの手札応答にはskin_action:true、descriptionと利用可能な画像（skin_image_base64、256KiB以下）を追加し、通常の数値詳細も定義から取得します。
 
 ### inn_create
 

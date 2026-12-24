@@ -493,7 +493,13 @@ impl SavedActivation {
                     state.wsn_files.as_deref(),
                 )?
                 .selection;
-                (card.effect, card.events.into_iter().next(), card.wsn)
+                let mut effect=card.effect;
+                if matches!(self.in_use_card.as_ref().map(|c|c.kind),Some(wsn_keycode::Kind::Action)){
+                    for sound in [&mut effect.sound,&mut effect.effect_sound]{
+                        if let Some(EffectSound::Path(path))=sound{*sound=Some(EffectSound::Shared(path.clone()));}
+                    }
+                }
+                (effect, card.events.into_iter().next(), card.wsn)
             }
             CheckpointCard::Wsn {
                 kind, data, origin, ..
@@ -804,6 +810,7 @@ impl EventState {
                 CharacterMotion::Heal(_)
                 | CharacterMotion::FullHeal
                 | CharacterMotion::WsnLifeRoll { action: 0, .. }
+                | CharacterMotion::WsnResolvedLife { action: 0, .. }
                 | CharacterMotion::LevelRatio { action: 0, .. } => status.hp() < status.max_hp(),
                 CharacterMotion::Summon(_) if card.wsn.is_some() => {
                     event_effect::can_apply_motion(&motion.motion, status)
@@ -856,7 +863,9 @@ impl EventState {
         }
         use wsn_keycode::Kind;
 
-        let kind = if matches!(battle_card, Some(BattleCard::Beast { .. })) {
+        let kind = if matches!(battle_card, Some(BattleCard::Action(_))) {
+            Kind::Action
+        } else if matches!(battle_card, Some(BattleCard::Beast { .. })) {
             Kind::Beast
         } else if card.skill {
             Kind::Skill
@@ -939,6 +948,7 @@ impl EventState {
     ) -> Option<CheckpointCard> {
         let card = card?;
         let source = match (actor, card) {
+            (_, BattleCard::Action(id)) => CardSource::Wsn { xml: crate::material::skin_action(*id)?.xml, depth: 0 },
             (Selected::Party(slot), BattleCard::Item { slot: index, .. }) => {
                 let item = self
                     .inn_state
@@ -998,7 +1008,6 @@ impl EventState {
                     normal => normal,
                 }
             }
-            (Selected::Party(_), BattleCard::Action(_)) => return None,
             (actor, BattleCard::Beast { slot: index, .. }) => self
                 .cast_state(actor)
                 .ok()?
@@ -1600,7 +1609,7 @@ impl CardEffect {
         })
     }
 
-    fn check_supported(&self) -> Result<(), String> {
+    pub(super) fn check_supported(&self) -> Result<(), String> {
         if self.target <= 4 && self.attribute.is_some() && self.check <= 2 && self.motions.is_some()
         {
             Ok(())

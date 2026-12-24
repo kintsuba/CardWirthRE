@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MaterialKind {
@@ -173,14 +174,77 @@ const ROOT_ENV: &str = "CARDWIRTH_MATERIAL_ROOT";
 
 // A request owns its material context. Never change process environment
 // variables: a second inn, a preview or an import may use the same RE process.
-thread_local! {
-    static SKIN_MATERIAL_DIRS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+#[derive(Clone)]
+pub(crate) struct SkinAction {
+    pub name: String,
+    pub description: String,
+    pub image_path: String,
+    pub xml: Rc<str>,
+    pub copies: usize,
+    pub keycodes: Vec<String>,
 }
-pub(crate) struct SkinMaterialScope(Vec<PathBuf>);
+#[derive(Default)]
+struct SkinMaterialContext {
+    directories: Vec<PathBuf>,
+    actions: BTreeMap<i8,SkinAction>,
+}
+thread_local! {
+    static SKIN_MATERIAL_DIRS: std::cell::RefCell<SkinMaterialContext> = std::cell::RefCell::new(SkinMaterialContext::default());
+}
+pub(crate) struct SkinMaterialScope(SkinMaterialContext);
+
+fn read_skin_actions(directories:&[PathBuf])->Result<BTreeMap<i8,SkinAction>,String>{
+    let mut actions=BTreeMap::new();
+    for root in directories {
+        let directory=match root.join("Resource/Xml/ActionCard").canonicalize(){
+            Ok(p) if p.starts_with(root) && p.is_dir()=>p,
+            Ok(_)=>return Err("skin action directory outside authorized root".into()),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>continue,
+            Err(e)=>return Err(e.to_string()),
+        };
+        let mut ids=std::collections::BTreeSet::new();
+        let mut total=0usize;
+        for entry in fs::read_dir(&directory).map_err(|e|e.to_string())?{
+            let path=entry.map_err(|e|e.to_string())?.path();
+            if !path.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("xml")){continue;}
+            let canonical=path.canonicalize().map_err(|e|e.to_string())?;
+            if !canonical.starts_with(&directory)||!canonical.is_file(){return Err("invalid skin action XML path".into());}
+            let mut xml=String::new();
+            File::open(canonical).and_then(|f|f.take(512*1024+1).read_to_string(&mut xml)).map_err(|e|e.to_string())?;
+            total=total.saturating_add(xml.len());
+            if xml.len()>512*1024||total>4*1024*1024{return Err("skin action XML limit exceeded".into());}
+            let doc=crate::wsn::parse(&xml,"skin action card")?;
+            let card=doc.root_element();
+            if !card.has_tag_name("ActionCard"){return Err("invalid skin ActionCard root".into());}
+            let props=crate::wsn::child(card,"Property").ok_or("missing skin action Property")?;
+            let text=|key|crate::wsn::text(props,key);
+            let id=text("Id").parse::<i8>().map_err(|_|"invalid skin action ID")?;
+            if !(-1..=7).contains(&id){return Err("unsupported skin action ID".into());}
+            if !ids.insert(id){return Err(format!("duplicate skin action ID {id}"));}
+            let copies=text("UseLimit").parse::<usize>().map_err(|_|"invalid skin action UseLimit")?;
+            if copies>1024{return Err("skin action distribution exceeds limit".into());}
+            let name=text("Name").to_owned();
+            if name.trim().is_empty(){return Err("empty skin action name".into());}
+            let image_path=crate::wsn::image_path(props);
+            if !image_path.is_empty(){normalized_path(&image_path)?;}
+            let keycodes=text("KeyCodes").replace("\\n","\n").lines().filter(|v|!v.is_empty()).map(str::to_owned).collect();
+            actions.entry(id).or_insert(SkinAction{name,description:text("Description").to_owned(),image_path,xml:xml.clone().into(),copies,keycodes});
+        }
+    }
+    Ok(actions)
+}
+
+pub(crate) fn skin_action(id:i8)->Option<SkinAction>{
+    SKIN_MATERIAL_DIRS.with(|cell|cell.borrow().actions.get(&id).cloned())
+}
+pub(crate) fn has_skin_actions()->bool {
+    SKIN_MATERIAL_DIRS.with(|cell|!cell.borrow().actions.is_empty())
+}
 impl SkinMaterialScope {
     pub(crate) fn enter(selection: Option<&crate::skin::Selection>) -> Result<Self,String> {
         let directories = selection.map(crate::skin::material_directories).transpose()?.unwrap_or_default();
-        Ok(Self(SKIN_MATERIAL_DIRS.with(|cell|cell.replace(directories))))
+        let actions=read_skin_actions(&directories)?;
+        Ok(Self(SKIN_MATERIAL_DIRS.with(|cell|cell.replace(SkinMaterialContext{directories,actions}))))
     }
 }
 impl Drop for SkinMaterialScope {
@@ -195,7 +259,7 @@ struct MaterialRoots {
 impl MaterialRoots {
     fn configured() -> Self {
         Self {
-            skin: SKIN_MATERIAL_DIRS.with(|cell|cell.borrow().clone()),
+            skin: SKIN_MATERIAL_DIRS.with(|cell|cell.borrow().directories.clone()),
             selected: std::env::var_os(ROOT_ENV)
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute()),
@@ -594,6 +658,27 @@ pub(crate) fn read_shared_action_card_variants(id: i8) -> Option<(Vec<u8>, Vec<c
         _ => return None,
     };
     let roots = MaterialRoots::configured();
+    if let Some(action)=skin_action(id).filter(|a|!a.image_path.is_empty()){
+        let path=normalized_path(&action.image_path).ok()?;
+        for root in &roots.skin {
+            let relative=Path::new(&path);
+            let stem=relative.with_extension("");
+            // A skin action points at an explicit path, not a scenario path.
+            for ext in MaterialKind::Image.extensions(){
+                let candidate=root.join(stem.with_extension(ext));
+                if let Ok(Some(data))=read_file(root,&candidate,MaterialKind::Image,crate::scenario::MAX_IMAGE_BYTES){
+                    let base=candidate.file_name()?.to_str()?;
+                    let directory=candidate.parent()?;
+                    let mut budget=crate::wsn_art::MAX_LAYER_BYTES.saturating_sub(data.bytes.len());
+                    let variants=crate::wsn_art::variants(base,&mut budget,|name,density|{
+                        let Some(high)=crate::wsn_art::scaled_path_for(name,density) else{return Ok(None);};
+                        Ok(read_file(root,&directory.join(high),MaterialKind::Image,crate::scenario::MAX_IMAGE_BYTES)?.map(|d|d.bytes))
+                    });
+                    return Some((data.bytes,variants));
+                }
+            }
+        }
+    }
     let mut dirs = Vec::new();
     for root in &roots.skin {
         if let Ok(directory) = root.join("Resource/Image/Card").canonicalize() {

@@ -365,6 +365,7 @@ pub(super) fn can_apply_motion(motion: &CharacterMotion, status: &MemberStatus) 
         || matches!(
             motion,
             CharacterMotion::WsnLifeRoll { action: 0, .. }
+                | CharacterMotion::WsnResolvedLife { action: 0, .. }
                 | CharacterMotion::Heal(_)
                 | CharacterMotion::FullHeal
                 | CharacterMotion::LevelRatio { action: 0, .. }
@@ -1143,6 +1144,7 @@ impl AttributedMotion {
             FullHeal => json!({"kind":"heal","mode":"full"}),
             FullDamage { absorb } => json!({"kind":if *absorb {"absorb"} else {"damage"}, "mode":"full"}),
             LevelRatio { action, amount } => json!({"kind":life_action(*action),"mode":"level_ratio","amount":amount}),
+            WsnResolvedLife { action, amount, .. } => json!({"kind":life_action(*action),"mode":"fixed","amount":amount}),
             WsnLifeRoll { action, amount, scale_by_level } => json!({"kind":life_action(*action),"mode":if *scale_by_level {"level_ratio"} else {"fixed_roll"},"amount":amount}),
             LevelRatioCondition { action, amount } => json!({"kind":"condition","mode":"level_ratio","action":action,"amount":amount}),
             Enhance(kind, value, turns) => json!({"kind":"enhance","enhancement": (["action","avoidance","resistance","defense"][*kind as usize]),"value":value,"turns":turns}),
@@ -1176,6 +1178,10 @@ impl AttributedMotion {
     ) -> Option<CharacterMotion> {
         use CharacterMotion::{Absorb, Damage, Enhance, FullDamage, Heal, LevelRatio, Status};
 
+        if let CharacterMotion::WsnResolvedLife { action, .. } = self.motion {
+            return (!profile.blocks_element(self.element) && !(resisted && action == 0))
+                .then(|| self.motion.clone());
+        }
         if let CharacterMotion::WsnLifeRoll {
             action,
             amount,
@@ -1200,7 +1206,9 @@ impl AttributedMotion {
             } else {
                 random_below(sides) + 1
             };
-            return Some(life_motion(action, (dice + remainder).max(1)));
+            return Some(CharacterMotion::WsnResolvedLife {
+                action, amount: (dice + remainder).max(1), ignore_defense: false,
+            });
         }
         let motion = match self.motion.clone() {
             LevelRatio { action, amount } => {
@@ -1286,6 +1294,11 @@ pub(super) enum CharacterMotion {
         action: u8,
         amount: u32,
     },
+    WsnResolvedLife {
+        action: u8,
+        amount: u32,
+        ignore_defense: bool,
+    },
     WsnLifeRoll {
         action: u8,
         amount: u32,
@@ -1317,6 +1330,16 @@ impl CharacterMotion {
     ) -> (bool, u32) {
         let changed = match self {
             Self::Heal(amount) => status.heal(amount) > 0,
+            Self::WsnResolvedLife { action, amount, ignore_defense } => {
+                if action == 0 {
+                    status.heal_fixed(amount) > 0
+                } else {
+                    let damage = status.damage_fixed_with_defense(
+                        amount, if ignore_defense { 0.0 } else { defense }, resisted,
+                    );
+                    return (damage > 0, if action == 2 { damage } else { 0 });
+                }
+            }
             Self::FullHeal => {
                 let changed = status.hp() < status.max_hp();
                 status.full_heal();
@@ -1714,6 +1737,7 @@ impl EventState {
                         | CharacterMotion::Absorb(_)
                         | CharacterMotion::FullDamage { .. }
                         | CharacterMotion::WsnLifeRoll { action: 1 | 2, .. }
+                        | CharacterMotion::WsnResolvedLife { action: 1 | 2, .. }
                         | CharacterMotion::LevelRatio { action: 1 | 2, .. }
                 )
             });

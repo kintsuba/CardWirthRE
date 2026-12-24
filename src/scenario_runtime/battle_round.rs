@@ -651,13 +651,15 @@ impl Session {
         if !active(&state.status[slot]) || state.fighter_reversed(Selected::Party(slot as u8)) {
             return Err("member cannot act".into());
         }
-        if let BattleCard::Action(_) = card {
-            match (state.battle_card_target(slot, &card)?, target) {
+        if let BattleCard::Action(id) = card {
+            if let Some(selection) = wsn_content::skin_action_selection(id,state.status[slot].level)? {
+                state.card_targets(Selected::Party(slot as u8),&selection.effect,target)?;
+            } else { match (state.battle_card_target(slot, &card)?, target) {
                 ("enemy", Some(Selected::Enemy(id)))
                     if state.living_enemies(&battle)?.contains(&id) => {}
                 ("none", None) => {}
                 _ => return Err("invalid battle target".into()),
-            }
+            } }
         } else {
             let selection = state.party_battle_card(slot, &card)?;
             state
@@ -1055,6 +1057,7 @@ impl EventState {
     }
 
     fn battle_card_target(&self, slot: usize, card: &BattleCard) -> Result<&'static str, String> {
+        if let BattleCard::Action(id)=card {if let Some(selection)=wsn_content::skin_action_selection(*id,self.status[slot].level)? {return selection.effect.target(true);}}
         match card {
             BattleCard::Action(1..=4) => Ok("enemy"),
             BattleCard::Action(-1 | 0 | 5 | 6) => Ok("none"),
@@ -1077,6 +1080,21 @@ impl EventState {
 
     fn battle_card_view(&self, member: usize, card: &BattleCard) -> Value {
         let mut view = card.view();
+        if let BattleCard::Action(id)=card {
+            if let Some(action)=crate::material::skin_action(*id){
+                view["skin_action"]=json!(true);
+                view["name"]=json!(action.name);
+                view["description"]=json!(action.description);
+                if let Some((image,_))=crate::material::read_shared_action_card_variants(*id).filter(|(bytes,_)|bytes.len()<=256*1024){
+                    view["skin_image_base64"]=json!(crate::material::encode_base64(&image));
+                }
+                if let Ok(Some(selection))=wsn_content::skin_action_selection(*id,self.status[member].level){
+                    if let Ok(target)=selection.effect.target(true){view["target"]=json!(target);}
+                    if crate::numeric_display(){view["numeric_details"]=selection.effect.numeric_view();}
+                }
+                return view;
+            }
+        }
         if crate::numeric_display() {
             let numeric = match card {
                 BattleCard::Action(id @ 1..=4) => {
@@ -1330,7 +1348,7 @@ impl EventState {
             .map(|(slot, (deck, status))| {
                 (active(status)
                     && !(self.classic && self.inn_state.party.member_reversed(slot as u8)))
-                .then(|| auto_order(deck, &enemies, Selected::Enemy))
+                .then(|| auto_order(deck, &enemies, Selected::Enemy, Selected::Party(slot as u8)))
                 .flatten()
             })
             .collect();
@@ -1418,9 +1436,9 @@ impl EventState {
             cast.draw();
         }
         let fallback = if matches!(actor, Selected::Enemy(_)) {
-            auto_order(&cast.deck, living_party, |slot| Selected::Party(slot as u8))
+            auto_order(&cast.deck, living_party, |slot| Selected::Party(slot as u8), actor)
         } else {
-            auto_order(&cast.deck, enemies, Selected::Enemy)
+            auto_order(&cast.deck, enemies, Selected::Enemy, actor)
         };
         let equipped: Vec<_> = cast
             .deck
@@ -1476,7 +1494,12 @@ impl EventState {
 
     fn apply_action_bonuses(&mut self, action: &QueuedAction) -> Result<(), String> {
         let bonuses = match action.card {
-            BattleCard::Action(id) => BattleCard::action_bonus(id),
+            BattleCard::Action(id) => {
+                let level=self.card_status(action.actor)?.level;
+                if let Some(card)=wsn_content::skin_action_selection(id,level)? {
+                    Some(card.effect.enhancements)
+                } else { BattleCard::action_bonus(id) }
+            },
             BattleCard::Item { .. } | BattleCard::Skill { .. } => match action.actor {
                 Selected::Party(slot) => self
                     .party_battle_card(usize::from(slot), &action.card)
@@ -1848,6 +1871,18 @@ impl EventState {
         } else if let Selected::Party(slot) = action.actor {
             self.battle_round.orders[usize::from(slot)] = None;
         }
+        if let BattleCard::Action(id)=card {
+            let actor_level=self.card_status(action.actor)?.level;
+            if let Some(selection)=wsn_content::skin_action_selection(*id,actor_level)?{
+                let Ok(targets)=self.card_targets(action.actor,&selection.effect,action.target) else{return Ok(None);};
+                let (_, deck)=self.fighter_mut(action.actor)?;
+                if *id != 0 {
+                    let used=deck.hand.remove(action.index);
+                    if *id>0{deck.talon.insert(0,used);}
+                }
+                return self.begin_card(action.actor,selection,targets,log,None,Some(card)).map(Some);
+            }
+        }
         let used = if let BattleCard::Action(id) = card {
             Some(WsnSelectedCard::action(*id).held(action.actor, Some(card)))
         } else {
@@ -2031,7 +2066,30 @@ fn auto_order(
     deck: &BattleDeck,
     targets: &[usize],
     fighter: impl Fn(usize) -> Selected,
+    actor: Selected,
 ) -> Option<Order> {
+    if crate::material::has_skin_actions() {
+        // Preserve the old automatic-order preference for offensive cards,
+        // but honor a skin card's actual target when selecting an action.
+        for range in [1i8..=3,4..=6,0..=0,-1..=-1,7..=7]{
+            for (index,card) in deck.hand.iter().enumerate(){
+                let BattleCard::Action(id)=card else{continue;};
+                if !range.contains(id){continue;}
+                let target = if let Ok(Some(card))=wsn_content::skin_action_selection(*id,1){
+                    card.effect.target(true).ok()
+                } else if crate::material::skin_action(*id).is_some(){None}
+                else if (1..=4).contains(id){Some("enemy")} else if *id!=7 {Some("none")} else {None};
+                let chosen=match target {
+                    Some("none")=>None,
+                    Some("ally")=>Some(actor),
+                    Some("enemy"|"either") if !targets.is_empty()=>Some(fighter(targets[random_below(targets.len() as u32) as usize])),
+                    _=>continue,
+                };
+                return Some(Order{hand_index:index,target:chosen});
+            }
+        }
+        return None;
+    }
     if !targets.is_empty() {
         if let Some(hand_index) = deck
             .hand
@@ -2117,7 +2175,7 @@ impl BattleCard {
 
     fn view(&self) -> Value {
         match self {
-            Self::Action(id) => json!({"kind": "action", "id": id, "name": Self::action_name(*id)}),
+            Self::Action(id) => json!({"kind": "action", "id": id, "name": crate::material::skin_action(*id).map_or_else(|| Self::action_name(*id).to_owned(),|card|card.name)}),
             Self::Item { slot, name } => {
                 json!({"kind": "item", "slot": slot, "name": name.as_ref()})
             }
@@ -2231,10 +2289,9 @@ impl BattleDeck {
         // SkinBase action-card distribution. Exchange is always available in the hand.
         self.talon = skills;
         for (index, count) in [40, 15, 5, 10, 15, 15, 5].into_iter().enumerate() {
-            self.talon.extend(std::iter::repeat_n(
-                BattleCard::Action((index + 1) as i8),
-                count,
-            ));
+            let id=(index+1) as i8;
+            let count=crate::material::skin_action(id).map_or(count,|card|card.copies);
+            self.talon.extend(std::iter::repeat_n(BattleCard::Action(id),count));
         }
         self.draw(level, items);
     }
