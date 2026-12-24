@@ -69,6 +69,18 @@ SUITES = (
     "script_wait",
     "keyboard_progress",
     "scenario_import",
+    "skin_metadata",
+    "skin_registration",
+    "skin_slot_coupons",
+    "skin_materials",
+    "skin_action_cards",
+    "skin_system",
+    "skin_vocation",
+    "skin_growth",
+    "skin_genealogy",
+    "skin_import",
+    "skin_aging",
+    "skin_scenario_type",
 )
 
 

@@ -79,7 +79,7 @@ pub(crate) struct Registration {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Profile {
     sex: String,
-    age: String,
+    pub(super) age: String,
     aptitude: String,
     traits: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

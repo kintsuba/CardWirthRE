@@ -35,7 +35,7 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
-fn scan(directory: Option<&Path>, mut summaries: Vec<PathBuf>, party: Option<&event::Party>) -> Result<Value, String> {
+fn scan(directory: Option<&Path>, mut summaries: Vec<PathBuf>, inn: Option<&inn::InnState>) -> Result<Value, String> {
     let mut pending = directory.map(|directory| fs::read_dir(directory).map_err(|e| e.to_string()))
         .transpose()?.into_iter().collect::<Vec<_>>();
     while let Some(entries) = pending.pop() {
@@ -66,9 +66,14 @@ fn scan(directory: Option<&Path>, mut summaries: Vec<PathBuf>, party: Option<&ev
                 let mut item = json!({"path":path,"title":summary.title, "start_area":summary.start_area, "format":format,
                     "description":summary.description, "author":summary.author,
                     "level_min":level_min, "level_max":level_max, "has_image":summary.has_image});
-                if let Some(party) = party {
+                if let Some(kind) = &summary.skin_type { item["skin_type"] = json!(kind); }
+                if let Some(name) = &summary.skin_name { item["skin_name"] = json!(name); }
+                if let Some(inn) = inn {
+                    let party = &inn.party;
+                    let type_matches = summary.skin_matches(inn.skin.as_ref());
+                    if summary.skin_type.is_some() { item["skin_type_matches"] = json!(type_matches); }
                     item["requires_coupons"] = json!(!summary.required_coupons.is_empty() && summary.required_coupon_count > 0);
-                    item["requirements_met"] = json!(summary.requirements_met(party.members.iter().flatten()
+                    item["requirements_met"] = json!(type_matches && summary.requirements_met(party.members.iter().flatten()
                         .flat_map(|member| member.coupons.keys().map(String::as_str))));
                 }
                 item
@@ -1447,7 +1452,7 @@ fn handle(
             let files = wsn::Files::open_skin(selection)?;
             let location = files.path().to_owned();
             let summary = scenario::Summary { title: definition.name.clone(), description: String::new(), author: definition.author.clone(), level_range: None,
-                required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
+                skin_type: None, skin_name: None, required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
                 format: Format::Wsn, next_variables: Ok(Default::default()), flags: Ok(Default::default()), steps: Ok(Default::default()) };
             let _skin = material::SkinMaterialScope::enter(Some(selection))?;
             let mut opened = open_event(&location, summary, Some(files), state, Some(inn),
@@ -1482,7 +1487,7 @@ fn handle(
                 if !inn.exists() { return Err("inn does not exist".to_owned()); }
                 Ok(state)
             }).transpose()?;
-            scan(directory, additional, inn.as_ref().map(|state| &state.party))
+            scan(directory, additional, inn.as_ref())
         },
         Some("export_py_inn") => inn::migration::export::handle(&req),
         Some("inspect_next_transfer_inn") => {
@@ -1636,6 +1641,7 @@ fn handle(
             | "inn_reorder"
             | "inn_duplicate"
             | "inn_delete"
+            | "inn_grow_adventurer"
             | "inn_register_adventurer"
             | "inn_dismiss_adventurer"
             | "inn_dissolve_party"
@@ -1654,6 +1660,7 @@ fn handle(
                     | "inn_park_party"
                     | "inn_save_snapshot"
                     | "inn_set_skin"
+                    | "inn_grow_adventurer"
             ) {
                 if let Some(path) = req["inn_path"].as_str().map(Path::new) {
                     if adventuring_inn(session.as_ref(), path) {
@@ -1664,6 +1671,7 @@ fn handle(
                             "inn_save_snapshot" => {
                                 "cannot save an inn snapshot during an active adventure"
                             }
+                            "inn_grow_adventurer" => "cannot age an adventurer during an active adventure",
                             "inn_set_skin" => "cannot change skin during an active adventure",
                             "inn_switch_party" | "inn_park_party" => {
                                 "cannot switch party during an active adventure"
@@ -1847,6 +1855,9 @@ fn handle(
             } else {
                 (None, inn::InnState::new(money.unwrap_or(0)))
             };
+            if command == "start" && !summary.skin_matches(inn_state.skin.as_ref()) {
+                return Err("scenario skin type does not match the selected inn".into());
+            }
             let _start_scope = material::SkinMaterialScope::enter(inn_state.skin.as_ref())?;
             if let Some(name) = inn_name {
                 inn_state.name = Some(name.to_owned());

@@ -55,6 +55,8 @@ pub struct Summary {
     pub author: String,
     pub level_range: Option<(u32, u32)>,
     pub has_image: bool,
+    pub(crate) skin_type: Option<String>,
+    pub(crate) skin_name: Option<String>,
     pub(crate) required_coupons: Vec<String>,
     pub(crate) required_coupon_count: i32,
     pub start_area: i32,
@@ -65,6 +67,15 @@ pub struct Summary {
 }
 
 impl Summary {
+    // An authored WSN Type can disambiguate worlds. Untyped Classic/NEXT/WSN
+    // remain selectable, and old implicit inns retain their original behavior.
+    pub(crate) fn skin_matches(&self, selection: Option<&crate::skin::Selection>) -> bool {
+        match (self.skin_type.as_deref(), selection) {
+            (Some(required), Some(skin)) => required == skin.world,
+            _ => true,
+        }
+    }
+
     /// Reboot counts each listed condition at most once across the whole party,
     /// irrespective of the value of the coupon or the number of members holding it.
     pub(crate) fn requirements_met<'a>(&self, coupons: impl IntoIterator<Item = &'a str>) -> bool {
@@ -176,6 +187,8 @@ fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
         description: summary_text(description).replace("\\n", "\n"),
         author: summary_text(author),
         level_range,
+        skin_type: None,
+        skin_name: None,
         required_coupons,
         required_coupon_count,
         has_image: !image.is_empty() && image.len() <= MAX_IMAGE_BYTES,

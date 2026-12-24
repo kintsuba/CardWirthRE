@@ -580,6 +580,8 @@ pub(crate) fn inspect_files(files: &Files) -> Result<Summary, String> {
         description: display_text(text(property, "Description")),
         author: text(property, "Author").to_owned(),
         level_range,
+        skin_type: child(property, "Type").and_then(|node|node.text()).map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned),
+        skin_name: child(property, "Type").and_then(|node|node.attribute("skinname")).map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned),
         required_coupons,
         required_coupon_count,
         has_image,

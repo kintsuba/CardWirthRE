@@ -1,4 +1,5 @@
 mod adventurer;
+mod aging;
 mod genealogy;
 pub(crate) mod edit;
 pub(crate) mod migration;
@@ -260,6 +261,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             state.adventurers.push(member);
             state.last_adventurer_id = id;
         }
+        "inn_grow_adventurer" => aging::grow(&mut state, request, path)?,
         "inn_enlist_adventurer" => {
             let id = request["adventurer_id"]
                 .as_u64()
@@ -371,7 +373,14 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
     if let Some(skin) = &state.skin {
         view["skin"] = crate::skin::view(skin);
         if view["skin"]["available"] == true {
-            if let Ok(Some(definition)) = state.skin_definition() { view["skin"]["parent_candidates"] = genealogy::candidates(state,definition); }
+            if let Ok(Some(definition)) = state.skin_definition() {
+                view["skin"]["parent_candidates"] = genealogy::candidates(state,definition);
+                if let Some(adventurers) = view["adventurers"].as_array_mut() {
+                    for (member, entry) in state.adventurers.iter().zip(adventurers) {
+                        if let Some(progress) = aging::progress(member, definition) { entry["age_progression"] = progress; }
+                    }
+                }
+            }
             match crate::skin_variables::SkinVariables::load(skin, state.skin_variables_xml.as_deref()) {
                 Ok(Some(variables)) => view["skin"]["system_variables"] = json!({"key": variables.key, "values": variables.values()}),
                 Ok(None) => {},
