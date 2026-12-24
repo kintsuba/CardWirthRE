@@ -1,0 +1,370 @@
+{
+  "protocol": 1,
+  "commands": [
+    {
+      "command": "accept_defeat",
+      "stability": "core",
+      "summary": "冒険中の戦闘・敗北処理"
+    },
+    {
+      "command": "ack_capture",
+      "stability": "experimental",
+      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない"
+    },
+    {
+      "command": "ack_effect_booster_frame",
+      "stability": "experimental",
+      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない"
+    },
+    {
+      "command": "ack_wait",
+      "stability": "experimental",
+      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない"
+    },
+    {
+      "command": "adventure_inventory",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "choose",
+      "stability": "core",
+      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る"
+    },
+    {
+      "command": "click",
+      "stability": "core",
+      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る"
+    },
+    {
+      "command": "close_camp",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "discard_adventure",
+      "stability": "optional",
+      "summary": "中断データ。対応形式とセッション状態の確認が必要"
+    },
+    {
+      "command": "effect_booster_image",
+      "stability": "experimental",
+      "summary": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない"
+    },
+    {
+      "command": "equip_item",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "equip_skill",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "escape_battle",
+      "stability": "core",
+      "summary": "冒険中の戦闘・敗北処理"
+    },
+    {
+      "command": "export_next_transfer_inn",
+      "stability": "optional",
+      "summary": "外部ファイル検査・別保存先への入出力"
+    },
+    {
+      "command": "export_py_inn",
+      "stability": "optional",
+      "summary": "外部ファイル検査・別保存先への入出力"
+    },
+    {
+      "command": "finish_skill_moves",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "import_inn",
+      "stability": "optional",
+      "summary": "外部ファイル検査・別保存先への入出力"
+    },
+    {
+      "command": "import_scenario",
+      "stability": "optional",
+      "summary": "外部ファイル検査・別保存先への入出力"
+    },
+    {
+      "command": "import_skin",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "inn_add_member",
+      "stability": "core",
+      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"
+    },
+    {
+      "command": "inn_album",
+      "stability": "optional",
+      "summary": "所有カード・金額の参照/更新"
+    },
+    {
+      "command": "inn_create",
+      "stability": "core",
+      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"
+    },
+    {
+      "command": "inn_delete",
+      "stability": "optional",
+      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意"
+    },
+    {
+      "command": "inn_dismiss_adventurer",
+      "stability": "core",
+      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"
+    },
+    {
+      "command": "inn_dissolve_party",
+      "stability": "optional",
+      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意"
+    },
+    {
+      "command": "inn_duplicate",
+      "stability": "optional",
+      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意"
+    },
+    {
+      "command": "inn_edit_begin",
+      "stability": "optional",
+      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision"
+    },
+    {
+      "command": "inn_edit_commit",
+      "stability": "optional",
+      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision"
+    },
+    {
+      "command": "inn_edit_discard",
+      "stability": "optional",
+      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision"
+    },
+    {
+      "command": "inn_edit_status",
+      "stability": "optional",
+      "summary": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision"
+    },
+    {
+      "command": "inn_enlist_adventurer",
+      "stability": "core",
+      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"
+    },
+    {
+      "command": "inn_get",
+      "stability": "core",
+      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"
+    },
+    {
+      "command": "inn_grow_adventurer",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "inn_inspect_member",
+      "stability": "optional",
+      "summary": "所有カード・金額の参照/更新"
+    },
+    {
+      "command": "inn_inventory",
+      "stability": "optional",
+      "summary": "所有カード・金額の参照/更新"
+    },
+    {
+      "command": "inn_move_card",
+      "stability": "optional",
+      "summary": "所有カード・金額の参照/更新"
+    },
+    {
+      "command": "inn_move_cards",
+      "stability": "optional",
+      "summary": "所有カード・金額の参照/更新"
+    },
+    {
+      "command": "inn_move_storage_cards",
+      "stability": "optional",
+      "summary": "所有カード・金額の参照/更新"
+    },
+    {
+      "command": "inn_park_party",
+      "stability": "optional",
+      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意"
+    },
+    {
+      "command": "inn_register_adventurer",
+      "stability": "core",
+      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"
+    },
+    {
+      "command": "inn_reorder",
+      "stability": "core",
+      "summary": "宿作成・編成・参照。更新はrevisionによる競合検査"
+    },
+    {
+      "command": "inn_restore_snapshot",
+      "stability": "optional",
+      "summary": "保存点管理、復元は別の宿"
+    },
+    {
+      "command": "inn_save_snapshot",
+      "stability": "optional",
+      "summary": "保存点管理、復元は別の宿"
+    },
+    {
+      "command": "inn_set_party_money",
+      "stability": "optional",
+      "summary": "所有カード・金額の参照/更新"
+    },
+    {
+      "command": "inn_set_skin",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "inn_snapshot_list",
+      "stability": "optional",
+      "summary": "保存点管理、復元は別の宿"
+    },
+    {
+      "command": "inn_snapshot_status",
+      "stability": "optional",
+      "summary": "保存点管理、復元は別の宿"
+    },
+    {
+      "command": "inn_switch_party",
+      "stability": "optional",
+      "summary": "隊列・宿管理、複製・削除は不可逆操作に注意"
+    },
+    {
+      "command": "inspect_inn_import",
+      "stability": "optional",
+      "summary": "外部ファイル検査・別保存先への入出力"
+    },
+    {
+      "command": "inspect_member",
+      "stability": "optional",
+      "summary": "表示・検証用、previewは宿を伴わない"
+    },
+    {
+      "command": "inspect_next_transfer_inn",
+      "stability": "optional",
+      "summary": "外部ファイル検査・別保存先への入出力"
+    },
+    {
+      "command": "inspect_scenario_import",
+      "stability": "optional",
+      "summary": "外部ファイル検査・別保存先への入出力"
+    },
+    {
+      "command": "inspect_skin_import",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "list",
+      "stability": "core",
+      "summary": "一覧・画像の読み出し、宿指定時は受注条件も判定"
+    },
+    {
+      "command": "numeric_snapshot",
+      "stability": "optional",
+      "summary": "表示・検証用、previewは宿を伴わない"
+    },
+    {
+      "command": "open_camp",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "preview",
+      "stability": "optional",
+      "summary": "表示・検証用、previewは宿を伴わない"
+    },
+    {
+      "command": "resume",
+      "stability": "optional",
+      "summary": "中断データ。対応形式とセッション状態の確認が必要"
+    },
+    {
+      "command": "save_adventure",
+      "stability": "optional",
+      "summary": "中断データ。対応形式とセッション状態の確認が必要"
+    },
+    {
+      "command": "scenario_image",
+      "stability": "core",
+      "summary": "一覧・画像の読み出し、宿指定時は受注条件も判定"
+    },
+    {
+      "command": "scenario_material",
+      "stability": "core",
+      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る"
+    },
+    {
+      "command": "set_battle_action",
+      "stability": "core",
+      "summary": "冒険中の戦闘・敗北処理"
+    },
+    {
+      "command": "skin_list",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "skin_system_cancel",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "skin_system_close",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "skin_system_open",
+      "stability": "experimental",
+      "summary": "Pyスキン固有。定義・宿・システムエリア状態に依存"
+    },
+    {
+      "command": "start",
+      "stability": "core",
+      "summary": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る"
+    },
+    {
+      "command": "start_battle_round",
+      "stability": "core",
+      "summary": "冒険中の戦闘・敗北処理"
+    },
+    {
+      "command": "suspend",
+      "stability": "optional",
+      "summary": "中断データ。対応形式とセッション状態の確認が必要"
+    },
+    {
+      "command": "unequip_item",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "unequip_skill",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "use_item",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    },
+    {
+      "command": "use_skill",
+      "stability": "optional",
+      "summary": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別"
+    }
+  ]
+}
