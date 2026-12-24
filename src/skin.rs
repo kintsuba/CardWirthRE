@@ -335,6 +335,8 @@ fn valid_id(id: &str) -> bool {
         && id.len() <= 255
         && id != "."
         && id != ".."
+        && !crate::scenario_import::is_stage_name(std::ffi::OsStr::new(id))
+        && !id.eq_ignore_ascii_case("SkinBase")
         && !id.chars().any(|c| {
             c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         })
@@ -357,7 +359,7 @@ fn plain(path: &Path, dir: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn root() -> Option<PathBuf> {
+pub(crate) fn root() -> Option<PathBuf> {
     std::env::var_os("CARDWIRTH_SKIN_ROOT")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -464,7 +466,7 @@ pub(crate) fn read_skin_xml(path: &Path) -> Result<String, String> {
     Ok(xml)
 }
 
-fn parse(id: &str, xml: &str) -> Result<Definition, String> {
+pub(crate) fn parse(id: &str, xml: &str) -> Result<Definition, String> {
     let document = roxmltree::Document::parse(xml).map_err(|e| format!("invalid Skin.xml: {e}"))?;
     let skin = document.root_element();
     if !skin.has_tag_name("Skin") {
@@ -525,6 +527,7 @@ pub fn list() -> Result<Value, String> {
         plain(&root, true)?;
         for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
+            if crate::scenario_import::is_stage_name(&entry.file_name()) { continue; }
             let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };

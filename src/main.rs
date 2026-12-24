@@ -1435,6 +1435,7 @@ fn handle(
     let _skin_scope = material::SkinMaterialScope::enter(active_skin)?;
     match req["command"].as_str() {
         Some("skin_list") => skin::list(),
+        Some(command @ ("inspect_skin_import" | "import_skin")) => scenario_import::handle_skin(command, &req),
         Some("skin_system_open") => {
             let path = Path::new(req["inn_path"].as_str().ok_or("missing inn_path")?);
             if adventuring_inn(session.as_ref(), path) { return Err("cannot open skin system during an adventure".into()); }

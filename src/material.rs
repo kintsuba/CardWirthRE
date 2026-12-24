@@ -194,7 +194,7 @@ thread_local! {
 }
 pub(crate) struct SkinMaterialScope(SkinMaterialContext);
 
-fn read_skin_actions(directories:&[PathBuf])->Result<BTreeMap<i8,SkinAction>,String>{
+pub(crate) fn read_skin_actions(directories:&[PathBuf])->Result<BTreeMap<i8,SkinAction>,String>{
     let mut actions=BTreeMap::new();
     for root in directories {
         let directory=match root.join("Resource/Xml/ActionCard").canonicalize(){

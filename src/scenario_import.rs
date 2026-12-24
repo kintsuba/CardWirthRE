@@ -849,6 +849,99 @@ fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
     ))
 }
 
+/// Import a single user-selected local Py skin. Reuse the scenario import's
+/// bounded unpacker, private staging directory and atomic no-replace publish;
+/// the package is data only and is never executed.
+pub(crate) fn handle_skin(command: &str, request: &Value) -> ImportResult<Value> {
+    let requested = requested_path(request, "path")?;
+    checked_metadata(requested)?;
+    let (source, kind) = if requested.is_dir() {
+        (canonical(requested)?, SourceKind::Directory)
+    } else if has_name(requested, "Skin.xml") {
+        (canonical(requested.parent().ok_or("missing skin directory")?)?, SourceKind::Directory)
+    } else if is_extension(requested, "zip") {
+        let meta = checked_metadata(requested)?;
+        if meta.len() > ARCHIVE_LIMIT { return Err("skin ZIP exceeds the input size limit".into()); }
+        (canonical(requested)?, SourceKind::Zip)
+    } else { return Err("select a skin folder, Skin.xml or ZIP".into()); };
+    let configured = crate::skin::root().ok_or("skin root is not configured")?;
+    let install = command == "import_skin";
+    let expected = if install {
+        let value = request["source_revision"].as_str().ok_or("inspect the skin first")?;
+        if value.len() != 64 || !value.bytes().all(|b|b.is_ascii_hexdigit()) {return Err("invalid skin source_revision".into());}
+        Some(value)
+    } else {None};
+    // The configured root is the sole destination; never accept a ZIP path as
+    // an arbitrary destination or stage inside the source tree.
+    let destination = if install {
+        if !configured.exists() {
+            let parent=configured.parent().ok_or("missing skin root parent")?;
+            if !checked_metadata(parent)?.is_dir() {return Err("skin root parent is not a directory".into());}
+            fs::create_dir(&configured).map_err(|e|format!("cannot create skin root: {e}"))?;
+        }
+        if !checked_metadata(&configured)?.is_dir() {return Err("skin root is not a directory".into());}
+        Some(canonical(&configured)?)
+    } else {None};
+    let root = destination.clone().unwrap_or(canonical(&std::env::temp_dir())?);
+    if root.starts_with(&source) {return Err("cannot stage a skin import inside its source folder".into());}
+    let mut stage = Stage::new(&root)?;
+    stage_input(&source,kind,&stage.0)?;
+    let paths=manifest_paths(&stage.0)?;
+    let mut definitions=paths.iter().filter(|(path,dir)| !*dir && has_name(path,"Skin.xml"));
+    let (definition_path,_)=definitions.next().ok_or("no Skin.xml found in the selected skin")?;
+    if definitions.next().is_some() {return Err("multiple Skin.xml files found; select one skin folder".into());}
+    let relative=definition_path.parent().ok_or("missing skin definition directory")?;
+    let skin_root=stage.0.join(relative);
+    if paths.iter().any(|(path,dir)| !*dir && !path.starts_with(relative)) {
+        return Err("archive contains files outside its skin folder; select the unpacked skin folder to avoid losing package files".into());
+    }
+    let id=if relative.as_os_str().is_empty() {
+        match kind { SourceKind::Zip=>source.file_stem(), _=>source.file_name() }
+    } else {relative.file_name()}.and_then(|s|s.to_str()).ok_or("invalid skin folder name")?;
+    safe_component(id)?;
+    let xml=crate::skin::read_skin_xml(&stage.0.join(definition_path))?;
+    let definition=crate::skin::parse(id,&xml)?;
+    crate::material::read_skin_actions(&[skin_root.clone()])?;
+    // Hash every staged byte, including wrapper names and the chosen ID.
+    // Reject executable/script files; resources are static WSN XML and media.
+    let mut digest=Sha256::new();
+    digest.update(b"cardwirth-skin-import-v1\0");
+    digest.update((id.len() as u64).to_le_bytes());digest.update(id.as_bytes());
+    for (path,dir) in &paths {
+        let text=path.to_str().ok_or("invalid Unicode skin path")?;
+        digest.update((text.len() as u64).to_le_bytes());digest.update(text.as_bytes());digest.update([u8::from(*dir)]);
+        if *dir {continue;}
+        if path.extension().and_then(|s|s.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(),"exe"|"dll"|"com"|"bat"|"cmd"|"ps1"|"msi"|"scr"|"vbs"|"js"|"jse"|"wsf"|"lnk"|"url"|"py"|"pyd"|"reg"|"hta"|"cpl")) {
+            return Err(format!("skin import refuses executable/script file: {}",path.display()));
+        }
+        let mut input=file_at(&stage.0.join(path))?;
+        digest.update(input.metadata().map_err(|e|e.to_string())?.len().to_le_bytes());
+        let mut chunk=[0;32768];
+        loop {let count=input.read(&mut chunk).map_err(|e|e.to_string())?;if count==0{break;}digest.update(&chunk[..count]);}
+    }
+    let revision=format!("{:x}",digest.finalize());
+    let mut result=json!({"source_revision":revision,"definition":definition,"skin_id":id,"source_kind":kind.label()});
+    if let Some(destination)=destination {
+        if expected!=Some(&revision) {return Err("skin source changed after inspection; inspect it again".into());}
+        if canonical(&configured)?!=destination || !checked_metadata(&destination)?.is_dir() {return Err("skin destination changed during import".into());}
+        let target=destination.join(id);
+        // Also prevent case-folded alias conflicts on case-sensitive platforms.
+        for entry in fs::read_dir(&destination).map_err(|e|e.to_string())? {
+            let entry=entry.map_err(|e|e.to_string())?;
+            if entry.file_name().to_string_lossy().to_uppercase()==id.to_uppercase() {
+                return Err("skin with this ID is already installed; no files replaced".into());
+            }
+        }
+        if !skin_root.join("Skin.xml").is_file() {
+            fs::rename(stage.0.join(definition_path),skin_root.join("Skin.xml")).map_err(|e|e.to_string())?;
+        }
+        rename_new(&skin_root,&target).map_err(|e|format!("cannot install skin without replacing files: {e}"))?;
+        if skin_root==stage.0 {stage.0=PathBuf::new();}
+        result["installed_path"]=json!(target);
+    }
+    Ok(result)
+}
+
 pub(crate) fn handle(command: &str, request: &Value) -> ImportResult<Value> {
     let (source, kind) = source(requested_path(request, "path")?)?;
     let destination = if command == "import_scenario" {
