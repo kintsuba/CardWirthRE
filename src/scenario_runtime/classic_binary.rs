@@ -445,6 +445,7 @@ pub(crate) fn read_inn_member(
         next_attachments: Vec::new(),
         coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
+        first_slot_coupon: None,
         skills,
         items,
     })

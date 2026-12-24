@@ -1769,6 +1769,7 @@ fn handle(
                     &mut inn_state.party,
                 )?;
             }
+            if command == "start" { inn_state.prepare_skin_slot_coupons()?; }
             if summary.format == Format::Next {
                 let size = req
                     .get("party_size")
@@ -1842,6 +1843,7 @@ fn handle(
                                 source_profile: None,
                                 coupon_order: Vec::new(),
                                 classic_slot_coupons: Default::default(),
+                                first_slot_coupon: None,
                                 binary_attachment_materials: Default::default(),
                                 classic_attachments: Vec::new(),
                                 wsn_attachments: Vec::new(),

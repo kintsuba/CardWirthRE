@@ -293,6 +293,7 @@ impl Companion {
             registration: None,
             coupon_order,
             classic_slot_coupons: Default::default(),
+            first_slot_coupon: None,
             aptitudes: Some(
                 self.profile
                     .recruited_aptitudes(level, self.state.status.max_hp()),

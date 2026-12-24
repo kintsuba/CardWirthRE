@@ -380,16 +380,43 @@ pub fn load(id: &str) -> Result<Definition, String> {
     }
     plain(&root, true)?;
     plain(&dir, true)?;
-    let path = dir.join("Skin.xml");
-    plain(&path, false)?;
+    let xml = read_skin_xml(&dir.join("Skin.xml"))?;
+    let mut definition = parse(id, &xml)?;
+    // The Py installation layout stores SkinBase beside Skin. A standalone
+    // collection may omit it; in that case the REIWA defaults remain.
+    if let Some(base_dir) = root
+        .parent()
+        .map(|p| p.join("SkinBase"))
+        .filter(|p| p.exists())
+    {
+        plain(&base_dir, true)?;
+        let base_xml = read_skin_xml(&base_dir.join("Skin.xml"))?;
+        let document =
+            roxmltree::Document::parse(&base_xml).map_err(|e| format!("invalid SkinBase: {e}"))?;
+        let base = document.root_element();
+        if !base.has_tag_name("Skin") {
+            return Err("invalid SkinBase root".into());
+        }
+        let mut messages = keyed(base, "Messages");
+        let mut sounds = keyed(base, "Sounds");
+        messages.append(&mut definition.messages);
+        sounds.append(&mut definition.sounds);
+        definition.messages = messages;
+        definition.sounds = sounds;
+    }
+    Ok(definition)
+}
+
+fn read_skin_xml(path: &Path) -> Result<String, String> {
+    plain(path, false)?;
     let mut xml = String::new();
-    fs::File::open(&path)
+    fs::File::open(path)
         .and_then(|f| f.take(MAX_XML + 1).read_to_string(&mut xml))
         .map_err(|e| format!("invalid Skin.xml: {e}"))?;
     if xml.len() as u64 > MAX_XML {
         return Err("Skin.xml exceeds limit".into());
     }
-    parse(id, &xml)
+    Ok(xml)
 }
 
 fn parse(id: &str, xml: &str) -> Result<Definition, String> {

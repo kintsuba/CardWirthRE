@@ -437,6 +437,10 @@ pub struct Member {
     pub(crate) coupon_order: Vec<String>,
     #[serde(skip)]
     pub(crate) classic_slot_coupons: [Option<bool>; 6],
+    /// The Py skin can rename only the first temporary party-number title.
+    /// Persist the alias in a checkpoint so a resumed event does not change meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) first_slot_coupon: Option<String>,
     #[serde(
         default = "default_member_level",
         skip_serializing_if = "is_default_member_level"
@@ -598,8 +602,16 @@ impl Member {
         self.coupons.contains_key("：Ｒ")
     }
 
+    pub(crate) fn slot_coupon_index(&self, name: &str) -> Option<usize> {
+        if let Some(first) = &self.first_slot_coupon {
+            if name == first { return Some(0); }
+            if name == SLOT_COUPONS[0] { return None; }
+        }
+        SLOT_COUPONS.iter().position(|coupon| *coupon == name)
+    }
+
     pub(crate) fn change_coupon(&mut self, name: &str, value: Option<i32>) {
-        if let Some(index) = SLOT_COUPONS.iter().position(|coupon| *coupon == name) {
+        if let Some(index) = self.slot_coupon_index(name) {
             self.classic_slot_coupons[index] = Some(value.is_some());
         } else {
             self.coupon_order = self.ordered_coupon_names().into_iter().map(str::to_owned).collect();
@@ -3044,15 +3056,13 @@ pub(crate) const CLASSIC_MP3_COUPON: &str = "＠ＭＰ３";
 
 pub(crate) fn has_party_coupon(members: &[Member], slot: u8, coupon: &str) -> bool {
     let slot = usize::from(slot);
-    if let Some(index) = SLOT_COUPONS.iter().position(|name| *name == coupon) {
-        return members
-            .get(slot)
-            .and_then(|member| member.classic_slot_coupons[index])
-            .unwrap_or(slot == index);
+    if let Some(member) = members.get(slot) {
+        if let Some(index) = member.slot_coupon_index(coupon) {
+            return member.classic_slot_coupons[index].unwrap_or(slot == index);
+        }
+        return member.coupons.contains_key(coupon);
     }
-    members
-        .get(slot)
-        .is_some_and(|member| member.coupons.contains_key(coupon))
+    SLOT_COUPONS.get(slot).is_some_and(|name| *name == coupon)
 }
 
 impl Party {

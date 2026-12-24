@@ -131,6 +131,12 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         }
         state.skin = Some(definition.selection);
         state.skin_definition = Default::default();
+        // The previous event's synthetic number aliases are not persistent
+        // character titles; the new skin will assign them on next start.
+        for member in state.party.members.iter_mut().flatten() {
+            member.first_slot_coupon = None;
+            member.classic_slot_coupons = Default::default();
+        }
         let bytes = inn.write(&state, None)?;
         return Ok(management_view(&state, &bytes, false));
     }
@@ -214,6 +220,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 source_profile: None,
                 coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
+                first_slot_coupon: None,
                 level: crate::event::default_member_level(),
                 registration: None,
                 aptitudes: None,
@@ -571,6 +578,26 @@ impl InnState {
     }
     pub(crate) fn skin_coupon(&self,name:&str)->Result<bool,String>{
         Ok(self.skin_definition()?.is_some_and(|d|d.matches_system_coupon(name)))
+    }
+    pub(crate) fn prepare_skin_slot_coupons(&mut self) -> Result<(), String> {
+        let Some(definition) = self.skin_definition()? else { return Ok(()); };
+        let first = definition.messages.get("number_1_coupon").filter(|s| !s.is_empty())
+            .map(String::as_str).unwrap_or(crate::event::SLOT_COUPONS[0]).to_owned();
+        if crate::event::SLOT_COUPONS[1..].contains(&first.as_str()) {
+            return Err("skin number_1_coupon collides with another party slot".into());
+        }
+        let secondary = definition.messages.get("number_1_coupon_2").filter(|s| !s.is_empty()).cloned();
+        for member in self.party.members.iter_mut().flatten() {
+            member.first_slot_coupon = if first == crate::event::SLOT_COUPONS[0] { None } else { Some(first.clone()) };
+            member.classic_slot_coupons = Default::default();
+            // Only the first name and explicitly declared alternate are removed
+            // in Py5. Do not erase an ordinary old ＿１ in a renamed skin.
+            for name in std::iter::once(first.as_str()).chain(secondary.as_deref()) {
+                member.coupons.remove(name);
+                member.coupon_order.retain(|n| n != name);
+            }
+        }
+        Ok(())
     }
     pub(crate) fn skin_type(&self) -> &str {
         self.skin

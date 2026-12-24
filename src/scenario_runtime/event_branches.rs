@@ -446,7 +446,9 @@ impl EventState {
     }
 
     pub(super) fn has_coupon(&self, slot: u8, name: &str) -> Result<bool, String> {
-        if SLOT_COUPONS.contains(&name) {
+        if SLOT_COUPONS.contains(&name) ||
+            self.inn_state.party.members.as_ref().and_then(|m|m.get(usize::from(slot)))
+                .is_some_and(|m|m.slot_coupon_index(name).is_some()) {
             return Ok(event::has_party_coupon(
                 self.inn_state.party.members.as_deref().unwrap_or(&[]),
                 slot,

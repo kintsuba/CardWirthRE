@@ -375,6 +375,7 @@ fn person(
         aptitudes: Some(abilities(p, level)?),
         coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
+        first_slot_coupon: None,
         binary_attachment_materials: Default::default(),
         classic_attachments: vec![],
         next_attachments: vec![],
