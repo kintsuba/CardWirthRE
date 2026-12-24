@@ -1,0 +1,91 @@
+"""Public v1 wire contract; synthetic fixtures, no external assets or saves."""
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from engine_test_client import ENGINE
+from skill_roundtrip import create_classic_use_fixture, create_use_fixture
+
+
+def envelope(reply):
+    assert type(reply["version"]) is int and reply["version"] == 1, reply
+    assert ("result" in reply) != ("error" in reply), reply
+    if "error" in reply:
+        assert isinstance(reply["error"], str)
+        assert isinstance(reply["error_code"], str)
+        assert isinstance(reply["error_args"], dict)
+    else:
+        assert isinstance(reply["result"], dict), reply
+    return reply
+
+
+def request(process, command, **args):
+    process.stdin.write(json.dumps(dict(version=1, command=command, **args),
+                                  ensure_ascii=False) + "\n")
+    process.stdin.flush()
+    line = process.stdout.readline()
+    assert line, (command, process.poll())
+    return envelope(json.loads(line))
+
+
+def ok(process, command, **args):
+    reply = request(process, command, **args)
+    assert "result" in reply, (command, reply)
+    return reply["result"]
+
+
+def run(root):
+    # A malformed line and unsupported versions each yield precisely one error;
+    # the stream remains usable afterwards.
+    valid = dict(version=1, command="list", directory=str(root))
+    rows = ["{invalid", json.dumps({"command":"list"}), json.dumps(dict(valid, version=2)),
+            json.dumps(dict(valid, version="1")), json.dumps(dict(valid, command="no_such_command")),
+            json.dumps(valid, ensure_ascii=False)]
+    proc = subprocess.run([ENGINE], input="\n".join(rows)+"\n", text=True, encoding="utf8",
+                          capture_output=True, check=True, timeout=15)
+    replies = [envelope(json.loads(line)) for line in proc.stdout.splitlines()]
+    assert len(replies) == len(rows), replies
+    assert [x["error_code"] for x in replies[1:5]] == ["engine.version"]*3+["engine.unknown_command"], replies
+    assert "error" in replies[0] and replies[-1]["result"]["scenarios"] == []
+    classic, nxt = create_classic_use_fixture(root), create_use_fixture(root)
+    inn = root / "契約テスト.json"
+    p = subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, encoding="utf8")
+    try:
+        created = ok(p, "inn_create", inn_path=str(inn), name="契約テストの宿")
+        assert created["name"] == "契約テストの宿" and created["members"] == [] and isinstance(created["revision"],str)
+        added = ok(p, "inn_add_member", inn_path=str(inn), name="冒険者", revision=created["revision"])
+        assert added["members"][0]["name"] == "冒険者"
+        before = inn.read_bytes()
+        denied = request(p, "inn_reorder", inn_path=str(inn), order=[0], revision=created["revision"])
+        assert denied.get("error_code") == "inn.conflict", denied
+        assert inn.read_bytes() == before
+        assert ok(p, "inn_get", inn_path=str(inn))["revision"] == added["revision"]
+        catalog = ok(p, "list", directory=str(root), inn_path=str(inn))["scenarios"]
+        assert {row["format"] for row in catalog} == {"Classic","NEXT"}
+        for summary in (classic, nxt):
+            image = ok(p, "scenario_image", path=str(summary))
+            assert isinstance(image["image"], list)
+            scene = ok(p, "start", inn_path=str(inn), path=str(summary))
+            assert scene["phase"] == "message" and scene["choices"][0]["id"] == 0
+            assert isinstance(scene["message"],str)
+            mat = ok(p, "scenario_material", path="missing.bmp", kind="image")
+            assert mat == {"image":[]}, mat
+            scene = ok(p, "choose", id=scene["choices"][0]["id"])
+            assert scene["phase"] == "area"
+            done = ok(p, "click", id=1)
+            assert done["finished"] is True, done
+            assert ok(p, "inn_get", inn_path=str(inn))["members"][0]["name"] == "冒険者"
+        p.stdin.close()
+        assert p.wait(timeout=5)==0 and p.stdout.read()==""
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        run(Path(directory))
+    print("v1 contract: malformed/unsupported requests, UTF-8, inn conflict, Classic/NEXT, material, EOF passed")
