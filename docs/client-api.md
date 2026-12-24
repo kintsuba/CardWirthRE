@@ -547,12 +547,12 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### skin_list
 
-Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。現段階はdataVersion 10～12のメタデータのみを読み込み、素材・登録ルール・システムイベントは未対応のため `support_level` は `definition_only` です。ファイルを変更しません。
+Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。現段階はdataVersion 10～12のメタデータとキャラクター生成用定義・称号・メッセージ・効果音の設定を読み込みます。素材・世代交代・システムイベントは未対応のため `support_level` は `definition_only` です。ファイルを変更しません。
 
 ```json
 {"version":1,"command":"skin_list"}
 ```
-応答の `skins` は id/type/name/author/description/data_version/initial_cash/cw120_vocation_level/variables_key を持つ配列、`errors` は読み込めない定義の id/error を持つ配列です。フォルダー未指定でもClassicの既定定義が返ります。
+応答の `skins` は id/type/name/author/description/data_version/initial_cash/cw120_vocation_level/variables_key、registration（races/sexes/periods/natures/makings/sample_types）、messages、sounds、system_coupons を持つ配列、`errors` は読み込めない定義の id/error を持つ配列です。フォルダー未指定でもClassicの既定定義が返ります。
 
 ### inn_set_skin
 
@@ -563,7 +563,7 @@ Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT
 ```
 
 新規宿は `inn_create` にオプション `skin_id` を渡せます。その場合はスキンのInitialCashが既定の共有資金になります。未指定なら以前の挙動を維持します。明示した `initial_shared_money` を優先します。
-選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。SkinVariables.xmlはこの段階では実行せず、原文を保持してPyに復元します。
+選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。特殊型の遺伝・親の生成は未対応です。未知の定義名は拒否します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlはこの段階では実行せず、原文を保持してPyに復元します。
 
 ### inn_create
 

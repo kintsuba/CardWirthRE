@@ -12,6 +12,7 @@ delharc = "0.6.1"
 encoding_rs = "0.8"
 flate2 = "1.1.2"
 glob = "0.3.4"
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode"] }
 roxmltree = "0.21.1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }

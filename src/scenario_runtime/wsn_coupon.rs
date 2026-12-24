@@ -265,6 +265,7 @@ impl CouponSearch for EventState {
     }
 
     fn has_coupon(&mut self, target: Selected, name: &str) -> Result<bool, String> {
+        if self.inn_state.skin_coupon(name)? { return Ok(true); }
         self.fighter_has_coupon(target, name)
     }
 

@@ -1,6 +1,7 @@
 //! Py skin identity and read-only definition discovery. No resource path is trusted.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -36,8 +37,279 @@ pub(crate) struct Definition {
     pub initial_cash: u32,
     pub cw120_vocation_level: bool,
     pub variables_key: String,
+    pub registration: RegistrationRules,
+    pub messages: BTreeMap<String, String>,
+    pub sounds: BTreeMap<String, String>,
+    pub system_coupons: Vec<SystemCoupon>,
 }
 
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct RegistrationRules {
+    pub races: Vec<Race>,
+    pub sexes: Vec<Feature>,
+    pub periods: Vec<Feature>,
+    pub natures: Vec<Feature>,
+    pub makings: Vec<Feature>,
+    pub sample_types: Vec<Feature>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Feature {
+    pub name: String,
+    pub description: String,
+    pub physical: [f64; 6],
+    pub mental: [f64; 5],
+    pub sub_name: String,
+    pub abbr: String,
+    pub attributes: BTreeMap<String, String>,
+    pub coupons: Vec<(String, i32)>,
+    pub base_natures: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Race {
+    pub name: String,
+    pub description: String,
+    pub physical: [i32; 6],
+    pub mental: [f64; 5],
+    pub flags: u8,
+    pub weaknesses: u8,
+    pub enhance: [i32; 3],
+    pub coupons: Vec<(String, i32)>,
+    pub level_coefficient: f64,
+    pub ep_coefficient: i32,
+}
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct SystemCoupon {
+    pub pattern: String,
+    pub regex: bool,
+    pub method: String,
+    #[serde(skip)]
+    compiled: Option<regex::Regex>,
+}
+const PHYSICAL: [&str; 6] = ["dex", "agl", "int", "str", "vit", "min"];
+const MENTAL: [&str; 5] = ["aggressive", "cheerful", "brave", "cautious", "trickish"];
+
+fn number<T: std::str::FromStr>(value: Option<&str>, default: T) -> Result<T, String> {
+    value
+        .map(|v| v.parse().map_err(|_| format!("invalid skin number: {v}")))
+        .transpose()
+        .map(|x| x.unwrap_or(default))
+}
+fn finite(value: Option<&str>, default: f64) -> Result<f64, String> {
+    let n = number(value, default)?;
+    if !n.is_finite() || n.abs() > 10_000.0 {
+        return Err("skin numeric modifier out of range".into());
+    }
+    Ok(n)
+}
+fn boolean(value: Option<&str>) -> Result<bool, String> {
+    match value.unwrap_or("False").to_ascii_lowercase().as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("invalid skin boolean".into()),
+    }
+}
+fn numbers<const N: usize>(
+    node: Option<roxmltree::Node<'_, '_>>,
+    keys: [&str; N],
+    default: f64,
+) -> Result<[f64; N], String> {
+    let mut result = [default; N];
+    for (slot, key) in result.iter_mut().zip(keys) {
+        *slot = finite(node.and_then(|n| n.attribute(key)), default)?;
+    }
+    Ok(result)
+}
+fn coupons(node: roxmltree::Node<'_, '_>) -> Result<Vec<(String, i32)>, String> {
+    crate::wsn::elements(crate::wsn::child(node, "Coupons"))
+        .map(|n| {
+            let name = n.text().unwrap_or("");
+            if name.is_empty() {
+                return Err("empty skin coupon".into());
+            }
+            Ok((name.to_owned(), number(n.attribute("value"), 0)?))
+        })
+        .collect()
+}
+fn feature(node: roxmltree::Node<'_, '_>) -> Result<Feature, String> {
+    let name = crate::wsn::text(node, "Name").to_owned();
+    if name.trim().is_empty() {
+        return Err("empty skin feature name".into());
+    }
+    Ok(Feature {
+        sub_name: node.attribute("subName").unwrap_or(&name).into(),
+        abbr: node
+            .attribute("abbr")
+            .or_else(|| node.attribute("subName"))
+            .unwrap_or(&name)
+            .into(),
+        name,
+        description: crate::wsn::text(node, "Description").into(),
+        physical: numbers(crate::wsn::child(node, "Physical"), PHYSICAL, 0.0)?,
+        mental: numbers(crate::wsn::child(node, "Mental"), MENTAL, 0.0)?,
+        attributes: node
+            .attributes()
+            .map(|a| (a.name().to_owned(), a.value().to_owned()))
+            .collect(),
+        coupons: coupons(node)?,
+        base_natures: crate::wsn::elements(crate::wsn::child(node, "BaseNatures"))
+            .map(|n| n.text().unwrap_or("").to_owned())
+            .collect(),
+    })
+}
+fn race(node: roxmltree::Node<'_, '_>) -> Result<Race, String> {
+    let name = crate::wsn::text(node, "Name").to_owned();
+    if name.trim().is_empty() {
+        return Err("empty skin race name".into());
+    }
+    let ability = crate::wsn::child(node, "Ability");
+    let group = |name| ability.and_then(|n| crate::wsn::child(n, name));
+    let physical_values = numbers(group("Physical"), PHYSICAL, 6.0)?;
+    if physical_values
+        .iter()
+        .any(|n| n.fract() != 0.0 || !(1.0..=999.0).contains(n))
+    {
+        return Err("invalid race base ability".into());
+    }
+    let enhance = numbers(group("Enhance"), ["avoid", "resist", "defense"], 0.0)?;
+    if enhance.iter().any(|n| n.fract() != 0.0) {
+        return Err("invalid race enhancement".into());
+    }
+    let feature = crate::wsn::child(node, "Feature");
+    let mut bits = 0u16;
+    for (index, (key, attr)) in [
+        ("NoEffect", "weapon"),
+        ("NoEffect", "magic"),
+        ("Type", "undead"),
+        ("Type", "automaton"),
+        ("Type", "unholy"),
+        ("Type", "constructure"),
+        ("Resist", "fire"),
+        ("Resist", "ice"),
+        ("Weakness", "fire"),
+        ("Weakness", "ice"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        if boolean(
+            feature
+                .and_then(|f| crate::wsn::child(f, key))
+                .and_then(|g| g.attribute(*attr)),
+        )? {
+            bits |= 1 << index;
+        }
+    }
+    let coefficient = crate::wsn::child(node, "Coefficient");
+    let level_coefficient = finite(coefficient.and_then(|n| n.attribute("level")), 1.0)?;
+    if level_coefficient <= 0.0 {
+        return Err("invalid level coefficient".into());
+    }
+    Ok(Race {
+        name,
+        description: crate::wsn::text(node, "Description").into(),
+        physical: physical_values.map(|n| n as i32),
+        mental: numbers(group("Mental"), MENTAL, 0.0)?,
+        flags: bits as u8,
+        weaknesses: (bits >> 8) as u8,
+        enhance: enhance.map(|n| n as i32),
+        coupons: coupons(node)?,
+        level_coefficient,
+        ep_coefficient: number(coefficient.and_then(|n| n.attribute("ep")), 10)?,
+    })
+}
+fn unique<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            return Err(format!("duplicate skin definition: {name}"));
+        }
+    }
+    Ok(())
+}
+fn rules(skin: roxmltree::Node<'_, '_>) -> Result<RegistrationRules, String> {
+    let load = |tag| -> Result<Vec<Feature>, String> {
+        let values = crate::wsn::elements(crate::wsn::child(skin, tag))
+            .map(feature)
+            .collect::<Result<Vec<_>, _>>()?;
+        unique(values.iter().map(|f| f.name.as_str()))?;
+        Ok(values)
+    };
+    let races = crate::wsn::elements(crate::wsn::child(skin, "Races"))
+        .map(race)
+        .collect::<Result<Vec<_>, _>>()?;
+    unique(races.iter().map(|f| f.name.as_str()))?;
+    Ok(RegistrationRules {
+        races,
+        sexes: load("Sexes")?,
+        periods: load("Periods")?,
+        natures: load("Natures")?,
+        makings: load("Makings")?,
+        sample_types: load("SampleTypes")?,
+    })
+}
+fn keyed(skin: roxmltree::Node<'_, '_>, tag: &str) -> BTreeMap<String, String> {
+    crate::wsn::elements(crate::wsn::child(skin, tag))
+        .filter_map(|n| {
+            Some((
+                n.attribute("key")?.to_owned(),
+                n.text().unwrap_or("").to_owned(),
+            ))
+        })
+        .collect()
+}
+fn system_coupons(skin: roxmltree::Node<'_, '_>) -> Result<Vec<SystemCoupon>, String> {
+    let entries =
+        crate::wsn::elements(crate::wsn::child(skin, "SystemCoupons")).collect::<Vec<_>>();
+    if entries.len() > 256 {
+        return Err("too many skin system coupons".into());
+    }
+    entries
+        .into_iter()
+        .map(|n| {
+            let pattern = n.text().unwrap_or("");
+            let is_regex = boolean(n.attribute("regex"))?;
+            let method = n.attribute("method").unwrap_or("Normal");
+            if pattern.is_empty() || pattern.len() > 4096 {
+                return Err("invalid skin system coupon".into());
+            }
+            // Py uses re.match (at the beginning of the string); Python's \Z is strict end.
+            let compiled = if is_regex {
+                let pattern = pattern.replace(r"\Z", r"\z");
+                Some(
+                    regex::RegexBuilder::new(&format!(r"\A(?:{pattern})"))
+                        .size_limit(256 * 1024)
+                        .dfa_size_limit(256 * 1024)
+                        .build()
+                        .map_err(|e| format!("unsupported skin coupon regex: {e}"))?,
+                )
+            } else {
+                None
+            };
+            Ok(SystemCoupon {
+                pattern: pattern.into(),
+                regex: is_regex,
+                method: method.into(),
+                compiled,
+            })
+        })
+        .collect()
+}
+
+impl Definition {
+    pub fn matches_system_coupon(&self, name: &str) -> bool {
+        let coupons = &self.system_coupons;
+        if coupons.iter().all(|c| c.pattern.starts_with('＠')) && !name.starts_with('＠') {
+            return false;
+        }
+        coupons
+            .iter()
+            .filter(|c| c.method != "UnconditionalSuccess")
+            .any(|c| match &c.compiled {
+                Some(regex) => regex.is_match(name),
+                None => c.pattern == name,
+            })
+    }
+}
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 255
@@ -84,6 +356,10 @@ fn builtin() -> Definition {
         initial_cash: 4000,
         cw120_vocation_level: false,
         variables_key: String::new(),
+        registration: RegistrationRules::default(),
+        messages: BTreeMap::new(),
+        sounds: BTreeMap::new(),
+        system_coupons: Vec::new(),
     }
 }
 
@@ -163,6 +439,10 @@ fn parse(id: &str, xml: &str) -> Result<Definition, String> {
         initial_cash,
         cw120_vocation_level,
         variables_key: value("VariablesKey"),
+        registration: rules(skin)?,
+        messages: keyed(skin, "Messages"),
+        sounds: keyed(skin, "Sounds"),
+        system_coupons: system_coupons(skin)?,
     })
 }
 

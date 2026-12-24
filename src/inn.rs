@@ -130,6 +130,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             return Err("cannot switch inn to a different skin type".into());
         }
         state.skin = Some(definition.selection);
+        state.skin_definition = Default::default();
         let bytes = inn.write(&state, None)?;
         return Ok(management_view(&state, &bytes, false));
     }
@@ -231,7 +232,15 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 .last_adventurer_id
                 .checked_add(1)
                 .ok_or("inn has exhausted its adventurer IDs")?;
-            let member = make_adventurer(request_name(request)?, id, profile)?;
+            let member = if let Some(selection)=&state.skin {
+                let definition=crate::skin::load(&selection.id)?;
+                if definition.selection.world != selection.world {return Err("skin type changed".into());}
+                if definition.registration.sexes.is_empty() && selection.id=="Classic" {
+                    make_adventurer(request_name(request)?,id,profile)?
+                } else {
+                    adventurer::make_variant_adventurer(request_name(request)?,id,profile,&definition)?
+                }
+            } else { make_adventurer(request_name(request)?, id, profile)? };
             state.adventurers.push(member);
             state.last_adventurer_id = id;
         }
@@ -298,7 +307,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         }
         _ => unreachable!(),
     }
-    state.update_funds_on_formation_change(had_party);
+    state.update_funds_on_formation_change(had_party)?;
     let bytes = inn.write(&state, None)?;
     Ok(management_view(&state, &bytes, false))
 }
@@ -455,6 +464,8 @@ pub(crate) struct InnState {
     pub(crate) skin: Option<crate::skin::Selection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) skin_variables_xml: Option<String>,
+    #[serde(skip)]
+    skin_definition: std::cell::OnceCell<Result<crate::skin::Definition,String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting_parties: Vec<Party>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -550,6 +561,17 @@ impl From<&crate::event::MemberAptitudes> for AlbumAptitudes {
 }
 
 impl InnState {
+    pub(crate) fn skin_definition(&self)->Result<Option<&crate::skin::Definition>,String>{
+        let Some(selection)=&self.skin else {return Ok(None);};
+        self.skin_definition.get_or_init(||{
+            let d=crate::skin::load(&selection.id)?;
+            if d.selection.world != selection.world {return Err("skin type changed".into());}
+            Ok(d)
+        }).as_ref().map(Some).map_err(Clone::clone)
+    }
+    pub(crate) fn skin_coupon(&self,name:&str)->Result<bool,String>{
+        Ok(self.skin_definition()?.is_some_and(|d|d.matches_system_coupon(name)))
+    }
     pub(crate) fn skin_type(&self) -> &str {
         self.skin
             .as_ref()
@@ -572,6 +594,7 @@ impl InnState {
             party: Party::new(money),
             skin: None,
             skin_variables_xml: None,
+            skin_definition: Default::default(),
             shared_money: 0,
             storage: Vec::new(),
             waiting_parties: Vec::new(),
@@ -666,11 +689,11 @@ impl InnState {
         Ok(())
     }
 
-    fn update_funds_on_formation_change(&mut self, had_party: bool) {
+    fn update_funds_on_formation_change(&mut self, had_party: bool) -> Result<(),String> {
         match (had_party, self.has_party()) {
             (false, true) => {
                 // An older inn may already have a party balance but no members.
-                let allowance = FORMATION_ALLOWANCE
+                let allowance = self.skin_definition()?.map_or(FORMATION_ALLOWANCE,|d|d.initial_cash)
                     .min(self.shared_money)
                     .min(MAX_PARTY_MONEY - self.party.money);
                 self.shared_money -= allowance;
@@ -686,6 +709,7 @@ impl InnState {
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn validate_material_budget(&self) -> Result<(), String> {
@@ -909,6 +933,7 @@ impl Inn {
             party,
             skin: save.skin,
             skin_variables_xml: save.skin_variables_xml,
+            skin_definition: Default::default(),
             shared_money: save.shared_money,
             storage: save.storage,
             waiting_parties: save.waiting_parties,

@@ -91,6 +91,7 @@ impl wsn_coupon::CouponSearch for AreaCardReferences<'_> {
     }
 
     fn has_coupon(&mut self, target: Selected, name: &str) -> Result<bool, String> {
+        if self.scene.wsn_files.is_some() && self.inn.skin_coupon(name)? { return Ok(true); }
         if self.scene.wsn_files.is_some() && event_effect::is_effect_coupon(name) {
             return Ok(false);
         }

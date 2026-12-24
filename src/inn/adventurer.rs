@@ -25,6 +25,7 @@ pub(crate) fn details(member: &Member, status: Option<&crate::skill::MemberStatu
         details["sex"] = json!(profile.sex);
         details["age"] = json!(profile.age);
         details["aptitude"] = json!(profile.aptitude);
+        if let Some(race) = &profile.race { details["race"] = json!(race); }
         if let Some(portrait) = &profile.portrait {
             details["portrait"] = json!(portrait);
         }
@@ -81,6 +82,10 @@ pub(crate) struct Profile {
     age: String,
     aptitude: String,
     traits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    race: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skin_id: Option<String>,
     pub(super) portrait: Option<String>,
 }
 
@@ -116,6 +121,13 @@ impl Profile {
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
+        if self.skin_id.is_some() {
+            if [&self.sex,&self.age,&self.aptitude].iter().any(|v|v.trim().is_empty()) ||
+                self.traits.iter().collect::<BTreeSet<_>>().len()!=self.traits.len() ||
+                self.portrait.as_ref().is_some_and(|p|p.trim().is_empty()) { return Err("invalid variant adventurer profile".into()); }
+            return Ok(());
+        }
+        if self.race.is_some(){return Err("race requires a skin".into());}
         self.modifiers().map(|_| ())
     }
 }
@@ -132,6 +144,7 @@ fn modifier(
 }
 
 pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result<Member, String> {
+    if profile.race.is_some() || profile.skin_id.is_some(){return Err("race or skin profile requires a variant definition".into());}
     let mut physical = [6; 6];
     let mut mental = [0; 5];
     for (_, physical_delta, mental_delta) in profile.modifiers()? {
@@ -195,6 +208,70 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
         skills: Vec::new(),
         items: Vec::new(),
     })
+}
+
+pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,skin:&crate::skin::Definition)->Result<Member,String>{
+    use crate::skin::Feature;
+    use crate::event::InnateTraits;
+    if profile.skin_id.is_some(){return Err("skin_id cannot be supplied in an adventurer profile".into());}
+    let rules=&skin.registration;
+    fn find<'a>(values:&'a [Feature], value:&str,field:&str)->Result<&'a Feature,String>{
+        values.iter().find(|f| f.name==value).ok_or_else(||format!("unknown adventurer {field}: {value}"))
+    }
+    let sex_name=if rules.sexes.iter().any(|s|s.name==profile.sex){profile.sex.as_str()}else{match profile.sex.as_str(){"男性"=>"♂","女性"=>"♀",s=>s}};
+    let sex=find(&rules.sexes,sex_name,"sex")?;
+    let period=find(&rules.periods,&profile.age,"age")?;
+    let nature=find(&rules.natures,&profile.aptitude,"aptitude")?;
+    if nature.attributes.get("special").is_some_and(|v|v.eq_ignore_ascii_case("true")){return Err("special nature requires inherited genealogy".into());}
+    let race=profile.race.as_ref().map(|name|rules.races.iter().find(|r|r.name==*name).ok_or("unknown race")).transpose()?;
+    let mut physical=race.map_or([6.0;6],|r|r.physical.map(f64::from));
+    let max=physical.map(|v|v+6.0);
+    let mut mental=race.map_or([0.0;5],|r|r.mental);
+    let mut selected=vec![sex,period,nature];
+    let mut pairs=BTreeSet::new();
+    for chosen in &profile.traits {
+        let (index,feature)=rules.makings.iter().enumerate().find(|(_,f)|f.name==*chosen).ok_or("unknown trait")?;
+        if !pairs.insert(index/2){return Err("at most one trait per pair".into());}
+        selected.push(feature);
+    }
+    for f in selected{
+        for (v,d) in physical.iter_mut().zip(f.physical){*v+=d;}
+        for (v,d) in mental.iter_mut().zip(f.mental){*v+=d;}
+    }
+    let limit=nature.attributes.get("levelMax").map(|v|v.parse::<i32>()).transpose().map_err(|_|"invalid levelMax")?.unwrap_or(10);
+    let mut ordered=Vec::new();
+    fn put(ordered:&mut Vec<(String,i32)>,name:String,value:i32){
+        if let Some(entry)=ordered.iter_mut().find(|(n,_)|*n==name){entry.1=value;}else{ordered.push((name,value));}
+    }
+    put(&mut ordered,"＠レベル上限".into(),limit);
+    put(&mut ordered,format!("＿{}",sex.name),0);
+    put(&mut ordered,format!("＿{}",period.name),0);
+    if let Some(r)=race{
+        put(&mut ordered,format!("＠Ｒ{}",r.name),0);
+        for (n,v) in &r.coupons {put(&mut ordered,n.clone(),*v);}
+    }
+    put(&mut ordered,format!("＿{}",nature.name),0);
+    for t in &profile.traits {put(&mut ordered,format!("＿{t}"),0);}
+    for (n,v) in &period.coupons {put(&mut ordered,n.clone(),*v);}
+    let limit=ordered.iter().find(|(n,_)|n=="＠レベル上限").map(|(_,v)|*v).unwrap_or(limit);
+    if !(1..=255).contains(&limit){return Err("unsupported level limit".into());}
+    let total=ordered.iter().filter(|(n,_)|!n.starts_with('＠')).map(|(_,v)|i64::from(*v)).sum::<i64>();
+    let coefficient=race.map_or(1.0,|r|r.level_coefficient);
+    let mut level=1u8;
+    for lv in 1..limit {if (f64::from(lv*(lv+1))*coefficient).trunc()<=total as f64{level=(lv+1) as u8;}else{break;}}
+    put(&mut ordered,"＠レベル原点".into(),i32::from(level));
+    put(&mut ordered,"＠ＥＰ".into(),0);
+    let innate=race.map_or_else(InnateTraits::default,|r|InnateTraits{flags:r.flags,weaknesses:r.weaknesses,
+        avoidance:r.enhance[0].clamp(-10,10),resistance:r.enhance[1].clamp(-10,10),defense:r.enhance[2].clamp(-10,10)});
+    profile.skin_id=Some(skin.selection.id.clone());
+    profile.validate()?;
+    let mut base=[0;6];
+    for (i,v) in physical.iter().enumerate(){base[i]=v.clamp(1.0,max[i]) as i32;}
+    let coupon_order=ordered.iter().map(|(n,_)|n.clone()).collect();
+    Ok(Member { name:Some(name),level,coupons:ordered.into_iter().collect(),source_profile:None,coupon_order,
+        classic_slot_coupons:Default::default(),aptitudes:Some(MemberAptitudes{physical:base,mental:mental.map(|v|v.clamp(-4.0,4.0) as i32),life:None,innate}),
+        registration:Some(Registration{id,profile:Some(profile)}),binary_attachment_materials:Default::default(),
+        classic_attachments:vec![],next_attachments:vec![],wsn_attachments:vec![],skills:vec![],items:vec![]})
 }
 
 // Default SkinBase modifiers from CardWirthPy-Reboot at 9bb61f1.
