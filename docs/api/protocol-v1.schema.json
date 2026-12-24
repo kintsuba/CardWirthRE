@@ -1,0 +1,3683 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CardWirthRE v1 JSON Lines transport",
+  "description": "Envelope and canonical command requests. Conditional fields and experimental result shapes: client-api.md. Result definitions are selected by the calling command.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/reply"
+    }
+  ],
+  "$defs": {
+    "request_accept_defeat": {
+      "type": "object",
+      "description": "冒険中の戦闘・敗北処理",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "accept_defeat"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_accept_defeat": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_ack_capture": {
+      "type": "object",
+      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "required": [
+        "version",
+        "command",
+        "capture_id",
+        "width",
+        "height",
+        "rgba_b64"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "ack_capture"
+        },
+        "capture_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "rgba_b64": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_ack_capture": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_ack_effect_booster_frame": {
+      "type": "object",
+      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "required": [
+        "version",
+        "command",
+        "effect_booster_frame_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "ack_effect_booster_frame"
+        },
+        "effect_booster_clicked": {
+          "type": "boolean"
+        },
+        "effect_booster_frame_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_ack_effect_booster_frame": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_ack_wait": {
+      "type": "object",
+      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "required": [
+        "version",
+        "command",
+        "wait_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "ack_wait"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "wait_id": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_ack_wait": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_adventure_inventory": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "adventure_inventory"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_adventure_inventory": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_choose": {
+      "type": "object",
+      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "required": [
+        "version",
+        "command",
+        "id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "choose"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_choose": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_click": {
+      "type": "object",
+      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "required": [
+        "version",
+        "command",
+        "id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "click"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_click": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_close_camp": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "close_camp"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_close_camp": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_discard_adventure": {
+      "type": "object",
+      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "discard_adventure"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_discard_adventure": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_effect_booster_image": {
+      "type": "object",
+      "description": "開始時の表示フラグと対になる。対応しないクライアントへ待機を発生させない",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "effect_booster_image"
+        },
+        "mask": {
+          "type": "boolean"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_effect_booster_image": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_equip_item": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command",
+        "member_slot",
+        "backpack_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "equip_item"
+        },
+        "backpack_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_equip_item": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_equip_skill": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command",
+        "member_slot",
+        "backpack_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "equip_skill"
+        },
+        "backpack_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_equip_skill": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_escape_battle": {
+      "type": "object",
+      "description": "冒険中の戦闘・敗北処理",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "escape_battle"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_escape_battle": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_export_next_transfer_inn": {
+      "type": "object",
+      "description": "外部ファイル検査・別保存先への入出力",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "destination_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "export_next_transfer_inn"
+        },
+        "allow_py_omissions": {
+          "type": "boolean"
+        },
+        "destination_path": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_export_next_transfer_inn": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_export_py_inn": {
+      "type": "object",
+      "description": "外部ファイル検査・別保存先への入出力",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "destination_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "export_py_inn"
+        },
+        "destination_path": {
+          "type": "string"
+        },
+        "include_managed_portraits": {
+          "type": "boolean"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_export_py_inn": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_finish_skill_moves": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "finish_skill_moves"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_finish_skill_moves": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_hello": {
+      "type": "object",
+      "description": "接続時の版・提供機能とクライアント描画能力の確認。宿の変更なし。",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "hello"
+        },
+        "client_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "supported_versions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_hello": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "protocol_versions",
+        "selected_version",
+        "engine_version",
+        "commands",
+        "scenario_formats",
+        "capabilities",
+        "selected_capabilities"
+      ],
+      "properties": {
+        "protocol_versions": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "selected_version": {
+          "const": 1
+        },
+        "engine_version": {
+          "type": "string"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scenario_formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "selected_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "request_import_inn": {
+      "type": "object",
+      "description": "外部ファイル検査・別保存先への入出力",
+      "required": [
+        "version",
+        "command",
+        "source_path",
+        "inn_path",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "import_inn"
+        },
+        "allow_partial": {
+          "type": "boolean"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "source_path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_import_inn": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_import_scenario": {
+      "type": "object",
+      "description": "外部ファイル検査・別保存先への入出力",
+      "required": [
+        "version",
+        "command",
+        "path",
+        "source_revision",
+        "destination_directory"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "import_scenario"
+        },
+        "destination_directory": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "source_revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_import_scenario": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_import_skin": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command",
+        "path",
+        "source_revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "import_skin"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "source_revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_import_skin": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_add_member": {
+      "type": "object",
+      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "name",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_add_member"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_add_member": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_album": {
+      "type": "object",
+      "description": "所有カード・金額の参照/更新",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_album"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_album": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_create": {
+      "type": "object",
+      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "name"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_create"
+        },
+        "initial_shared_money": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "skin_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_create": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "members",
+        "revision",
+        "has_checkpoint"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "members": {
+          "type": "array"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "has_checkpoint": {
+          "type": "boolean"
+        }
+      }
+    },
+    "request_inn_delete": {
+      "type": "object",
+      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_delete"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "snapshot_revisions": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_delete": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_dismiss_adventurer": {
+      "type": "object",
+      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "member_slot",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_dismiss_adventurer"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_dismiss_adventurer": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_dissolve_party": {
+      "type": "object",
+      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_dissolve_party"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_dissolve_party": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_duplicate": {
+      "type": "object",
+      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "destination",
+        "name",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_duplicate"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_duplicate": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_edit_begin": {
+      "type": "object",
+      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "edit_id",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_edit_begin"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_edit_begin": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_edit_commit": {
+      "type": "object",
+      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "edit_id",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_edit_commit"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_edit_commit": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_edit_discard": {
+      "type": "object",
+      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "edit_id",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_edit_discard"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_edit_discard": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_edit_status": {
+      "type": "object",
+      "description": "編集作業用コピーの開始、状態、確定、破棄。edit_id と revision",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "edit_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_edit_status"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_edit_status": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_enlist_adventurer": {
+      "type": "object",
+      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "adventurer_id",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_enlist_adventurer"
+        },
+        "adventurer_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_enlist_adventurer": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_get": {
+      "type": "object",
+      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_get"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_get": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "name",
+        "members",
+        "revision",
+        "has_checkpoint"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "members": {
+          "type": "array"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "has_checkpoint": {
+          "type": "boolean"
+        }
+      }
+    },
+    "request_inn_grow_adventurer": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "adventurer_id",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_grow_adventurer"
+        },
+        "adventurer_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "confirm_retire": {
+          "type": "boolean"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_grow_adventurer": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_inspect_member": {
+      "type": "object",
+      "description": "所有カード・金額の参照/更新",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_inspect_member"
+        },
+        "adventurer_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true,
+      "anyOf": [
+        {
+          "required": [
+            "member_slot"
+          ]
+        },
+        {
+          "required": [
+            "adventurer_id"
+          ]
+        }
+      ]
+    },
+    "result_inn_inspect_member": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_inventory": {
+      "type": "object",
+      "description": "所有カード・金額の参照/更新",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_inventory"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_inventory": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_move_card": {
+      "type": "object",
+      "description": "所有カード・金額の参照/更新",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "source",
+        "member_slot",
+        "kind",
+        "card_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_move_card"
+        },
+        "card_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_move_card": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_move_cards": {
+      "type": "object",
+      "description": "所有カード・金額の参照/更新",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "source",
+        "moves"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_move_cards"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_move_cards": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_move_storage_cards": {
+      "type": "object",
+      "description": "所有カード・金額の参照/更新",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "source",
+        "moves"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_move_storage_cards"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "moves": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_move_storage_cards": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_park_party": {
+      "type": "object",
+      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_park_party"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_park_party": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_preflight": {
+      "type": "object",
+      "description": "既存宿・作業用宿・手動保存枠の読み取り専用互換検査。",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_preflight"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_preflight": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "compatible",
+        "inn_format",
+        "save_version",
+        "max_read_version",
+        "revision",
+        "checkpoint",
+        "editing"
+      ],
+      "properties": {
+        "compatible": {
+          "const": true
+        },
+        "inn_format": {
+          "type": "string"
+        },
+        "save_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_read_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revision": {
+          "type": "string"
+        },
+        "checkpoint": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "editing": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "object"
+        }
+      }
+    },
+    "request_inn_register_adventurer": {
+      "type": "object",
+      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "name",
+        "revision",
+        "profile"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_register_adventurer"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "father": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "mother": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "profile": {
+          "type": "object"
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_register_adventurer": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_reorder": {
+      "type": "object",
+      "description": "宿作成・編成・参照。更新はrevisionによる競合検査",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "order",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_reorder"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_reorder": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_restore_snapshot": {
+      "type": "object",
+      "description": "保存点管理、復元は別の宿",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "snapshot_revision",
+        "destination",
+        "name"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_restore_snapshot"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "snapshot_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_restore_snapshot": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_save_snapshot": {
+      "type": "object",
+      "description": "保存点管理、復元は別の宿",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_save_snapshot"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "snapshot_revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_save_snapshot": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_set_party_money": {
+      "type": "object",
+      "description": "所有カード・金額の参照/更新",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "money"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_set_party_money"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "money": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_set_party_money": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_set_skin": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "skin_id",
+        "revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_set_skin"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "skin_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_set_skin": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_snapshot_list": {
+      "type": "object",
+      "description": "保存点管理、復元は別の宿",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_snapshot_list"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_snapshot_list": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_snapshot_status": {
+      "type": "object",
+      "description": "保存点管理、復元は別の宿",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_snapshot_status"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_snapshot_status": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_switch_party": {
+      "type": "object",
+      "description": "隊列・宿管理、複製・削除は不可逆操作に注意",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "party_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_switch_party"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "party_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_switch_party": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inspect_inn_import": {
+      "type": "object",
+      "description": "外部ファイル検査・別保存先への入出力",
+      "required": [
+        "version",
+        "command",
+        "source_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inspect_inn_import"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "source_path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inspect_inn_import": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inspect_member": {
+      "type": "object",
+      "description": "表示・検証用、previewは宿を伴わない",
+      "required": [
+        "version",
+        "command",
+        "member_slot"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inspect_member"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inspect_member": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inspect_next_transfer_inn": {
+      "type": "object",
+      "description": "外部ファイル検査・別保存先への入出力",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "destination_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inspect_next_transfer_inn"
+        },
+        "destination_path": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inspect_next_transfer_inn": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inspect_scenario_import": {
+      "type": "object",
+      "description": "外部ファイル検査・別保存先への入出力",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inspect_scenario_import"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inspect_scenario_import": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inspect_skin_import": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inspect_skin_import"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inspect_skin_import": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_list": {
+      "type": "object",
+      "description": "一覧・画像の読み出し、宿指定時は受注条件も判定",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "list"
+        },
+        "additional_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "directory": {
+          "type": "string"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true,
+      "anyOf": [
+        {
+          "required": [
+            "directory"
+          ]
+        },
+        {
+          "required": [
+            "additional_paths"
+          ]
+        }
+      ]
+    },
+    "result_list": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "scenarios"
+      ],
+      "properties": {
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "request_numeric_snapshot": {
+      "type": "object",
+      "description": "表示・検証用、previewは宿を伴わない",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "numeric_snapshot"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_numeric_snapshot": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_open_camp": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "open_camp"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_open_camp": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_preview": {
+      "type": "object",
+      "description": "表示・検証用、previewは宿を伴わない",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "preview"
+        },
+        "capture_stage": {
+          "type": "boolean"
+        },
+        "effect_booster_blend_capture": {
+          "type": "boolean"
+        },
+        "effect_booster_playback": {
+          "type": "boolean"
+        },
+        "member_levels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          }
+        },
+        "member_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "party_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "visual_playback": {
+          "type": "boolean"
+        },
+        "yield_waits": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_preview": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_resume": {
+      "type": "object",
+      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "resume"
+        },
+        "capture_stage": {
+          "type": "boolean"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "effect_booster_blend_capture": {
+          "type": "boolean"
+        },
+        "effect_booster_playback": {
+          "type": "boolean"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "visual_playback": {
+          "type": "boolean"
+        },
+        "yield_waits": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_resume": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_save_adventure": {
+      "type": "object",
+      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "save_adventure"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_save_adventure": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_scenario_image": {
+      "type": "object",
+      "description": "一覧・画像の読み出し、宿指定時は受注条件も判定",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_image"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_image": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        }
+      }
+    },
+    "request_scenario_material": {
+      "type": "object",
+      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_material"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_material": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "image": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "data_base64": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "extension": {
+          "type": "string"
+        }
+      }
+    },
+    "request_set_battle_action": {
+      "type": "object",
+      "description": "冒険中の戦闘・敗北処理",
+      "required": [
+        "version",
+        "command",
+        "member_slot",
+        "hand_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "set_battle_action"
+        },
+        "enemy_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hand_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "target_member_slot": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_set_battle_action": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_skin_list": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "skin_list"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_skin_list": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_skin_system_cancel": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "skin_system_cancel"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_skin_system_cancel": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_skin_system_close": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "skin_system_close"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_skin_system_close": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_skin_system_open": {
+      "type": "object",
+      "description": "Pyスキン固有。定義・宿・システムエリア状態に依存",
+      "required": [
+        "version",
+        "command",
+        "inn_path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "skin_system_open"
+        },
+        "area_id": {
+          "type": "integer"
+        },
+        "capture_stage": {
+          "type": "boolean"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "effect_booster_blend_capture": {
+          "type": "boolean"
+        },
+        "effect_booster_playback": {
+          "type": "boolean"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "visual_playback": {
+          "type": "boolean"
+        },
+        "yield_waits": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_skin_system_open": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_start": {
+      "type": "object",
+      "description": "同一プロセス内の冒険進行・素材参照、帰宿時は保存し得る",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "start"
+        },
+        "capture_stage": {
+          "type": "boolean"
+        },
+        "classic_party_profiles_path": {
+          "type": "string"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "effect_booster_blend_capture": {
+          "type": "boolean"
+        },
+        "effect_booster_playback": {
+          "type": "boolean"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "member_levels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          }
+        },
+        "member_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "money": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "party_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "visual_playback": {
+          "type": "boolean"
+        },
+        "yield_waits": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_start": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_start_battle_round": {
+      "type": "object",
+      "description": "冒険中の戦闘・敗北処理",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "start_battle_round"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_start_battle_round": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_suspend": {
+      "type": "object",
+      "description": "中断データ。対応形式とセッション状態の確認が必要",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "suspend"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_suspend": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_unequip_item": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command",
+        "member_slot",
+        "item_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "unequip_item"
+        },
+        "item_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_unequip_item": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_unequip_skill": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command",
+        "member_slot",
+        "skill_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "unequip_skill"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "skill_index": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_unequip_skill": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_use_item": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command",
+        "member_slot",
+        "item_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "use_item"
+        },
+        "enemy_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "item_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "target_member_slot": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_use_item": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_use_skill": {
+      "type": "object",
+      "description": "冒険内のキャンプ・カード移動使用。対応形式と状態は個別",
+      "required": [
+        "version",
+        "command",
+        "member_slot",
+        "skill_index"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "use_skill"
+        },
+        "enemy_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "skill_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target_member_slot": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_use_skill": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/request_accept_defeat"
+        },
+        {
+          "$ref": "#/$defs/request_ack_capture"
+        },
+        {
+          "$ref": "#/$defs/request_ack_effect_booster_frame"
+        },
+        {
+          "$ref": "#/$defs/request_ack_wait"
+        },
+        {
+          "$ref": "#/$defs/request_adventure_inventory"
+        },
+        {
+          "$ref": "#/$defs/request_choose"
+        },
+        {
+          "$ref": "#/$defs/request_click"
+        },
+        {
+          "$ref": "#/$defs/request_close_camp"
+        },
+        {
+          "$ref": "#/$defs/request_discard_adventure"
+        },
+        {
+          "$ref": "#/$defs/request_effect_booster_image"
+        },
+        {
+          "$ref": "#/$defs/request_equip_item"
+        },
+        {
+          "$ref": "#/$defs/request_equip_skill"
+        },
+        {
+          "$ref": "#/$defs/request_escape_battle"
+        },
+        {
+          "$ref": "#/$defs/request_export_next_transfer_inn"
+        },
+        {
+          "$ref": "#/$defs/request_export_py_inn"
+        },
+        {
+          "$ref": "#/$defs/request_finish_skill_moves"
+        },
+        {
+          "$ref": "#/$defs/request_hello"
+        },
+        {
+          "$ref": "#/$defs/request_import_inn"
+        },
+        {
+          "$ref": "#/$defs/request_import_scenario"
+        },
+        {
+          "$ref": "#/$defs/request_import_skin"
+        },
+        {
+          "$ref": "#/$defs/request_inn_add_member"
+        },
+        {
+          "$ref": "#/$defs/request_inn_album"
+        },
+        {
+          "$ref": "#/$defs/request_inn_create"
+        },
+        {
+          "$ref": "#/$defs/request_inn_delete"
+        },
+        {
+          "$ref": "#/$defs/request_inn_dismiss_adventurer"
+        },
+        {
+          "$ref": "#/$defs/request_inn_dissolve_party"
+        },
+        {
+          "$ref": "#/$defs/request_inn_duplicate"
+        },
+        {
+          "$ref": "#/$defs/request_inn_edit_begin"
+        },
+        {
+          "$ref": "#/$defs/request_inn_edit_commit"
+        },
+        {
+          "$ref": "#/$defs/request_inn_edit_discard"
+        },
+        {
+          "$ref": "#/$defs/request_inn_edit_status"
+        },
+        {
+          "$ref": "#/$defs/request_inn_enlist_adventurer"
+        },
+        {
+          "$ref": "#/$defs/request_inn_get"
+        },
+        {
+          "$ref": "#/$defs/request_inn_grow_adventurer"
+        },
+        {
+          "$ref": "#/$defs/request_inn_inspect_member"
+        },
+        {
+          "$ref": "#/$defs/request_inn_inventory"
+        },
+        {
+          "$ref": "#/$defs/request_inn_move_card"
+        },
+        {
+          "$ref": "#/$defs/request_inn_move_cards"
+        },
+        {
+          "$ref": "#/$defs/request_inn_move_storage_cards"
+        },
+        {
+          "$ref": "#/$defs/request_inn_park_party"
+        },
+        {
+          "$ref": "#/$defs/request_inn_preflight"
+        },
+        {
+          "$ref": "#/$defs/request_inn_register_adventurer"
+        },
+        {
+          "$ref": "#/$defs/request_inn_reorder"
+        },
+        {
+          "$ref": "#/$defs/request_inn_restore_snapshot"
+        },
+        {
+          "$ref": "#/$defs/request_inn_save_snapshot"
+        },
+        {
+          "$ref": "#/$defs/request_inn_set_party_money"
+        },
+        {
+          "$ref": "#/$defs/request_inn_set_skin"
+        },
+        {
+          "$ref": "#/$defs/request_inn_snapshot_list"
+        },
+        {
+          "$ref": "#/$defs/request_inn_snapshot_status"
+        },
+        {
+          "$ref": "#/$defs/request_inn_switch_party"
+        },
+        {
+          "$ref": "#/$defs/request_inspect_inn_import"
+        },
+        {
+          "$ref": "#/$defs/request_inspect_member"
+        },
+        {
+          "$ref": "#/$defs/request_inspect_next_transfer_inn"
+        },
+        {
+          "$ref": "#/$defs/request_inspect_scenario_import"
+        },
+        {
+          "$ref": "#/$defs/request_inspect_skin_import"
+        },
+        {
+          "$ref": "#/$defs/request_list"
+        },
+        {
+          "$ref": "#/$defs/request_numeric_snapshot"
+        },
+        {
+          "$ref": "#/$defs/request_open_camp"
+        },
+        {
+          "$ref": "#/$defs/request_preview"
+        },
+        {
+          "$ref": "#/$defs/request_resume"
+        },
+        {
+          "$ref": "#/$defs/request_save_adventure"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_image"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_material"
+        },
+        {
+          "$ref": "#/$defs/request_set_battle_action"
+        },
+        {
+          "$ref": "#/$defs/request_skin_list"
+        },
+        {
+          "$ref": "#/$defs/request_skin_system_cancel"
+        },
+        {
+          "$ref": "#/$defs/request_skin_system_close"
+        },
+        {
+          "$ref": "#/$defs/request_skin_system_open"
+        },
+        {
+          "$ref": "#/$defs/request_start"
+        },
+        {
+          "$ref": "#/$defs/request_start_battle_round"
+        },
+        {
+          "$ref": "#/$defs/request_suspend"
+        },
+        {
+          "$ref": "#/$defs/request_unequip_item"
+        },
+        {
+          "$ref": "#/$defs/request_unequip_skill"
+        },
+        {
+          "$ref": "#/$defs/request_use_item"
+        },
+        {
+          "$ref": "#/$defs/request_use_skill"
+        }
+      ]
+    },
+    "reply": {
+      "type": "object",
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "string"
+        },
+        "error_code": {
+          "type": "string"
+        },
+        "error_args": {
+          "type": "object"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "result"
+          ],
+          "not": {
+            "required": [
+              "error"
+            ]
+          }
+        },
+        {
+          "required": [
+            "error"
+          ],
+          "not": {
+            "required": [
+              "result"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": true
+    }
+  }
+}

@@ -1,0 +1,231 @@
+"""Generate the static, searchable CardWirthRE JSONL API reference and schema.
+Python standard library only. --check also checks command dispatch coverage.
+"""
+import argparse
+import html
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs"
+MANIFEST = DOCS / "client-api-manifest.json"
+OUT = DOCS / "api"
+MAN = json.loads(MANIFEST.read_text(encoding="utf8"))
+ROWS = MAN["commands"]
+DOC = (DOCS / "client-api.md").read_text(encoding="utf8")
+
+
+def check_dispatch():
+    src = (ROOT / "src/main.rs").read_text(encoding="utf8")
+    handler = src[src.index("fn handle("):src.index("fn main()")]
+    found = set()
+    for match in re.finditer(r'^        Some\((.*?)=>', handler, re.M | re.S):
+        found.update(re.findall(r'"([a-z_]+)"',match.group(1)))
+    found.update(re.findall(r'req\["command"\]\.as_str\(\) == Some\("([a-z_]+)"\)', handler))
+    edit = (ROOT / "src/inn/edit.rs").read_text(encoding="utf8").split("pub(crate) fn route")[0]
+    found.update(re.findall(r'"(inn_edit_[a-z]+)"', edit))
+    declared = [r["command"] for r in ROWS]
+    assert len(declared) == len(set(declared)) and set(declared) == found, (found-set(declared),set(declared)-found)
+    assert all(r["stability"] in {"core","optional","experimental"} for r in ROWS)
+
+
+def collect_examples():
+    decoder = json.JSONDecoder()
+    requests = {}
+    responses = {}
+    previous = None
+    for match in re.finditer(r'^#{2,3} [^\r\n]+$|```json\s*(.*?)```', DOC, re.S|re.M):
+        if match.group(1) is None:
+            previous = None
+            continue
+        text = match.group(1)
+        while text.strip():
+            text = text.strip()
+            try: value, index = decoder.raw_decode(text)
+            except ValueError: break
+            text = text[index:]
+            if not isinstance(value,dict): continue
+            if isinstance(value.get("command"),str):
+                previous = value["command"]
+                requests.setdefault(previous,[]).append(value)
+            elif previous and ("result" in value or "error" in value):
+                responses.setdefault(previous,[]).append(value)
+    return requests,responses
+
+
+REQUESTS,RESPONSES = collect_examples()
+STR = {"type":"string"}
+INT = {"type":"integer"}
+UINT = {"type":"integer","minimum":0}
+BOOL = {"type":"boolean"}
+OBJ = {"type":"object"}
+ARRAY = {"type":"array"}
+SLOT = {"type":"integer","minimum":1,"maximum":100}
+PROPS = {
+    **{k:STR for k in "path inn_path source_path destination_path destination_directory destination name source_revision revision edit_id skin_id kind source rgba_b64".split()},
+    **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot party_index money initial_shared_money".split()},
+    **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire".split()},
+    "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
+    "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
+    "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},
+    "order":{"type":"array","items":UINT},"member_levels":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255}},
+    "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},
+    "supported_versions":{"type":"array","items":UINT},"client_capabilities":{"type":"array","items":STR},
+    "directory":STR,"classic_party_profiles_path":STR,
+    "numeric_display":{"enum":["standard","numeric","debug"]},"progress_events":BOOL,
+}
+# A common response envelope is enforced for every command; selected concrete
+# response types are added as reusable schema definitions, not a claim to encode
+# every conditional game state or all experimental extensions.
+RESULTS = {
+    "hello":{"required":["protocol_versions","selected_version","engine_version","commands","scenario_formats","capabilities","selected_capabilities"],
+             "properties":{"protocol_versions":{"type":"array","items":INT},"selected_version":{"const":1},"engine_version":STR,**{k:{"type":"array","items":STR} for k in "commands scenario_formats capabilities selected_capabilities".split()}}},
+    "inn_preflight":{"required":["compatible","inn_format","save_version","max_read_version","revision","checkpoint","editing"],
+                     "properties":{"compatible":{"const":True},"inn_format":STR,"save_version":UINT,"max_read_version":UINT,"revision":STR,"checkpoint":{"type":["object","null"]},"editing":BOOL,"snapshot":OBJ}},
+    "list":{"required":["scenarios"],"properties":{"scenarios":{"type":"array","items":OBJ}}},
+    "scenario_image":{"required":["image"],"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}}}},
+    "scenario_material":{"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}},"data_base64":STR,"file_path":STR,"extension":STR}},
+    "inn_get":{"required":["name","members","revision","has_checkpoint"],"properties":{"name":STR,"members":ARRAY,"revision":STR,"has_checkpoint":BOOL}},
+    "inn_create":{"required":["name","members","revision","has_checkpoint"],"properties":{"name":STR,"members":ARRAY,"revision":STR,"has_checkpoint":BOOL}},
+}
+
+
+def make_schema():
+    defs = {}
+    for row in ROWS:
+        c=row["command"]
+        keys = set(row["required"]+row["optional"]+["numeric_display","progress_events"])
+        for example in REQUESTS.get(c,[]):
+            keys.update(k for k in example if k not in ("command","version"))
+        props={k:PROPS.get(k,{}) for k in sorted(keys)}
+        schema={"type":"object","description":row["summary"],"required":["version","command",*row["required"]],
+                "properties":{"version":{"const":1},"command":{"const":c},**props},"additionalProperties":True}
+        if "alternatives" in row:
+            schema["anyOf"]=[{"required":v} for v in row["alternatives"]]
+        defs["request_"+c]=schema
+        result={"type":"object","additionalProperties":True,**RESULTS.get(c,{})}
+        defs["result_"+c]=result
+    defs["request"]={"oneOf":[{"$ref":"#/$defs/request_"+r["command"]} for r in ROWS]}
+    defs["reply"]={"type":"object","required":["version"],"properties":{"version":{"const":1},"result":OBJ,"error":STR,
+                    "error_code":STR,"error_args":OBJ},"oneOf":[{"required":["result"],"not":{"required":["error"]}},
+                    {"required":["error"],"not":{"required":["result"]}}],"additionalProperties":True}
+    return {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"CardWirthRE v1 JSON Lines transport",
+            "description":"Envelope and canonical command requests. Conditional fields and experimental result shapes: client-api.md. Result definitions are selected by the calling command.", 
+            "oneOf":[{"$ref":"#/$defs/request"},{"$ref":"#/$defs/reply"}],"$defs":defs}
+
+
+def sections():
+    headings = list(re.finditer(r'^#{2,3} (.+)$', DOC, re.M))
+    return [(m.group(1),DOC[m.end():headings[i+1].start() if i+1<len(headings) else len(DOC)].strip())
+            for i,m in enumerate(headings)]
+
+
+def section_for(name):
+    rows=sections()
+    for title,body in rows:
+        if re.search(r'(?<![a-z_])'+re.escape(name)+r'(?![a-z_])',title):
+            return title,body
+    for title,body in rows:
+        if re.search(r'(?<![a-z_])'+re.escape(name)+r'(?![a-z_])',body):
+            return title,body
+    return ("通信の共通ルール","状態、エラー、フィールドの条件は共通仕様で確認してください。")
+
+
+def dump(x):
+    return json.dumps(x, ensure_ascii=False, indent=2)
+
+
+def esc(s):
+    return html.escape(str(s),quote=True)
+
+
+def page(schema):
+    nav = []
+    cards = []
+    for row in ROWS:
+        c=row["command"]; title,body=section_for(c)
+        slug=re.sub(r'[^\w\- ]','',title.lower()).replace(' ','-')
+        req=schema["$defs"]["request_"+c]
+        fields=[]
+        for key, prop in req["properties"].items():
+            if key in ("version","command"): continue
+            label=prop.get("type"," / ".join(prop.get("enum",[])) or "詳細仕様参照")
+            if isinstance(label,list): label=" / ".join(label)
+            fields.append(f'<tr><td><code>{esc(key)}</code></td><td>{esc(label)}</td><td>{"必須" if key in row["required"] else "条件付き／任意"}</td></tr>')
+        examples=REQUESTS.get(c,[])
+        examples_html="".join('<div class="sample"><button type="button" class="copy">コピー</button><pre>'+esc(dump(ex))+'</pre></div>' for ex in examples)
+        if not examples_html:
+            examples_html='<p>この操作の詳細な条件と引数は下の仕様を参照してください。JSON例は順次追加します。</p>'
+        reply_html="".join('<div class="sample"><button type="button" class="copy">コピー</button><pre>'+esc(dump(ex))+'</pre></div>' for ex in RESPONSES.get(c,[])[:1])
+        nav.append(f'<a data-nav="{esc(c)}" href="#{esc(c)}">{esc(c)}</a>')
+        cards.append(f'''<article id="{esc(c)}" data-stability="{esc(row["stability"])}">
+<h2><code>{esc(c)}</code> <span class="badge {esc(row["stability"])}">{esc(row["stability"])}</span></h2>
+<p>{esc(row["summary"])}</p><p class="quiet">{esc(row["group"])} · {esc(row["state"])} · {esc(row["side_effect"])}</p>
+<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>{esc(c)}</td><td>必須</td></tr>{''.join(fields)}</tbody></table>
+{('<p>いずれか必須: '+esc(row.get("alternatives"))+'</p>') if "alternatives" in row else ""}
+{examples_html}<h3>応答</h3>{reply_html or '<p>共通応答形式: versionとresult、またはversionとerror。条件付き応答は詳細仕様を参照。</p>'}
+<details><summary>詳細仕様：{esc(title)}</summary><pre class="detail">{esc(body)}</pre></details>
+<p><a href="../client-api.md#{esc(slug)}">正本の詳細を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article>''')
+    return '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardWirthRE API v1</title>
+<style>
+:root{color-scheme:dark;--bg:#121722;--panel:#1b2333;--text:#e5ebf4;--muted:#bdc7d4;--accent:#8dd7d1}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 system-ui,sans-serif}
+header{position:sticky;top:0;background:#1e2839;padding:1rem 1.5rem;z-index:2;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}header h1{font-size:1.25rem;margin:0}input,select,button{background:#121b29;color:inherit;border:1px solid #65758a;border-radius:.45rem;padding:.5rem}input{min-width:12rem;flex:1}a{color:var(--accent)}
+.layout{display:grid;grid-template-columns:17rem minmax(0,1fr);max-width:1500px;margin:auto}nav{position:sticky;top:4.5rem;max-height:calc(100vh - 5rem);overflow:auto;padding:1rem}nav a{display:block;padding:.25rem;font:14px monospace;text-decoration:none}main{min-width:0;padding:1.2rem;max-width:1050px}article{scroll-margin-top:7rem;background:var(--panel);padding:1.2rem;margin-bottom:1.1rem;border-radius:.6rem;border:1px solid #38465a}
+h2{font-size:1.2rem;margin:0;overflow-wrap:anywhere}h3{font-size:1rem}.badge{font-size:.75rem;border:1px solid;border-radius:.3rem;padding:.13rem .4rem}.core{color:#9fe1b0}.optional{color:#a9c8ff}.experimental{color:#f8cd8f}.quiet{color:var(--muted)}pre{overflow:auto;background:#111826;padding:.9rem;border-radius:.4rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem}pre.detail{font-family:inherit}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #3a485d}.sample{position:relative}.copy{float:right;margin:.5rem;cursor:pointer}details{margin:1rem 0}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}
+@media(max-width:760px){.layout{display:block}nav{position:static;max-height:16rem;border-bottom:1px solid #38465a}header{position:static}main{padding:.7rem}article{scroll-margin-top:1rem}}
+</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="安定性"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>ローカル子プロセスのUTF-8 JSON Lines API。HTTP APIではありません。先に <a href="#hello">hello</a> で接続確認し、<a href="#inn_preflight">inn_preflight</a> で宿の形式を確認してください。<a href="../client-api-compatibility.md">互換方針</a> · <a href="../client-api.md">通信仕様の正本</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンドmanifest</a></p>
+<p class="quiet">型一覧と応答定義は基礎契約。条件・試験機能・ゲーム進行の詳細は正本を参照してください。</p>'''+''.join(cards)+'''</main></div>
+<script>
+const search=document.getElementById('search'), stability=document.getElementById('stability'), cards=[...document.querySelectorAll('article')], nav=[...document.querySelectorAll('[data-nav]')];
+const index=new Map(cards.map(c=>[c,c.textContent.toLowerCase()]));
+function update(){const words=search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);let count=0;
+for(const c of cards){const yes=(!stability.value||c.dataset.stability===stability.value)&&words.every(w=>index.get(c).includes(w));c.hidden=!yes;if(yes)count++;}
+for(const a of nav)a.hidden=document.getElementById(a.dataset.nav).hidden;document.getElementById('count').textContent=count+'件';}
+search.addEventListener('input',update);stability.addEventListener('change',update);update();
+document.addEventListener('click',async e=>{const b=e.target.closest('.copy');if(!b)return;const value=b.parentElement.querySelector('pre').textContent;try{await navigator.clipboard.writeText(value);b.textContent='コピー済み'}catch{const r=document.createRange();r.selectNodeContents(b.parentElement.querySelector('pre'));getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='選択しました'}});
+</script></body></html>\n'''
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--check",action="store_true")
+    args=parser.parse_args()
+    check_dispatch()
+    schema=make_schema()
+    files={"protocol-v1.schema.json":dump(schema)+"\n","index.html":page(schema)}
+    if args.check:
+        for file,expected in files.items():
+            assert (OUT/file).read_text(encoding="utf8")==expected, f"{file} is stale"
+    else:
+        OUT.mkdir(parents=True,exist_ok=True)
+        for file,content in files.items(): (OUT/file).write_text(content,encoding="utf8")
+    # Every documented command request should have required keys from the schema;
+    # examples omitting optional values are still valid.
+    for name,examples in REQUESTS.items():
+        assert name in {r["command"] for r in ROWS},name
+        for example in examples:
+            request=schema["$defs"]["request_"+name]
+            assert all(k in example for k in request["required"]), (name,example,request["required"])
+            if "anyOf" in request:
+                assert any(all(k in example for k in a["required"]) for a in request["anyOf"]), (name,example)
+            for key,value in example.items():
+                field=request["properties"].get(key,{})
+                if "const" in field: assert value == field["const"], (name,key)
+                if "enum" in field: assert value in field["enum"], (name,key)
+                types=field.get("type")
+                if types:
+                    types=[types] if isinstance(types,str) else types
+                    actual=("null" if value is None else "boolean" if isinstance(value,bool) else
+                            "integer" if isinstance(value,int) else "string" if isinstance(value,str) else
+                            "array" if isinstance(value,list) else "object" if isinstance(value,dict) else "number")
+                    assert actual in types, (name,key,actual,types)
+    missing=set(r["command"] for r in ROWS)-set(REQUESTS)
+    assert not missing, ("commands missing examples",missing)
+
+    print(f"API reference: {len(ROWS)} commands, {sum(map(len,REQUESTS.values()))} request examples, dispatch and generated files checked")
+
+
+if __name__=="__main__":
+    main()
