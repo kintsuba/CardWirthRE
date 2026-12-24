@@ -606,6 +606,54 @@ impl InnState {
         }
         Ok(())
     }
+    /// Reboot adjusts levels at normal scenario exit (never lowers them on
+    /// that path). The implicit legacy RE inn keeps its existing behavior;
+    /// Py skin inns and imported nonstandard coefficients use this path.
+    pub(crate) fn apply_skin_growth_on_exit(&mut self) -> Result<Option<Vec<crate::skill::MemberStatus>>, String> {
+        let explicit_skin = self.skin.is_some();
+        let races = self.skin_definition()?.map(|d| d.registration.races.clone()).unwrap_or_default();
+        let mut changed = false;
+        for member in self.party.members.iter_mut().flatten() {
+            let Some(stats) = &mut member.aptitudes else { continue; };
+            if !explicit_skin && stats.growth.is_default() { continue; }
+            if let Some(race) = races.iter().find(|r| r.coefficient_defined && member.coupons.contains_key(&format!("＠Ｒ{}", r.name))) {
+                stats.growth = crate::event::GrowthCoefficients { level: race.level_coefficient, ep: race.ep_coefficient };
+            }
+            stats.growth.validate()?;
+            let growth = stats.growth;
+            let current = i32::from(member.level);
+            let origin = member.coupons.get("＠レベル原点").copied().unwrap_or(current).clamp(1, 255);
+            let limit = member.coupons.get("＠レベル上限").or_else(|| member.coupons.get("＠本来の上限")).copied().unwrap_or(10).clamp(1, 255);
+            let score = member.coupons.iter().filter(|(name,_)| !name.is_empty() && !name.starts_with(['＠','：','；'])).map(|(_,v)| i64::from(*v)).sum::<i64>();
+            let mut target = 1;
+            for lv in 1..limit {
+                if (f64::from(lv * (lv + 1)) * growth.level).trunc() <= score as f64 { target = lv + 1; }
+                else { break; }
+            }
+            // Scenario return never decreases an adventurer's level.
+            if target <= origin.max(current) { continue; }
+            let ep = member.coupons.get("＠ＥＰ").copied().unwrap_or(0);
+            let gain = (target - origin.max(current)).checked_mul(growth.ep).ok_or("EP growth overflow")?;
+            let next_ep = ep.checked_add(gain).ok_or("EP growth overflow")?;
+            member.level = target as u8;
+            // Internal growth writes preserve coupon order and do not use
+            // the scenario-authored title clamp (EP may legitimately exceed it).
+            let set_system = |member: &mut Member, name: &str, value: i32| {
+                if !member.coupons.contains_key(name) {
+                    member.coupon_order = member.ordered_coupon_names().into_iter().map(str::to_owned).collect();
+                    member.coupon_order.push(name.to_owned());
+                }
+                member.coupons.insert(name.to_owned(), value);
+            };
+            set_system(member, "＠レベル原点", target);
+            set_system(member, "＠ＥＰ", next_ep);
+            if !member.coupons.contains_key("＠レベル上限") { set_system(member, "＠レベル上限", limit); }
+            changed = true;
+        }
+        if changed {
+            Ok(Some(self.party.members.iter_mut().flatten().map(crate::skill::MemberStatus::for_member).collect::<Result<Vec<_>,_>>()?))
+        } else { Ok(None) }
+    }
     pub(crate) fn skin_type(&self) -> &str {
         self.skin
             .as_ref()

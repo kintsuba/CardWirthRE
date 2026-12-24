@@ -488,6 +488,27 @@ pub(crate) struct MemberAptitudes {
     pub(crate) life: Option<LifeAdjustment>,
     #[serde(default, skip_serializing_if = "InnateTraits::is_default")]
     pub(crate) innate: InnateTraits,
+    #[serde(default, skip_serializing_if = "GrowthCoefficients::is_default")]
+    pub(crate) growth: GrowthCoefficients,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GrowthCoefficients {
+    pub(crate) level: f64,
+    pub(crate) ep: i32,
+}
+impl Default for GrowthCoefficients {
+    fn default() -> Self { Self { level: 1.0, ep: 10 } }
+}
+impl GrowthCoefficients {
+    pub(crate) fn is_default(&self) -> bool { *self == Self::default() }
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if !self.level.is_finite() || self.level <= 0.0 || self.level > 10_000.0 {
+            return Err("invalid growth level coefficient".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
@@ -552,6 +573,7 @@ impl MemberAptitudes {
     }
 
     pub(crate) fn max_life(&self, level: u8) -> Result<u32, String> {
+        self.growth.validate()?;
         let base = self.base_life(level);
         let Some(life) = &self.life else {
             return Ok(base);
@@ -4291,6 +4313,7 @@ mod tests {
     #[test]
     fn imported_maximum_life_preserves_coefficient_across_level_changes() {
         let mut stats = MemberAptitudes {
+            growth: Default::default(),
             physical: [6; 6],
             mental: [0; 5],
             life: None,
@@ -4315,6 +4338,7 @@ mod tests {
     #[test]
     fn saved_member_aptitude_adds_or_subtracts_mental_trait() {
         let aptitudes = MemberAptitudes {
+            growth: Default::default(),
             physical: [1, 2, 3, 4, 9, 7],
             mental: [3, -2, 0, 0, 0],
             life: None,

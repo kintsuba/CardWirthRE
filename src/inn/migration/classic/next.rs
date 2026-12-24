@@ -87,6 +87,7 @@ pub(super) fn member(
         defense: signed_number(d, "防御")?,
     };
     let mut a = MemberAptitudes {
+        growth: Default::default(),
         physical: [0; 6],
         mental: [0; 5],
         life: None,

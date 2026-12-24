@@ -145,6 +145,7 @@ impl BattleProfile {
 
     pub(super) fn recruited_aptitudes(self, level: u8, maximum: u32) -> event::MemberAptitudes {
         let mut result = event::MemberAptitudes {
+            growth: Default::default(),
             physical: [self.dexterity, self.agility, self.intelligence, self.strength, self.vitality, self.mind],
             mental: [self.aggressive, self.cheerful, self.brave, self.cautious, self.trickish],
             innate: event::InnateTraits { flags: self.traits, weaknesses: self.elemental_weaknesses,

@@ -153,6 +153,7 @@ fn abilities(p: Xml<'_>, level: u8) -> Result<MemberAptitudes, String> {
         }
     }
     let mut stats = MemberAptitudes {
+        growth: Default::default(),
         physical,
         mental,
         life: None,
@@ -179,6 +180,13 @@ fn abilities(p: Xml<'_>, level: u8) -> Result<MemberAptitudes, String> {
                 .map(|v| number(v, "coefficient"))
                 .transpose()?,
         );
+    }
+    if let Some(c) = child(p, "Coefficient") {
+        stats.growth = crate::event::GrowthCoefficients {
+            level: number(c.attribute("level").unwrap_or("1"), "growth level coefficient")?,
+            ep: number(c.attribute("ep").unwrap_or("10"), "growth EP coefficient")?,
+        };
+        stats.growth.validate()?;
     }
     Ok(stats)
 }
@@ -334,18 +342,6 @@ fn person(
         return Err("レベルが0です。".into());
     }
     let source = profile(p, files, report, key)?;
-    if let Some(c) = child(p, "Coefficient") {
-        if c.attribute("level")
-            .is_some_and(|s| s.parse::<f64>() != Ok(1.0))
-            || c.attribute("ep").is_some_and(|s| s != "10")
-        {
-            report.warn(
-                key,
-                "レベルアップ・EPの独自係数には対応していません。",
-                raw(p),
-            );
-        }
-    }
     let coupons = source
         .original_coupons
         .iter()

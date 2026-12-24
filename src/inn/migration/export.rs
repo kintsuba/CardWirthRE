@@ -339,6 +339,8 @@ impl Output {
         let a = m.aptitudes.as_ref().ok_or("能力値のない冒険者です。")?;
         let hp = a.max_life(m.level)?;
         let coeff = a.life.as_ref().map_or(1.0, |l| l.coefficient);
+        let growth_level = a.growth.level;
+        let growth_ep = a.growth.ep;
         let [dex, agl, int, str, vit, min] = a.physical;
         let [ag, ch, br, ca, tr] = a.mental;
         let f = &a.innate;
@@ -349,7 +351,7 @@ impl Output {
 <Feature><NoEffect weapon="{}" magic="{}"/><Type undead="{}" automaton="{}" unholy="{}" constructure="{}"/><Resist fire="{}" ice="{}"/><Weakness fire="{}" ice="{}"/></Feature>
 <Ability><Physical dex="{dex}" agl="{agl}" int="{int}" str="{str}" vit="{vit}" min="{min}"/><Mental aggressive="{ag}" cheerful="{ch}" brave="{br}" cautious="{ca}" trickish="{tr}"/><Enhance avoid="{}" resist="{}" defense="{}"/></Ability>
 <Status><Mentality duration="0">Normal</Mentality><Paralyze>0</Paralyze><Poison>0</Poison><Bind duration="0"/><Silence duration="0"/><FaceUp duration="0"/><AntiMagic duration="0"/></Status>
-<Enhance><Action duration="0">0</Action><Avoid duration="0">0</Avoid><Resist duration="0">0</Resist><Defense duration="0">0</Defense></Enhance><Coefficient level="1" ep="10"/></Property><SkillCards>"#,
+<Enhance><Action duration="0">0</Action><Avoid duration="0">0</Avoid><Resist duration="0">0</Resist><Defense duration="0">0</Defense></Enhance><Coefficient level="{growth_level}" ep="{growth_ep}"/></Property><SkillCards>"#,
             bit(0),
             bit(1),
             bit(2),

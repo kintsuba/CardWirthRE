@@ -972,6 +972,7 @@ impl Session {
                 crate::wsn_variables::reset_party_cards(&mut state.inn_state.party)?;
                 state.inn_state.record_permanent_losses(&state.status);
                 state.inn_state.party.remove_vanished_members(&state.status);
+                if let Some(status) = state.inn_state.apply_skin_growth_on_exit()? { state.status = status; }
             }
         }
         let show_inventory = [&self.state, &state].into_iter().any(|state| {

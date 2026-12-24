@@ -607,6 +607,7 @@ fn advance_area_inner(
             .remove_vanished_members(&session.status);
         session.inn_state.party.remove_timed_coupons();
         wsn_variables::reset_party_cards(&mut session.inn_state.party)?;
+        if let Some(status) = session.inn_state.apply_skin_growth_on_exit()? { session.status = status; }
         if let (Some(path), Some(identity)) =
             (&session.scene.wsn_files, &session.scene.wsn_identity)
         {
@@ -733,7 +734,7 @@ fn finish_area_action_inner(
                 result["can_accept_defeat"] = json!(true);
             }
         }
-        let (mut inn_state, status) = battle.into_finished_area_party(!matches!(
+        let (mut inn_state, mut status) = battle.into_finished_area_party(!matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
         ));
@@ -742,6 +743,7 @@ fn finish_area_action_inner(
             Some("battle_defeat" | "game_over")
         ) {
             wsn_variables::reset_party_cards(&mut inn_state.party)?;
+            if let Some(updated) = inn_state.apply_skin_growth_on_exit()? { status = updated; }
             if let Some(inn) = &session.inn {
                 inn.save(&inn_state)?;
                 result["inn_saved"] = json!(true);

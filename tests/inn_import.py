@@ -35,7 +35,7 @@ def run(root):
     person = """<Adventurer><Property><Name>同名</Name><Level>2</Level><Life max="12" coefficient="0.5">12</Life>
 <ImagePaths><ImagePath>Material/a.png</ImagePath></ImagePaths><Description>紹介</Description>
 <Ability><Physical dex="8" agl="7" int="5" str="6" vit="6" min="6"/></Ability>
-<Feature><Resist ice="True"/></Feature><Coupons><Coupon value="2">勇者</Coupon></Coupons></Property>
+<Feature><Resist ice="True"/></Feature><Coefficient level="1.1" ep="15"/><Coupons><Coupon value="2">勇者</Coupon></Coupons></Property>
 <ItemCards><ItemCard><Property><Id>2</Id><Name>傷薬</Name><UseLimit max="3">2</UseLimit></Property></ItemCard></ItemCards>
 </Adventurer>"""
     write("Material/a.png", "abc")
@@ -95,6 +95,7 @@ def run(root):
     member = data["party"]["members"][0]
     assert member["source_profile"]["portraits"]==[[97,98,99]] and member["coupons"]["勇者"]==2
     assert member["aptitudes"]["life"]["coefficient"]==0.5
+    assert member["aptitudes"]["growth"]==dict(level=1.1,ep=15)
     assert member["aptitudes"]["innate"]["flags"]==128
     old = out.read_bytes()
     assert "error" in create(partial,allow_partial=True) and old == out.read_bytes()

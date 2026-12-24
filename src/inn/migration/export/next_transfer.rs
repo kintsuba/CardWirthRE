@@ -118,6 +118,7 @@ fn member(w: &mut Writer, m: &Member, profile: &SourceProfile) -> Result<(), Str
         return Err("所有カードの書き出しにはまだ対応していません。".into());
     }
     let a = m.aptitudes.as_ref().ok_or("冒険者の能力値がありません。")?;
+    if !a.growth.is_default() { return Err("独自のレベルアップ・EP係数をNEXTへ書き出すことはできません。".into()); }
     w.text(m.name.as_deref().ok_or("冒険者の名前がありません。")?)?;
     w.i(50_001);
     for i in 0..8 {

@@ -368,6 +368,7 @@ pub(crate) fn read_inn_member(
         *value = read_i32(input, "classic adventurer aptitude")?;
     }
     let mut aptitudes = event::MemberAptitudes {
+        growth: Default::default(),
         physical,
         mental,
         life: None,

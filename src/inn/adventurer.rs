@@ -193,6 +193,7 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
         classic_slot_coupons: Default::default(),
         first_slot_coupon: None,
         aptitudes: Some(MemberAptitudes {
+            growth: Default::default(),
             life: None,
             innate: Default::default(),
             physical: physical.map(|value| value.clamp(1, 12)),
@@ -256,7 +257,7 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
     for (n,v) in &period.coupons {put(&mut ordered,n.clone(),*v);}
     let limit=ordered.iter().find(|(n,_)|n=="＠レベル上限").map(|(_,v)|*v).unwrap_or(limit);
     if !(1..=255).contains(&limit){return Err("unsupported level limit".into());}
-    let total=ordered.iter().filter(|(n,_)|!n.starts_with('＠')).map(|(_,v)|i64::from(*v)).sum::<i64>();
+    let total=ordered.iter().filter(|(n,_)|!n.starts_with(['＠','：','；'])).map(|(_,v)|i64::from(*v)).sum::<i64>();
     let coefficient=race.map_or(1.0,|r|r.level_coefficient);
     let mut level=1u8;
     for lv in 1..limit {if (f64::from(lv*(lv+1))*coefficient).trunc()<=total as f64{level=(lv+1) as u8;}else{break;}}
@@ -270,7 +271,7 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
     for (i,v) in physical.iter().enumerate(){base[i]=v.clamp(1.0,max[i]) as i32;}
     let coupon_order=ordered.iter().map(|(n,_)|n.clone()).collect();
     Ok(Member { name:Some(name),level,coupons:ordered.into_iter().collect(),source_profile:None,coupon_order,
-        classic_slot_coupons:Default::default(),first_slot_coupon:None,aptitudes:Some(MemberAptitudes{physical:base,mental:mental.map(|v|v.clamp(-4.0,4.0) as i32),life:None,innate}),
+        classic_slot_coupons:Default::default(),first_slot_coupon:None,aptitudes:Some(MemberAptitudes{physical:base,mental:mental.map(|v|v.clamp(-4.0,4.0) as i32),life:None,innate,growth:crate::event::GrowthCoefficients{level:coefficient,ep:race.map_or(10,|r|r.ep_coefficient)}}),
         registration:Some(Registration{id,profile:Some(profile)}),binary_attachment_materials:Default::default(),
         classic_attachments:vec![],next_attachments:vec![],wsn_attachments:vec![],skills:vec![],items:vec![]})
 }
