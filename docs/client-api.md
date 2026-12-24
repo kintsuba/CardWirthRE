@@ -547,7 +547,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### skin_list
 
-Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。現段階はdataVersion 10～12のメタデータとキャラクター生成用定義・称号・メッセージ・効果音の設定を読み込みます。素材・世代交代・システムイベントは未対応のため `support_level` は `definition_only` です。ファイルを変更しません。
+Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。dataVersion 10～12の定義・登録・称号・素材・アクションカードおよび独立したシステムエリア・状態変数を部分的に扱います。世代交代・特殊型遺伝・一部のシステム操作は未対応のため `support_level` は `partial` です。スキン定義ファイルを変更しません。
 
 ```json
 {"version":1,"command":"skin_list"}
@@ -569,7 +569,7 @@ Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT
 
 明示的に導入・選択したスキンの宿システム画面を開く実験的API。`skin_system_open` に `inn_path` と任意の `area_id`（既定1）を渡す。中断データのある宿、または同宿の冒険中には開けない。Resource/Xml/Yado、Area、Packageを選択スキン→SkinBaseから解決し、通常シナリオのリソース・変数は参照しない。結果はWSNのarea/message等と同形式で `skin_system:true`、`system_area_id` 付き。`click` / `choose` でイベントとエリア遷移を進める。`skin_system_close` が完了したイベントの入宿データとVariablesKey別SkinVariablesを保存してセッションを終了し、`skin_system_cancel` は反映せず終了する。通常冒険としての中断・戦闘開始は不可。
 
-`Post type="Event"` とシステムMenuCardの `command/arg` は、許可されたクライアント操作のみ `skin_command: {command, arg}` として返す。REから任意メソッドを起動しない。クライアントは `skin_system_close` 後に対応するUI操作を行う。正常なシナリオからはクライアント命令を発行しない。未対応のクライアント操作は実行しない。IWAの画面連携は別段階。
+`Post type="Event"` とシステムMenuCardの `command/arg` は、許可されたクライアント操作のみ `skin_command: {command, arg}` として返す。REから任意メソッドを起動しない。クライアントは `skin_system_close` 後に対応するUI操作を行う。正常なシナリオからはクライアント命令を発行しない。未対応のクライアント操作は実行しない。IWAでは通常宿から「スキンの宿画面」を開き、生成された要求を既存の宿UIへ接続します（宿帳、パーティ編成、荷物袋、カード置場、アルバム、保存枠、貼紙など）。未対応の操作は通知して通常宿へ戻ります。
 
 `inn_get.skin.system_variables` に現在値（`key`、`values.flags/steps/variants`）を表示。キーのないスキンは変数を持たない。同じキーのスキンは宿内で状態を共有し、異なるキーの定義とは分離。未知キー・未定義データを保持する。Py形式への出力も同じSkinVariables.xmlを用いる。
 

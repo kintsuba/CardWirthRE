@@ -542,13 +542,13 @@ pub fn list() -> Result<Value, String> {
         defs.push(builtin());
     }
     defs.sort_by(|a, b| a.selection.id.cmp(&b.selection.id));
-    Ok(json!({"skins":defs,"errors":errors,"support_level":"definition_only"}))
+    Ok(json!({"skins":defs,"errors":errors,"support_level":"partial"}))
 }
 
 pub fn view(selection: &Selection) -> Value {
     match load(&selection.id) {
         Ok(def) if def.selection.world == selection.world => {
-            json!({"selection":selection,"definition":def,"available":true,"support_level":"definition_only"})
+            json!({"selection":selection,"definition":def,"available":true,"support_level":"partial"})
         }
         Ok(_) => json!({"selection":selection,"available":false,"error":"skin type changed"}),
         Err(error) => json!({"selection":selection,"available":false,"error":error}),
