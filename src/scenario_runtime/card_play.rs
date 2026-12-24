@@ -898,7 +898,8 @@ impl EventState {
         };
         let mut keycodes = card.effect.keycodes.clone();
         keycodes.push(card.name);
-        let foreign_wsn = card.wsn.as_ref().is_some_and(|scope| {
+        // A skin ActionCard belongs to the system, not the host scenario.
+        let foreign_wsn = kind == Kind::Action || card.wsn.as_ref().is_some_and(|scope| {
             scope.scenario.as_ref().map_or_else(
                 || {
                     scope.origin.as_ref().is_some_and(|path| {

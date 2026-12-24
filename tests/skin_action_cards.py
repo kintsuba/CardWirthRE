@@ -1,12 +1,14 @@
 """Skin-owned action card data changes actual battle effects and survives checkpoint."""
 import json,os,tempfile
 from pathlib import Path
+from zipfile import ZipFile
+from wsn_flag_value import flags
 from wsn_branch_battle import fixture,event
 from engine_test_client import engine_requests
 
 def card(id,name,copies,damage=None):
     motions="" if damage is None else f'<Motion element="All" damagetype="Fixed" type="Damage" value="{damage}"/>'
-    events="" if damage is None else '<Event><Contents><Talk type="Message"><Text>使用時イベント</Text></Talk></Contents></Event>'
+    events="" if damage is None else '<Event><Contents><Branch type="FlagValue" from="from" to="to"><Contents><Talk type="Message" name="×"><Text>使用時イベント</Text></Talk><Talk type="Message" name="○"><Text>FOREIGN LEAK</Text></Talk></Contents></Branch></Contents></Event>'
     return (f'<ActionCard><Property><Id>{id}</Id><Name>{name}</Name><Description>skin detail</Description><Level>0</Level>'
             '<Ability physical="Str" mental="Brave"/>'
             f'<Target>{"Enemy" if damage is not None else "None"}</Target><EffectType>Normal</EffectType><ResistType>Unfail</ResistType>'
@@ -32,6 +34,11 @@ def run(root):
         party=dict(money=0,backpack=[],members=[dict(name="Test",coupons={},level=1)]))),encoding="utf8")
     scenario=root/"battle.wsn"
     fixture(scenario,battle=event("",5))
+    with ZipFile(scenario) as source:
+        entries={name:source.read(name) for name in source.namelist()}
+    entries["Summary.xml"]=entries["Summary.xml"].replace(b"</Summary>",(flags({"from":"True","to":"True"})+"</Summary>").encode())
+    with ZipFile(scenario,"w") as archive:
+        for name,data in entries.items():archive.writestr(name,data)
     start=dict(command="start",path=str(scenario),inn_path=str(inn),numeric_display="debug")
     ready,=r(start)
     hand=ready["battle_hands"][0]
