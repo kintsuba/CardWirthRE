@@ -187,6 +187,7 @@ pub(crate) struct SkinAction {
 struct SkinMaterialContext {
     directories: Vec<PathBuf>,
     actions: BTreeMap<i8,SkinAction>,
+    vocation120: bool,
 }
 thread_local! {
     static SKIN_MATERIAL_DIRS: std::cell::RefCell<SkinMaterialContext> = std::cell::RefCell::new(SkinMaterialContext::default());
@@ -240,11 +241,21 @@ pub(crate) fn skin_action(id:i8)->Option<SkinAction>{
 pub(crate) fn has_skin_actions()->bool {
     SKIN_MATERIAL_DIRS.with(|cell|!cell.borrow().actions.is_empty())
 }
+pub(crate) fn skin_vocation120() -> bool {
+    SKIN_MATERIAL_DIRS.with(|cell| cell.borrow().vocation120)
+}
 impl SkinMaterialScope {
     pub(crate) fn enter(selection: Option<&crate::skin::Selection>) -> Result<Self,String> {
         let directories = selection.map(crate::skin::material_directories).transpose()?.unwrap_or_default();
         let actions=read_skin_actions(&directories)?;
-        Ok(Self(SKIN_MATERIAL_DIRS.with(|cell|cell.replace(SkinMaterialContext{directories,actions}))))
+        let vocation120 = if let Some(directory) = directories.first() {
+            let xml = crate::skin::read_skin_xml(&directory.join("Skin.xml"))?;
+            let doc = crate::wsn::parse(&xml, "Skin.xml")?;
+            let value = crate::wsn::child(doc.root_element(), "Property")
+                .map(|p| crate::wsn::text(p, "CW120VocationLevel")).unwrap_or_default();
+            !value.is_empty() && crate::wsn::bool_value(value,"CW120VocationLevel")?
+        } else { false };
+        Ok(Self(SKIN_MATERIAL_DIRS.with(|cell|cell.replace(SkinMaterialContext{directories,actions,vocation120}))))
     }
 }
 impl Drop for SkinMaterialScope {

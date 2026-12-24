@@ -127,6 +127,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vocation_levels_use_selected_compatibility_thresholds() {
+        for (value, modern, legacy) in [(2,0,0),(3,1,1),(6,1,1),(7,1,2),(8,1,2),(9,2,2),(11,2,3),(14,2,3),(15,3,4),(20,3,4),(21,4,4)] {
+            assert_eq!(vocation_rank(value,false),modern);
+            assert_eq!(vocation_rank(value,true),legacy);
+        }
+    }
+    #[test]
     fn maximum_damage_bypasses_defense_except_in_legacy_mode() {
         let mut status = MemberStatus::for_cast(1, 200, 200, 0);
         let motion = CharacterMotion::FullDamage { absorb: true };
@@ -1228,14 +1235,7 @@ impl AttributedMotion {
             return None;
         }
         let weak = profile.weak_to(self.element);
-        let duration_rank = match aptitude {
-            _ if level == 0 => 2,
-            ..=2 => 0,
-            3..=8 => 1,
-            9..=14 => 2,
-            15..=20 => 3,
-            _ => 4,
-        };
+        let duration_rank = if level == 0 { 2 } else { vocation_rank(aptitude, crate::material::skin_vocation120()) };
         let duration_scale = [50, 80, 100, 120, 150][(duration_rank + usize::from(weak)).min(4)];
         let longer =
             |turns: u32| (turns.min(999) * duration_scale / 100).clamp(u32::from(turns > 0), 999);
@@ -1279,6 +1279,12 @@ impl AttributedMotion {
             motion => motion,
         })
     }
+}
+
+/// Reboot get_vocation_level: the selected skin may use 1.20 thresholds.
+fn vocation_rank(aptitude: i32, vocation120: bool) -> usize {
+    let limits = if vocation120 { [3, 7, 11, 15] } else { [3, 9, 15, 21] };
+    limits.iter().filter(|&&threshold| aptitude >= threshold).count()
 }
 
 #[derive(Clone)]
