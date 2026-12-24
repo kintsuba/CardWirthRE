@@ -30,5 +30,30 @@ def run(root):
     member=next((output/'Adventurer').glob('*.xml'))
     assert ET.parse(member).find('Property/Coefficient').attrib==dict(level='2',ep='15')
     print('skin growth: initial coefficients, multi-level increase, no duplicate/down awards, export passed')
+    # A v11/12 inn with a growth field must upgrade before rewriting. Old
+    # binaries reject v13 instead of silently discarding its coefficients.
+    source=root/'py-implicit';source.mkdir()
+    (source/'Environment.xml').write_text('<Environment dataVersion="1"><Property><Name>Implicit</Name><Cashbox>0</Cashbox><NowSelectingParty/></Property></Environment>',encoding='utf8')
+    (source/'Adventurer').mkdir()
+    (source/'Adventurer'/'a.xml').write_text('<Adventurer><Property><Name>Test</Name><Level>1</Level><Ability><Physical dex="6" agl="6" int="6" str="6" vit="6" min="6"/></Ability><Coefficient level="1.5" ep="20"/></Property></Adventurer>',encoding='utf8')
+    old=root/'implicit.json'
+    preview=engine_requests(dict(command="inspect_inn_import",source_path=str(source)))[0]["result"]
+    reply=engine_requests(dict(command="import_inn",source_path=str(source),inn_path=str(old),revision=preview["revision"]))[0]
+    assert "result" in reply,reply
+    plain=json.loads(old.read_bytes())
+    assert plain["version"]==13 and "skin" not in plain and plain["adventurers"][0]["aptitudes"]["growth"]==dict(level=1.5,ep=20),plain
+    base=dict(plain); member=base.pop("adventurers")[0]
+    for where in ("active","waiting"):
+        candidate=root/(where+".json")
+        payload=dict(base,version=11,party=dict(money=0,backpack=[]))
+        if where=="active": payload["party"]["members"]=[member]
+        else: payload["waiting_parties"]=[dict(money=0,backpack=[],members=[member])]
+        candidate.write_text(json.dumps(payload),encoding="utf8")
+        rev=engine_requests(dict(command="inn_get",inn_path=str(candidate)))[0]["result"]["revision"]
+        duplicate=root/(where+"-copy.json")
+        reply=engine_requests(dict(command="inn_duplicate",inn_path=str(candidate),destination=str(duplicate),name=where,revision=rev))[0]
+        assert "result" in reply,reply
+        assert json.loads(duplicate.read_bytes())["version"]==13
+
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp:run(Path(tmp))

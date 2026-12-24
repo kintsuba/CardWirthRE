@@ -1107,7 +1107,15 @@ impl Inn {
         state.validate_skin()?;
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
-            version: if state.skin.is_some() || state.skin_variables_xml.is_some() {
+            // Older engines ignore the new growth field when opening v11/12
+            // saves. Require v13 for every nonstandard coefficient, even in
+            // a Py inn without an explicit skin (all three roster locations).
+            version: if state.skin.is_some() || state.skin_variables_xml.is_some()
+                || state.adventurers.iter()
+                    .chain(state.party.members.iter().flatten())
+                    .chain(state.waiting_parties.iter().flat_map(|p| p.members.iter().flatten()))
+                    .any(|m| m.aptitudes.as_ref().is_some_and(|a| !a.growth.is_default()))
+            {
                 VERSION
             } else if !state.import_archive.is_empty() {
                 ARCHIVE_WRITE_VERSION

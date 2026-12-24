@@ -79,7 +79,7 @@ def run(root):
     view = reply["result"]
     assert {p:p.read_bytes() for p in src.rglob("*") if p.is_file()} == before
     data = json.loads(out.read_bytes())
-    assert data["version"] == 12 and "未対応" in next(iter(data["import_archive"].values()))
+    assert data["version"] == 13 and "未対応" in next(iter(data["import_archive"].values()))
     assert data["gossips"] == ["噂"] and data["completion_stamps"] == ["冒険"]
     assert data["wsn_scenario_variables"]["塔"]["作者"]["steps"]["進行"] == 3
     assert view["shared_money"]==600 and view["money"]==123 and len(view["waiting_parties"])==1
