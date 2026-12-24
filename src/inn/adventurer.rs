@@ -270,11 +270,21 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
         avoidance:r.enhance[0].clamp(-10,10),resistance:r.enhance[1].clamp(-10,10),defense:r.enhance[2].clamp(-10,10)});
     profile.skin_id=Some(skin.selection.id.clone());
     profile.validate()?;
+    // Py calculates initial Life before wrap_ability clamps physical stats.
+    // calc_maxlife truncates only the final positive floating-point result;
+    // retain the resulting discrepancy as its imported life coefficient.
+    let initial_life = ((physical[4].max(1.0) / 2.0 + 4.0)
+        * (f64::from(level) + 1.0) + physical[5].max(1.0) / 2.0).trunc();
+    if !initial_life.is_finite() || !(1.0..=f64::from(u32::MAX)).contains(&initial_life) {
+        return Err("invalid initial skin life".into());
+    }
     let mut base=[0;6];
     for (i,v) in physical.iter().enumerate(){base[i]=v.clamp(1.0,max[i]) as i32;}
+    let mut stats=MemberAptitudes{physical:base,mental:mental.map(|v|v.clamp(-4.0,4.0) as i32),life:None,innate,growth:crate::event::GrowthCoefficients{level:coefficient,ep:race.map_or(10,|r|r.ep_coefficient)}};
+    stats.import_life(level, initial_life as u32, None);
     let coupon_order=ordered.iter().map(|(n,_)|n.clone()).collect();
     Ok(Member { name:Some(name),level,coupons:ordered.into_iter().collect(),source_profile:None,coupon_order,
-        classic_slot_coupons:Default::default(),first_slot_coupon:None,aptitudes:Some(MemberAptitudes{physical:base,mental:mental.map(|v|v.clamp(-4.0,4.0) as i32),life:None,innate,growth:crate::event::GrowthCoefficients{level:coefficient,ep:race.map_or(10,|r|r.ep_coefficient)}}),
+        classic_slot_coupons:Default::default(),first_slot_coupon:None,aptitudes:Some(stats),
         registration:Some(Registration{id,profile:Some(profile)}),binary_attachment_materials:Default::default(),
         classic_attachments:vec![],next_attachments:vec![],wsn_attachments:vec![],skills:vec![],items:vec![]})
 }
