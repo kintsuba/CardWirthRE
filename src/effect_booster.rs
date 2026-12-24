@@ -96,7 +96,7 @@ fn playback_impl<'a>(
     let mut opened_timeline = false;
     for path in paths.into_iter().filter(|name| extension(name) == "jpy1") {
         let path = relative("", path, 0)?;
-        let animated = renderer.has_animation(&path, false, 0)?;
+        let animated = renderer.has_animation(&path, MaterialDirectory::Scenario, 0)?;
         if animated || ordered.is_some() && opened_timeline {
             renderer
                 .timeline
@@ -105,7 +105,7 @@ fn playback_impl<'a>(
                 .new_recipe(ordered.is_some());
             renderer.cache = std::array::from_fn(|_| None);
             renderer.begin_recipe(&path);
-            renderer.image(&path, false, false, 0)?;
+            renderer.image(&path, MaterialDirectory::Scenario, false, 0)?;
         }
         opened_timeline |= animated;
     }
@@ -131,7 +131,7 @@ pub(crate) fn needs_backdrop(
 ) -> Result<bool> {
     let mut renderer = Renderer::new(root, wsn, captures)?;
     for path in paths.iter().filter(|name| extension(name) == "jpy1") {
-        if renderer.has_timing(&relative("", path, 0)?, false, 0, true)? {
+        if renderer.has_timing(&relative("", path, 0)?, MaterialDirectory::Scenario, 0, true)? {
             return Ok(true);
         }
     }
@@ -165,7 +165,7 @@ pub(crate) fn render(
     if extension(&path) == "jpy1" {
         renderer.begin_recipe(&path);
     }
-    let image = renderer.image(&path, false, mask, 0)?;
+    let image = renderer.image(&path, MaterialDirectory::Scenario, mask, 0)?;
     let png = image.png()?;
     Ok((image.w, image.h, png))
 }
@@ -180,7 +180,7 @@ struct Renderer<'a> {
     timed_frame_credit: u32,
     steps: u32,
     legacy_section_duplicates: bool,
-    active: HashSet<(bool, String)>,
+    active: HashSet<(MaterialDirectory, String)>,
     cache: [Option<Image>; 8],
     timeline: Option<crate::eb_timeline::Builder>,
     ordered: Option<&'a crate::jpdc::Plan>,
@@ -217,7 +217,7 @@ pub(crate) fn read_capture_recipe(
 ) -> Result<JpdcRecipe> {
     let empty = crate::jpdc::Captures::default();
     let mut loader = Renderer::new(root, wsn, &empty)?;
-    let bytes = loader.read(path, false, MAX_SCRIPT)?;
+    let bytes = loader.read(path, MaterialDirectory::Scenario, MAX_SCRIPT)?;
     // Authored default.jpdc files also use the legacy bare "init" sentinel.
     let bare_init = bytes
         .split(|byte| byte.is_ascii_whitespace())
@@ -258,7 +258,7 @@ pub(crate) fn capture_sources<'a>(
     for (index, path) in paths.into_iter().enumerate() {
         let path = relative("", path, 0)?;
         let jpy = extension(&path) == "jpy1";
-        let animated = allow_initial && jpy && loader.has_animation(&path, false, 0)?;
+        let animated = allow_initial && jpy && loader.has_animation(&path, MaterialDirectory::Scenario, 0)?;
         loader.find_captures(
             &path,
             2,
@@ -298,12 +298,12 @@ impl<'a> Renderer<'a> {
                 out.push((path.to_owned(), mode, temporal, ordered));
             }
             "jpy1" => {
-                if !self.active.insert((false, path.to_lowercase())) {
+                if !self.active.insert((MaterialDirectory::Scenario, path.to_lowercase())) {
                     // The regular raster request already reports cyclic recipes.
                     return Ok(());
                 }
                 let sections = match self
-                    .read(path, false, MAX_SCRIPT)
+                    .read(path, MaterialDirectory::Scenario, MAX_SCRIPT)
                     .and_then(|bytes| parse(&bytes, Some(self.legacy_section_duplicates)))
                 {
                     Ok(sections) => sections,
@@ -374,7 +374,7 @@ impl<'a> Renderer<'a> {
                         },
                     )?;
                 }
-                self.active.remove(&(false, path.to_lowercase()));
+                self.active.remove(&(MaterialDirectory::Scenario, path.to_lowercase()));
             }
             _ => {}
         }
@@ -418,11 +418,11 @@ impl<'a> Renderer<'a> {
         self.recipe_capture_index = 0;
     }
 
-    fn has_animation(&mut self, name: &str, skin: bool, depth: u8) -> Result<bool> {
+    fn has_animation(&mut self, name: &str, skin: MaterialDirectory, depth: u8) -> Result<bool> {
         self.has_timing(name, skin, depth, false)
     }
 
-    fn has_timing(&mut self, name: &str, skin: bool, depth: u8, blend_only: bool) -> Result<bool> {
+    fn has_timing(&mut self, name: &str, skin: MaterialDirectory, depth: u8, blend_only: bool) -> Result<bool> {
         if depth > 6 {
             return Ok(false);
         }
@@ -528,9 +528,9 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    fn read(&mut self, name: &str, skin: bool, limit: usize) -> LoadResult<Vec<u8>> {
+    fn read(&mut self, name: &str, skin: MaterialDirectory, limit: usize) -> LoadResult<Vec<u8>> {
         let limit = limit.min(self.file_budget);
-        let bytes = if skin {
+        let bytes = if skin != MaterialDirectory::Scenario {
             let kind = if matches!(extension(name).as_str(), "jpy1" | "jptx" | "jpdc") {
                 crate::material::MaterialKind::EffectScript
             } else if is_wave(name) {
@@ -539,7 +539,11 @@ impl<'a> Renderer<'a> {
             } else {
                 crate::material::MaterialKind::Image
             };
-            crate::material::read_shared_relative(name, kind, limit)?
+            if skin == MaterialDirectory::EffectBooster {
+                crate::material::read_skin_effect_relative(name, kind, limit)?
+            } else {
+                crate::material::read_shared_relative(name, kind, limit)?
+            }
                 .ok_or(LoadError::MissingResource)?
         } else if let Some(wsn) = self.wsn {
             wsn.read(name, limit)?.ok_or(LoadError::MissingResource)?
@@ -559,7 +563,7 @@ impl<'a> Renderer<'a> {
         name: &str,
         dirtype: i32,
         dirdepth: usize,
-        in_skin: bool,
+        in_skin: MaterialDirectory,
     ) -> Result<()> {
         if self.timeline.is_none() {
             return Ok(());
@@ -599,7 +603,7 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    fn image(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> LoadResult<Image> {
+    fn image(&mut self, name: &str, skin: MaterialDirectory, mask: bool, depth: u8) -> LoadResult<Image> {
         self.step()?;
         let key = (skin, name.to_lowercase());
         if depth > 6 || !self.active.insert(key.clone()) {
@@ -610,9 +614,9 @@ impl<'a> Renderer<'a> {
         result
     }
 
-    fn image_inner(&mut self, name: &str, skin: bool, mask: bool, depth: u8) -> LoadResult<Image> {
+    fn image_inner(&mut self, name: &str, skin: MaterialDirectory, mask: bool, depth: u8) -> LoadResult<Image> {
         let ext = extension(name);
-        if !skin {
+        if skin == MaterialDirectory::Scenario {
             let capture_key = if ext == "jpdc" {
                 self.recipe_capture_prefix.as_ref().map(|prefix| {
                     let index = self.recipe_capture_index;
@@ -771,7 +775,7 @@ impl<'a> Renderer<'a> {
     fn hidden_part_has_no_replay_effect(
         &mut self,
         parent: &str,
-        skin: bool,
+        skin: MaterialDirectory,
         section: &Section,
         dirdepth: usize,
     ) -> bool {
@@ -807,7 +811,7 @@ impl<'a> Renderer<'a> {
     fn part(
         &mut self,
         parent: &str,
-        in_skin: bool,
+        in_skin: MaterialDirectory,
         sec: &Section,
         base: bool,
         dirdepth: usize,
@@ -867,7 +871,7 @@ impl<'a> Renderer<'a> {
                 // Do not treat corrupt/nested-invalid data or lookup errors as
                 // absence, nor invent a fallback for a shared-skin resource.
                 Err(LoadError::MissingResource)
-                    if !skin
+                    if skin == MaterialDirectory::Scenario
                         && (width >= 0 && height >= 0
                             || cache_index(int(sec, "loadcache", 0))
                                 .is_some_and(|index| self.cache[index].is_some())) =>
@@ -1081,16 +1085,24 @@ fn read_directory_asset(root: &Path, name: &str, limit: usize) -> LoadResult<Vec
     Ok(bytes)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum MaterialDirectory {
+    Scenario,
+    Table,
+    EffectBooster,
+}
+
 fn part_path(
     parent: &str,
     name: &str,
     dirtype: i32,
     dirdepth: usize,
-    in_skin: bool,
-) -> Result<(String, bool)> {
+    in_skin: MaterialDirectory,
+) -> Result<(String, MaterialDirectory)> {
     Ok(match dirtype {
         1 => (relative(parent, name, 0)?, in_skin),
-        2 => (relative("", name, 0)?, true),
+        2 => (relative("", name, 0)?, MaterialDirectory::Table),
+        3 => (relative("", name, 0)?, MaterialDirectory::EffectBooster),
         4 => (relative(parent, name, dirdepth)?, in_skin),
         6 => (relative(parent, name, 1)?, in_skin),
         _ => return Err("unsupported EffectBooster material directory type".into()),
@@ -1261,19 +1273,19 @@ mod jpy_section_tests {
             .find_captures(missing, 2, false, 0, &mut Vec::new(), false, false)
             .is_ok());
         renderer.root = root.join("__missing_effect_booster_fixture__");
-        assert!(!renderer.has_timing(missing, false, 0, false).unwrap());
+        assert!(!renderer.has_timing(missing, MaterialDirectory::Scenario, 0, false).unwrap());
         assert_eq!(
             renderer.find_captures("another.jpy1", 2, false, 0, &mut Vec::new(), false, false),
             Err("missing EffectBooster resource directory".into())
         );
         renderer.timeline = Some(crate::eb_timeline::Builder::new(None));
         assert!(renderer
-            .wave("entry.jpy1", "missing.wav", 1, 0, false)
+            .wave("entry.jpy1", "missing.wav", 1, 0, MaterialDirectory::Scenario)
             .is_ok());
         // An unset/empty material root should behave as an empty skin rather
         // than a fatal error. The owner can supply the resource independently.
         assert!(!renderer
-            .has_timing("__missing_eb_shared_fixture__.jpy1", true, 0, false)
+            .has_timing("__missing_eb_shared_fixture__.jpy1", MaterialDirectory::Table, 0, false)
             .unwrap());
         assert!(renderer
             .wave(
@@ -1281,11 +1293,11 @@ mod jpy_section_tests {
                 "__missing_eb_shared_fixture__.wav",
                 5,
                 0,
-                false
+                MaterialDirectory::Scenario
             )
             .is_ok());
         assert_eq!(
-            renderer.wave("entry.jpy1", "../outside.wav", 1, 0, false),
+            renderer.wave("entry.jpy1", "../outside.wav", 1, 0, MaterialDirectory::Scenario),
             Err("EffectBooster resource escapes scenario".into())
         );
     }

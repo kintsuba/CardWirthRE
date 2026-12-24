@@ -621,6 +621,40 @@ pub(crate) fn read_shared_relative(
         .map(|data| data.bytes))
 }
 
+/// EffectBooster dirtype=3 is a separate skin directory, not Table or a
+/// scenario-relative lookup. Resolve only within an explicitly selected skin.
+pub(crate) fn read_skin_effect_relative(
+    path: &str, kind: MaterialKind, limit: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    let normalized = normalized_path(path)?;
+    let path = Path::new(&normalized);
+    let extension = validate_extension(path, kind)?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("invalid EffectBooster file name")?;
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let roots = MaterialRoots::configured();
+    let mut names = Vec::new();
+    if kind == MaterialKind::EffectScript && !extension.is_empty() {
+        names.push(path.file_name().and_then(|s| s.to_str()).ok_or("invalid EffectBooster file name")?.to_owned());
+    } else {
+        names.extend(kind.extensions().iter().map(|ext| format!("{stem}.{ext}")));
+    }
+    for root in &roots.skin {
+        let directory = match root.join("EffectBooster").canonicalize() {
+            Ok(dir) if dir.starts_with(root) && dir.is_dir() => dir,
+            Ok(_) => return Err("skin EffectBooster directory outside authorized root".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        for name in &names {
+            let candidate = directory.join(parent).join(name);
+            if let Some(data) = resolve_file(&directory, &candidate, kind, limit, false)? {
+                return Ok(Some(data.bytes));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn read_shared_image(path: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
     let normalized = normalized_path(path)?;
     if validate_extension(Path::new(&normalized), MaterialKind::Image).is_err() {
