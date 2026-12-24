@@ -53,7 +53,34 @@ def run(root):
     assert "result" in exported, exported
     assert (output / "SkinVariables.xml").read_text(encoding="utf8") == variables
     assert "<Skin>City</Skin><Type>Modern</Type>" in (output / "Environment.xml").read_text(encoding="utf8")
-    print("Py skin metadata, selection, checkpoint, and migration passed")
+    # Explicit Classic must survive the Py roundtrip. Legacy implicit RE
+    # must not become explicit merely by exporting/importing its own output.
+    for label, skin_id in [("explicit", "Classic"), ("implicit", None)]:
+        original=root/(label+".json")
+        fields={} if skin_id is None else {"skin_id":skin_id}
+        state=request("inn_create",inn_path=str(original),name=label,**fields)["result"]
+        exported=root/(label+"-py")
+        result=request("export_py_inn",inn_path=str(original),destination_path=str(exported),revision=state["revision"])
+        assert "result" in result,result
+        xml=(exported/"Environment.xml").read_text(encoding="utf8")
+        assert ("reiwaImplicit" in xml)==(skin_id is None),xml
+        target=root/(label+"-restored.json")
+        preview=request("inspect_inn_import",source_path=str(exported))["result"]
+        result=request("import_inn",source_path=str(exported),inn_path=str(target),revision=preview["revision"])
+        assert "result" in result,result
+        after=request("inn_get",inn_path=str(target))["result"]
+        assert ("skin" in after)==(skin_id is not None),after
+        if skin_id is not None:
+            assert after["skin"]["selection"]=={"id":"Classic","type":"MedievalFantasy"}
+        # A Py-authored change to another skin takes precedence over a
+        # retained private marker from an earlier implicit RE export.
+        if skin_id is None:
+            (exported/"Environment.xml").write_text(xml.replace(">Classic</Skin>",">City</Skin>").replace("MedievalFantasy","Modern"),encoding="utf8")
+            preview=request("inspect_inn_import",source_path=str(exported))["result"]
+            target=root/"changed-restored.json"
+            changed=request("import_inn",source_path=str(exported),inn_path=str(target),revision=preview["revision"])
+            assert changed["result"]["skin"]["selection"]=={"id":"City","type":"Modern"},changed
+    print("Py skin metadata, Classic identity, selection, checkpoint, and migration passed")
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:

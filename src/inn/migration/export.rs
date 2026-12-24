@@ -39,8 +39,12 @@ fn environment(s: &InnState) -> Result<String, String> {
     } else {
         ""
     };
+    // Py accepts the Classic identity regardless of whether RE selected an
+    // installed skin. Preserve RE's implicit legacy mode with an optional
+    // private attribute; ordinary Py Classic inns remain explicit.
+    let implicit = if s.skin.is_none() { r#" reiwaImplicit="True""# } else { "" };
     let mut xml = format!(
-        r#"<Environment dataVersion="1"><Property><Name>{name}</Name><Skin>{}</Skin><Type>{}</Type><ImagePaths/><Cashbox>{}</Cashbox><NowSelectingParty autoload="True">{active}</NowSelectingParty></Property>"#,
+        r#"<Environment dataVersion="1"><Property><Name>{name}</Name><Skin{implicit}>{}</Skin><Type>{}</Type><ImagePaths/><Cashbox>{}</Cashbox><NowSelectingParty autoload="True">{active}</NowSelectingParty></Property>"#,
         esc(s.skin_id()),
         esc(s.skin_type()),
         s.shared_money
@@ -503,8 +507,7 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     Inn::encode(&restored, None)?;
     if !report.warnings.is_empty()
         || report.cards != out.cards
-        || restored.skin_id() != state.skin_id()
-        || restored.skin_type() != state.skin_type()
+        || restored.skin != state.skin
         || restored.skin_variables_xml != state.skin_variables_xml
         || restored.wsn_scenario_variables != state.wsn_scenario_variables
         || restored.gossips != state.gossips

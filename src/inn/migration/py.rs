@@ -440,9 +440,11 @@ pub(super) fn read(files: &Files, report: &mut Report, root: &Path) -> Result<In
     state.name = Some(name(props)?);
     let id = text(props, "Skin");
     let world = text(props, "Type");
-    if (!id.is_empty() && id != "Classic")
-        || (!world.is_empty() && world != crate::skin::DEFAULT_TYPE)
-    {
+    let implicit_reiwa = child(props, "Skin")
+        .and_then(|node| node.attribute("reiwaImplicit")) == Some("True")
+        && id == "Classic"
+        && world == crate::skin::DEFAULT_TYPE;
+    if (!id.is_empty() || !world.is_empty()) && !implicit_reiwa {
         let skin = crate::skin::Selection {
             id: if id.is_empty() {
                 "Classic".into()
