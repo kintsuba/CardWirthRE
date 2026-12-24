@@ -19,6 +19,7 @@ mod scenario_runtime;
 mod script_wait;
 mod skill;
 mod skin;
+mod skin_variables;
 mod wsn;
 mod wsn_art;
 mod wsn_audio;
@@ -107,9 +108,28 @@ struct AreaSession {
     wiped_inn: Option<Result<inn::InnState, String>>,
     wait_area_budget: usize,
     music: String,
+    system_variables: Option<skin_variables::SkinVariables>,
 }
 
 impl AreaSession {
+    fn is_skin_system(&self) -> bool {
+        self.scene.wsn_files.as_ref().is_some_and(|files| files.is_skin())
+    }
+
+    fn close_skin_system(&mut self) -> Result<Value, String> {
+        if !self.is_skin_system() { return Err("no active skin system area".into()); }
+        if self.terminal || self.conversation.game_over || self.battle.is_some() || self.conversation.awaits_choice() || self.conversation.pending_wait().is_some() || self.conversation.pending_capture().is_some() {
+            return Err("finish the skin system event before closing".into());
+        }
+        if let Some(variables) = &mut self.system_variables {
+            variables.local.flags = self.scene.flags.as_ref().map_err(Clone::clone)?.clone();
+            variables.local.steps = self.scene.steps.as_ref().map_err(Clone::clone)?.clone();
+            variables.local.variants = self.scene.wsn_variables.clone();
+            self.inn_state.skin_variables_xml = Some(variables.save(self.inn_state.skin_variables_xml.as_deref())?);
+        }
+        self.inn.as_ref().ok_or("skin system requires an inn")?.save(&self.inn_state)?;
+        Ok(json!({"phase":"skin_system_closed","finished":true,"inn_saved":true}))
+    }
     fn apply_runtime_state(&mut self, state: scenario_runtime::AreaState) {
         let visual_events = std::mem::take(&mut self.scene.visual_events);
         self.scene = state.scene;
@@ -155,14 +175,25 @@ fn open_event(
     scene.capture_stage = capture_stage;
     scene.captures.playback = effect_booster_playback;
     scene.captures.blend_capture = effect_booster_blend_capture;
+    let mut system_variables = None;
+    scene.steps = summary.steps;
     if let Some(mut files) = wsn_files {
         files.canonicalize_path()?;
-        scene.wsn_variables = wsn::read_variables(&files)?;
-        scene.party_environment = wsn::PartyEnvironment::read(&files)?;
+        if files.is_skin() {
+            let selection = inn_state.skin.as_ref().ok_or("missing selected skin")?;
+            system_variables = skin_variables::SkinVariables::load(selection, inn_state.skin_variables_xml.as_deref())?;
+            if let Some(variables) = &system_variables {
+                scene.flags = Ok(variables.local.flags.clone());
+                scene.steps = Ok(variables.local.steps.clone());
+                scene.wsn_variables = variables.local.variants.clone();
+            }
+        } else {
+            scene.wsn_variables = wsn::read_variables(&files)?;
+            scene.party_environment = wsn::PartyEnvironment::read(&files)?;
+            scene.wsn_identity = Some([summary.title.clone(), summary.author]);
+        }
         scene.wsn_files = Some(std::rc::Rc::new(files));
-        scene.wsn_identity = Some([summary.title.clone(), summary.author]);
     }
-    scene.steps = summary.steps;
     wsn_variables::restore_scenario(&mut scene, &inn_state)?;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     scene.party_beasts = scenario_runtime::load_party_beasts(&inn_state.party)?;
@@ -197,6 +228,7 @@ fn open_event(
         wiped_inn: None,
         wait_area_budget: script_wait::SCENE_CHANGE_LIMIT,
         music: String::new(),
+        system_variables,
     })
 }
 
@@ -276,6 +308,11 @@ fn write_area_framing(session: &AreaSession, result: &mut Value) {
 
 fn view(session: &AreaSession) -> Result<Value, String> {
     let mut result = area_view(session)?;
+    if session.is_skin_system() {
+        result["skin_system"] = json!(true);
+        result["system_area_id"] = json!(session.scene.area_id);
+        if let Some(command) = &session.conversation.skin_command { result["skin_command"] = json!(command); }
+    }
     if result["finished"] != true
         && (session.scene.wsn_files.is_some() || session.scene.party_environment.disable_backpack)
     {
@@ -511,6 +548,7 @@ fn advance_area_inner(
     session.conversation.sounds = sounds;
     waits.append(&mut session.conversation.waits_ms);
     if let Some(id) = session.conversation.battle() {
+        if session.is_skin_system() { return Err("battle cannot start in a skin system area".into()); }
         let previous_music = session
             .conversation
             .bgm
@@ -548,6 +586,7 @@ fn advance_area_inner(
         return Ok(result);
     }
     if session.conversation.ends_scenario() {
+        if session.is_skin_system() { return Err("scenario end cannot run in a skin system area".into()); }
         session.scene.companions.register_at_inn(
             &mut session.inn_state,
             session.area_path.parent().unwrap_or_else(|| std::path::Path::new(".")),
@@ -1361,7 +1400,11 @@ fn handle(
         return Err("unsupported protocol version".into());
     }
     if let Some(command) = req["command"].as_str() {
-        if matches!(command, "start" | "preview" | "resume") {
+        if matches!(session.as_ref(), Some(Session::Area(active)) if active.is_skin_system())
+            && matches!(command, "start" | "resume" | "suspend" | "save_adventure" | "skin_system_open" | "accept_defeat") {
+            return Err("close the skin system area first".into());
+        }
+        if matches!(command, "start" | "preview" | "resume" | "skin_system_open") {
             dialogue_glyphs::reset_scenario_index();
         }
         if inn::edit::is_session_command(command) {
@@ -1390,6 +1433,38 @@ fn handle(
     let _skin_scope = material::SkinMaterialScope::enter(active_skin)?;
     match req["command"].as_str() {
         Some("skin_list") => skin::list(),
+        Some("skin_system_open") => {
+            let path = Path::new(req["inn_path"].as_str().ok_or("missing inn_path")?);
+            if adventuring_inn(session.as_ref(), path) { return Err("cannot open skin system during an adventure".into()); }
+            let (inn, state) = inn::Inn::open(path, None)?;
+            if !inn.exists() || inn.checkpoint().is_some() { return Err("skin system requires an existing inn without an interrupted adventure".into()); }
+            let selection = state.skin.as_ref().ok_or("skin system requires an explicitly selected skin")?;
+            let definition = state.skin_definition()?.ok_or("missing skin definition")?;
+            let area = req["area_id"].as_i64().and_then(|id|i32::try_from(id).ok()).unwrap_or(1);
+            let files = wsn::Files::open_skin(selection)?;
+            let location = files.path().to_owned();
+            let summary = scenario::Summary { title: definition.name.clone(), description: String::new(), author: definition.author.clone(), level_range: None,
+                required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
+                format: Format::Wsn, next_variables: Ok(Default::default()), flags: Ok(Default::default()), steps: Ok(Default::default()) };
+            let _skin = material::SkinMaterialScope::enter(Some(selection))?;
+            let mut opened = open_event(&location, summary, Some(files), state, Some(inn),
+                req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true)?;
+            let mut result = advance_area(&mut opened)?;
+            result["skin_system"] = json!(true);
+            *session = Some(Session::Area(opened));
+            Ok(result)
+        }
+        Some("skin_system_cancel") => {
+            if !matches!(session.as_ref(), Some(Session::Area(active)) if active.is_skin_system()) { return Err("no active skin system area".into()); }
+            *session = None;
+            Ok(json!({"phase":"skin_system_cancelled","finished":true}))
+        }
+        Some("skin_system_close") => {
+            let Some(Session::Area(active)) = session.as_mut() else { return Err("no active skin system area".into()); };
+            let result = active.close_skin_system()?;
+            *session = None;
+            Ok(result)
+        }
         Some("list") => {
             let directory = req.get("directory").map(|v| v.as_str().map(Path::new)
                 .ok_or("invalid directory")).transpose()?;
@@ -2157,6 +2232,7 @@ fn handle(
             if session.terminal {
                 return Err("scenario already finished".into());
             }
+            if session.is_skin_system() && session.conversation.skin_command.is_some() { return Err("close the skin system area before executing its client command".into()); }
             if let Some(mut battle) = session.battle.clone() {
                 if command == "click" {
                     return Err("not in area".into());

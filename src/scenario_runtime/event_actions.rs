@@ -44,7 +44,7 @@ fn convert_action(node: &event::Node) -> Action {
         },
         Kind::BadEnd => Action::BadEnd,
         Kind::BranchIsBattle => Action::BranchIsBattle,
-        Kind::BreakEffect => Action::BreakEffect,
+        Kind::BreakEffect | Kind::SkinPost(_, _) => Action::BreakEffect,
         Kind::Message(text, portrait) => Action::Message {
             text: text.clone(),
             portrait: portrait.clone(),

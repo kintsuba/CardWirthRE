@@ -32,6 +32,7 @@ pub(crate) fn is_path(path: &Path) -> bool {
 pub(crate) struct Files {
     path: PathBuf,
     source: Source,
+    skin_roots: Option<Vec<PathBuf>>,
     indexes: RefCell<HashMap<String, HashMap<i32, String>>>,
     scaled_images: std::cell::Cell<Option<bool>>,
     #[cfg(test)]
@@ -107,11 +108,35 @@ impl Files {
         Ok(Self {
             path: path.to_owned(),
             source,
+            skin_roots: None,
             indexes: RefCell::new(HashMap::new()),
             scaled_images: std::cell::Cell::new(None),
             #[cfg(test)]
             resource_header_parses: std::cell::Cell::new(0),
         })
+    }
+
+    /// A system area is read from the selected skin, never the active scenario.
+    pub(crate) fn open_skin(selection: &crate::skin::Selection) -> Result<Self, String> {
+        let roots = crate::skin::material_directories(selection)?;
+        let root = roots.first().ok_or("skin system resources are not installed")?.clone();
+        let mut files = Self::open(&root.join("Skin.xml"))?;
+        files.skin_roots = Some(roots);
+        Ok(files)
+    }
+
+    pub(crate) fn is_skin(&self) -> bool { self.skin_roots.is_some() }
+
+    fn skin_path(&self, name: &str) -> Result<Option<PathBuf>, String> {
+        for root in self.skin_roots.as_deref().unwrap_or_default() {
+            match root.join(name).canonicalize() {
+                Ok(p) if p.starts_with(root) && p.is_file() => return Ok(Some(p)),
+                Ok(_) => return Err(format!("invalid skin resource path: {name}")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn glyph_directory(&self) -> Option<&Path> {
@@ -176,6 +201,14 @@ impl Files {
         if !safe_path(name) {
             return Err(format!("invalid WSN resource path: {name}"));
         }
+        if self.is_skin() {
+            let Some(path) = self.skin_path(name)? else { return Ok(None); };
+            let mut bytes = Vec::new();
+            File::open(path).map_err(|e| e.to_string())?.take(limit as u64 + 1)
+                .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            if bytes.len() > limit { return Err(format!("skin resource {name} exceeds {limit} bytes")); }
+            return Ok(Some(bytes));
+        }
         let mut archive;
         let mut reader: Box<dyn Read + '_> = match &self.source {
             Source::Directory { root, .. } => {
@@ -222,6 +255,7 @@ impl Files {
 
     fn has_local(&self, name: &str) -> Result<bool, String> {
         if !safe_path(name) { return Err("invalid WSN resource path".into()); }
+        if self.is_skin() { return Ok(self.skin_path(name)?.is_some()); }
         match &self.source {
             Source::Directory { root, .. } => match root.join(name).canonicalize() {
                 Ok(path) if path.starts_with(root) && path.is_file() => Ok(true),
@@ -234,6 +268,35 @@ impl Files {
     }
 
     fn resources(&self, kind: &str) -> Result<Vec<String>, String> {
+        if let Some(roots) = &self.skin_roots {
+            let kinds: &[&str] = match kind {
+                "Area" => &["Yado", "Area"],
+                "Package" => &["Package"],
+                _ => return Ok(Vec::new()),
+            };
+            let mut files = Vec::new();
+            // The lower priority base is indexed first, selected IDs win.
+            for root in roots.iter().rev() {
+                for k in kinds {
+                    let directory = match root.join("Resource/Xml").join(k).canonicalize() {
+                        Ok(p) if p.starts_with(root) && p.is_dir() => p,
+                        Ok(_) => return Err("invalid skin system resource directory".into()),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e.to_string()),
+                    };
+                    let mut names = fs::read_dir(directory).map_err(|e| e.to_string())?
+                        .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()).map_err(|e| e.to_string()))
+                        .collect::<Result<Vec<_>,_>>()?;
+                    names.sort();
+                    for name in names {
+                        if safe_path(&name) && Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("xml")) {
+                            files.push(format!("Resource/Xml/{k}/{name}"));
+                        }
+                    }
+                }
+            }
+            return Ok(files);
+        }
         let folder = format!("{kind}/");
         let mut names: Vec<_> = match &self.source {
             Source::Directory { root, .. } => {
@@ -297,7 +360,10 @@ impl Files {
             #[cfg(test)]
             self.resource_header_parses.update(|count| count + 1);
             let doc = parse(&xml, &file)?;
-            let header = property(doc.root_element(), kind)?;
+            let root = doc.root_element();
+            let header = if self.is_skin() && kind == "Area" && root.has_tag_name("System") {
+                property(root, "System")?
+            } else { property(root, kind)? };
             let id = number(text(header, "Id"), "resource ID")?;
             // Py Reboot overwrites duplicate IDs in scan order. Both source
             // formats use the same sorted order.
@@ -765,7 +831,9 @@ pub(crate) fn open_area(
                 group: text(property, "CardGroup").to_owned(),
                 dealing_speed: card_dealing_speed(text(property, "DealingSpeed"))?,
                 image_path,
-                click: triggered(card)?.map(|mut event| {
+                click: if files.is_skin() && card.attribute("command").is_some_and(|s| !s.is_empty()) {
+                    Some(event::conversation(vec![Node { name: String::new(), kind: Kind::SkinPost(card.attribute("command").unwrap_or_default().to_owned(), card.attribute("arg").unwrap_or_default().to_owned()), children: Vec::new(), selection_columns: 1, message_layout: Default::default(), message_layers: Vec::new() }], vec![0]))
+                } else { triggered(card)? }.map(|mut event| {
                     event.set_source(crate::event::ConversationSource::Menu(id, stamp));
                     event
                 }),
@@ -1233,6 +1301,7 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
                 .map_err(|_| "negative WSN battle ID")?,
         ),
         ("Effect", "Break") => Kind::BreakEffect,
+        ("Post", "Event") => Kind::SkinPost(attr("command").to_owned(), attr("arg").to_owned()),
         ("Branch", "Area") => Kind::BranchArea,
         ("Branch", "Battle") => Kind::WsnBranchBattle,
         ("Move", "Card") => {

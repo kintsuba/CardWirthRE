@@ -432,6 +432,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         wiped_inn: None,
         wait_area_budget: saved.remaining_scene_changes,
         music: saved.music,
+        system_variables: None,
     };
     let mut result = if let Some((battle, result)) = runtime {
         let mut result = crate::next_view(&session.title, result, &battle);

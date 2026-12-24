@@ -85,6 +85,24 @@ pub(crate) struct SystemCoupon {
     #[serde(skip)]
     compiled: Option<regex::Regex>,
 }
+/// A request to the client, not a method name to invoke in the engine. Only
+/// the fixed Reboot system vocabulary can cross this boundary.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct SystemCommand {
+    pub command: String,
+    pub arg: String,
+}
+impl SystemCommand {
+    pub(crate) fn new(command: &str, arg: &str) -> Result<Self, String> {
+        if !matches!(command, "MoveToYado" | "MoveToTitle" | "Exit" | "ShowDialog" | "MoveCard" |
+            "ChangeToSpecialArea" | "LoadParty" | "InterruptAdventure" | "DissolveParty" | "Load" | "StartScenario") {
+            return Err(format!("unsupported skin system command {command}"));
+        }
+        if arg.len() > 256 || arg.chars().any(char::is_control) { return Err("invalid skin system command argument".into()); }
+        Ok(Self { command: command.to_owned(), arg: arg.to_owned() })
+    }
+}
+
 const PHYSICAL: [&str; 6] = ["dex", "agl", "int", "str", "vit", "min"];
 const MENTAL: [&str; 5] = ["aggressive", "cheerful", "brave", "cautious", "trickish"];
 
@@ -432,7 +450,7 @@ pub fn load(id: &str) -> Result<Definition, String> {
     Ok(definition)
 }
 
-fn read_skin_xml(path: &Path) -> Result<String, String> {
+pub(crate) fn read_skin_xml(path: &Path) -> Result<String, String> {
     plain(path, false)?;
     let mut xml = String::new();
     fs::File::open(path)

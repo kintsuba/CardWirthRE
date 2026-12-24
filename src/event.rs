@@ -42,6 +42,7 @@ pub struct Conversation {
     completion: Option<bool>,
     pub(crate) game_over: bool,
     pub(crate) area_change: Option<i32>,
+    pub(crate) skin_command: Option<crate::skin::SystemCommand>,
 }
 
 #[derive(Clone)]
@@ -772,6 +773,7 @@ pub(crate) enum Kind {
     ChangeArea(i32),
     WsnChangeEnvironment(crate::wsn::EnvironmentChange),
     BreakEffect,
+    SkinPost(String, String),
     Music(String),
     Sound(String),
     WsnAudio(crate::wsn_audio::Audio),
@@ -1939,6 +1941,14 @@ impl Conversation {
                     next = self.boolean_child(node, false, scene, (inn_state, status))?
                 }
                 Kind::BreakEffect => break,
+                Kind::SkinPost(command, arg) => {
+                    if scene.wsn_files.as_ref().is_some_and(|files| files.is_skin()) {
+                        self.skin_command = Some(crate::skin::SystemCommand::new(command, arg)?);
+                    }
+                    // Reboot terminates this event; scenarios never get a host command.
+                    self.returns.clear();
+                    break;
+                }
                 Kind::Sound(path) => self.sounds.push(path.clone()),
                 Kind::WsnAudio(audio) => audio.emit(
                     &mut scene.wsn_music,
@@ -3570,6 +3580,7 @@ fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
         completion: None,
         game_over: false,
         area_change: None,
+        skin_command: None,
     }
 }
 

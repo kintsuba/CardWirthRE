@@ -563,7 +563,15 @@ Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT
 ```
 
 新規宿は `inn_create` にオプション `skin_id` を渡せます。その場合はスキンのInitialCashが既定の共有資金になります。未指定なら以前の挙動を維持します。明示した `initial_shared_money` を優先します。
-選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。特殊型の遺伝・親の生成は未対応です。未知の定義名は拒否します。冒険開始時に選択中のMessagesのnumber_1_coupon / number_1_coupon_2を反映し、番号称号の取得・剥奪と中断復帰に連動します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlはこの段階では実行せず、原文を保持してPyに復元します。選択スキンのResource/Xml/ActionCardの-1〜7をIDで読み、山札数・対象・実際の効果・キーコード・使用時イベントを反映します。独自のArea/Package/システム命令は未対応です。スキンのアクションカードの手札応答にはskin_action:true、descriptionと利用可能な画像（skin_image_base64、256KiB以下）を追加し、通常の数値詳細も定義から取得します。
+選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。明示的に設定したスキンでの新規冒険者登録では、profile.sex/age/aptitude/traits に定義名を送り、必要なら profile.race に種族名を指定します。特殊型の遺伝・親の生成は未対応です。未知の定義名は拒否します。冒険開始時に選択中のMessagesのnumber_1_coupon / number_1_coupon_2を反映し、番号称号の取得・剥奪と中断復帰に連動します。SkinBase/Skin.xmlがスキン格納フォルダーと同階層に存在するときはMessages/Soundsをキー単位で補い、選択スキンの明示値を優先します。Skin.xmlで定義するSystemCouponsの通常リテラル・対応可能な正規表現はWSNの称号所持分岐でのみ有効です。互換性のない正規表現は読み込みエラーとします。SkinVariables.xmlは原文を保持してPyに復元し、システムエリア実行時に現在値を読み書きします。選択スキンのResource/Xml/ActionCardの-1〜7をIDで読み、山札数・対象・実際の効果・キーコード・使用時イベントを反映します。独自のArea/Package/システム命令は未対応です。スキンのアクションカードの手札応答にはskin_action:true、descriptionと利用可能な画像（skin_image_base64、256KiB以下）を追加し、通常の数値詳細も定義から取得します。
+
+### skin_system_open / skin_system_close / skin_system_cancel
+
+明示的に導入・選択したスキンの宿システム画面を開く実験的API。`skin_system_open` に `inn_path` と任意の `area_id`（既定1）を渡す。中断データのある宿、または同宿の冒険中には開けない。Resource/Xml/Yado、Area、Packageを選択スキン→SkinBaseから解決し、通常シナリオのリソース・変数は参照しない。結果はWSNのarea/message等と同形式で `skin_system:true`、`system_area_id` 付き。`click` / `choose` でイベントとエリア遷移を進める。`skin_system_close` が完了したイベントの入宿データとVariablesKey別SkinVariablesを保存してセッションを終了し、`skin_system_cancel` は反映せず終了する。通常冒険としての中断・戦闘開始は不可。
+
+`Post type="Event"` とシステムMenuCardの `command/arg` は、許可されたクライアント操作のみ `skin_command: {command, arg}` として返す。REから任意メソッドを起動しない。クライアントは `skin_system_close` 後に対応するUI操作を行う。正常なシナリオからはクライアント命令を発行しない。未対応のクライアント操作は実行しない。IWAの画面連携は別段階。
+
+`inn_get.skin.system_variables` に現在値（`key`、`values.flags/steps/variants`）を表示。キーのないスキンは変数を持たない。同じキーのスキンは宿内で状態を共有し、異なるキーの定義とは分離。未知キー・未定義データを保持する。Py形式への出力も同じSkinVariables.xmlを用いる。
 
 ### inn_create
 

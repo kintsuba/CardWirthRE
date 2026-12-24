@@ -142,7 +142,7 @@ pub(crate) fn variants(root: Node<'_, '_>, current: bool) -> Variables {
         .collect()
 }
 
-fn variant_value(node: Node<'_, '_>, kind: &str, value: &str, depth: u8) -> Option<Value> {
+pub(crate) fn variant_value(node: Node<'_, '_>, kind: &str, value: &str, depth: u8) -> Option<Value> {
     let kind = node.attribute(kind).unwrap_or("String");
     match kind {
         "List" => {

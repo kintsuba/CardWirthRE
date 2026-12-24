@@ -83,6 +83,7 @@ pub(crate) fn route(command: &str, request: &Value) -> Result<PathBuf, String> {
             | "inn_park_party"
             | "inn_enlist_adventurer"
             | "start"
+            | "skin_system_open"
             | "resume"
             | "discard_adventure"
     ) {

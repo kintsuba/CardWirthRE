@@ -361,6 +361,13 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
     });
     if let Some(skin) = &state.skin {
         view["skin"] = crate::skin::view(skin);
+        if view["skin"]["available"] == true {
+            match crate::skin_variables::SkinVariables::load(skin, state.skin_variables_xml.as_deref()) {
+                Ok(Some(variables)) => view["skin"]["system_variables"] = json!({"key": variables.key, "values": variables.values()}),
+                Ok(None) => {},
+                Err(error) => view["skin"]["system_variables_error"] = json!(error),
+            }
+        }
     }
     view
 }
