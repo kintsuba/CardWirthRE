@@ -1425,26 +1425,30 @@ fn handle(
     }
     // Only active adventure requests inherit that adventure's root. An
     // unrelated query or a new adventure starts from a cleared context.
-    let active_skin = if matches!(req["command"].as_str(), Some(
+    let uses_active_skin = matches!(req["command"].as_str(), Some(
         "scenario_material" | "effect_booster_image" | "numeric_snapshot" | "inspect_member" |
         "set_battle_action" | "start_battle_round" | "escape_battle" | "equip_skill" | "unequip_skill" |
         "use_skill" | "equip_item" | "unequip_item" | "use_item" | "open_camp" | "close_camp" |
         "adventure_inventory" | "finish_skill_moves" | "ack_effect_booster_frame" | "ack_capture" |
-        "ack_wait" | "choose" | "click")) {
+        "ack_wait" | "choose" | "click" | "save_adventure" | "suspend" | "accept_defeat" | "skin_system_close"));
+    let (active_skin, expected_revision) = if uses_active_skin {
         match session.as_ref() {
-            Some(Session::Area(active)) => active.inn_state.skin.as_ref(),
-            Some(Session::Next{session,..}) => session.selected_skin(),
-            None => None,
+            Some(Session::Area(active)) => (active.inn_state.skin.as_ref(), active.inn_state.skin_revision.as_deref()),
+            Some(Session::Next{session,..}) => (session.selected_skin(), session.skin_revision()),
+            None => (None, None),
         }
-    } else { None };
+    } else { (None, None) };
     let _skin_scope = material::SkinMaterialScope::enter(active_skin)?;
+    if uses_active_skin && expected_revision != material::skin_definition_revision().as_deref() {
+        return Err("skin definition changed during the adventure".into());
+    }
     match req["command"].as_str() {
         Some("skin_list") => skin::list(),
         Some(command @ ("inspect_skin_import" | "import_skin")) => scenario_import::handle_skin(command, &req),
         Some("skin_system_open") => {
             let path = Path::new(req["inn_path"].as_str().ok_or("missing inn_path")?);
             if adventuring_inn(session.as_ref(), path) { return Err("cannot open skin system during an adventure".into()); }
-            let (inn, state) = inn::Inn::open(path, None)?;
+            let (inn, mut state) = inn::Inn::open(path, None)?;
             if !inn.exists() || inn.checkpoint().is_some() { return Err("skin system requires an existing inn without an interrupted adventure".into()); }
             let selection = state.skin.as_ref().ok_or("skin system requires an explicitly selected skin")?;
             let definition = state.skin_definition()?.ok_or("missing skin definition")?;
@@ -1455,6 +1459,7 @@ fn handle(
                 skin_type: None, skin_name: None, required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
                 format: Format::Wsn, next_variables: Ok(Default::default()), flags: Ok(Default::default()), steps: Ok(Default::default()) };
             let _skin = material::SkinMaterialScope::enter(Some(selection))?;
+            state.pin_skin_revision()?;
             let mut opened = open_event(&location, summary, Some(files), state, Some(inn),
                 req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true)?;
             let mut result = advance_area(&mut opened)?;
@@ -1709,6 +1714,11 @@ fn handle(
                 return Ok(json!({"adventure_discarded": true}));
             }
             let _resume_scope = material::SkinMaterialScope::enter(state.skin.as_ref())?;
+            if let Some(saved) = inn.checkpoint() {
+                if saved["inn_state"]["skin"] != json!(state.skin) {
+                    return Err("skin definition changed during the adventure".into());
+                }
+            }
             let enable_visual_playback = req["visual_playback"] == true;
             // Older clients must not silently show bundled placeholder pixels
             // instead of captures from a newer checkpoint.
@@ -1859,6 +1869,7 @@ fn handle(
                 return Err("scenario skin type does not match the selected inn".into());
             }
             let _start_scope = material::SkinMaterialScope::enter(inn_state.skin.as_ref())?;
+            inn_state.pin_skin_revision()?;
             if let Some(name) = inn_name {
                 inn_state.name = Some(name.to_owned());
             }

@@ -81,6 +81,7 @@ SUITES = (
     "skin_import",
     "skin_aging",
     "skin_scenario_type",
+    "skin_revision",
 )
 
 

@@ -58,6 +58,8 @@ fn classify(message: &str) -> (&'static str, Value) {
         "too many copies of this scenario already exist" => "scenario.duplicates",
         "scenario required coupons are not met" => "scenario.requirements_unmet",
         "scenario skin type does not match the selected inn" => "scenario.skin_type_mismatch",
+        "skin definition changed during the adventure" => "scenario.skin_changed",
+        "selected skin is not installed" => "scenario.skin_missing",
         "cannot retire an adventurer with non-transferable learned skills" => "inn.retire_bound_skills",
         "age title does not identify a single skin period" | "unknown race for age progression" => "inn.age_mismatch",
         "retirement requires explicit confirmation" => "inn.retire_confirmation",

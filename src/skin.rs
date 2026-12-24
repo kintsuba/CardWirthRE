@@ -372,9 +372,14 @@ pub(crate) fn material_directories(selection: &Selection) -> Result<Vec<PathBuf>
             else { Err("selected skin is not installed".into()) };
     };
     let dir = root.join(&selection.id);
-    if !dir.exists() && selection.id == "Classic" && selection.world == DEFAULT_TYPE {
-        return Ok(Vec::new());
+    if !dir.exists() {
+        return if selection.id == "Classic" && selection.world == DEFAULT_TYPE {
+            Ok(Vec::new())
+        } else {
+            Err("selected skin is not installed".into())
+        };
     }
+    if !dir.join("Skin.xml").exists() { return Err("selected skin is not installed".into()); }
     plain(&root,true)?;
     plain(&dir,true)?;
     plain(&dir.join("Skin.xml"),false)?;

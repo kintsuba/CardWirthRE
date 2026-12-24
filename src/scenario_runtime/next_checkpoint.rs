@@ -995,6 +995,7 @@ pub(crate) fn resume_next(
     }
     let mut checkpoint: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid NEXT checkpoint: {error}"))?;
+    checkpoint.inn_state.pin_skin_revision()?;
     if !checkpoint.summary.is_absolute() {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
     }

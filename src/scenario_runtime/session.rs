@@ -263,6 +263,10 @@ impl Session {
         self.state.inn_state.skin.as_ref()
     }
 
+    pub(crate) fn skin_revision(&self) -> Option<&str> {
+        self.state.inn_state.skin_revision.as_deref()
+    }
+
     pub fn inn_name(&self) -> Option<&str> {
         self.state.inn_state.name.as_deref()
     }

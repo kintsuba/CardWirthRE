@@ -567,6 +567,8 @@ Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT
 
 Py取り込みは明示されたSkin/Type（Classic/MedievalFantasyを含む）を保持します。旧来のスキン未指定RE宿をPyへ書き出す場合だけ、Skin要素に互換用の属性 `reiwaImplicit="True"` を付けます。再取り込みでClassic/MedievalFantasyの組み合わせが維持されている場合に限り、未指定状態へ戻します。
 
+冒険開始時に選択スキンの定義（Skin.xml、SkinBaseのSkin.xml、有効なActionCard XML）をSHA-256で固定します。実行中の変更および変更後の中断再開は `scenario.skin_changed`、スキン欠損は `scenario.skin_missing` で拒否し、冒険状態・保存データを更新しません。元の定義を戻すと続行できます。旧チェックポイントの初回再開は現在の定義を採用し、その後の中断保存に固定値を記録します。画像・音声素材の内容はこの固定対象外です。
+
 WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `skin_name` に返します。明示スキン宿でType不一致なら `skin_type_matches:false` / `requirements_met:false`、直接startも拒否します。skinnameは参考情報だけで同Typeスキンを排除しません。Type未指定作品と旧暗黙宿の挙動は維持します。Rebootのフォルダー別Type割当はまだ再現しません。
 
 ### inn_grow_adventurer

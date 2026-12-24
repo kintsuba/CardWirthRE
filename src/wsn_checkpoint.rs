@@ -238,6 +238,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     }
     let mut saved: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid area checkpoint: {error}"))?;
+    saved.inn_state.pin_skin_revision()?;
     if saved.remaining_scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
         return Err("invalid checkpoint scene-change count".into());
     }

@@ -497,6 +497,10 @@ pub(crate) struct InnState {
     pub(crate) skin: Option<crate::skin::Selection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) skin_variables_xml: Option<String>,
+    /// Only serialized inside adventure checkpoints. Normal inn Save is
+    /// explicitly encoded and does not retain an adventure's definition pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) skin_revision: Option<String>,
     #[serde(skip)]
     skin_definition: std::cell::OnceCell<Result<crate::skin::Definition,String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -594,6 +598,17 @@ impl From<&crate::event::MemberAptitudes> for AlbumAptitudes {
 }
 
 impl InnState {
+    pub(crate) fn pin_skin_revision(&mut self) -> Result<(), String> {
+        let revision = crate::material::skin_definition_revision();
+        if self.skin.is_some() != revision.is_some()
+            || self.skin_revision.as_ref().is_some_and(|saved| Some(saved) != revision.as_ref())
+        {
+            return Err("skin definition changed during the adventure".into());
+        }
+        self.skin_revision = revision;
+        Ok(())
+    }
+
     pub(crate) fn skin_definition(&self)->Result<Option<&crate::skin::Definition>,String>{
         let Some(selection)=&self.skin else {return Ok(None);};
         self.skin_definition.get_or_init(||{
@@ -695,6 +710,7 @@ impl InnState {
             party: Party::new(money),
             skin: None,
             skin_variables_xml: None,
+            skin_revision: None,
             skin_definition: Default::default(),
             shared_money: 0,
             storage: Vec::new(),
@@ -1034,6 +1050,7 @@ impl Inn {
             party,
             skin: save.skin,
             skin_variables_xml: save.skin_variables_xml,
+            skin_revision: None,
             skin_definition: Default::default(),
             shared_money: save.shared_money,
             storage: save.storage,
