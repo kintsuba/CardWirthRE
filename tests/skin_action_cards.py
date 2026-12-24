@@ -96,5 +96,27 @@ def run(root):
     assert "result" in after and after["result"]["phase"]!="battle_defeat" and after["result"]["members"],after
     assert all(a.get("id")!=7 for a in after["result"]["battle_hands"][0]),after
     print("enemy-only runaway excluded and legacy queued action safely skipped")
+    # An explicit skin using the engine's fallback action definitions has
+    # the same Py rule. Inspect both hand and talon to avoid a random draw test.
+    fallback=skins/"Fallback";fallback.mkdir()
+    (fallback/"Skin.xml").write_text('<Skin dataVersion="11"><Property><Name>Fallback</Name><Type>Modern</Type></Property></Skin>',encoding="utf8")
+    fallback_inn=root/"fallback.json"
+    fallback_inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn",version=13,skin=dict(id="Fallback",type="Modern"),
+        party=dict(money=0,backpack=[],members=[dict(name="Test",coupons={},level=1)]))),encoding="utf8")
+    r(dict(command="start",path=str(scenario),inn_path=str(fallback_inn)),dict(command="suspend"))
+    def party_decks(node):
+        if isinstance(node,dict):
+            if "party_decks" in node:return node["party_decks"]
+            for child in node.values():
+                result=party_decks(child)
+                if result is not None:return result
+        if isinstance(node,list):
+            for child in node:
+                result=party_decks(child)
+                if result is not None:return result
+        return None
+    fallback_deck=party_decks(json.loads(fallback_inn.read_bytes()))[0]
+    assert {"Action":7} not in fallback_deck["hand"] and {"Action":7} not in fallback_deck["talon"],fallback_deck
+
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp:run(Path(tmp))

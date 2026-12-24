@@ -1327,7 +1327,7 @@ impl EventState {
                                 )
                             }),
                     );
-                    if crate::material::has_skin_actions() { deck.remove_runaway(); }
+                    if crate::material::skin_definition_revision().is_some() { deck.remove_runaway(); }
                     deck.draw(status.level, &items);
                 } else {
                     deck.discard_hand = true;
@@ -2064,7 +2064,7 @@ impl CastState {
                     (slot, card.selection.name.as_str(), card.uses.unwrap_or(0))
                 }),
             );
-            if !enemy && crate::material::has_skin_actions() { self.deck.remove_runaway(); }
+            if !enemy && crate::material::skin_definition_revision().is_some() { self.deck.remove_runaway(); }
             self.deck.draw(self.status.level, &items);
         }
     }
@@ -2302,7 +2302,7 @@ impl BattleDeck {
         self.talon = skills;
         for (index, count) in [40, 15, 5, 10, 15, 15, 5].into_iter().enumerate() {
             let id=(index+1) as i8;
-            if id == 7 && !enemy && crate::material::has_skin_actions() { continue; }
+            if id == 7 && !enemy && crate::material::skin_definition_revision().is_some() { continue; }
             let count=crate::material::skin_action(id).map_or(count,|card|card.copies);
             self.talon.extend(std::iter::repeat_n(BattleCard::Action(id),count));
         }
