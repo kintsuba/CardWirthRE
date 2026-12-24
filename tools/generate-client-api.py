@@ -111,7 +111,7 @@ def make_schema():
                     "error_code":STR,"error_args":OBJ},"oneOf":[{"required":["result"],"not":{"required":["error"]}},
                     {"required":["error"],"not":{"required":["result"]}}],"additionalProperties":True}
     return {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"CardWirthRE v1 JSON Lines transport",
-            "description":"Envelope and canonical command requests. Conditional fields and experimental result shapes: client-api.md. Result definitions are selected by the calling command.", 
+            "description":"Envelope and canonical command requests. Conditional fields and experimental result shapes: client-api.md. Result definitions are selected by the calling command.",
             "oneOf":[{"$ref":"#/$defs/request"},{"$ref":"#/$defs/reply"}],"$defs":defs}
 
 
