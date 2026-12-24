@@ -34,10 +34,12 @@ pub(crate) fn preflight(request: &Value) -> Result<Value, String> {
     let path = request["inn_path"].as_str().filter(|p| !p.is_empty()).ok_or("missing inn_path")?;
     let (primary, _) = Inn::open(Path::new(path), None)?;
     if !primary.exists() { return Err("inn does not exist".into()); }
-    let (inn, _) = if request.get("edit_id").is_some() {
-        Inn::open(&edit::route("inn_get", request)?, None)?
+    let working;
+    let inn = if request.get("edit_id").is_some() {
+        working = Inn::open(&edit::route("inn_get", request)?, None)?.0;
+        &working
     } else {
-        Inn::open(Path::new(path), None)?
+        &primary
     };
     let bytes = inn.original.as_ref().ok_or("inn does not exist")?;
     let header: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;

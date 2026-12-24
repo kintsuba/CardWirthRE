@@ -65,7 +65,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | snapshot | `snapshot.conflict`、`snapshot.name`、`snapshot.missing`、`snapshot.suspended` |
 | party | `party.full`、`party.empty`、`party.member`、`party.money` |
 | inventory | `inventory.skill_full`、`inventory.item_full`、`inventory.beast_full`、`inventory.bound`、`inventory.learned`、`inventory.missing` |
-| adventure | `adventure.no_save`、`adventure.save_version`、`adventure.inactive`、`adventure.not_in_area` |
+| adventure | `adventure.no_save`、`adventure.save_version`、`adventure.save_invalid`、`adventure.inactive`、`adventure.not_in_area` |
 | battle | `battle.target` |
 
 ### hello
