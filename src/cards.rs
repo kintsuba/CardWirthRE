@@ -12,6 +12,7 @@ pub struct CardPlacement {
 #[derive(Clone)]
 pub struct Card {
     pub name: String,
+    pub large_menu: bool,
     pub expand_variables: bool,
     pub description: String,
     pub flag: String,
@@ -208,6 +209,7 @@ fn read_card(input: &mut &[u8], custom_position: bool) -> Result<Card, String> {
         String::new()
     };
     Ok(Card {
+            large_menu: false,
         name,
         expand_variables: false,
         description,

@@ -105,6 +105,7 @@ pub(crate) fn is_area(value: &Value) -> bool {
 
 pub(crate) fn can_save(session: &AreaSession) -> bool {
     !session.terminal
+        && !session.is_skin_system()
         && session.inn.is_some()
         && if let Some(battle) = &session.battle {
             session.conversation.pending_effect().is_none() && battle.can_suspend_area_battle()
@@ -433,6 +434,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
         wiped_inn: None,
         wait_area_budget: saved.remaining_scene_changes,
         music: saved.music,
+        pending_start: None,
         system_variables: None,
     };
     let mut result = if let Some((battle, result)) = runtime {

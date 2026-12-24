@@ -781,6 +781,31 @@ pub(crate) fn steps(root: Xml<'_, '_>) -> Result<HashMap<String, ClassicStep>, S
         .collect()
 }
 
+fn system_action(kind: Kind) -> Conversation {
+    event::conversation(vec![Node { name: String::new(), kind, children: Vec::new(),
+        selection_columns: 1, message_layout: Default::default(), message_layers: Vec::new() }], vec![0])
+}
+
+pub(crate) fn skin_background(files: &Files, id: i32, party: bool) -> Result<Conversation, String> {
+    if !files.is_skin() { return Err("not a skin system area".into()); }
+    let home = if party { 2 } else { 1 };
+    if (-3..=-1).contains(&id) { return Ok(system_action(Kind::ChangeArea(home))); }
+    if !(10001..=20000).contains(&id) { return Err("no skin background action".into()); }
+    let (file, xml) = files.resource("Area", id)?.ok_or("missing skin area")?;
+    let doc = parse(&xml, &file)?;
+    let prop = child(doc.root_element(), "Property").ok_or("missing skin area property")?;
+    let action = child(prop, "BackgroundAction").ok_or("no skin background action")?;
+    let target = || number(action.attribute("id").unwrap_or(""), "background action ID");
+    Ok(system_action(match action.text().unwrap_or("").trim() {
+        "ChangeArea" => Kind::ChangeArea(target()?),
+        "CallPackage" => Kind::Package { id: target()?, call: true },
+        "ReturnSystemArea" => Kind::ChangeArea(home),
+        "ReturnTitle" => Kind::SkinPost("ShowDialog".into(), "RETURNTITLE".into()),
+        "Close" => Kind::SkinPost("ShowDialog".into(), "CLOSE".into()),
+        _ => return Err("no skin background action".into()),
+    }))
+}
+
 pub(crate) fn open_area(
     files: &Files,
     id: i32,
@@ -797,9 +822,12 @@ pub(crate) fn open_area(
     let menu = child(root, "MenuCards");
     let custom_position = menu.and_then(|node| node.attribute("spreadtype")) == Some("Custom");
     let cards = elements(menu)
+        .filter(|card| !files.is_skin() || !card.attribute("debugOnly").is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"))
         .enumerate()
         .map(|(id, card)| {
-            let property = property(card, "MenuCard")?;
+            let property = property(card, if files.is_skin() && card.has_tag_name("LargeMenuCard") {
+                "LargeMenuCard"
+            } else { "MenuCard" })?;
             let image_path = image_path(property);
             let placement = if custom_position {
                 let location = child(property, "Location");
@@ -817,6 +845,7 @@ pub(crate) fn open_area(
                 None
             };
             Ok(Card {
+                large_menu: files.is_skin() && card.has_tag_name("LargeMenuCard"),
                 name: text(property, "Name").to_owned(),
                 expand_variables: bool_value(
                     child(property, "Name")
@@ -834,7 +863,12 @@ pub(crate) fn open_area(
                 dealing_speed: card_dealing_speed(text(property, "DealingSpeed"))?,
                 image_path,
                 click: if files.is_skin() && card.attribute("command").is_some_and(|s| !s.is_empty()) {
-                    Some(event::conversation(vec![Node { name: String::new(), kind: Kind::SkinPost(card.attribute("command").unwrap_or_default().to_owned(), card.attribute("arg").unwrap_or_default().to_owned()), children: Vec::new(), selection_columns: 1, message_layout: Default::default(), message_layers: Vec::new() }], vec![0]))
+                    let command = card.attribute("command").unwrap();
+                    let arg = card.attribute("arg").unwrap_or_default();
+                    Some(system_action(if command == "ChangeToSpecialArea" && matches!(arg, "-1" | "-2" | "-3")
+                        && files.resource("Area", number(arg, "special area")?)?.is_some() {
+                        Kind::ChangeArea(number(arg, "special area")?)
+                    } else { Kind::SkinPost(command.to_owned(), arg.to_owned()) }))
                 } else { triggered(card)? }.map(|mut event| {
                     event.set_source(crate::event::ConversationSource::Menu(id, stamp));
                     event

@@ -57,6 +57,48 @@ def run(root):
     fixture(scenario,'<Post type="Event" command="Exit"/>')
     reply=engine_requests(cmd("start",path=str(scenario),inn_path=str(inn)))[0]
     assert "skin_command" not in reply["result"],reply
+    # Custom and trade areas have explicit background actions, and debug cards
+    # are never visible in the ordinary system view.
+    xml=skins/"First"/"Resource/Xml"
+    (xml/"Yado"/"2.xml").write_text('<System><Property><Id>2</Id><Name>Party home</Name></Property><MenuCards><MenuCard command="ChangeToSpecialArea" arg="-1"><Property><Name>Trade</Name></Property></MenuCard></MenuCards></System>',encoding="utf8")
+    (xml/"Yado"/"-1.xml").write_text('<System><Property><Id>-1</Id><Name>Trade</Name></Property><MenuCards><MenuCard debugOnly="True"><Property><Name>Debug</Name></Property></MenuCard><LargeMenuCard command="MoveCard" arg="STOREHOUSE"><Property><Name>Storage</Name></Property></LargeMenuCard></MenuCards></System>',encoding="utf8")
+    (xml/"Area"/"10002.xml").write_text('<Area><Property><Id>10002</Id><Name>Custom</Name><BackgroundAction>ReturnSystemArea</BackgroundAction></Property></Area>',encoding="utf8")
+    back=cmd("skin_background")
+    opened,returned,cancelled=engine_requests(dict(op,area_id=10002),back,cmd("skin_system_cancel"))
+    assert opened["result"]["skin_background"] and not opened["result"]["finished"],opened
+    assert returned["result"]["system_area_id"]==2,returned
+    opened,trade,returned,cancelled=engine_requests(dict(op,area_id=2),cmd("click",id=0),back,cmd("skin_system_cancel"))
+    assert trade["result"]["system_area_id"]==-1,trade
+    assert len(trade["result"]["cards"])==1 and trade["result"]["cards"][0]["large_menu"],trade
+    assert returned["result"]["system_area_id"]==2,returned
+    opened,trade,storage,closed=engine_requests(dict(op,area_id=2),cmd("click",id=0),cmd("click",id=0),close)
+    assert storage["result"]["skin_command"]=={"command":"MoveCard","arg":"STOREHOUSE"},storage
+    opened,blocked,cancelled=engine_requests(dict(op,area_id=10001),back,cmd("skin_system_cancel"))
+    assert "skin_background" not in opened["result"] and "error" in blocked,(opened,blocked)
+    # Departure scripts run before the scenario, but remain transactional until
+    # normal adventure completion; cancelling never changes the inn file.
+    departure=xml/"Yado"/"4.xml"
+    def departure_event(contents):
+        departure.write_text('<System><Property><Id>4</Id><Name>Departure</Name></Property><Events>'+event(1,contents)+'</Events></System>',encoding="utf8")
+    departure_event('<Set type="Flag" flag="F" value="False"/><Talk type="Message"><Text>Departure</Text></Talk><Post type="Event" command="StartScenario"/>')
+    fixture(scenario,'<ContentsLine><Talk type="Message"><Text>Scenario</Text></Talk><End complete="True"/></ContentsLine>')
+    start=cmd("start",path=str(scenario),inn_path=str(inn))
+    original=inn.read_bytes()
+    opened,blocked,cancelled=engine_requests(start,cmd("suspend"),cmd("skin_system_cancel"))
+    assert opened["result"]["skin_departure"] and opened["result"]["message"]=="Departure",opened
+    assert opened["result"]["can_save"] is False and "error" in blocked,(opened,blocked)
+    assert cancelled["result"]["finished"] and inn.read_bytes()==original
+    opened,arrived,finished=engine_requests(start,cmd("choose",id=0),cmd("choose",id=0))
+    assert arrived["result"]["message"]=="Scenario" and "skin_departure" not in arrived["result"],arrived
+    assert finished["result"]["finished"],finished
+    saved=json.loads(inn.read_text(encoding="utf8"))["skin_variables_xml"]
+    assert '<Flag value="False">F</Flag>' in saved,saved
+    departure_event('<Post type="Event" command="StartScenario"/>')
+    assert engine_requests(start)[0]["result"]["message"]=="Scenario"
+    departure_event('<Set type="Flag" flag="F" value="True"/>')
+    original=inn.read_bytes()
+    assert "error" in engine_requests(start)[0]
+    assert inn.read_bytes()==original
     print("skin system package, area, variable persistence, same-key sharing, scenario isolation passed")
 
 if __name__=="__main__":

@@ -113,6 +113,7 @@ struct AreaSession {
     wiped_inn: Option<Result<inn::InnState, String>>,
     wait_area_budget: usize,
     music: String,
+    pending_start: Option<Value>,
     system_variables: Option<skin_variables::SkinVariables>,
 }
 
@@ -126,15 +127,22 @@ impl AreaSession {
         if self.terminal || self.conversation.game_over || self.battle.is_some() || self.conversation.awaits_choice() || self.conversation.pending_wait().is_some() || self.conversation.pending_capture().is_some() {
             return Err("finish the skin system event before closing".into());
         }
+        if self.pending_start.is_some() { return Err("cannot save an unfinished departure".into()); }
+        self.store_skin_variables()?;
+        self.inn.as_ref().ok_or("skin system requires an inn")?.save(&self.inn_state)?;
+        Ok(json!({"phase":"skin_system_closed","finished":true,"inn_saved":true}))
+    }
+
+    fn store_skin_variables(&mut self) -> Result<(), String> {
         if let Some(variables) = &mut self.system_variables {
             variables.local.flags = self.scene.flags.as_ref().map_err(Clone::clone)?.clone();
             variables.local.steps = self.scene.steps.as_ref().map_err(Clone::clone)?.clone();
             variables.local.variants = self.scene.wsn_variables.clone();
             self.inn_state.skin_variables_xml = Some(variables.save(self.inn_state.skin_variables_xml.as_deref())?);
         }
-        self.inn.as_ref().ok_or("skin system requires an inn")?.save(&self.inn_state)?;
-        Ok(json!({"phase":"skin_system_closed","finished":true,"inn_saved":true}))
+        Ok(())
     }
+
     fn apply_runtime_state(&mut self, state: scenario_runtime::AreaState) {
         let visual_events = std::mem::take(&mut self.scene.visual_events);
         self.scene = state.scene;
@@ -233,6 +241,7 @@ fn open_event(
         wiped_inn: None,
         wait_area_budget: script_wait::SCENE_CHANGE_LIMIT,
         music: String::new(),
+        pending_start: None,
         system_variables,
     })
 }
@@ -316,6 +325,16 @@ fn view(session: &AreaSession) -> Result<Value, String> {
     if session.is_skin_system() {
         result["skin_system"] = json!(true);
         result["system_area_id"] = json!(session.scene.area_id);
+        // Only advertise actions which are actually defined; a custom area
+        // without BackgroundAction does not open the camp on a right click.
+        if result["phase"] == "area" && session.conversation.skin_command.is_none() && !session.terminal {
+            result["finished"] = json!(false);
+            let party = session.inn_state.party.members.as_ref().is_some_and(|m| !m.is_empty());
+            if session.scene.wsn_files.as_ref().is_some_and(|files|
+                wsn::skin_background(files, session.scene.area_id, party).is_ok()) {
+                result["skin_background"] = json!(true);
+            }
+        }
         if let Some(command) = &session.conversation.skin_command { result["skin_command"] = json!(command); }
     }
     if result["finished"] != true
@@ -1398,10 +1417,51 @@ fn adventuring_inn(session: Option<&Session>, path: &Path) -> bool {
     }
 }
 
+fn open_system_area(req: &Value, area: i32, files: wsn::Files, state: inn::InnState, inn: inn::Inn) -> Result<AreaSession, String> {
+    let definition = state.skin_definition()?.ok_or("missing skin definition")?;
+    let location = files.path().to_owned();
+    let summary = scenario::Summary { title: definition.name.clone(), description: String::new(), author: definition.author.clone(), level_range: None,
+        skin_type: None, skin_name: None, required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
+        format: Format::Wsn, next_variables: Ok(Default::default()), flags: Ok(Default::default()), steps: Ok(Default::default()) };
+    open_event(&location, summary, Some(files), state, Some(inn),
+                req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true)
+}
+
 fn handle(
+    req: Value,
+    session: &mut Option<Session>,
+    archive_audio: &mut material::ArchiveAudioCache,
+) -> Result<Value, String> {
+    let mut result = dispatch(req, session, archive_audio, None)?;
+    let Some(Session::Area(active)) = session else { return Ok(result) };
+    let Some(request) = active.pending_start.as_ref() else { return Ok(result) };
+    if result["skin_system"] != true { return Ok(result); }
+    if result["skin_command"]["command"] == "StartScenario" {
+        let request = request.clone();
+        active.store_skin_variables()?;
+        let departure = (active.inn.clone(), active.inn_state.clone());
+        *session = None;
+        dialogue_glyphs::reset_scenario_index();
+        return dispatch(request, session, archive_audio, Some(departure));
+    }
+    if !result["skin_command"].is_null() || result["finished"] == true
+        || matches!(result["phase"].as_str(), Some("game_over" | "battle_defeat"))
+        || result["phase"] == "area" && result["cards"].as_array().is_none_or(Vec::is_empty)
+            && result["skin_background"] != true {
+        *session = None;
+        return Err("skin departure did not start the scenario".into());
+    }
+    result.as_object_mut().unwrap().remove("skin_system");
+    result["skin_departure"] = json!(true);
+    result["can_save"] = json!(false);
+    Ok(result)
+}
+
+fn dispatch(
     mut req: Value,
     session: &mut Option<Session>,
     archive_audio: &mut material::ArchiveAudioCache,
+    departure: Option<(Option<inn::Inn>, inn::InnState)>,
 ) -> Result<Value, String> {
     if req["version"].as_u64() != Some(1) {
         return Err("unsupported protocol version".into());
@@ -1419,7 +1479,7 @@ fn handle(
                 adventuring_inn(session.as_ref(), path)
             });
         }
-        if req.get("edit_id").is_some() {
+        if departure.is_none() && req.get("edit_id").is_some() {
             req["inn_path"] = json!(inn::edit::route(if command == "list" { "inn_get" } else { command }, &req)?);
         }
     }
@@ -1430,7 +1490,7 @@ fn handle(
         "set_battle_action" | "start_battle_round" | "escape_battle" | "equip_skill" | "unequip_skill" |
         "use_skill" | "equip_item" | "unequip_item" | "use_item" | "open_camp" | "close_camp" |
         "adventure_inventory" | "finish_skill_moves" | "ack_effect_booster_frame" | "ack_capture" |
-        "ack_wait" | "choose" | "click" | "save_adventure" | "suspend" | "accept_defeat" | "skin_system_close"));
+        "ack_wait" | "choose" | "click" | "save_adventure" | "suspend" | "accept_defeat" | "skin_background" | "skin_system_close"));
     let (active_skin, expected_revision) = if uses_active_skin {
         match session.as_ref() {
             Some(Session::Area(active)) => (active.inn_state.skin.as_ref(), active.inn_state.skin_revision.as_deref()),
@@ -1451,20 +1511,29 @@ fn handle(
             let (inn, mut state) = inn::Inn::open(path, None)?;
             if !inn.exists() || inn.checkpoint().is_some() { return Err("skin system requires an existing inn without an interrupted adventure".into()); }
             let selection = state.skin.as_ref().ok_or("skin system requires an explicitly selected skin")?;
-            let definition = state.skin_definition()?.ok_or("missing skin definition")?;
             let area = req["area_id"].as_i64().and_then(|id|i32::try_from(id).ok()).unwrap_or(1);
             let files = wsn::Files::open_skin(selection)?;
-            let location = files.path().to_owned();
-            let summary = scenario::Summary { title: definition.name.clone(), description: String::new(), author: definition.author.clone(), level_range: None,
-                skin_type: None, skin_name: None, required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
-                format: Format::Wsn, next_variables: Ok(Default::default()), flags: Ok(Default::default()), steps: Ok(Default::default()) };
             let _skin = material::SkinMaterialScope::enter(Some(selection))?;
             state.pin_skin_revision()?;
-            let mut opened = open_event(&location, summary, Some(files), state, Some(inn),
-                req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true)?;
+            let mut opened = open_system_area(&req, area, files, state, inn)?;
             let mut result = advance_area(&mut opened)?;
             result["skin_system"] = json!(true);
             *session = Some(Session::Area(opened));
+            Ok(result)
+        }
+        Some("skin_background") => {
+            let Some(Session::Area(active)) = session else { return Err("no active skin system area".into()); };
+            if !active.is_skin_system() || active.terminal || active.conversation.skin_command.is_some()
+                || view(active)?["phase"] != "area" {
+                return Err("not in an idle skin area".into());
+            }
+            let mut updated = active.clone();
+            let files = updated.scene.wsn_files.as_ref().unwrap();
+            let party = updated.inn_state.party.members.as_ref().is_some_and(|m| !m.is_empty());
+            updated.conversation = wsn::skin_background(files, updated.scene.area_id, party)?;
+            updated.conversation.start(&mut updated.inn_state, &mut updated.status, &updated.directory, &mut updated.scene)?;
+            let result = advance_area(&mut updated)?;
+            *active = updated;
             Ok(result)
         }
         Some("skin_system_cancel") => {
@@ -1850,7 +1919,10 @@ fn handle(
             if summary.format == Format::Next && money.is_some() && inn_path.is_none() {
                 return Err("NEXT requires inn_path to set initial money".into());
             }
-            let (inn, mut inn_state) = if let Some(path) = inn_path {
+            let departing = departure.is_some();
+            let (inn, mut inn_state) = if let Some(prepared) = departure {
+                prepared
+            } else if let Some(path) = inn_path {
                 let (inn, state) = inn::Inn::open(Path::new(path), money)?;
                 if req.get("edit_id").is_some() && !inn.exists() {
                     return Err("inn editing session has no working save".into());
@@ -1870,23 +1942,43 @@ fn handle(
             }
             let _start_scope = material::SkinMaterialScope::enter(inn_state.skin.as_ref())?;
             inn_state.pin_skin_revision()?;
-            if let Some(name) = inn_name {
-                inn_state.name = Some(name.to_owned());
-            }
-            if let Some(source) = req.get("classic_party_profiles_path") {
-                if summary.format == Format::Next || command != "start" {
-                    return Err("classic_party_profiles_path requires classic play".into());
+            if !departing {
+                if let Some(name) = inn_name {
+                    inn_state.name = Some(name.to_owned());
                 }
-                let path = source
-                    .as_str()
-                    .filter(|path| !path.is_empty())
-                    .ok_or("invalid classic_party_profiles_path")?;
-                scenario_runtime::import_classic_party_profiles(
-                    Path::new(path),
-                    &mut inn_state.party,
-                )?;
+                if let Some(source) = req.get("classic_party_profiles_path") {
+                    if summary.format == Format::Next || command != "start" {
+                        return Err("classic_party_profiles_path requires classic play".into());
+                    }
+                    let path = source
+                        .as_str()
+                        .filter(|path| !path.is_empty())
+                        .ok_or("invalid classic_party_profiles_path")?;
+                    scenario_runtime::import_classic_party_profiles(
+                        Path::new(path),
+                        &mut inn_state.party,
+                    )?;
+                }
+                if command == "start" {
+                    inn_state.prepare_skin_slot_coupons()?;
+                    if let (Some(selection), Some(house)) = (&inn_state.skin, &inn) {
+                        if !skin::material_directories(selection)?.is_empty() {
+                            let files = wsn::Files::open_skin(selection)?;
+                            if files.resource("Area", 4)?.is_some() {
+                                if !summary.requirements_met(inn_state.party.members.iter().flatten()
+                                    .flat_map(|member| member.coupons.keys().map(String::as_str))) {
+                                    return Err("scenario required coupons are not met".into());
+                                }
+                                let mut opened = open_system_area(&req, 4, files, inn_state, house.clone())?;
+                                opened.pending_start = Some(req.clone());
+                                let result = advance_area(&mut opened)?;
+                                *session = Some(Session::Area(opened));
+                                return Ok(result);
+                            }
+                        }
+                    }
+                }
             }
-            if command == "start" { inn_state.prepare_skin_slot_coupons()?; }
             if summary.format == Format::Next {
                 let size = req
                     .get("party_size")

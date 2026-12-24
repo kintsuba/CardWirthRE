@@ -166,7 +166,8 @@ impl Layout {
             let (_, pos, positioned) = positions[id];
             let mut view = json!({"id":id,"label":label,"description":card.description,
                 "image_path":card.image_path,"layer":pos.layer});
-            if !card.image.is_empty() { view["image"] = json!(card.image); }
+            if card.large_menu { view["large_menu"] = json!(true); }
+              if !card.image.is_empty() { view["image"] = json!(card.image); }
             if !card.image_layers.is_empty() {
                 view["image_layers"] = json!(crate::event::talk_portraits::expand_pc_layers(&card.image_layers, party));
             }

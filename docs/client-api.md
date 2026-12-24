@@ -585,6 +585,16 @@ WSN Summary.xml の明示的な Type / skinname は `list` の `skin_type` / `sk
 
 ステージングと検証はシナリオ導入と共通の境界（最大8192エントリ、24階層、単一ファイル128MiB、展開合計768MiB、ZIP入力512MiB）、パストラバーサル・リンク・Windows予約名・大文字小文字の衝突を拒否。実行可能ファイルやスクリプトも拒否し、Skin.xmlおよびActionCard定義を検証。変更されたプレビューや既存の同名スキンには書き込まない。既存の音源等はユーザーが指定したローカル素材のみコピーする。
 
+### skin_background
+
+```json
+{"version":1,"command":"skin_background"}
+```
+
+実験的な宿システムの背景操作。待機中のareaで `skin_background:true` が返った場合にのみ送ります。特殊エリア -1〜-3 の帰還とカスタムエリアのBackgroundAction（ChangeArea、CallPackage、ReturnSystemArea、ReturnTitle、Close）を処理し、通常のarea/messageまたはskin_commandを返します。通常冒険では利用不可。システムの大型メニューカードは `large_menu:true`、debugOnlyカードは非表示です。
+
+明示選択したスキンの宿では `start` 時にYadoのID 4（04_StartScenario）があれば先に実行され、未完了時は `skin_departure:true`、`can_save:false` を返します。Post/EventのStartScenarioで本編に移り、このフラグは消えます。開始前の取消（skin_system_cancel）は宿の変更を保存しません。本編前の演出や全システムイベントの完全再現は対象外です。
+
 ### skin_system_open / skin_system_close / skin_system_cancel
 
 明示的に導入・選択したスキンの宿システム画面を開く実験的API。`skin_system_open` に `inn_path` と任意の `area_id`（既定1）を渡す。中断データのある宿、または同宿の冒険中には開けない。Resource/Xml/Yado、Area、Packageを選択スキン→SkinBaseから解決し、通常シナリオのリソース・変数は参照しない。結果はWSNのarea/message等と同形式で `skin_system:true`、`system_area_id` 付き。`click` / `choose` でイベントとエリア遷移を進める。`skin_system_close` が完了したイベントの入宿データとVariablesKey別SkinVariablesを保存してセッションを終了し、`skin_system_cancel` は反映せず終了する。通常冒険としての中断・戦闘開始は不可。
