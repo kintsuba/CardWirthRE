@@ -54,5 +54,47 @@ def run(root):
     assert after["battle_actions"][0]["damage"] == 7, after["battle_actions"]
     assert "検証打撃" in json.dumps(after,ensure_ascii=False),after
     print("skin action distribution, metadata and event checkpoint passed")
+
+    # Py PlayerCards must never receive the enemy-only Runaway card, whose XML
+    # vanishes the user rather than invoking the party escape command.
+    (cards/"7.xml").write_text(
+        '<ActionCard><Property><Id>7</Id><Name>Runaway</Name><Level>0</Level>'
+        '<Ability physical="Agl" mental="Cautious"/><Target>User</Target>'
+        '<EffectType>Normal</EffectType><ResistType>Unfail</ResistType>'
+        '<SuccessRate>0</SuccessRate><UseLimit>5</UseLimit></Property>'
+        '<Motions><Motion type="VanishTarget" element="All"/></Motions><Events/></ActionCard>',
+        encoding="utf8")
+    (cards/"1.xml").write_text(card(1,"zero1",0),encoding="utf8")
+    old=root/"old.json"
+    old.write_text(json.dumps(dict(format="reiwa-cardwirth-inn",version=13,skin=dict(id="Test",type="Modern"),
+        party=dict(money=0,backpack=[],members=[dict(name="Test",coupons={},level=1)]))),encoding="utf8")
+    fresh=dict(command="start",path=str(scenario),inn_path=str(old))
+    ready,suspended=r(fresh,dict(command="suspend"))
+    assert [a["id"] for a in ready["battle_hands"][0]]==[0],ready
+    assert suspended["phase"]=="suspended"
+    # Emulate an old checkpoint where the prohibited card was dealt/ordered.
+    checkpoint=json.loads(old.read_bytes())
+    def old_deck(node):
+        if isinstance(node,dict):
+            if "party_decks" in node and "round" in node:
+                deck=node["party_decks"][0]
+                deck["hand"].append({"Action":7})
+                node["round"]["orders"][0]={"hand_index":1,"target":None}
+                return True
+            return any(old_deck(value) for value in node.values())
+        if isinstance(node,list):
+            return any(old_deck(value) for value in node)
+        return False
+    assert old_deck(checkpoint),checkpoint.keys()
+    old.write_text(json.dumps(checkpoint),encoding="utf8")
+    resumed,rejected,after=engine_requests(dict(command="resume",inn_path=str(old)),
+        dict(command="set_battle_action",member_slot=0,hand_index=1),
+        dict(command="start_battle_round"))
+    assert "result" in resumed,resumed
+    assert resumed["result"]["battle_hands"][0][1].get("target") is None,resumed
+    assert "error" in rejected,rejected
+    assert "result" in after and after["result"]["phase"]!="battle_defeat" and after["result"]["members"],after
+    assert all(a.get("id")!=7 for a in after["result"]["battle_hands"][0]),after
+    print("enemy-only runaway excluded and legacy queued action safely skipped")
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp:run(Path(tmp))

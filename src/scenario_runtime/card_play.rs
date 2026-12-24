@@ -438,6 +438,12 @@ impl SavedActivation {
     }
 
     pub(super) fn restore(self, state: &mut EventState) -> Result<CardActivation, String> {
+        if !matches!(self.actor, Selected::Enemy(_))
+            && self.in_use_card.as_ref().is_some_and(|card| matches!(card.source, Some(BattleCard::Action(7))))
+        {
+            return Err("checkpoint contains a prohibited party runaway action".into());
+        }
+
         let valid = |selected: Selected| match selected {
             Selected::Party(slot) => usize::from(slot) < state.status.len(),
             Selected::Enemy(index) => state

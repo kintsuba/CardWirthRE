@@ -652,6 +652,7 @@ impl Session {
         if !active(&state.status[slot]) || state.fighter_reversed(Selected::Party(slot as u8)) {
             return Err("member cannot act".into());
         }
+        if matches!(card, BattleCard::Action(7)) { return Err("runaway action is not available to party members".into()); }
         if let BattleCard::Action(id) = card {
             if let Some(selection) = wsn_content::skin_action_selection(id,state.status[slot].level)? {
                 state.card_targets(Selected::Party(slot as u8),&selection.effect,target)?;
@@ -1058,6 +1059,7 @@ impl EventState {
     }
 
     fn battle_card_target(&self, slot: usize, card: &BattleCard) -> Result<&'static str, String> {
+        if matches!(card, BattleCard::Action(7)) { return Err("runaway action is not available to party members".into()); }
         if let BattleCard::Action(id)=card {if let Some(selection)=wsn_content::skin_action_selection(*id,self.status[slot].level)? {return selection.effect.target(true);}}
         match card {
             BattleCard::Action(1..=4) => Ok("enemy"),
@@ -1090,7 +1092,7 @@ impl EventState {
                     view["skin_image_base64"]=json!(crate::material::encode_base64(&image));
                 }
                 if let Ok(Some(selection))=wsn_content::skin_action_selection(*id,self.status[member].level){
-                    if let Ok(target)=selection.effect.target(true){view["target"]=json!(target);}
+                    if *id != 7 { if let Ok(target)=selection.effect.target(true){view["target"]=json!(target);} }
                     if crate::numeric_display(){view["numeric_details"]=selection.effect.numeric_view();}
                 }
                 return view;
@@ -1287,7 +1289,7 @@ impl EventState {
                 self.battle_round.companions.push(companion.id);
             }
             if !reversed && active(&state.status) {
-                state.draw();
+                state.draw(false);
             } else {
                 state.deck.discard_hand = true;
             }
@@ -1325,6 +1327,7 @@ impl EventState {
                                 )
                             }),
                     );
+                    if crate::material::has_skin_actions() { deck.remove_runaway(); }
                     deck.draw(status.level, &items);
                 } else {
                     deck.discard_hand = true;
@@ -1333,7 +1336,7 @@ impl EventState {
             for index in self.living_enemies(battle)? {
                 if let Some(enemy) = self.enemy_states.get_mut(&index) {
                     if active(&enemy.status) {
-                        enemy.draw();
+                        enemy.draw(true);
                     } else {
                         enemy.deck.discard_hand = true;
                     }
@@ -1434,7 +1437,7 @@ impl EventState {
             return Ok(None);
         }
         if cast.deck.hand.is_empty() {
-            cast.draw();
+            cast.draw(matches!(actor, Selected::Enemy(_)));
         }
         let fallback = if matches!(actor, Selected::Enemy(_)) {
             auto_order(&cast.deck, living_party, |slot| Selected::Party(slot as u8), actor)
@@ -1494,6 +1497,7 @@ impl EventState {
     }
 
     fn apply_action_bonuses(&mut self, action: &QueuedAction) -> Result<(), String> {
+        if matches!(action.card, BattleCard::Action(7)) && !matches!(action.actor, Selected::Enemy(_)) { return Ok(()); }
         let bonuses = match action.card {
             BattleCard::Action(id) => {
                 let level=self.card_status(action.actor)?.level;
@@ -1789,6 +1793,12 @@ impl EventState {
         battle: &Battle,
     ) -> Result<Option<Roots>, String> {
         let card = &action.card;
+        // An old checkpoint may still contain an order for the previously
+        // exposed runaway action. Never apply its VanishTarget to a PC/friend.
+        if matches!(card, BattleCard::Action(7)) && !matches!(action.actor, Selected::Enemy(_)) {
+            if let Selected::Party(slot) = action.actor { self.battle_round.orders[usize::from(slot)] = None; }
+            return Ok(None);
+        }
         let mut log = json!({"actor": fighter_view(action.actor), "card": card.view()});
         if let Selected::Companion(id) = action.actor {
             if let Some(companion) = self.classic_companions.get(id) {
@@ -2038,7 +2048,7 @@ impl CastState {
             .collect()
     }
 
-    fn draw(&mut self) {
+    fn draw(&mut self, enemy: bool) {
         let items: Vec<_> = self
             .items
             .iter()
@@ -2047,13 +2057,14 @@ impl CastState {
             .collect();
         if self.deck.talon.is_empty() && self.deck.hand.is_empty() {
             self.deck
-                .prepare(self.status.level, &items, self.deck_skills());
+                .prepare(self.status.level, &items, self.deck_skills(), enemy);
         } else {
             self.deck.sync_skills(
                 self.skill_cards.iter().enumerate().map(|(slot, card)| {
                     (slot, card.selection.name.as_str(), card.uses.unwrap_or(0))
                 }),
             );
+            if !enemy && crate::material::has_skin_actions() { self.deck.remove_runaway(); }
             self.deck.draw(self.status.level, &items);
         }
     }
@@ -2075,7 +2086,7 @@ fn auto_order(
         for range in [1i8..=3,4..=6,0..=0,-1..=-1,7..=7]{
             for (index,card) in deck.hand.iter().enumerate(){
                 let BattleCard::Action(id)=card else{continue;};
-                if !range.contains(id){continue;}
+                if !range.contains(id) || (*id==7 && !matches!(actor,Selected::Enemy(_))){continue;}
                 let target = if let Ok(Some(card))=wsn_content::skin_action_selection(*id,1){
                     card.effect.target(true).ok()
                 } else if crate::material::skin_action(*id).is_some(){None}
@@ -2286,15 +2297,22 @@ impl BattleDeck {
         }
     }
 
-    fn prepare(&mut self, level: u8, items: &[BattleCard], skills: Vec<BattleCard>) {
+    fn prepare(&mut self, level: u8, items: &[BattleCard], skills: Vec<BattleCard>, enemy: bool) {
         // SkinBase action-card distribution. Exchange is always available in the hand.
         self.talon = skills;
         for (index, count) in [40, 15, 5, 10, 15, 15, 5].into_iter().enumerate() {
             let id=(index+1) as i8;
+            if id == 7 && !enemy && crate::material::has_skin_actions() { continue; }
             let count=crate::material::skin_action(id).map_or(count,|card|card.copies);
             self.talon.extend(std::iter::repeat_n(BattleCard::Action(id),count));
         }
         self.draw(level, items);
+    }
+
+    fn remove_runaway(&mut self) {
+        self.hand.retain(|card| !matches!(card, BattleCard::Action(7)));
+        self.talon.retain(|card| !matches!(card, BattleCard::Action(7)));
+        self.next_cards.retain(|draw| !matches!(draw, NextDraw::Action(7)));
     }
 
     fn shuffle(&mut self) {
@@ -2367,7 +2385,7 @@ impl EventState {
                     ));
                 }
             }
-            deck.prepare(status.level, &equipped_battle_items(member), skills);
+            deck.prepare(status.level, &equipped_battle_items(member), skills, false);
             if !status.matches_life_status(LifeStatus::Active) {
                 deck.discard_hand = true;
             }
@@ -2379,7 +2397,7 @@ impl EventState {
                     if state.status.matches_life_status(LifeStatus::Active) {
                         state
                             .deck
-                            .prepare(state.status.level, &state.items, state.deck_skills());
+                            .prepare(state.status.level, &state.items, state.deck_skills(), true);
                     }
                 }
             }
