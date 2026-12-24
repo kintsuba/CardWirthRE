@@ -40,7 +40,9 @@ fn environment(s: &InnState) -> Result<String, String> {
         ""
     };
     let mut xml = format!(
-        r#"<Environment dataVersion="1"><Property><Name>{name}</Name><Skin>Classic</Skin><Type>MedievalFantasy</Type><ImagePaths/><Cashbox>{}</Cashbox><NowSelectingParty autoload="True">{active}</NowSelectingParty></Property>"#,
+        r#"<Environment dataVersion="1"><Property><Name>{name}</Name><Skin>{}</Skin><Type>{}</Type><ImagePaths/><Cashbox>{}</Cashbox><NowSelectingParty autoload="True">{active}</NowSelectingParty></Property>"#,
+        esc(s.skin_id()),
+        esc(s.skin_type()),
         s.shared_money
     );
     write_entries(&mut xml, "CompleteStamp", &s.completion_stamps);
@@ -410,6 +412,9 @@ impl Output {
             ..Self::default()
         };
         out.put("Environment.xml".into(), environment(s)?.into_bytes())?;
+        if let Some(xml) = &s.skin_variables_xml {
+            out.put("SkinVariables.xml".into(), xml.as_bytes().to_vec())?;
+        }
         out.bag("", &s.storage)?;
         for m in &s.adventurers {
             out.person(m)?;
@@ -494,6 +499,9 @@ pub(crate) fn handle(req: &Value) -> Result<Value, String> {
     Inn::encode(&restored, None)?;
     if !report.warnings.is_empty()
         || report.cards != out.cards
+        || restored.skin_id() != state.skin_id()
+        || restored.skin_type() != state.skin_type()
+        || restored.skin_variables_xml != state.skin_variables_xml
         || restored.wsn_scenario_variables != state.wsn_scenario_variables
         || restored.gossips != state.gossips
         || restored.completion_stamps != state.completion_stamps

@@ -331,6 +331,12 @@ fn omit_py_data(state: &mut InnState) -> Result<Vec<Value>, String> {
 }
 
 fn build(s: &InnState, dst: &Path) -> Result<Files, String> {
+    if s.skin_id() != "Classic"
+        || s.skin_type() != crate::skin::DEFAULT_TYPE
+        || s.skin_variables_xml.is_some()
+    {
+        return Err("Pyのスキンまたはスキン変数をNEXTへ書き出すことはできません。".into());
+    }
     if !s.storage.is_empty()
         || !s.party.backpack.is_empty()
         || s.waiting_parties

@@ -441,6 +441,31 @@ pub(super) fn read(files: &Files, report: &mut Report, root: &Path) -> Result<In
     let props = required(n, "Property")?;
     let mut state = InnState::new(0);
     state.name = Some(name(props)?);
+    let id = text(props, "Skin");
+    let world = text(props, "Type");
+    if (!id.is_empty() && id != "Classic")
+        || (!world.is_empty() && world != crate::skin::DEFAULT_TYPE)
+    {
+        let skin = crate::skin::Selection {
+            id: if id.is_empty() {
+                "Classic".into()
+            } else {
+                id.into()
+            },
+            world: if world.is_empty() {
+                crate::skin::DEFAULT_TYPE.into()
+            } else {
+                world.into()
+            },
+        };
+        skin.validate()?;
+        state.skin = Some(skin);
+    }
+    if let Some(bytes) = files.get("SkinVariables.xml") {
+        let xml = std::str::from_utf8(bytes).map_err(|_| "invalid SkinVariables.xml encoding")?;
+        crate::skin::validate_variables_xml(xml)?;
+        state.skin_variables_xml = Some(xml.to_owned());
+    }
     state.shared_money = number(text(props, "Cashbox"), "共有資金")?;
     let selected = text(props, "NowSelectingParty").replace('\\', "/");
     let strings = |tag| {
@@ -483,10 +508,12 @@ pub(super) fn read(files: &Files, report: &mut Report, root: &Path) -> Result<In
     let mut people = BTreeMap::new();
     let mut parties = BTreeMap::new();
     let mut bags: BTreeMap<String, Vec<BackpackCard>> = BTreeMap::new();
-    for key in files
-        .keys()
-        .filter(|k| k.ends_with(".xml") && *k != "Environment.xml" && !k.starts_with("Material/"))
-    {
+    for key in files.keys().filter(|k| {
+        k.ends_with(".xml")
+            && *k != "Environment.xml"
+            && *k != "SkinVariables.xml"
+            && !k.starts_with("Material/")
+    }) {
         let parts: Vec<_> = key.split('/').collect();
         let doc = xml(files, key)?;
         let n = doc.root_element();

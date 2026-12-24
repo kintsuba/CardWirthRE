@@ -767,9 +767,8 @@ impl Evaluator<'_> {
             .collect::<EvalResult<Vec<_>>>()?;
         let result = match (name, arguments.as_mut_slice()) {
             ("battleround", []) => Value::Number(self.round.into()),
-            // REIWA currently has one world type. The user's optional material
-            // directory does not select a different skin or world.
-            ("skintype", []) => Value::Text("MedievalFantasy".into()),
+            ("skintype", []) => (self.reference)(name, &[])
+                .unwrap_or_else(|| Value::Text(crate::skin::DEFAULT_TYPE.into())),
             ("var" | "flagvalue" | "stepvalue", [Ready(Value::Text(name_arg))]) => {
                 let kind = match name {
                     "var" => VariableKind::Variant,

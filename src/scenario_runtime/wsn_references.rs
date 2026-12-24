@@ -149,6 +149,7 @@ impl<'a> WsnReferences<'a> {
 
         let party = &self.inn_state.party;
         match (name, args) {
+            ("skintype", []) => Some(Text(self.inn_state.skin_type().into())),
             ("partyname", []) => Some(Text(party.name.clone().unwrap_or_default())),
             ("partymoney", []) => Some(integer(party.money.into())),
             ("partynumber", []) => Some(integer(self.wsn_party_fighters().count() as i64)),

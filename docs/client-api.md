@@ -13,6 +13,8 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [キャンプ](#冒険中のキャンプ) | キャンプとテーブルを切り替え、冒険中の荷物袋を確認する |
 | シナリオ | [戦闘](#戦闘) | 手札と対象を選び、ラウンド開始や逃走を指示する |
 | シナリオ | [冒険の保存・再開](#冒険の保存再開) | NEXTの冒険を保存し、後から再開する |
+| 宿 | [`skin_list`](#skin_list) | Pyスキンの定義を一覧する |
+| 宿 | [`inn_set_skin`](#inn_set_skin) | 宿のスキンを指定する |
 | 宿 | [`inn_create`](#inn_create) | 宿を作る |
 | 宿 | [`inn_get`](#inn_get) | 宿の情報を取得する |
 | 宿 | [`inn_inventory`](#inn_inventory) | 共有荷物袋と所有カードを取得する |
@@ -541,6 +543,27 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 更新、複製、削除の際は対象の宿から最後に取得した `revision` をそのまま渡します。例中の値はその通信時点での実測値です。他の操作で宿の内容が変わっていた場合は `inn_get` で読み直してください。中断データがある場合は、冒険を再開して帰宿するか中断データを破棄すると、宿帳の新規登録と編成の変更ができます。
 
 更新競合時の `error` は `inn was changed by another session` です。先頭に対象パスと `: ` が付く場合もあります。隊列の位置で対象を指定する操作は、読み直した情報を表示してから改めて操作してください。
+
+
+### skin_list
+
+Pyスキン対応の基盤API。エンジンの環境変数 `CARDWIRTH_SKIN_ROOT` に絶対パスでスキン格納フォルダー（直下に各スキンフォルダー、その中にSkin.xml）を指定します。現段階はdataVersion 10～12のメタデータのみを読み込み、素材・登録ルール・システムイベントは未対応のため `support_level` は `definition_only` です。ファイルを変更しません。
+
+```json
+{"version":1,"command":"skin_list"}
+```
+応答の `skins` は id/type/name/author/description/data_version/initial_cash/cw120_vocation_level/variables_key を持つ配列、`errors` は読み込めない定義の id/error を持つ配列です。フォルダー未指定でもClassicの既定定義が返ります。
+
+### inn_set_skin
+
+宿の定義IDを変更します。既存のTypeと同じスキンだけを指定可能です。冒険中・中断中・古いrevisionは拒否。元の資金・人物データを変更しません。
+
+```json
+{"version":1,"command":"inn_set_skin","inn_path":"inn.json","skin_id":"BloodWirth","revision":"取得したrevision"}
+```
+
+新規宿は `inn_create` にオプション `skin_id` を渡せます。その場合はスキンのInitialCashが既定の共有資金になります。未指定なら以前の挙動を維持します。明示した `initial_shared_money` を優先します。
+選択済みの宿の `inn_get` には `skin`（selection.id/type、available、definitionまたはerror、support_level）を追加します。未指定の古い宿は従来形式・既定のMedievalFantasyです。選択情報は宿に保存され、Py入出力時にも保持します。SkinVariables.xmlはこの段階では実行せず、原文を保持してPyに復元します。
 
 ### inn_create
 

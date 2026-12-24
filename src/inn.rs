@@ -22,7 +22,8 @@ use adventurer::{make_adventurer, Profile};
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
 const STORAGE_WRITE_VERSION: u32 = 8;
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
+const ARCHIVE_WRITE_VERSION: u32 = 12;
 const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -39,6 +40,11 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             return Err("inn already exists".into());
         }
         state.name = Some(request_name(request)?);
+        if let Some(id) = request.get("skin_id") {
+            let definition = crate::skin::load(id.as_str().ok_or("invalid skin_id")?)?;
+            state.shared_money = definition.initial_cash;
+            state.skin = Some(definition.selection);
+        }
         if let Some(money) = request.get("initial_shared_money") {
             state.shared_money = money
                 .as_u64()
@@ -116,6 +122,16 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         return Err(format!(
             "this inn has a saved {format} adventure; use resume or discard_adventure"
         ));
+    }
+    if command == "inn_set_skin" {
+        let id = request["skin_id"].as_str().ok_or("missing skin_id")?;
+        let definition = crate::skin::load(id)?;
+        if state.skin_type() != definition.selection.world {
+            return Err("cannot switch inn to a different skin type".into());
+        }
+        state.skin = Some(definition.selection);
+        let bytes = inn.write(&state, None)?;
+        return Ok(management_view(&state, &bytes, false));
     }
     if command == "inn_move_storage_cards" {
         if !state.has_party() {
@@ -303,7 +319,7 @@ fn revision(bytes: &[u8]) -> String {
 }
 
 fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value {
-    json!({
+    let mut view = json!({
         "name": state.name,
         "money": state.party.money,
         "shared_money": state.shared_money,
@@ -326,7 +342,11 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "max_money": MAX_PARTY_MONEY,
         "has_checkpoint": has_checkpoint,
         "revision": revision(bytes),
-    })
+    });
+    if let Some(skin) = &state.skin {
+        view["skin"] = crate::skin::view(skin);
+    }
+    view
 }
 
 fn inventory_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value {
@@ -397,6 +417,10 @@ type ScenarioVariables = BTreeMap<String, BTreeMap<String, crate::wsn_variables:
 struct Save<T, C, A> {
     format: String,
     version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skin: Option<crate::skin::Selection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skin_variables_xml: Option<String>,
     party: T,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting_parties: Vec<Party>,
@@ -427,6 +451,10 @@ struct Save<T, C, A> {
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct InnState {
     pub party: Party,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) skin: Option<crate::skin::Selection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) skin_variables_xml: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting_parties: Vec<Party>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -522,9 +550,28 @@ impl From<&crate::event::MemberAptitudes> for AlbumAptitudes {
 }
 
 impl InnState {
+    pub(crate) fn skin_type(&self) -> &str {
+        self.skin
+            .as_ref()
+            .map_or(crate::skin::DEFAULT_TYPE, |s| s.world.as_str())
+    }
+    pub(crate) fn skin_id(&self) -> &str {
+        self.skin.as_ref().map_or("Classic", |s| s.id.as_str())
+    }
+    fn validate_skin(&self) -> Result<(), String> {
+        if let Some(skin) = &self.skin {
+            skin.validate()?;
+        }
+        if let Some(xml) = &self.skin_variables_xml {
+            crate::skin::validate_variables_xml(xml)?;
+        }
+        Ok(())
+    }
     pub fn new(money: u32) -> Self {
         Self {
             party: Party::new(money),
+            skin: None,
+            skin_variables_xml: None,
             shared_money: 0,
             storage: Vec::new(),
             waiting_parties: Vec::new(),
@@ -860,6 +907,8 @@ impl Inn {
         }
         let state = InnState {
             party,
+            skin: save.skin,
+            skin_variables_xml: save.skin_variables_xml,
             shared_money: save.shared_money,
             storage: save.storage,
             waiting_parties: save.waiting_parties,
@@ -872,6 +921,7 @@ impl Inn {
             adventurers: save.adventurers,
             album: save.album,
         };
+        state.validate_skin()?;
         state
             .validate_adventurers()
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -928,10 +978,13 @@ impl Inn {
 
     fn encode(state: &InnState, next_checkpoint: Option<&Value>) -> Result<Vec<u8>, String> {
         state.validate_material_budget()?;
+        state.validate_skin()?;
         let mut bytes = serde_json::to_vec(&Save {
             format: FORMAT.to_owned(),
-            version: if !state.import_archive.is_empty() {
+            version: if state.skin.is_some() || state.skin_variables_xml.is_some() {
                 VERSION
+            } else if !state.import_archive.is_empty() {
+                ARCHIVE_WRITE_VERSION
             } else if state
                 .adventurers
                 .iter()
@@ -964,6 +1017,8 @@ impl Inn {
                 STORAGE_WRITE_VERSION
             },
             party: &state.party,
+            skin: state.skin.clone(),
+            skin_variables_xml: state.skin_variables_xml.clone(),
             shared_money: state.shared_money,
             storage: state.storage.clone(),
             waiting_parties: state.waiting_parties.clone(),

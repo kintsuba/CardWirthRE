@@ -18,6 +18,7 @@ mod scenario_import;
 mod scenario_runtime;
 mod script_wait;
 mod skill;
+mod skin;
 mod wsn;
 mod wsn_art;
 mod wsn_audio;
@@ -1373,6 +1374,7 @@ fn handle(
         }
     }
     match req["command"].as_str() {
+        Some("skin_list") => skin::list(),
         Some("list") => {
             let directory = req.get("directory").map(|v| v.as_str().map(Path::new)
                 .ok_or("invalid directory")).transpose()?;
@@ -1536,6 +1538,7 @@ fn handle(
             | "inn_move_storage_cards"
             | "inn_set_party_money"
             | "inn_create"
+            | "inn_set_skin"
             | "inn_add_member"
             | "inn_reorder"
             | "inn_duplicate"
@@ -1557,6 +1560,7 @@ fn handle(
                     | "inn_switch_party"
                     | "inn_park_party"
                     | "inn_save_snapshot"
+                    | "inn_set_skin"
             ) {
                 if let Some(path) = req["inn_path"].as_str().map(Path::new) {
                     if adventuring_inn(session.as_ref(), path) {
@@ -1567,6 +1571,7 @@ fn handle(
                             "inn_save_snapshot" => {
                                 "cannot save an inn snapshot during an active adventure"
                             }
+                            "inn_set_skin" => "cannot change skin during an active adventure",
                             "inn_switch_party" | "inn_park_party" => {
                                 "cannot switch party during an active adventure"
                             }
