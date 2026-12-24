@@ -1,0 +1,30 @@
+# CardWirthRE
+
+> CardWirthRE (RE) is an experimental CardWirth-compatible game engine written in Rust. Clients such as IWA provide the UI, audio and player input. RE runs locally as a child process; its API uses UTF-8 JSON Lines over stdin/stdout, not HTTP.
+
+Base URL: https://kintsuba.github.io/CardWirthRE/
+
+### APIを利用する前に
+
+- 通信プロトコルは v1。要求は1行のJSONオブジェクトに version と command を含め、改行・flush後、応答を1行読み取ってから次の要求を送ります。
+- 接続時は hello で実際のエンジンが対応するバージョン、コマンド、形式、機能を確認してください。宿を変更する前には inn_preflight で保存形式を確認します。
+- ゲームの進行、描画用の通知、保存形式には別々の利用条件があります。任意・試験的な機能は対応状況を確認してから利用します。
+- version、command、フィールド名、型、IDを変更・推測しないでください。応答のIDをそのまま次の要求に使います。応答が失われた場合、保存や更新の要求を自動再送しません。
+- コマンド一覧とJSON Schemaは基本的な要求・応答の形式を示します。状態による条件、エラー、応答の詳細は通信仕様を参照してください。
+- 対応状況は開発中です。Classic/NEXT/WSNやPyスキンの完全互換を前提にしないでください。
+
+## API資料
+
+- [コマンド早見表](api/commands.md): 全76コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
+- [クライアントAPIの詳しい仕様](client-api.md): 通信手順、ゲームの進行、応答例、エラー、宿の保存・移行処理。
+- [コマンド一覧 JSON](client-api-manifest.json): コマンド名、区分、必須・任意項目と利用条件をプログラムから参照するための一覧。
+- [JSON Schema](api/protocol-v1.schema.json): 要求と応答の基本構造を検証するためのDraft 2020-12スキーマ。
+- [互換性について](client-api-compatibility.md): 接続、エンジンの差し替え、保存互換性、試験的な機能の扱い。
+- [Pyスキンの対応範囲](py-skins.md): 実装済みのスキン機能と、未対応・未検証の機能。
+
+## Optional
+
+- [API資料の全内容](llms-full.txt): コマンド早見表と通信仕様、互換性、Pyスキンの資料をまとめたテキスト。個別のページを取得できない場合や、全体を把握したい場合に使用。
+- [検索できるAPIリファレンス](api/): ブラウザ向けの表示。
+- [CardWirthRE](https://github.com/kintsuba/CardWirthRE): エンジンのソースコード。
+- [IWA](https://github.com/kintsuba/IWA): Windowsクライアントの実装例。

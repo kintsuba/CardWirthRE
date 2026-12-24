@@ -5,12 +5,14 @@ import argparse
 import html
 import json
 import re
+from urllib.parse import urljoin
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 MANIFEST = DOCS / "client-api-manifest.json"
 OUT = DOCS / "api"
+PUBLIC_URL = "https://kintsuba.github.io/CardWirthRE/"
 MAN = json.loads(MANIFEST.read_text(encoding="utf8"))
 ROWS = MAN["commands"]
 DOC = (DOCS / "client-api.md").read_text(encoding="utf8")
@@ -175,7 +177,7 @@ def page(schema):
 {examples_html}<h3>応答</h3>{reply_html or '<p>応答には version と result、または version と error が含まれます。詳しい応答内容は下の説明を参照してください。</p>'}
 <details><summary>詳しい仕様：{esc(title)}</summary><pre class="detail">{esc(body)}</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#{esc(slug)}">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article>''')
-    return '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardWirthRE API v1</title>
+    return '''<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardWirthRE API v1</title><link rel="describedby" href="../llms.txt"><link rel="alternate" type="text/markdown" href="../client-api.md">
 <style>
 :root{color-scheme:dark;--bg:#121722;--panel:#1b2333;--text:#e5ebf4;--muted:#bdc7d4;--accent:#8dd7d1}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 system-ui,sans-serif}
@@ -183,7 +185,7 @@ header{position:sticky;top:0;background:#1e2839;padding:1rem 1.5rem;z-index:2;di
 .layout{display:grid;grid-template-columns:17rem minmax(0,1fr);max-width:1500px;margin:auto}nav{position:sticky;top:4.5rem;max-height:calc(100vh - 5rem);overflow:auto;padding:1rem}nav a{display:block;padding:.25rem;font:14px monospace;text-decoration:none}main{min-width:0;padding:1.2rem;max-width:1050px}article{scroll-margin-top:7rem;background:var(--panel);padding:1.2rem;margin-bottom:1.1rem;border-radius:.6rem;border:1px solid #38465a}
 h2{font-size:1.2rem;margin:0;overflow-wrap:anywhere}h3{font-size:1rem}.badge{font-size:.75rem;border:1px solid;border-radius:.3rem;padding:.13rem .4rem}.core{color:#9fe1b0}.optional{color:#a9c8ff}.experimental{color:#f8cd8f}.quiet{color:var(--muted)}pre{overflow:auto;background:#111826;padding:.9rem;border-radius:.4rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem}pre.detail{font-family:inherit}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #3a485d}.sample{position:relative}.copy{float:right;margin:.5rem;cursor:pointer}details{margin:1rem 0}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}
 @media(max-width:760px){.layout{display:block}nav{position:static;max-height:16rem;border-bottom:1px solid #38465a}header{position:static}main{padding:.7rem}article{scroll-margin-top:1rem}}
-</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="コマンドの区分"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験的</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>CardWirthREはクライアントから子プロセスとして起動し、UTF-8のJSON Linesで通信します。HTTP APIではありません。まず <a href="#hello">hello</a> で対応する通信バージョンや機能を確認し、<a href="#inn_preflight">inn_preflight</a> で宿の保存形式を確認してください。<a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api-compatibility.md">互換性について</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md">詳しい通信仕様（GitHub）</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンド一覧（JSON）</a></p>
+</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="コマンドの区分"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験的</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>CardWirthREはクライアントから子プロセスとして起動し、UTF-8のJSON Linesで通信します。HTTP APIではありません。まず <a href="#hello">hello</a> で対応する通信バージョンや機能を確認し、<a href="#inn_preflight">inn_preflight</a> で宿の保存形式を確認してください。<a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api-compatibility.md">互換性について</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md">詳しい通信仕様（GitHub）</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンド一覧（JSON）</a> · <a href="../llms.txt">AI向け llms.txt</a> · <a href="../llms-full.txt">API資料の全内容</a> · <a href="commands.md">コマンド早見表（Markdown）</a></p>
 <p class="quiet">掲載している型と応答例は基本的なものです。コマンドの利用条件や試験的な機能、ゲームの進行に伴う応答の変化は、各項目の詳しい仕様を確認してください。</p>'''+''.join(cards)+'''</main></div>
 <script>
 const search=document.getElementById('search'), stability=document.getElementById('stability'), cards=[...document.querySelectorAll('article')], nav=[...document.querySelectorAll('[data-nav]')];
@@ -194,6 +196,101 @@ for(const a of nav)a.hidden=document.getElementById(a.dataset.nav).hidden;docume
 search.addEventListener('input',update);stability.addEventListener('change',update);update();
 document.addEventListener('click',async e=>{const b=e.target.closest('.copy');if(!b)return;const value=b.parentElement.querySelector('pre').textContent;try{await navigator.clipboard.writeText(value);b.textContent='コピー済み'}catch{const r=document.createRange();r.selectNodeContents(b.parentElement.querySelector('pre'));getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='選択しました'}});
 </script></body></html>\n'''
+
+
+def llms_index():
+    return f"""# CardWirthRE
+
+> CardWirthRE (RE) is an experimental CardWirth-compatible game engine written in Rust. Clients such as IWA provide the UI, audio and player input. RE runs locally as a child process; its API uses UTF-8 JSON Lines over stdin/stdout, not HTTP.
+
+Base URL: {PUBLIC_URL}
+
+### APIを利用する前に
+
+- 通信プロトコルは v{MAN["protocol"]}。要求は1行のJSONオブジェクトに version と command を含め、改行・flush後、応答を1行読み取ってから次の要求を送ります。
+- 接続時は hello で実際のエンジンが対応するバージョン、コマンド、形式、機能を確認してください。宿を変更する前には inn_preflight で保存形式を確認します。
+- ゲームの進行、描画用の通知、保存形式には別々の利用条件があります。任意・試験的な機能は対応状況を確認してから利用します。
+- version、command、フィールド名、型、IDを変更・推測しないでください。応答のIDをそのまま次の要求に使います。応答が失われた場合、保存や更新の要求を自動再送しません。
+- コマンド一覧とJSON Schemaは基本的な要求・応答の形式を示します。状態による条件、エラー、応答の詳細は通信仕様を参照してください。
+- 対応状況は開発中です。Classic/NEXT/WSNやPyスキンの完全互換を前提にしないでください。
+
+## API資料
+
+- [コマンド早見表](api/commands.md): 全{len(ROWS)}コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
+- [クライアントAPIの詳しい仕様](client-api.md): 通信手順、ゲームの進行、応答例、エラー、宿の保存・移行処理。
+- [コマンド一覧 JSON](client-api-manifest.json): コマンド名、区分、必須・任意項目と利用条件をプログラムから参照するための一覧。
+- [JSON Schema](api/protocol-v1.schema.json): 要求と応答の基本構造を検証するためのDraft 2020-12スキーマ。
+- [互換性について](client-api-compatibility.md): 接続、エンジンの差し替え、保存互換性、試験的な機能の扱い。
+- [Pyスキンの対応範囲](py-skins.md): 実装済みのスキン機能と、未対応・未検証の機能。
+
+## Optional
+
+- [API資料の全内容](llms-full.txt): コマンド早見表と通信仕様、互換性、Pyスキンの資料をまとめたテキスト。個別のページを取得できない場合や、全体を把握したい場合に使用。
+- [検索できるAPIリファレンス](api/): ブラウザ向けの表示。
+- [CardWirthRE](https://github.com/kintsuba/CardWirthRE): エンジンのソースコード。
+- [IWA](https://github.com/kintsuba/IWA): Windowsクライアントの実装例。
+"""
+
+
+def command_markdown():
+    """Compact per-command reference without HTML or repeated long subsections."""
+    labels = {"core": "必須", "optional": "任意", "experimental": "試験的"}
+    lines = [
+        "# CardWirthRE コマンド早見表", "",
+        f"プロトコル v{MAN['protocol']} / {len(ROWS)} commands.",
+        "すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。",
+        "引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。",
+        "掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。", "",
+    ]
+    for row in ROWS:
+        c = row["command"]
+        fields = lambda items: ", ".join(f"`{x}`" for x in items) or "なし"
+        title, _ = section_for(c)
+        slug = re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+        lines += [
+            f"## {c}", "",
+            row["summary"],
+            f"- 区分: {labels[row['stability']]} / {row['group']}",
+            f"- 利用条件: {row['state']}",
+            f"- データへの影響: {row['side_effect']}",
+            f"- 必須: {fields(row['required'])}",
+            f"- 任意（条件によって必要）: {fields(row['optional'])}",
+        ]
+        if "alternatives" in row:
+            lines.append("- いずれかの組み合わせが必要: " + " / ".join(fields(a) for a in row["alternatives"]))
+        lines += [f"- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#{slug})", ""]
+        for example in REQUESTS.get(c, []):
+            lines += ["```json", json.dumps(example, ensure_ascii=False, separators=(",", ":")), "```", ""]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def absolute_markdown_links(text, source_url):
+    # Rewrite relative links only in prose, not in JSON/code examples. This makes
+    # the bundled text useful when pasted into a chat or saved as a local file.
+    fenced = re.split(r"(```.*?```)", text, flags=re.S)
+    for i in range(0, len(fenced), 2):
+        fenced[i] = re.sub(r"(\]\()([^)]+)(\))",
+                           lambda m: m[1] + urljoin(source_url, m[2]) + m[3], fenced[i])
+    return "".join(fenced)
+
+
+def llms_full(index, commands):
+    # Include only specified public docs, never local notes or arbitrary files.
+    sources = [
+        ("api/commands.md", commands),
+        ("client-api.md", DOC),
+        ("client-api-compatibility.md", (DOCS / "client-api-compatibility.md").read_text(encoding="utf8")),
+        ("py-skins.md", (DOCS / "py-skins.md").read_text(encoding="utf8")),
+    ]
+    parts = [
+        "# CardWirthRE API documentation (full text)",
+        "API資料をまとめたテキストです。各章は同じ公開ファイルから自動生成します。JSON Schemaとコマンド一覧JSONは冒頭のリンクから取得してください。",
+        absolute_markdown_links(index, PUBLIC_URL + "llms.txt"),
+    ]
+    for path, content in sources:
+        url = PUBLIC_URL + path
+        parts += [f"---\nSource: {url}", absolute_markdown_links(content, url).rstrip()]
+    return "\n\n".join(parts) + "\n"
 
 
 def main():
@@ -207,13 +304,28 @@ def main():
     assert section_for("inspect_member")[0]=="冒険者と所持札の詳細"
     assert all(section_for(row["command"])[0]!="hello" for row in ROWS if row["command"]!="hello")
     schema=make_schema()
-    files={"protocol-v1.schema.json":dump(schema)+"\n","index.html":page(schema)}
+    index = llms_index()
+    commands = command_markdown()
+    files = {
+        OUT / "protocol-v1.schema.json": dump(schema) + "\n",
+        OUT / "index.html": page(schema),
+        OUT / "commands.md": commands,
+        DOCS / "llms.txt": index,
+        DOCS / "llms-full.txt": llms_full(index, commands),
+    }
+    # All local files advertised in llms.txt must exist or be generated here.
+    for link in re.findall(r"\]\(([^)]+)\)", index):
+        if "://" not in link:
+            target = DOCS / link
+            assert target in files or target.exists(), f"Missing llms.txt link: {link}"
+    assert len(re.findall(r"^## [a-z_]+$", commands, re.M)) == len(ROWS)
     if args.check:
-        for file,expected in files.items():
-            assert (OUT/file).read_text(encoding="utf8")==expected, f"{file} is stale"
+        for file, expected in files.items():
+            assert file.read_text(encoding="utf8") == expected, f"{file.relative_to(ROOT)} is stale"
     else:
-        OUT.mkdir(parents=True,exist_ok=True)
-        for file,content in files.items(): (OUT/file).write_text(content,encoding="utf8")
+        for file, content in files.items():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content, encoding="utf8")
     # Every documented command request should have required keys from the schema;
     # examples omitting optional values are still valid.
     for name,examples in REQUESTS.items():

@@ -45,3 +45,8 @@ __pycache__/
 !/docs/api/
 !/docs/api/index.html
 !/docs/api/protocol-v1.schema.json
+
+# AI-readable API documentation generated together with the public reference.
+!/docs/llms.txt
+!/docs/llms-full.txt
+!/docs/api/commands.md

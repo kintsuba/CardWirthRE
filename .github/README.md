@@ -20,6 +20,8 @@ CardWirthREはシナリオの進行、ゲーム内の判定、宿データの保
 
 [クライアントAPIリファレンス（GitHub Pages）](https://kintsuba.github.io/CardWirthRE/api/) · [詳しい通信仕様](../docs/client-api.md) · [互換性について](../docs/client-api-compatibility.md)
 
+AIにクライアントの実装を依頼するときは、[llms.txt](https://kintsuba.github.io/CardWirthRE/llms.txt) を渡してください。資料を1ファイルで読み込ませる場合は [llms-full.txt](https://kintsuba.github.io/CardWirthRE/llms-full.txt) を利用できます。
+
 ## 謝辞
 
 CardWirth REIWA の開発にあたって、原作と先行エンジンの仕様や挙動を参考にしています。
