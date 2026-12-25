@@ -2306,6 +2306,11 @@ impl BattleDeck {
         }
     }
 
+    pub(super) fn return_unspent_skill(&mut self, card: BattleCard) {
+        debug_assert!(matches!(card, BattleCard::Skill { .. }));
+        self.talon.insert(0, card);
+    }
+
     pub(super) fn apply(&mut self, motion: CharacterMotion) {
         match motion {
             CharacterMotion::DealCard(card) => self.next_cards.push_back(card),

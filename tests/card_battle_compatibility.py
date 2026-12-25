@@ -25,11 +25,13 @@ def classic_key_event(key, message):
     return number(1) + node(0, "Start", [classic_message(message)]) + number(0) + field(key)
 
 
-def fixture(root, mode, match):
+def fixture(root, mode, match, *, revive=False):
     trigger = KEY if match else "Different"
     if mode == "WSN":
         path = root / "probe.wsn"
         grant = '<Get type="Item" id="1" targets="Party"/>'
+        if revive:
+            grant += '<Get type="Item" id="2" targets="Party"/>'
         start = '<Start type="Battle" id="1"/>'
         def message(text, *, key=None, num=None):
             ignition = f"<KeyCodes>{key}</KeyCodes>" if key else f"<Number>{num}</Number>"
@@ -37,13 +39,17 @@ def fixture(root, mode, match):
         summary = '<Summary dataVersion="4" wsnversion="4"><Property><Name>Probe</Name><Author>Test</Author><StartAreaId>1</StartAreaId></Property></Summary>'
         area = '<Area><Property><Id>1</Id><Name>Probe</Name></Property><Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>' + grant + start + '</ContentsLine></Contents></Event></Events></Area>'
         enemies = "".join(f'<EnemyCard><Property><Id>{i}</Id><Location left="{i*150}" top="100"/></Property><Events>'
-                          + message(f"hit-{i}",key=trigger) + message(f"dead-{i}",num=1) + '</Events></EnemyCard>'
+                           + message(f"hit-{i}",key=trigger) + message(f"dead-{i}",num=1)
+                          + message(f"fail-{i}",key=trigger+"×") + message(f"success-{i}",key=trigger+"○")
+                          + '</Events></EnemyCard>'
                           for i in (1,2))
         b = '<Battle><Property><Id>1</Id><Name>Probe</Name></Property><EnemyCards spreadtype="Custom">' + enemies + '</EnemyCards><Events>' + message("global",key=trigger) + message("victory",num=1) + '</Events></Battle>'
         item = '<ItemCard><Property><Id>1</Id><Name>Probe</Name><Target>Enemy</Target><EffectType>None</EffectType><ResistType>Unfail</ResistType><UseLimit max="2">2</UseLimit><KeyCodes>ProbeKey</KeyCodes></Property><Motions><Motion type="Damage" element="All" damagetype="Fixed" value="500"/></Motions></ItemCard>'
         with ZipFile(path,"w") as z:
             for f,xml in (("Summary.xml",summary),("Area/01.xml",area),("Battle/01.xml",b),("ItemCard/01.xml",item)):
                 z.writestr(f,xml)
+            if revive:
+                z.writestr("ItemCard/02.xml",item.replace("<Id>1</Id><Name>Probe</Name>","<Id>2</Id><Name>Revive</Name>").replace('type="Damage"','type="Heal"'))
             for i in (1,2):
                 z.writestr(f"CastCard/{i:02}.xml",f'<CastCard><Property><Id>{i}</Id><Name>Enemy {i}</Name><Level>1</Level><Life max="20">20</Life><Status><Bind duration="100"/></Status></Property></CastCard>')
         return path
@@ -72,7 +78,7 @@ def fixture(root, mode, match):
     return path/"Summary.wsm"
 
 
-def observe(path, mode):
+def observe(path, mode, *, revive=False):
     with subprocess.Popen([ENGINE], stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8") as p:
         def ask(command,**kw):
             p.stdin.write(json.dumps(dict(version=1,command=command,**kw))+"\n");p.stdin.flush()
@@ -103,6 +109,16 @@ def observe(path, mode):
         assert [entry["target"]["id"] for a in hits for entry in a["targets"]]==[0,0],hits
         assert sum(a.get("damage",0)>0 for a in hits)==1,hits
         assert end["battle"]["enemies"][0]["targetable"]==False and end["battle"]["enemies"][1]["targetable"]==True,end
+        if revive:
+            hand=end["battle_hands"][0]
+            idx=next(i for i,c in enumerate(hand) if c["name"]=="Revive")
+            ask("set_battle_action",member_slot=0,hand_index=idx,enemy_id=0)
+            ask("set_battle_action",member_slot=1,hand_index=0)
+            recovered,recovery_messages,_=resolve(ask("start_battle_round"))
+            assert recovery_messages==["global","hit-1","success-1"],recovery_messages
+            assert recovered["battle"]["enemies"][0]["targetable"],recovered
+            print("WSN recovery of unconscious enemy still ignites",flush=True)
+            return
         for slot,hand in enumerate(end["battle_hands"]):
             idx=next(i for i,c in enumerate(hand) if c["name"]==NAME)
             ask("set_battle_action",member_slot=slot,hand_index=idx,enemy_id=1)
@@ -140,14 +156,57 @@ def verify_field(root, mode, target, break_consume=None):
     assert "result" in before and "result" in after,(before,after)
     before,after=before["result"],after["result"]
     assert before["members"][0]["items"][0]["remaining_uses"]==2,before
-    assert after["members"][0]["items"][0]["remaining_uses"]==1,after
+    expected_uses=2 if break_consume is False else 1
+    assert after["members"][0]["items"][0]["remaining_uses"]==expected_uses,after
     assert before["skill_members"][0]["hp"]==after["skill_members"][0]["hp"],after
     assert before["phase"]==after["phase"]=="area",after
     if break_consume is not None:
         assert after["item_used"]["effect"]=="interrupted",after
-        print(mode,"EffectBreak consumecard",break_consume,"2 -> 1 (current RE)",flush=True)
+        print(mode,"EffectBreak consumecard",break_consume,"2 ->",expected_uses,flush=True)
     else:
         print(mode, "field", ["None","User"][target], "2 -> 1, no HP change",flush=True)
+
+
+def verify_break_battle(root, kind, consume):
+    """The unspent flag survives an interrupted event and a saved battle."""
+    from engine_test_client import engine_requests
+    from wsn_card_move import result, event as wsn_event, line
+    root.mkdir()
+    path=root/"break.wsn"
+    inn=root/"inn.json"
+    inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn",version=7,name="Test",
+        party=dict(money=0,backpack=[],members=[dict(name="Test",level=3,coupons={})]))),encoding="utf8")
+    attr="" if consume is None else f' consumecard="{consume}"'
+    command='<Effect type="Break"'+attr+'/>'
+    grant=f'<Get type="{kind}" id="1" targets="Party"/><Start type="Battle" id="1"/>'
+    talk='<Talk type="Message"><Text>Before break</Text></Talk>'
+    with ZipFile(path,"w") as z:
+        z.writestr("Summary.xml",'<Summary dataVersion="4" wsnversion="4"><Property><Name>Break test</Name><Author>Test</Author><StartAreaId>1</StartAreaId></Property></Summary>')
+        z.writestr("Area/01.xml",'<Area><Property><Id>1</Id><Name>Test</Name></Property>'+wsn_event(line(grant))+'</Area>')
+        pre='<Effect targetm="Party" effecttype="None" resisttype="Unfail"><Motions><Motion type="DealSkillCard" element="All"/></Motions></Effect>' if kind=="Skill" else "<Start/>"
+        z.writestr("Battle/01.xml",'<Battle><Property><Id>1</Id><Name>Test</Name></Property><EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards>'+wsn_event(line(pre),5)+'</Battle>')
+        z.writestr("CastCard/01.xml",'<CastCard><Property><Id>1</Id><Name>Enemy</Name><Level>1</Level><Life max="50">50</Life><Status><Bind duration="50"/></Status></Property></CastCard>')
+        tag=kind+"Card"
+        z.writestr(f"{tag}/01.xml",f'<{tag}><Property><Id>1</Id><Name>Probe</Name><Level>1</Level><Target>Enemy</Target><EffectType>None</EffectType><ResistType>Unfail</ResistType><UseLimit max="2">2</UseLimit></Property><Motions><Motion type="Damage" element="All" damagetype="Fixed" value="500"/></Motions>'+wsn_event(line(talk+command)) +f'</{tag}>')
+    def uses(view):
+        return (view["members"][0]["items"][0] if kind=="Item" else view["skill_members"][0]["skills"][0])["remaining_uses"]
+    start=dict(command="start",path=str(path),inn_path=str(inn))
+    ready,saved=result(start,dict(command="suspend"))
+    count=uses(ready)
+    assert count>1,ready
+    idx=next(i for i,c in enumerate(ready["battle_hands"][0]) if c["name"]=="Probe")
+    resume=dict(command="resume",inn_path=str(inn))
+    _,_,pending,_=result(resume,dict(command="set_battle_action",member_slot=0,hand_index=idx,enemy_id=0),
+                         dict(command="start_battle_round"),dict(command="suspend"))
+    assert pending["message"]=="Before break",pending
+    restored,finished=result(resume,CHOOSE)
+    assert restored["message"]=="Before break",restored
+    assert finished["phase"]=="battle" and finished["battle_round"]==2,finished
+    assert uses(finished)==count-int(consume is not False),finished
+    action,=[a for a in finished["battle_actions"] if a["card"]["name"]=="Probe"]
+    assert action["effect"]=="interrupted",action
+    assert finished["battle"]["enemies"][0]["targetable"],finished
+    print("WSN battle",kind,"consumecard",consume,"uses",count,"->",uses(finished),"after resume",flush=True)
 
 
 def verify(root):
@@ -155,10 +214,12 @@ def verify(root):
         for match in (True,False):
             directory=root/(mode+str(match));directory.mkdir()
             observed=observe(fixture(directory,mode,match),mode)
-            # Known RE/Py difference: the second hit-1 is a redundant ignition
-            # on an unconscious target. This is a characterization of current RE,
-            # not a desired Py contract. See RE #17 and local comparison notes.
-            assert observed["round1"] == (["global","hit-1","dead-1","global","hit-1"] if match else ["dead-1"]), observed
+            # WSN follows Reboot. Leave the unverified native Classic/NEXT
+            # pre-ignition behavior unchanged pending native comparison.
+            expected = ["global","hit-1","dead-1","global"] if match else ["dead-1"]
+            if match and mode!="WSN":
+                expected.append("hit-1")
+            assert observed["round1"] == expected, observed
             assert observed["round2"] == (["global","hit-2","dead-2","victory"] if match else ["dead-2","victory"]), observed
             assert observed["final"]=="area",observed
             print(mode, match, "uses", observed["uses"], "round1", observed["round1"],
@@ -167,6 +228,11 @@ def verify(root):
             verify_field(root/(mode+"field"+str(target)),mode,target)
     for consume in (False,True):
         verify_field(root/("WSNBreak"+str(consume)),"WSN",0,consume)
+    directory=root/"recovery";directory.mkdir()
+    observe(fixture(directory,"WSN",True,revive=True),"WSN",revive=True)
+    for kind in ("Item","Skill"):
+        for consume in (False,True,None):
+            verify_break_battle(root/(kind+"Break"+str(consume)),kind,consume)
 
 
 if __name__=="__main__":

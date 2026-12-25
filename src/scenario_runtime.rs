@@ -211,7 +211,7 @@ enum Action {
         complete: bool,
     },
     BadEnd,
-    BreakEffect,
+    BreakEffect { consume: bool },
     Message {
         text: String,
         portrait: String,

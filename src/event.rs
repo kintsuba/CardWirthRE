@@ -794,7 +794,7 @@ pub(crate) enum Kind {
     Battle(u32),
     ChangeArea(i32),
     WsnChangeEnvironment(crate::wsn::EnvironmentChange),
-    BreakEffect,
+    BreakEffect { consume: bool },
     SkinPost(String, String),
     Music(String),
     Sound(String),
@@ -1962,7 +1962,7 @@ impl Conversation {
                 Kind::BranchIsBattle => {
                     next = self.boolean_child(node, false, scene, (inn_state, status))?
                 }
-                Kind::BreakEffect => break,
+                Kind::BreakEffect { .. } => break,
                 Kind::SkinPost(command, arg) => {
                     if scene.wsn_files.as_ref().is_some_and(|files| files.is_skin()) {
                         self.skin_command = Some(crate::skin::SystemCommand::new(command, arg)?);
@@ -4123,7 +4123,7 @@ fn read_node_properties(
         ),
         48 => Kind::BranchPartyNumber(read_i32(input, "minimum party size")?),
         49 | 50 => Kind::PartyVisibility(opcode == 49),
-        51 => Kind::BreakEffect,
+        51 => Kind::BreakEffect { consume: true },
         53 | 54 => Kind::Package {
             id: read_i32(input, "classic package ID")?,
             call: opcode == 54,

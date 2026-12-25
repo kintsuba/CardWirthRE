@@ -262,10 +262,10 @@ impl EventState {
                         complete: *complete,
                     });
                 }
-                Action::BreakEffect => {
+                Action::BreakEffect { consume } => {
                     self.effect_targets = None;
                     if let Some(card) = &mut self.card_activation {
-                        card.interrupted = true;
+                        card.break_effect(*consume);
                     }
                     return Ok(Outcome::Complete);
                 }

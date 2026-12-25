@@ -232,6 +232,7 @@ pub(super) struct CardActivation {
     log: Value,
     field: Option<(&'static str, usize, usize)>,
     pub(super) interrupted: bool,
+    skip_party_charge: bool,
     misfire: bool,
     skill: bool,
     global_checked: bool,
@@ -363,6 +364,8 @@ pub(super) struct SavedActivation {
     log: Value,
     field: Option<(bool, usize, usize)>,
     interrupted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    skip_party_charge: bool,
     misfire: bool,
     skill: bool,
     global_checked: bool,
@@ -422,6 +425,7 @@ impl SavedActivation {
             log: card.log.clone(),
             field,
             interrupted: card.interrupted,
+            skip_party_charge: card.skip_party_charge,
             misfire: card.misfire,
             skill: card.skill,
             global_checked: card.global_checked,
@@ -552,6 +556,7 @@ impl SavedActivation {
                 (if item { "item_used" } else { "skill_used" }, slot, index)
             }),
             interrupted: self.interrupted,
+            skip_party_charge: self.skip_party_charge,
             misfire: self.misfire,
             skill: self.skill,
             global_checked: self.global_checked,
@@ -596,6 +601,11 @@ impl CardActivation {
 
     pub(super) fn actor_is(&self, fighter: Selected) -> bool {
         self.actor == fighter
+    }
+
+    pub(super) fn break_effect(&mut self, consume: bool) {
+        self.interrupted = true;
+        self.skip_party_charge |= !consume;
     }
 
     pub(super) fn charge_to(&mut self, slot: usize, index: usize, item: bool) {
@@ -933,6 +943,7 @@ impl EventState {
             log,
             field,
             interrupted: false,
+            skip_party_charge: false,
             misfire,
             skill: card.skill,
             global_checked: false,
@@ -1096,6 +1107,24 @@ impl EventState {
                         continue;
                     }
                     enemy_events = Some(&battle.enemies[index].events);
+                }
+                // Py excludes an unconscious enemy before its target keycode
+                // event when none of the motions can affect that enemy. Check
+                // again after an event which may have changed its condition.
+                if self.wsn_files.is_some() && matches!(target, Selected::Enemy(_)) {
+                    let status = self.card_status(target)?;
+                    if status.matches_life_status(LifeStatus::Unconscious)
+                        && card.effect.motions.as_deref().is_some_and(|motions|
+                            !motions.iter().any(|motion|
+                                event_effect::can_apply_motion(&motion.motion, status)))
+                    {
+                        card.outcomes.push(json!({
+                            "target": battle_round::fighter_view(target),
+                            "hp_recovered": 0, "damage": 0, "outcome": "no_effect",
+                        }));
+                        card.finish_target(target);
+                        continue;
+                    }
                 }
                 if card.target_checked.replace(target) != Some(target) {
                     if let Some(roots) =
@@ -1280,6 +1309,24 @@ impl EventState {
     }
 
     fn charge_card(&mut self, card: &CardActivation, spend_skill: bool) -> Result<(), String> {
+        if card.skip_party_charge {
+            // A skill draw was removed at the beginning of a battle action.
+            // Py returns the unspent draw to the bottom of the talon.
+            if self.battle.is_some() {
+                if let Some((slot, index, false)) = card.charge {
+                    if let Some(BattleCard::Skill { name, .. }) =
+                        card.in_use_card.as_ref().and_then(|used| used.source.as_ref())
+                    {
+                        if let Some(deck) = self.battle_decks.get_mut(slot) {
+                            deck.return_unspent_skill(BattleCard::Skill {
+                                slot: index as u32, name: name.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
         if let Some((slot, index, item)) = card.charge {
             if item || spend_skill {
                 self.spend_party_card(slot, index, item)?;

@@ -1349,7 +1349,9 @@ fn kind(xml: Xml<'_, '_>) -> Result<Kind, String> {
             u32::try_from(number(attr("id"), "battle ID")?)
                 .map_err(|_| "negative WSN battle ID")?,
         ),
-        ("Effect", "Break") => Kind::BreakEffect,
+        ("Effect", "Break") => Kind::BreakEffect {
+            consume: bool_value(xml.attribute("consumecard").unwrap_or("True"), "effect break consumecard")?,
+        },
         ("Post", "Event") => Kind::SkinPost(attr("command").to_owned(), attr("arg").to_owned()),
         ("Branch", "Area") => Kind::BranchArea,
         ("Branch", "Battle") => Kind::WsnBranchBattle,

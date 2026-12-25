@@ -930,7 +930,7 @@ fn read_action(
         },
         48 => Action::PartySize(number(input, "party-size threshold")?),
         49 | 50 => Action::PartyVisibility(opcode == 49),
-        51 => Action::BreakEffect,
+        51 => Action::BreakEffect { consume: true },
         53 | 54 => Action::Package {
             id: number(input, "package ID")?,
             call: opcode == 54,
