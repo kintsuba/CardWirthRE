@@ -119,6 +119,7 @@ def verify(root):
         assert "visual_events" not in view
     field_path = make_fixture(root / "condition.wsn", dialogue=False)
     with ZipFile(field_path) as z: files = {n: z.read(n) for n in z.namelist()}
+    files["ItemCard/03.xml"] = files["ItemCard/03.xml"].replace(b'type="Damage"', b'type="Poison"').replace(b'<ResistType>Avoid', b'<ResistType>Resist')
     files["ItemCard/05.xml"] = files["ItemCard/05.xml"].replace(b'type="NoEffect"', b'type="Poison"')
     files["ItemCard/04.xml"] = files["ItemCard/04.xml"].replace(b'type="Damage"', b'type="DisPoison"').replace(b'<ResistType>Resist', b'<ResistType>Unfail')
     with ZipFile(field_path,"w") as z:
@@ -127,6 +128,8 @@ def verify(root):
         c.result("start", path=str(field_path), party_size=2, member_levels=[10,10], visual_playback=True)
         for _ in range(3): healed = c.result("use_item",member_slot=0,item_index=1)
         assert all(r.get("life") is None and r["outcome"] == "no_effect" and r["card_status"]["hp_segments"] == 5 for r in results(healed)), healed
+        resisted = c.result("use_item",member_slot=0,item_index=2)
+        assert all(r["outcome"] == "resisted" and "life" not in r and r["card_status"]["status_effects"] == [] for r in results(resisted)), resisted
         poisoned = c.result("use_item",member_slot=0,item_index=4)
         assert all(r["status_before"] == [] and "poison" in r["card_status"]["status_effects"] for r in results(poisoned)), poisoned
         cured = c.result("use_item",member_slot=0,item_index=3)
