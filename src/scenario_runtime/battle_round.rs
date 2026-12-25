@@ -1916,6 +1916,12 @@ impl EventState {
         } else {
             None
         };
+        if self.card_cue_visible(action.actor) {
+            if let (Some(header), Some(name)) = (used.as_ref(), log["card"]["name"].as_str()) {
+                let art = self.card_portrait(header);
+                self.record_card_use(action.actor, name, "action", art.as_ref());
+            }
+        }
         let (actor_status, deck) = self.fighter_mut(action.actor)?;
         deck.used = used;
         let actor_level = i32::from(actor_status.level);
@@ -1933,6 +1939,7 @@ impl EventState {
         if let (BattleCard::Action(id @ 1..=4), Some(target)) = (card, action.target) {
             log["target"] = fighter_view(target);
             if self.fighter_matches(target, battle, LifeStatus::Alive)? {
+                let visible = self.card_cue_visible(target);
                 let actor = self.fighter_profile(action.actor);
                 let defender = self.fighter_profile(target);
                 let bonuses = self.defense_cards(target)?;
@@ -1980,6 +1987,9 @@ impl EventState {
                     };
                     self.record_card_effect(visual, target, "applied");
                 }
+                self.record_card_result(target, visible,
+                    if immune { "no_effect" } else if defended { "avoided" } else if power == 0 || before != after { "applied" } else { "no_effect" },
+                    if after < before { Some("damage") } else { None });
                 self.record_life_change(target, before, after);
             } else {
                 log["effect"] = json!("target_inactive");

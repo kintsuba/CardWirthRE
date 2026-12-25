@@ -189,6 +189,9 @@ def verify_fixture(summary):
     recovered, = healed["item_used"]["targets"]
     assert recovered["target"] == dict(side="party", id=1)
     assert recovered["outcome"] == "applied" and recovered["hp_recovered"] > 0, recovered
+    assert [e["kind"] for e in healed["visual_events"]] == ["card_use", "card_effect", "card_result"], healed
+    assert healed["visual_events"][0]["card"] == {"name": HEAL, "kind": "item"}
+    assert healed["visual_events"][-1]["life"] == "heal"
     hand = combat["battle_hands"][0][1]
     assert hand["name"] == ATTACK, combat
     assert hand["description"] == "戦闘カードの確認用です。"
@@ -222,6 +225,10 @@ def verify_fixture(summary):
         for id in (0, 1)
     ], results[6:]
     assert [len(enemy_visuals(result)) for result in results[6:11]] == [0, 0, 0, 1, 1], results[6:11]
+    attack_uses = [e for e in results[6]["visual_events"] if e["kind"] == "card_use" and e["card"]["name"] == ATTACK]
+    assert len(attack_uses) == 1, results[6]
+    cues = [e for reply in results[6:] for e in reply.get("visual_events", []) if e["kind"] == "card_result" and e["target"]["side"] == "enemy"]
+    assert [(e["target"]["id"], e["life"]) for e in cues] == [(0,"damage"),(1,"damage")], cues
     no_playback, = engine_requests(dict(start, visual_playback=False))
     assert "visual_events" not in no_playback, no_playback
 
@@ -378,7 +385,7 @@ def write_classic_fixture(folder, *, check_packages=False):
 
 def verify_classic_fixture(summary):
     save = summary.parent.parent / "combat-inn.json"
-    start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save))
+    start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save), visual_playback=True)
     enter = dict(command="click", id=0)
     with subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as process:
         def request(data):
@@ -403,6 +410,8 @@ def verify_classic_fixture(summary):
         healed = request(dict(command="use_item", member_slot=0, item_index=0, target_member_slot=1))
         assert healed["members"][0]["items"][0]["remaining_uses"] == 1, healed
         assert healed["skill_members"][1]["hp"] == healed["skill_members"][1]["max_hp"], healed
+        assert any(e["kind"] == "card_use" for e in healed["visual_events"]), healed
+        assert any(e["kind"] == "card_result" and e.get("life") == "heal" for e in healed["visual_events"]), healed
         opening = request(enter)
         assert opening["message"] == "訓練を始めます。", opening
         assert opening["companions"] == [dict(id=1, name="眠る番人")], opening

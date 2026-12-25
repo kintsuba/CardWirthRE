@@ -899,8 +899,15 @@ impl EventState {
         });
         let mut selected_card = WsnSelectedCard::from_selection(&card, kind)
             .held(actor, battle_card.or(field_card.as_ref()));
-        if card.wsn.is_some() || self.wsn_files.is_some() {
-            let art = self.card_portrait(&selected_card);
+        let remember = card.wsn.is_some() || self.wsn_files.is_some();
+        let cue_visible = self.card_cue_visible(actor);
+        let art = if remember || cue_visible { self.card_portrait(&selected_card) } else { None };
+        if cue_visible {
+            self.record_card_use(actor, &card.name, match kind {
+                Kind::Action => "action", Kind::Beast => "beast", Kind::Skill => "skill", Kind::Item => "item",
+            }, art.as_ref());
+        }
+        if remember {
             selected_card.remember_portrait(art);
         }
         if battle_card.is_some() && kind != Kind::Beast {
@@ -1049,6 +1056,10 @@ impl EventState {
         };
         self.finish_card_variables(&mut card);
         if card.interrupted || card.misfire {
+            if card.misfire {
+                let visible = self.card_cue_visible(card.actor);
+                self.record_card_result(card.actor, visible, "no_effect", None);
+            }
             card.log["effect"] = json!(if card.misfire {
                 "misfire"
             } else {
@@ -1134,6 +1145,7 @@ impl EventState {
                         return Ok(Some(roots));
                     }
                 }
+                let visible = self.card_cue_visible(target);
                 let status = self.card_status(target)?;
                 let hp = status.hp();
                 let was_alive = status.matches_life_status(LifeStatus::Alive);
@@ -1171,8 +1183,12 @@ impl EventState {
                 let target_healed = after.saturating_sub(hp);
                 let target_damage = hp.saturating_sub(after);
                 card.healed += target_healed;
+                self.record_card_result(target, visible, outcome,
+                    if target_damage > 0 { Some("damage") }
+                    else if target_healed > 0 { Some("heal") } else { None });
                 self.record_life_change(target, hp, after);
                 if absorbed > 0 {
+                    let actor_visible = self.card_cue_visible(card.actor);
                     let actor = match card.actor {
                         Selected::Party(slot) => &mut self.status[usize::from(slot)],
                         Selected::Enemy(_) | Selected::Companion(_) => {
@@ -1183,6 +1199,9 @@ impl EventState {
                         let before = actor.hp();
                         card.healed += actor.heal_fixed(absorbed);
                         let after = actor.hp();
+                        if after > before {
+                            self.record_card_result(card.actor, actor_visible, "applied", Some("absorb"));
+                        }
                         self.record_life_change(card.actor, before, after);
                     }
                 }

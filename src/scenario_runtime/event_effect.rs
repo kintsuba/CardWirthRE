@@ -1464,6 +1464,58 @@ pub(crate) fn life_change_view(target: Selected, before: u32, after: u32) -> Opt
 }
 
 impl EventState {
+    // Presentation only. Unlike the historical action report, these cues are
+    // emitted at the point of use/result, including across dialogue boundaries.
+    pub(super) fn card_cue_visible(&mut self, fighter: Selected) -> bool {
+        if self.visual_playback.is_none() || self.fighter_reversed(fighter) || self.fighter_vanished(fighter) {
+            return false;
+        }
+        match fighter {
+            Selected::Party(_) => self.party_visible,
+            Selected::Enemy(id) => self.battle.clone().and_then(|battle| {
+                battle.enemies.get(id).and_then(|enemy| self.enemy_visible(id, enemy).ok())
+            }).unwrap_or(false),
+            Selected::Companion(id) => self.classic_companions.get(id)
+                .is_some_and(|companion| !companion.state.withdrawn),
+        }
+    }
+
+    pub(super) fn record_card_use(&mut self, actor: Selected, name: &str, kind: &str,
+        art: Option<&wsn_keycode::PortraitArt>) {
+        if !self.card_cue_visible(actor) { return; }
+        let battle_id = self.battle.as_ref().map(|battle| battle.id);
+        if let Some(playback) = &mut self.visual_playback {
+            let mut event = json!({"kind":"card_use", "battle_id":battle_id,
+                "actor":battle_round::fighter_view(actor), "card":{"name":name,"kind":kind}});
+            // The exact selected header may have a small embedded image. Do not
+            // substitute a different card or flatten a multi-layer composition.
+            // Bound both a single cue and the whole reply, independently of card count.
+            let image = art.filter(|art| art.layers.len() <= 1 && art.layers.iter().all(|layer| layer.pc_number.is_none()))
+                .and_then(|art| art.image.as_ref()).filter(|image| !image.is_empty() && image.len() <= 48 * 1024);
+            if let Some(image) = image {
+                let used: usize = playback.iter().filter_map(|e| e["card"]["image_base64"].as_str()).map(str::len).sum();
+                if used + image.len().div_ceil(3) * 4 <= 512 * 1024 {
+                    event["card"]["image_base64"] = json!(crate::material::encode_base64(image));
+                }
+            }
+            playback.push(event);
+        }
+    }
+
+    // The caller checks visibility before applying the motion, so a card that
+    // disappears as a consequence can still react on the preceding visible table.
+    pub(super) fn record_card_result(&mut self, target: Selected, visible: bool,
+        outcome: &str, change: Option<&str>) {
+        if !visible { return; }
+        let battle_id = self.battle.as_ref().map(|battle| battle.id);
+        if let Some(playback) = &mut self.visual_playback {
+            let mut event = json!({"kind":"card_result", "battle_id":battle_id,
+                "target":battle_round::fighter_view(target), "outcome":outcome});
+            if let Some(change) = change { event["life"] = json!(change); }
+            playback.push(event);
+        }
+    }
+
     pub(super) fn record_life_change(&mut self, target: Selected, before: u32, after: u32) {
         if self.visual_playback.is_none() { return; }
         let Some(event) = life_change_view(target, before, after) else { return; };
