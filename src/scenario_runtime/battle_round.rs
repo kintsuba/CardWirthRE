@@ -2694,6 +2694,40 @@ mod tests {
     }
 
     #[test]
+    fn skill_distribution_respects_remaining_uses_and_existing_hand() {
+        let skill = BattleCard::Skill { slot: 0, name: "Test".into() };
+        let mut deck = BattleDeck {
+            hand: vec![skill.clone(), BattleCard::Action(0)],
+            ..BattleDeck::default()
+        };
+        deck.sync_skills(std::iter::once((0, "Test", 3)));
+        assert!(deck.hand == [skill.clone(), BattleCard::Action(0)]);
+        assert!(deck.talon == [skill.clone(), skill.clone()]);
+        deck.sync_skills(std::iter::once((0, "Test", 1)));
+        assert!(deck.hand == [skill.clone(), BattleCard::Action(0)]);
+        assert!(deck.talon.is_empty());
+        deck.sync_skills(std::iter::once((0, "Test", 0)));
+        assert!(deck.hand == [BattleCard::Action(0)]);
+    }
+
+    #[test]
+    fn legacy_party_auto_order_prefers_action_over_equipped_skill() {
+        // Issue #17: RE's current party preselection isn't Py's scoring rule.
+        // Keep the existing preference until a distinct compatibility change.
+        let deck = BattleDeck {
+            hand: vec![BattleCard::Action(0), BattleCard::Skill { slot: 0, name: "Test".into() },
+                       BattleCard::Action(2)],
+            ..BattleDeck::default()
+        };
+        let order = auto_order(&deck, &[1], Selected::Enemy, Selected::Party(0)).unwrap();
+        assert_eq!(order.hand_index, 2);
+        assert_eq!(order.target, Some(Selected::Enemy(1)));
+        let no_targets = auto_order(&deck, &[], Selected::Enemy, Selected::Party(0)).unwrap();
+        assert_eq!(no_targets.hand_index, 0);
+        assert!(no_targets.target.is_none());
+    }
+
+    #[test]
     fn removing_skill_clears_all_draws_and_reindexes_a_different_order() {
         let skill = |slot| BattleCard::Skill {
             slot,

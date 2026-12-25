@@ -33,6 +33,7 @@ SUITES = (
     "skill_roundtrip",
     "next_opening",
     "next_combat_cards",
+    "card_battle_compatibility",
     "next_empty_effect",
     "scenario_catalog",
     "wsn_scenario",
