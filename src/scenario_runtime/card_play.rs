@@ -1058,7 +1058,7 @@ impl EventState {
         if card.interrupted || card.misfire {
             if card.misfire {
                 let visible = self.card_cue_visible(card.actor);
-                self.record_card_result(card.actor, visible, "no_effect", None);
+                self.record_card_result(card.actor, visible, "no_effect", None, None, None, None);
             }
             card.log["effect"] = json!(if card.misfire {
                 "misfire"
@@ -1146,6 +1146,7 @@ impl EventState {
                     }
                 }
                 let visible = self.card_cue_visible(target);
+                let cue_before = if visible { self.cue_status(target) } else { None };
                 let status = self.card_status(target)?;
                 let hp = status.hp();
                 let was_alive = status.matches_life_status(LifeStatus::Alive);
@@ -1159,6 +1160,7 @@ impl EventState {
                 )?;
                 self.record_effect_visual(card.effect.visual, target, &result);
                 let outcome = result.display_outcome();
+                let reason = result.reason();
                 let AppliedEffect {
                     changed: success,
                     absorbed,
@@ -1185,7 +1187,7 @@ impl EventState {
                 card.healed += target_healed;
                 self.record_card_result(target, visible, outcome,
                     if target_damage > 0 { Some("damage") }
-                    else if target_healed > 0 { Some("heal") } else { None });
+                    else if target_healed > 0 { Some("heal") } else { None }, reason, card.effect.visual, cue_before);
                 self.record_life_change(target, hp, after);
                 if absorbed > 0 {
                     let actor_visible = self.card_cue_visible(card.actor);
@@ -1200,7 +1202,12 @@ impl EventState {
                         card.healed += actor.heal_fixed(absorbed);
                         let after = actor.hp();
                         if after > before {
-                            self.record_card_result(card.actor, actor_visible, "applied", Some("absorb"));
+                            self.record_card_result(card.actor, actor_visible, "applied", Some("absorb"), None, card.effect.visual, None);
+                            if actor_visible && visible && target_damage > 0 {
+                                if let Some(event) = self.visual_playback.as_mut().and_then(|events| events.last_mut()) {
+                                    event["source"] = battle_round::fighter_view(target);
+                                }
+                            }
                         }
                         self.record_life_change(card.actor, before, after);
                     }

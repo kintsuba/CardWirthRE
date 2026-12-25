@@ -93,6 +93,8 @@ def verify(root):
         assert not cues(resumed), resumed
         done = c.result("choose", id=0)
         assert [e["kind"] for e in frames(done)] == ["card_effect", "card_result"] * 2, done
+        assert all(e["visual"] == "horizontal" and e["card_status"]["hp_segments"] <= 5
+                   and "hp" not in e["card_status"] and e["status_before"] == [] for e in results(done)), done
         assert [(e["target"]["id"],e["outcome"],e["life"]) for e in results(done)] == [(0,"applied","damage"),(1,"applied","damage")], done
         for index, outcome, life in [(1,"applied","heal"),(2,"avoided",None),(3,"resisted","damage"),(4,"no_effect",None),(5,"applied","damage")]:
             extra = {"target_member_slot":1} if index == 5 else {}
@@ -102,6 +104,11 @@ def verify(root):
                 assert [(e["target"]["id"], e.get("life")) for e in rows] == [(1,"damage"),(0,"absorb")], view
             else:
                 assert [(e["target"]["id"],e["outcome"],e.get("life")) for e in rows] == [(i,outcome,life) for i in (0,1)], view
+            assert all("card_status" in e and "hp" not in e["card_status"] for e in rows), view
+            if index == 1: assert all(e["visual"] == "none" for e in rows)
+            if index == 4: assert all("reason" not in e for e in rows)
+            if index == 5:
+                assert rows[1]["source"] == {"side":"party","id":1}, rows
             if index in (1,2,4):
                 assert not any(e["kind"] == "card_effect" for e in frames(view)), view
             assert all("damage" not in e and "hp_recovered" not in e and "hp" not in e for e in cues(view)), view
@@ -110,6 +117,48 @@ def verify(root):
         assert "visual_events" not in first
         view = c.result("use_item", member_slot=0, item_index=0)
         assert "visual_events" not in view
+    field_path = make_fixture(root / "condition.wsn", dialogue=False)
+    with ZipFile(field_path) as z: files = {n: z.read(n) for n in z.namelist()}
+    files["ItemCard/05.xml"] = files["ItemCard/05.xml"].replace(b'type="NoEffect"', b'type="Poison"')
+    files["ItemCard/04.xml"] = files["ItemCard/04.xml"].replace(b'type="Damage"', b'type="DisPoison"').replace(b'<ResistType>Resist', b'<ResistType>Unfail')
+    with ZipFile(field_path,"w") as z:
+        for n,data in files.items(): z.writestr(n,data)
+    with Client() as c:
+        c.result("start", path=str(field_path), party_size=2, member_levels=[10,10], visual_playback=True)
+        for _ in range(3): healed = c.result("use_item",member_slot=0,item_index=1)
+        assert all(r.get("life") is None and r["outcome"] == "no_effect" and r["card_status"]["hp_segments"] == 5 for r in results(healed)), healed
+        poisoned = c.result("use_item",member_slot=0,item_index=4)
+        assert all(r["status_before"] == [] and "poison" in r["card_status"]["status_effects"] for r in results(poisoned)), poisoned
+        cured = c.result("use_item",member_slot=0,item_index=3)
+        assert all("poison" in r["status_before"] and "poison" not in r["card_status"]["status_effects"] for r in results(cured)), cured
+    # Genuine attribute immunity remains the legacy outcome, but distinct from
+    # an ineffective motion. Check status snapshots without leaking enemy HP.
+    for mode in ("standard", "numeric", "debug"):
+        battle_path = make_fixture(root / f"battle-{mode}.wsn", battle=True, dialogue=False)
+        with ZipFile(battle_path) as z: files = {n: z.read(n) for n in z.namelist()}
+        files["ItemCard/05.xml"] = files["ItemCard/05.xml"].replace(b"<EffectType>None", b"<EffectType>Magic").replace(b'type="NoEffect"', b'type="Damage"').replace(b"<VisualEffect>None", b"<VisualEffect>Horizontal")
+        for n in ("CastCard/01.xml", "CastCard/02.xml"):
+            files[n] = files[n].replace(b"</Status>", b'<AntiMagic duration="100"/></Status>')
+        with ZipFile(battle_path,"w") as z:
+            for n,data in files.items(): z.writestr(n,data)
+        with Client() as c:
+            def request(command, **kw): return c.result(command, numeric_display=mode, **kw)
+            start = request("start",path=str(battle_path),party_size=1,member_levels=[10],visual_playback=True)
+            for index in (0,4):
+                hands = start["battle_hands"][0]
+                card = next(i for i,h in enumerate(hands) if h["name"] == CARDS[index][0])
+                request("set_battle_action",member_slot=0,hand_index=card)
+                start = request("start_battle_round")
+                rows = [r for r in results(start) if r["target"]["side"] == "enemy"]
+                assert len(rows) == 2, start
+                for r in rows:
+                    st = r["card_status"]
+                    assert ("hp" in st) == (mode == "debug"), r
+                    assert ("hp_segments" in st) == (mode == "debug"), r
+                    assert "antimagic" in st["status_effects"], r
+                    assert r["round"] >= 1 and r["visual"] == "horizontal", r
+                    if index == 4: assert r.get("reason") == "immune" and "life" not in r, r
+                    else: assert r["life"] == "damage" and "reason" not in r, r
     print("WSN card use, authored None/avoid/resist, damage/heal/absorb, multi-target order, resume and opt-out OK")
 
 

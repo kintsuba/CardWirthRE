@@ -981,6 +981,7 @@ pub(super) struct AppliedEffect {
     pub(super) absorbed: u32,
     pub(super) passed: bool,
     resisted: bool,
+    immune: bool,
     life_change: Option<(u32, u32)>,
 }
 
@@ -1001,6 +1002,14 @@ impl TargetEffect {
             Self::Resolved(effect) if effect.resisted => "resisted",
             Self::Resolved(effect) if effect.changed => "applied",
             Self::Resolved(_) => "no_effect",
+        }
+    }
+
+    pub(super) fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Ineffective { .. } => Some("immune"),
+            Self::Resolved(effect) if effect.immune && !effect.changed && !effect.resisted => Some("immune"),
+            _ => None,
         }
     }
 
@@ -1061,6 +1070,7 @@ mod display_outcome_tests {
                     passed: true,
                     resisted: true,
                     absorbed: 0,
+                    immune: false,
                     life_change: None,
                 }),
                 "resisted",
@@ -1073,6 +1083,7 @@ mod display_outcome_tests {
                     passed: true,
                     resisted: false,
                     absorbed: 0,
+                    immune: false,
                     life_change: None,
                 }),
                 "no_effect",
@@ -1480,12 +1491,47 @@ impl EventState {
         }
     }
 
+    fn cue_name(&self, fighter: Selected) -> Option<&str> {
+        match fighter {
+            Selected::Party(slot) => self.inn_state.party.member_name(slot).or_else(|| {
+                self.member_names.as_ref()?.get(usize::from(slot)).map(String::as_str)
+            }),
+            Selected::Enemy(index) => Some(&self.battle.as_ref()?.enemies.get(index)?.name),
+            Selected::Companion(id) => Some(&self.classic_companions.get(id)?.name),
+        }
+    }
+
+    // Same disclosure as the corresponding battle/field card. An unexposed
+    // enemy reveals only injury/condition icons, never a new life gauge.
+    pub(super) fn cue_status(&self, target: Selected) -> Option<Value> {
+        let status = match target {
+            Selected::Party(slot) => self.status.get(usize::from(slot))?,
+            Selected::Enemy(index) => {
+                let enemy = self.battle.as_ref()?.enemies.get(index)?;
+                self.enemy_states.get(&index).or(enemy.classic_state.as_ref())
+                    .map_or(&enemy.initial_status, |state| &state.status)
+            }
+            Selected::Companion(id) => &self.classic_companions.get(id)?.state.status,
+        };
+        let exposed = !matches!(target, Selected::Enemy(_)) || crate::numeric_debug()
+            || status.condition_turns(TimedCondition::FaceUp) > 0;
+        let mut view = status.card_status(self.fighter_reversed(target));
+        if !exposed {
+            if let Some(fields) = view.as_object_mut() {
+                for key in ["hp", "max_hp", "hp_segments"] { fields.remove(key); }
+            }
+        }
+        Some(view)
+    }
+
     pub(super) fn record_card_use(&mut self, actor: Selected, name: &str, kind: &str,
         art: Option<&wsn_keycode::PortraitArt>) {
         if !self.card_cue_visible(actor) { return; }
         let battle_id = self.battle.as_ref().map(|battle| battle.id);
+        let name_of_actor = self.cue_name(actor).map(str::to_owned);
+        let round = self.battle_round.number;
         if let Some(playback) = &mut self.visual_playback {
-            let mut event = json!({"kind":"card_use", "battle_id":battle_id,
+            let mut event = json!({"kind":"card_use", "battle_id":battle_id, "round":round, "name":name_of_actor,
                 "actor":battle_round::fighter_view(actor), "card":{"name":name,"kind":kind}});
             // The exact selected header may have a small embedded image. Do not
             // substitute a different card or flatten a multi-layer composition.
@@ -1505,12 +1551,20 @@ impl EventState {
     // The caller checks visibility before applying the motion, so a card that
     // disappears as a consequence can still react on the preceding visible table.
     pub(super) fn record_card_result(&mut self, target: Selected, visible: bool,
-        outcome: &str, change: Option<&str>) {
+        outcome: &str, change: Option<&str>, reason: Option<&str>, visual: Option<EffectVisual>,
+        before: Option<Value>) {
         if !visible { return; }
         let battle_id = self.battle.as_ref().map(|battle| battle.id);
+        let round = self.battle_round.number;
+        let name = self.cue_name(target).map(str::to_owned);
+        let status = self.cue_status(target);
         if let Some(playback) = &mut self.visual_playback {
             let mut event = json!({"kind":"card_result", "battle_id":battle_id,
-                "target":battle_round::fighter_view(target), "outcome":outcome});
+                "target":battle_round::fighter_view(target), "outcome":outcome,
+                "round":round, "name": name, "visual":visual.map_or("none", EffectVisual::as_str)});
+            if let Some(reason) = reason { event["reason"] = json!(reason); }
+            if let Some(status) = status { event["card_status"] = status; }
+            if let Some(before) = before { event["status_before"] = before["status_effects"].clone(); }
             if let Some(change) = change { event["life"] = json!(change); }
             playback.push(event);
         }
@@ -1707,10 +1761,14 @@ impl EventState {
         let mut absorbed: u32 = 0;
         let mut cancelled = false;
         let mut vanished = false;
+        let mut blocked = false;
+        let mut eligible = false;
         for motion in motions {
             if classic && !event_effect::can_apply_motion(&motion.motion, status) {
                 continue;
             }
+            if profile.blocks_element(motion.element) { blocked = true; }
+            else { eligible = true; }
             let Some(motion) = motion.against(profile, resisted, caster_level, aptitude) else {
                 continue;
             };
@@ -1804,6 +1862,7 @@ impl EventState {
             absorbed,
             passed,
             resisted,
+            immune: blocked && !eligible,
             life_change,
         }))
     }

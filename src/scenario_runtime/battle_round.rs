@@ -1940,6 +1940,7 @@ impl EventState {
             log["target"] = fighter_view(target);
             if self.fighter_matches(target, battle, LifeStatus::Alive)? {
                 let visible = self.card_cue_visible(target);
+                let cue_before = if visible { self.cue_status(target) } else { None };
                 let actor = self.fighter_profile(action.actor);
                 let defender = self.fighter_profile(target);
                 let bonuses = self.defense_cards(target)?;
@@ -1989,7 +1990,8 @@ impl EventState {
                 }
                 self.record_card_result(target, visible,
                     if immune { "no_effect" } else if defended { "avoided" } else if power == 0 || before != after { "applied" } else { "no_effect" },
-                    if after < before { Some("damage") } else { None });
+                    if after < before { Some("damage") } else { None },
+                    immune.then_some("immune"), Some(if *id == 4 { event_effect::EffectVisual::Vertical } else { event_effect::EffectVisual::Horizontal }), cue_before);
                 self.record_life_change(target, before, after);
             } else {
                 log["effect"] = json!("target_inactive");
