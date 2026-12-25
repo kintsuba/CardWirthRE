@@ -58,7 +58,7 @@ impl Session {
         for companion in &mut state.classic_companions.0 {
             companion.state.deck = BattleDeck::default();
         }
-        state.enter_battle(battle);
+        state.enter_battle(battle)?;
         let view = session.advance(state, vec![Frame::entry(opening)])?;
         Ok((session, view))
     }

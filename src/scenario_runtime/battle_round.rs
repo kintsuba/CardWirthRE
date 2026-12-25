@@ -422,6 +422,9 @@ impl Order {
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct BattleRound {
     pub(super) number: i32,
+    // The last automatic spread, including the one before the start event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) wsn_spread_count: Option<usize>,
     pub(super) resolving: bool,
     pub(super) result: Option<bool>,
     pub(super) result_battle_id: Option<u32>,
@@ -482,6 +485,7 @@ impl BattleRound {
             Selected::Companion(id) => companion_exists(id),
         };
         self.number >= 0
+            && self.wsn_spread_count.is_none_or(|count| count <= enemies)
             && decks.len() == party
             && decks.iter().all(BattleDeck::valid_checkpoint)
             && (self.orders.len() == party || self.number == 0 && self.orders.is_empty())
@@ -807,7 +811,7 @@ impl EventState {
         Ok(bonuses)
     }
 
-    pub(super) fn enter_battle(&mut self, battle: Rc<Battle>) {
+    pub(super) fn enter_battle(&mut self, battle: Rc<Battle>) -> Result<(), String> {
         // Chained battles still restore the area track when the last battle ends.
         let previous_music = self.battle_round.previous_music.take();
         self.leave_battle();
@@ -827,7 +831,7 @@ impl EventState {
             .collect();
         if self.wsn_files.is_some() {
             let saved = &mut self.wsn_card_layout.saved;
-            saved.enemies.clear();
+            saved.clear_enemy_moves();
             saved.retain_groups(battle.enemies.iter().map(|e| e.group.as_str()));
             let mut indices = HashMap::<&str, usize>::new();
             for (id, enemy) in battle.enemies.iter().enumerate() {
@@ -838,7 +842,11 @@ impl EventState {
                 *index += 1;
             }
         }
+        self.battle_round.wsn_spread_count = if self.wsn_files.is_some() && battle.auto_arrange {
+            Some(self.wsn_visible_enemies(&battle)?.count())
+        } else { None };
         self.battle = Some(battle);
+        Ok(())
     }
 
     pub(super) fn finish_battle(&mut self, won: bool, result_event_battle_id: Option<u32>) {
@@ -911,7 +919,8 @@ impl EventState {
                 .retain(|name, _| !name.starts_with('；'));
         }
         self.enemy_states.clear();
-        self.wsn_card_layout.saved.enemies.clear();
+        self.wsn_card_layout.saved.clear_enemy_moves();
+        self.battle_round.wsn_spread_count = None;
         self.battle_decks.clear();
         self.battle_round.number = 0;
         self.battle_round.resolving = false;
@@ -1356,6 +1365,14 @@ impl EventState {
                 .flatten()
             })
             .collect();
+        // Reboot checks the number of flag-true enemies after drawing hands.
+        if self.wsn_files.is_some() && battle.auto_arrange {
+            let count = self.wsn_visible_enemies(battle)?.count();
+            if self.battle_round.wsn_spread_count.is_some_and(|old| old != count) {
+                self.wsn_card_layout.saved.reset_enemy_spread();
+            }
+            self.battle_round.wsn_spread_count = Some(count);
+        }
         self.battle_round.number = self.battle_round.number % 999999 + 1;
         self.battle_round.resolving = false;
         Ok(())
@@ -2408,7 +2425,7 @@ impl EventState {
     pub(super) fn battle_view(&mut self, battle: &Battle) -> Result<Value, String> {
         let mut enemies = Vec::new();
         let wsn_fixed = self.wsn_files.is_some() && !self.wsn_card_layout.saved.enemies.is_empty();
-        let positions = if wsn_fixed {
+        let positions = if self.wsn_files.is_some() && (wsn_fixed || battle.auto_arrange) {
             let visible = self.wsn_visible_enemies(battle)?;
             self.wsn_enemy_positions(battle, &visible)
         } else { Vec::new() };

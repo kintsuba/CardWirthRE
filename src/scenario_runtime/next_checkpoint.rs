@@ -318,6 +318,11 @@ impl SavedBattle {
         state.battle_decks = self.party_decks;
         state.battle_round = self.round;
         state.battle = Some(battle);
+        // Checkpoints written before the count was stored use their restored
+        // visibility as the baseline, without replaying any moves.
+        if state.battle_round.wsn_spread_count.is_none() {
+            state.battle_round.wsn_spread_count = state.wsn_auto_enemy_count()?;
+        }
         Ok(())
     }
 }

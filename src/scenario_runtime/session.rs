@@ -641,7 +641,7 @@ impl Session {
                     if work.scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
                         return Err("too many event scene changes".into());
                     }
-                    state.enter_battle(battle);
+                    state.enter_battle(battle)?;
                     frames = vec![Frame::entry(opening)];
                 }
                 Outcome::Capture(capture) => {

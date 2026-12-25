@@ -46,6 +46,10 @@ impl VisibleCards {
         self.count += 1;
     }
 
+    pub(crate) fn count(&self) -> usize {
+        self.count
+    }
+
     pub(crate) fn contains(&self, id: usize) -> bool {
         self.slots[id].is_some()
     }

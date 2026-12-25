@@ -50,6 +50,7 @@ SUITES = (
     "wsn_status",
     "wsn_branch_battle",
     "wsn_card_move",
+    "wsn_auto_spread",
     "background_inheritance",
     "scene_framing",
     "owned_materials",

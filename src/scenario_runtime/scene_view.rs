@@ -119,10 +119,32 @@ impl EventState {
         Ok(visible)
     }
 
+    // Reboot redraws immediately on a visibility-changing flag command;
+    // non-flag removal (VanishTarget) is handled at round preparation instead.
+    pub(super) fn wsn_auto_enemy_count(&mut self) -> Result<Option<usize>, String> {
+        let Some(battle) = self.battle.clone().filter(|b| b.auto_arrange && self.wsn_files.is_some()) else {
+            return Ok(None);
+        };
+        Ok(Some(self.wsn_visible_enemies(&battle)?.count()))
+    }
+
+    pub(super) fn wsn_redraw_changed_enemies(&mut self, before: Option<usize>) -> Result<(), String> {
+        if let Some(before) = before {
+            if let Some(after) = self.wsn_auto_enemy_count()? {
+                if before != after {
+                    self.wsn_card_layout.saved.reset_enemy_spread();
+                    self.battle_round.wsn_spread_count = Some(after);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn wsn_enemy_positions(&self, battle: &Battle, visible: &VisibleCards) -> Vec<crate::wsn_card_move::Position> {
         use crate::wsn_card_move::Position;
         battle.enemies.iter().enumerate().map(|(id, enemy)| {
-            let layer = self.classic_compatibility.card_layer(enemy.layer);
+            let layer = self.wsn_card_layout.saved.enemy_layers.get(&id).copied()
+                .unwrap_or_else(|| self.classic_compatibility.card_layer(enemy.layer));
             self.wsn_card_layout.saved.enemies.get(&id).copied().unwrap_or_else(|| {
                 if battle.auto_arrange {
                     let (x, y) = visible.coordinates(id, AutoLayout::Enemy);

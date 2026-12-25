@@ -72,9 +72,23 @@ impl CardMove {
 pub(crate) struct SavedPositions {
     menus: HashMap<String, HashMap<usize, Position>>,
     pub enemies: HashMap<usize, Position>,
+    // Auto-spread restores position and scale, not the live sprite layer.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub enemy_layers: HashMap<usize, u32>,
 }
 
 impl SavedPositions {
+    pub(crate) fn clear_enemy_moves(&mut self) {
+        self.enemies.clear();
+        self.enemy_layers.clear();
+    }
+
+    pub(crate) fn reset_enemy_spread(&mut self) {
+        // Reboot discards moved_mcards, including placements inherited from an area.
+        self.menus.clear();
+        self.enemy_layers.extend(self.enemies.drain().map(|(id, pos)| (id, pos.layer)));
+    }
+
     pub(crate) fn retain_groups<'a>(&mut self, groups: impl IntoIterator<Item = &'a str>) {
         let mut counts = HashMap::<&str, usize>::new();
         for group in groups {
@@ -105,7 +119,7 @@ impl Layout {
     }
 
     pub(crate) fn restore_area_groups(&mut self) {
-        self.saved.enemies.clear();
+        self.saved.clear_enemy_moves();
         self.saved.retain_groups(self.cards.iter().map(|card| card.group.as_str()));
     }
 

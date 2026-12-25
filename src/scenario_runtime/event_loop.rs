@@ -490,9 +490,11 @@ impl EventState {
                     self.redisplay_classic()?;
                 }
                 Action::ChangeClassicFlag(name, value) => {
+                    let before = self.wsn_auto_enemy_count()?;
                     if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = value.unwrap_or(!flag.value);
                     }
+                    self.wsn_redraw_changed_enemies(before)?;
                 }
                 Action::MoveBackground {
                     name,
@@ -1036,6 +1038,7 @@ impl EventState {
                     event::substitute_flag(&mut self.variables()?.flags, source, destination);
                 }
                 Action::WsnSubstituteFlag(source, destination) => {
+                    let before = self.wsn_auto_enemy_count()?;
                     // Resolve both names in Reboot's local-first WSN scope.
                     // A foreign card must never read/write the host's flags.
                     if self.event_flag(destination)?.is_some() {
@@ -1048,6 +1051,7 @@ impl EventState {
                             }
                         }
                     }
+                    self.wsn_redraw_changed_enemies(before)?;
                 }
                 Action::WsnCompareFlags(first, second) => {
                     let first = self.event_flag(first)?.map(|flag| flag.value);
@@ -1077,7 +1081,11 @@ impl EventState {
                         frame.next = self.boolean_branch(&node, found)?;
                     }
                 }
-                Action::SetWsnVariable(assignment) => self.assign_wsn(assignment)?,
+                Action::SetWsnVariable(assignment) => {
+                    let before = self.wsn_auto_enemy_count()?;
+                    self.assign_wsn(assignment)?;
+                    self.wsn_redraw_changed_enemies(before)?;
+                }
                 Action::BranchWsnVariable(expression) => {
                     let result = self.wsn_condition(expression);
                     frame.next = self.boolean_branch(&node, result)?;
@@ -1091,18 +1099,22 @@ impl EventState {
                     }
                 }
                 Action::SetFlag(name, value) => {
+                    let before = self.wsn_auto_enemy_count()?;
                     if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = *value;
                     } else if self.wsn_files.is_none() {
                         return Err(format!("undefined NEXT flag {name:?}"));
                     }
+                    self.wsn_redraw_changed_enemies(before)?;
                 }
                 Action::ToggleFlag(name) => {
+                    let before = self.wsn_auto_enemy_count()?;
                     if let Some(flag) = self.event_flag_mut(name)? {
                         flag.value = !flag.value;
                     } else if self.wsn_files.is_none() {
                         return Err(format!("undefined NEXT flag {name:?}"));
                     }
+                    self.wsn_redraw_changed_enemies(before)?;
                 }
                 Action::Redisplay => {} // Card visibility is evaluated when displaying the area.
                 Action::Local {
