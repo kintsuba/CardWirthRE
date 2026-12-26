@@ -105,6 +105,22 @@ impl EffectTargets {
         }
     }
 
+    pub(super) fn valid_checkpoint(&self, state: &EventState) -> bool {
+        let valid = |target: Selected| match target {
+            Selected::Party(slot) => usize::from(slot) < state.status.len(),
+            Selected::Enemy(index) => state
+                .battle
+                .as_ref()
+                .is_some_and(|battle| index < battle.enemies.len()),
+            Selected::Companion(id) => state.classic_companions.get(id).is_some(),
+        };
+        let unique: HashSet<_> = self.pending.iter().copied().collect();
+        unique.len() == self.pending.len()
+            && self.pending.iter().all(|&target| valid(target) && !self.excluded.contains(&target))
+            && self.excluded.iter().copied().all(valid)
+            && self.event_target.is_none_or(valid)
+    }
+
     fn sort_in_field_order(&mut self, companions: &[Companion]) {
         self.pending
             .make_contiguous()
@@ -198,11 +214,94 @@ pub(super) struct EffectIgnition {
     phase: IgnitionPhase,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 enum IgnitionPhase {
     Area,
     NextTarget,
     Apply(Selected),
+}
+
+/// Only execution progress is saved. The effect itself and all callbacks
+/// are loaded from the original scenario/card event records on resume.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct SavedIgnition {
+    previous: Option<EffectTargets>,
+    phase: IgnitionPhase,
+}
+
+impl SavedIgnition {
+    pub(super) fn has_previous(&self) -> bool {
+        self.previous.is_some()
+    }
+
+    pub(super) fn previous(&self) -> Option<&EffectTargets> {
+        self.previous.as_ref()
+    }
+
+    pub(super) fn matches_targets(&self, targets: &EffectTargets) -> bool {
+        match self.phase {
+            IgnitionPhase::Area => false,
+            IgnitionPhase::NextTarget => targets.applying == targets.event_target.is_some(),
+            IgnitionPhase::Apply(target) => targets.applying && targets.event_target == Some(target),
+        }
+    }
+
+    fn valid(&self, state: &EventState) -> bool {
+        !matches!(self.phase, IgnitionPhase::Area)
+            && self.previous.as_ref().is_none_or(|targets| targets.valid_checkpoint(state))
+            && match self.phase {
+                IgnitionPhase::Apply(target) => match target {
+                    Selected::Party(slot) => usize::from(slot) < state.status.len(),
+                    Selected::Enemy(index) => state.battle.as_ref()
+                        .is_some_and(|battle| index < battle.enemies.len()),
+                    Selected::Companion(id) => state.classic_companions.get(id).is_some(),
+                },
+                _ => true,
+            }
+    }
+
+    pub(super) fn restore(
+        self, state: &EventState, area: &Area, effect: &EventEffect,
+    ) -> Result<EffectIgnition, String> {
+        if !effect.ignites() || !self.valid(state) {
+            return Err("invalid saved effect continuation".into());
+        }
+        let player_events = effect_player_events(state, area)?;
+        Ok(EffectIgnition {
+            effect: effect.clone(),
+            previous: self.previous,
+            player_events: Rc::new(player_events),
+            phase: self.phase,
+        })
+    }
+}
+
+impl EffectIgnition {
+    pub(super) fn checkpoint(&self, state: &EventState) -> Result<SavedIgnition, String> {
+        let saved = SavedIgnition { previous: self.previous.clone(), phase: self.phase };
+        if !saved.valid(state) {
+            return Err("invalid effect continuation".into());
+        }
+        Ok(saved)
+    }
+
+    pub(super) fn player_event_source(
+        &self, roots: &Roots, state: &EventState, area: &Area,
+    ) -> Option<next_checkpoint::FrameSource> {
+        let index = self.player_events.iter().position(|event| Rc::ptr_eq(&event.roots, roots))?;
+        Some(match &state.battle {
+            Some(battle) => next_checkpoint::FrameSource::WsnPlayerBattle(battle.id, index),
+            None => next_checkpoint::FrameSource::WsnPlayerArea(area.id as i32, index),
+        })
+    }
+}
+
+fn effect_player_events(state: &EventState, area: &Area) -> Result<Vec<TriggeredEvent>, String> {
+    let path = state.wsn_files.as_deref().ok_or("no WSN scenario path")?;
+    match &state.battle {
+        Some(battle) => wsn_content::read_player_events(path, "Battle", battle.id as i32),
+        None => wsn_content::read_player_events(path, "Area", area.id as i32),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -784,11 +883,7 @@ impl EventState {
         area: &Area,
     ) -> Result<EffectIgnition, String> {
         let pending = self.event_effect_targets(effect)?.into();
-        let path = self.wsn_files.as_deref().ok_or("no WSN scenario path")?;
-        let player_events = match &self.battle {
-            Some(battle) => wsn_content::read_player_events(path, "Battle", battle.id as i32)?,
-            None => wsn_content::read_player_events(path, "Area", area.id as i32)?,
-        };
+        let player_events = effect_player_events(self, area)?;
         let previous = self.effect_targets.replace(EffectTargets {
             pending,
             ..EffectTargets::default()

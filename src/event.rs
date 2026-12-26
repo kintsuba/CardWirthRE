@@ -28,7 +28,7 @@ pub struct Conversation {
     message_talkers: Vec<talk_portraits::Source>,
     member_selection: Option<Vec<u8>>,
     skill_learning: Option<scenario_runtime::SkillLearning>,
-    pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>)>,
+    pending_effect: Option<(scenario_runtime::EventEffect, Option<usize>, usize)>,
     pending_capture: Option<Box<PendingCapture>>,
     pending_wait: Option<(
         crate::script_wait::ScriptWait,
@@ -100,6 +100,13 @@ pub(crate) struct ConversationPause {
     member_selection: Option<Vec<u8>>,
     #[serde(default)]
     skill_learning: Option<scenario_runtime::SkillLearning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effect: Option<AreaEffectPause>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct AreaEffectPause {
+    next: Option<usize>,
 }
 
 impl Conversation {
@@ -123,11 +130,41 @@ impl Conversation {
             })
     }
 
+    pub(crate) fn can_checkpoint_effect(&self) -> bool {
+        self.pending_effect.as_ref().is_some_and(|(effect, next, index)| {
+            effect.ignites()
+                && self.current.is_none()
+                && self.tree.source.is_some()
+                && self.returns.iter().all(|frame| frame.tree.source.is_some())
+                && self.tree.nodes.get(*index).is_some_and(|node| {
+                    matches!(node.kind, Kind::Effect(_))
+                        && next.is_none_or(|id| node.children.contains(&id))
+                })
+                && !self.game_over
+                && !self.ends_scenario()
+                && self.area_change.is_none()
+                && self.pending_wait.is_none()
+                && self.pending_capture.is_none()
+        })
+    }
+
+    pub(crate) fn checkpoint_effect(&self) -> Result<ConversationPause, String> {
+        if !self.can_checkpoint_effect() {
+            return Err("this area effect cannot be suspended safely".into());
+        }
+        let (_, next, index) = self.pending_effect.as_ref().unwrap();
+        Ok(self.pause(*index, Some(AreaEffectPause { next: *next })))
+    }
+
     pub(crate) fn checkpoint(&self) -> Result<Option<ConversationPause>, String> {
         if !self.can_checkpoint() {
             return Err("this event cannot be suspended safely".into());
         }
-        Ok(self.current.map(|current| ConversationPause {
+        Ok(self.current.map(|current| self.pause(current, None)))
+    }
+
+    fn pause(&self, current: usize, effect: Option<AreaEffectPause>) -> ConversationPause {
+        ConversationPause {
             tree: self.tree.source.unwrap(),
             current,
             returns: self
@@ -143,11 +180,16 @@ impl Conversation {
             message_talkers: self.message_talkers.clone(),
             member_selection: self.member_selection.clone(),
             skill_learning: self.skill_learning.clone(),
-        }))
+            effect,
+        }
     }
 }
 
 impl ConversationPause {
+    pub(crate) fn is_effect(&self) -> bool {
+        self.effect.is_some()
+    }
+
     pub(crate) fn restore(
         self,
         entry: &Conversation,
@@ -204,7 +246,27 @@ impl ConversationPause {
             (Kind::Message(..), None, None) => true,
             _ => false,
         };
-        let valid = if let Some(learning) = &self.skill_learning {
+        let pending_effect = if let Some(saved) = &self.effect {
+            let Kind::Effect(effect) = &node.kind else {
+                return Err("invalid paused area effect source".into());
+            };
+            if !effect.ignites()
+                || saved.next.is_some_and(|id| !node.children.contains(&id))
+                || self.member_selection.is_some()
+                || self.dialogue_line.is_some()
+                || self.skill_learning.is_some()
+                || self.message_speaker.is_some()
+                || !self.message_talkers.is_empty()
+            {
+                return Err("invalid paused area effect continuation".into());
+            }
+            Some((effect.clone(), saved.next, self.current))
+        } else {
+            None
+        };
+        let valid = if pending_effect.is_some() {
+            true
+        } else if let Some(learning) = &self.skill_learning {
             matches!(node.kind, Kind::SkillCard { .. })
                 && learning.remaining > 0
                 && self.member_selection.is_none()
@@ -236,7 +298,8 @@ impl ConversationPause {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut conversation = conversation_from_tree(tree);
-        conversation.current = Some(self.current);
+        conversation.current = pending_effect.is_none().then_some(self.current);
+        conversation.pending_effect = pending_effect;
         conversation.returns = returns;
         conversation.jump_depth = self.jump_depth;
         conversation.message_actions = self.message_actions;
@@ -1250,7 +1313,7 @@ impl DialogueLine {
 
 impl Conversation {
     pub(crate) fn pending_effect(&self) -> Option<&scenario_runtime::EventEffect> {
-        self.pending_effect.as_ref().map(|(effect, _)| effect)
+        self.pending_effect.as_ref().map(|(effect, _, _)| effect)
     }
 
     pub(crate) fn resume_effect(
@@ -1260,7 +1323,7 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
-        let (_, next) = self.pending_effect.take().expect("pending area effect");
+        let (_, next, _) = self.pending_effect.take().expect("pending area effect");
         self.seek(next, inn_state, status, directory, scene)
     }
 
@@ -2526,7 +2589,7 @@ impl Conversation {
                     if effect.ignites()
                         || (effect.targets_selected() && self.selected_companion().is_some())
                     {
-                        self.pending_effect = Some((effect.clone(), next));
+                        self.pending_effect = Some((effect.clone(), next, id));
                         return Ok(());
                     }
                     let previous = self.selected_slot();

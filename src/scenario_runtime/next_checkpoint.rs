@@ -338,6 +338,9 @@ pub(super) enum FrameSource {
     Package(u32),
     ClassicPackage(i32),
     ActiveCard,
+    WsnPlayerArea(i32, usize),
+    WsnPlayerBattle(u32, usize),
+    Effect,
 }
 
 impl FrameSource {
@@ -409,6 +412,21 @@ impl FrameSource {
                     .and_then(|enemy| enemy.events.get(index))
                     .map(|event| event.roots.clone())
             }
+            Self::WsnPlayerArea(id, index) => {
+                if area.id as i32 != id {
+                    return Err("invalid effect player area source".into());
+                }
+                let files = state.wsn_files.as_deref().ok_or("missing WSN player event source")?;
+                wsn_content::read_player_events(files, "Area", id)?.get(index)
+                    .map(|event| event.roots.clone())
+            }
+            Self::WsnPlayerBattle(id, index) => {
+                matching_battle(state, id)?;
+                let files = state.wsn_files.as_deref().ok_or("missing WSN player event source")?;
+                wsn_content::read_player_events(files, "Battle", id as i32)?.get(index)
+                    .map(|event| event.roots.clone())
+            }
+            Self::Effect => return Err("synthetic effect frame has no event roots".into()),
             Self::ActiveCard => state
                 .card_activation
                 .as_ref()
@@ -461,6 +479,21 @@ struct SavedFrame {
     depth: usize,
     scenario_ignition: bool,
     next: Option<(bool, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effect: Option<event_effect::SavedIgnition>,
+}
+
+fn caller_effect<'a>(callers: &'a [Frame], outer: Option<&'a EventEffect>) -> Option<&'a EventEffect> {
+    match callers.last() {
+        None => outer,
+        Some(frame) => match frame.next.as_ref() {
+            Some(Continuation::Children(node)) => match &node.action {
+                Action::EventEffect(effect) => Some(effect),
+                _ => None,
+            },
+            _ => None,
+        },
+    }
 }
 
 fn nodes(roots: &Roots) -> impl Iterator<Item = &Rc<Node>> {
@@ -509,33 +542,82 @@ struct SavedPending {
     view: Value,
 }
 
+fn validate_effect_context(frames: &[SavedFrame], state: &EventState) -> Result<(), String> {
+    // Walk nested effects from innermost to outermost. The current target
+    // context belongs to the innermost phase; each saved predecessor belongs
+    // to its caller. Never derive a new target list or rerun an ignition.
+    let mut targets = state.effect_targets.as_ref();
+    for effect in frames.iter().rev().filter_map(|frame| frame.effect.as_ref()) {
+        if !targets.is_some_and(|targets| effect.matches_targets(targets)) {
+            return Err("saved effect phase does not match its target context".into());
+        }
+        targets = effect.previous();
+    }
+    if targets.is_some() {
+        return Err("saved effect target context has no continuation".into());
+    }
+    Ok(())
+}
+
 fn actions_zero(actions: &usize) -> bool {
     *actions == 0
 }
 
 impl SavedPending {
-    fn capture(state: &EventState, area: &Area, pending: &Pending) -> Result<Self, String> {
+    fn has_effects(&self) -> bool {
+        self.frames.iter().any(|frame| {
+            frame.effect.is_some() || matches!(frame.source,
+                FrameSource::Effect | FrameSource::WsnPlayerArea(..) | FrameSource::WsnPlayerBattle(..))
+        })
+    }
+
+    fn capture(
+        state: &EventState, area: &Area, pending: &Pending, outer_effect: Option<&EventEffect>,
+    ) -> Result<Self, String> {
         if matches!(
             pending.input,
             PendingInput::Wait(..) | PendingInput::Capture(..)
         ) {
             return Err("cannot suspend during an active presentation boundary".into());
         }
+        let mut effect_count = 0;
         let frames = pending
             .frames
             .iter()
-            .map(|frame| {
-                let source = FrameSource::capture(area, state, frame)
-                    .ok_or("the current NEXT event source cannot be suspended")?;
-                let next = match &frame.next {
-                    None => None,
-                    Some(Continuation::Children(node) | Continuation::Node(node)) => {
-                        let id = index_node(&frame.roots, node)
-                            .ok_or("invalid NEXT event continuation")?;
-                        Some((matches!(frame.next, Some(Continuation::Children(_))), id))
+            .enumerate()
+            .map(|(index, frame)| {
+                let (source, next, effect) = match &frame.next {
+                    Some(Continuation::Effect(ignition)) => {
+                        if state.wsn_files.is_none()
+                            || !frame.roots.is_empty()
+                            || !caller_effect(&pending.frames[..index], outer_effect)
+                                .is_some_and(EventEffect::ignites)
+                        {
+                            return Err("invalid effect continuation source".into());
+                        }
+                        let effect = ignition.checkpoint(state)?;
+                        if effect.has_previous() != (effect_count > 0) {
+                            return Err("invalid nested effect continuation".into());
+                        }
+                        effect_count += 1;
+                        (FrameSource::Effect, None, Some(effect))
                     }
-                    Some(Continuation::Effect(_)) => {
-                        return Err("cannot suspend a NEXT effect continuation".into())
+                    next => {
+                        let source = FrameSource::capture(area, state, frame)
+                            .ok_or("the current NEXT event source cannot be suspended")?;
+                        if source == FrameSource::Effect {
+                            return Err("invalid synthetic effect frame".into());
+                        }
+                        let next = match next {
+                            None => None,
+                            Some(Continuation::Children(node) | Continuation::Node(node)) => {
+                                let id = index_node(&frame.roots, node)
+                                    .ok_or("invalid NEXT event continuation")?;
+                                Some((matches!(frame.next, Some(Continuation::Children(_))), id))
+                            }
+                            Some(Continuation::Effect(_)) => unreachable!(),
+                        };
+                        (source, next, None)
                     }
                 };
                 Ok(SavedFrame {
@@ -543,9 +625,18 @@ impl SavedPending {
                     depth: frame.depth,
                     scenario_ignition: frame.scenario_ignition,
                     next,
+                    effect,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        if outer_effect.is_some() != frames.first().is_some_and(|frame| frame.effect.is_some())
+            || state.effect_targets.is_some() != (effect_count > 0)
+            || !state.effect_targets.as_ref().is_none_or(|targets| targets.valid_checkpoint(state))
+            || frames.last().is_some_and(|frame| frame.effect.is_some())
+        {
+            return Err("inconsistent effect continuation stack".into());
+        }
+        validate_effect_context(&frames, state)?;
         let last = pending.frames.last().ok_or("missing pending NEXT frame")?;
         let input = match &pending.input {
             PendingInput::Message(choices) => SavedInput::Message(
@@ -586,21 +677,42 @@ impl SavedPending {
         })
     }
 
-    fn restore(self, state: &EventState, area: &Area) -> Result<Pending, String> {
+    fn restore(
+        self, state: &EventState, area: &Area, outer_effect: Option<&EventEffect>,
+    ) -> Result<Pending, String> {
         if self.frames.is_empty() || self.frames.len() > crate::script_wait::EVENT_CALL_DEPTH_LIMIT + 1 {
             return Err("invalid NEXT checkpoint frame count".into());
         }
+        if outer_effect.is_some() != self.frames.first().is_some_and(|frame| frame.effect.is_some())
+            || state.effect_targets.is_some() != self.has_effects()
+            || !state.effect_targets.as_ref().is_none_or(|targets| targets.valid_checkpoint(state))
+            || self.frames.last().is_some_and(|frame| frame.effect.is_some())
+        {
+            return Err("inconsistent saved effect continuation stack".into());
+        }
+        validate_effect_context(&self.frames, state)?;
         // Several callers may refer to the same (large) parsed definition.
         // Reuse immutable roots, never their continuation or execution state.
         let mut restored = std::collections::HashMap::<FrameSource, (Roots, Option<Rc<Path>>)>::new();
         let mut package_work = event::ClassicPackageWork::default();
-        let frames = self
-            .frames
-            .into_iter()
-            .map(|frame| {
-                if frame.depth > crate::script_wait::EVENT_CALL_DEPTH_LIMIT {
-                    return Err("invalid NEXT checkpoint frame depth".into());
+        let mut frames = Vec::with_capacity(self.frames.len());
+        let mut effect_count = 0;
+        for frame in self.frames {
+            if frame.depth > crate::script_wait::EVENT_CALL_DEPTH_LIMIT {
+                return Err("invalid NEXT checkpoint frame depth".into());
+            }
+            let (roots, package_path, next) = if let Some(effect) = frame.effect {
+                if frame.source != FrameSource::Effect || frame.next.is_some()
+                    || effect.has_previous() != (effect_count > 0)
+                {
+                    return Err("invalid saved synthetic effect frame".into());
                 }
+                let original = caller_effect(&frames, outer_effect)
+                    .ok_or("missing saved effect caller")?;
+                let ignition = Box::new(effect.restore(state, area, original)?);
+                effect_count += 1;
+                (Roots::default(), None, Some(Continuation::Effect(ignition)))
+            } else {
                 let (roots, package_path) = if let Some(saved) = restored.get(&frame.source) {
                     saved.clone()
                 } else {
@@ -608,30 +720,28 @@ impl SavedPending {
                     restored.insert(frame.source.clone(), saved.clone());
                     saved
                 };
-                let next = frame
-                    .next
-                    .map(|(children, index)| {
-                        let node = nodes(&roots)
-                            .nth(index)
-                            .ok_or("invalid NEXT event continuation")?
-                            .clone();
-                        Ok::<_, String>(if children {
-                            Continuation::Children(node)
-                        } else {
-                            Continuation::Node(node)
-                        })
+                let next = frame.next.map(|(children, index)| {
+                    let node = nodes(&roots)
+                        .nth(index)
+                        .ok_or("invalid NEXT event continuation")?
+                        .clone();
+                    Ok::<_, String>(if children {
+                        Continuation::Children(node)
+                    } else {
+                        Continuation::Node(node)
                     })
-                    .transpose()?;
-                Ok(Frame {
-                    roots,
-                    next,
-                    depth: frame.depth,
-                    package_path,
-                    scenario_ignition: frame.scenario_ignition,
-                    checkpoint_source: Some(frame.source),
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+                }).transpose()?;
+                (roots, package_path, next)
+            };
+            frames.push(Frame {
+                roots,
+                next,
+                depth: frame.depth,
+                package_path,
+                scenario_ignition: frame.scenario_ignition,
+                checkpoint_source: Some(frame.source),
+            });
+        }
         let last = &frames.last().expect("validated frame count").roots;
         let input = match self.input {
             SavedInput::Message(choices) => PendingInput::Message(
@@ -969,7 +1079,7 @@ impl Session {
             pending: self
                 .pending
                 .as_ref()
-                .map(|pending| SavedPending::capture(state, &self.area, pending))
+                .map(|pending| SavedPending::capture(state, &self.area, pending, None))
                 .transpose()?,
             aftermath: (state.battle.is_none() && state.battle_round.result_battle_id.is_some())
                 .then(|| state.battle_round.clone()),
@@ -1179,7 +1289,7 @@ pub(crate) fn resume_next(
     state.wsn_selected_card = checkpoint.selected_card;
     let pending = checkpoint
         .pending
-        .map(|pending| pending.restore(&state, &area))
+        .map(|pending| pending.restore(&state, &area, None))
         .transpose()?;
     let mut session = Session {
         state,
@@ -1271,10 +1381,12 @@ pub(crate) struct AreaBattlePause {
     scenario_ignition: bool,
     #[serde(default)]
     activation: Option<card_play::SavedActivation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effect_targets: Option<event_effect::EffectTargets>,
 }
 
 impl Session {
-    pub(crate) fn can_suspend_area_battle(&self) -> bool {
+    pub(crate) fn can_suspend_area_battle(&self, outer_effect: Option<&EventEffect>) -> bool {
         self.state.classic
             && !self.finished
             && !self.state.restrictions.save()
@@ -1282,7 +1394,7 @@ impl Session {
                 self.pending.is_some()
                     && card_play::SavedActivation::capture(&self.state, card).is_ok()
             })
-            && self.state.effect_targets.is_none()
+            && (self.pending.is_some() || (self.state.effect_targets.is_none() && outer_effect.is_none()))
             && self
                 .state
                 .inn_state
@@ -1293,16 +1405,21 @@ impl Session {
             && (self.state.battle.is_some()
                 || (self.pending.is_some()
                     && (self.state.battle_round.result_battle_id.is_some()
-                        || self.state.card_activation.is_some())))
+                        || self.state.card_activation.is_some()
+                        || self.state.effect_targets.is_some())))
             && self.pending.as_ref().is_none_or(|pending| {
-                SavedPending::capture(&self.state, &self.area, pending).is_ok()
+                SavedPending::capture(&self.state, &self.area, pending, outer_effect).is_ok()
             })
     }
 }
 
 impl AreaBattlePause {
-    pub(crate) fn capture(session: &Session) -> Result<Self, String> {
-        if !session.can_suspend_area_battle() {
+    pub(crate) fn has_effects(&self) -> bool {
+        self.effect_targets.is_some() || self.pending.as_ref().is_some_and(SavedPending::has_effects)
+    }
+
+    pub(crate) fn capture(session: &Session, outer_effect: Option<&EventEffect>) -> Result<Self, String> {
+        if !session.can_suspend_area_battle(outer_effect) {
             return Err("the current battle interaction cannot be suspended safely".into());
         }
         let state = &session.state;
@@ -1315,13 +1432,14 @@ impl AreaBattlePause {
             pending: session
                 .pending
                 .as_ref()
-                .map(|pending| SavedPending::capture(state, &session.area, pending))
+                .map(|pending| SavedPending::capture(state, &session.area, pending, outer_effect))
                 .transpose()?,
             aftermath: (state.battle.is_none() && state.battle_round.result_battle_id.is_some())
                 .then(|| state.battle_round.clone()),
             music: state.music.clone(),
             selection: state.selected,
             scenario_ignition: state.scenario_ignition,
+            effect_targets: state.effect_targets.clone(),
             activation: state
                 .card_activation
                 .as_ref()
@@ -1335,6 +1453,7 @@ impl AreaBattlePause {
         path: &Path,
         title: &str,
         area_state: AreaState,
+        outer_effect: Option<&EventEffect>,
     ) -> Result<(Session, Value), String> {
         // Creating an area card session only loads resources. Entering a battle
         // would execute its opening event and deal fresh hands; never do so.
@@ -1358,7 +1477,9 @@ impl AreaBattlePause {
                 return Err("invalid battle aftermath in checkpoint".into());
             }
             state.battle_round = aftermath;
-        } else if state.battle.is_none() && (self.activation.is_none() || self.pending.is_none()) {
+        } else if state.battle.is_none()
+            && (self.pending.is_none() || (self.activation.is_none() && self.effect_targets.is_none()))
+        {
             return Err("missing suspended battle or card event".into());
         }
         state.selected = match self.selection {
@@ -1382,9 +1503,13 @@ impl AreaBattlePause {
             .activation
             .map(|card| card.restore(state))
             .transpose()?;
+        state.effect_targets = self.effect_targets;
+        if state.effect_targets.is_some() && self.pending.is_none() {
+            return Err("missing suspended effect event".into());
+        }
         session.pending = self
             .pending
-            .map(|pending| pending.restore(state, &session.area))
+            .map(|pending| pending.restore(state, &session.area, outer_effect))
             .transpose()?;
         let mut view = if let Some(pending) = &session.pending {
             pending
@@ -1404,7 +1529,7 @@ impl AreaBattlePause {
         } else if !self.music.is_empty() {
             view["bgm"] = json!([self.music]);
         }
-        view["can_save"] = json!(session.can_suspend_area_battle());
+        view["can_save"] = json!(session.can_suspend_area_battle(outer_effect));
         Ok((session, view))
     }
 }

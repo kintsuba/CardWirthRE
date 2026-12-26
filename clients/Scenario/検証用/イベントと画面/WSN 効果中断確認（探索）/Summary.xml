@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Summary dataVersion="4"><Property><Name>WSN 効果中断確認（探索）</Name><Author>検証</Author><StartAreaId>1</StartAreaId><Description>2人の検証用パーティーで開始してください。効果の事前・事後イベントや入れ子の効果の途中で中断し、再開してください。冒険中のHPは各5減少し、報酬は249SPです。</Description></Property></Summary>

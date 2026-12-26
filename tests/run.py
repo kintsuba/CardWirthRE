@@ -69,6 +69,7 @@ SUITES = (
     "jpdc_ordered_many",
     "jpdc_nested_order",
     "suspend_area",
+    "wsn_effect_checkpoint",
     "resume_variable_markers",
     "script_wait",
     "keyboard_progress",

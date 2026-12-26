@@ -217,11 +217,13 @@ impl EventState {
                 Some(Continuation::Children(parent)) => self.child(&parent, |_| true)?,
                 Some(Continuation::Effect(mut ignition)) => {
                     if let Some(roots) = self.resume_effect_ignition(&mut ignition, area)? {
+                        let checkpoint_source = ignition.player_event_source(&roots, self, area);
                         frame.next = Some(Continuation::Effect(ignition));
                         let depth = frame.depth + 1;
                         frames.push(Frame {
                             depth,
                             scenario_ignition: true,
+                            checkpoint_source,
                             ..Frame::entry(roots)
                         });
                     } else {

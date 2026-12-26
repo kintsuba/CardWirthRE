@@ -1675,7 +1675,8 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
 {trigger(message("変更先の成功イベント"), key=key + "○")}
 {inner_player_event}
 </Events></PlayerCardEvents></Battle>"""
-        bind = '<Bind duration="10"/>' if mode == "retargeted" else ""
+        # Keep unrelated enemy turns out of deterministic resume comparisons.
+        bind = '<Bind duration="10"/>' if mode in ("retargeted", "nested", "multi-break") else ""
         cast = f"""<CastCard><Property><Id>1</Id><Name>標的</Name><Level>1</Level>
 <Life max="12">12</Life><Status><FaceUp duration="10"/>{bind}</Status></Property></CastCard>"""
         lethal = multi or mode in ("removed", "death", "paralyzed", "escape", "no-death-event")
@@ -1730,16 +1731,19 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
         ]
         target = {} if multi else {"enemy_id": 0}
         if mode == "nested" and ignite:
-            # A pending effect-ignition callback is not an ordinary dialogue
-            # boundary. Refusal must not save or consume the pending choice.
-            missing = root / "unsupported-effect-inn.json"
-            opening, refused, still_inside = engine_requests(
-                dict(command="start", path=str(path), inn_path=str(missing), member_levels=[10]),
-                dict(command="suspend"), choose,
+            # Issue #16: even the callback of an area effect with no targets
+            # resumes from the original pending input in a fresh process.
+            saved = root / "effect-inn.json"
+            opening, stopped = engine_requests(
+                dict(command="start", path=str(path), inn_path=str(saved), member_levels=[10]),
+                dict(command="suspend"),
             )
-            assert opening["result"]["phase"] == still_inside["result"]["phase"] == "message"
-            assert not opening["result"].get("can_save") and "error" in refused
-            assert not missing.exists()
+            assert opening["result"]["can_save"] and stopped["result"]["phase"] == "suspended", (opening, stopped)
+            restored, still_inside = engine_requests(
+                dict(command="resume", inn_path=str(saved)), choose,
+            )
+            assert restored["result"]["message"] == opening["result"]["message"]
+            assert still_inside["result"]["message"] == "罠の事前イベント", still_inside
         replies = engine_requests(
             dict(command="start", path=str(path), member_levels=[10]),
             choose, choose, choose, choose,
@@ -1773,6 +1777,56 @@ successrate="-5" ignite="True"><Motions>{motion}</Motions><KeyCodes>{key}</KeyCo
         if mode == "retargeted":
             assert "bind_turns" not in replies[4]["result"]["skill_members"][0]
             assert final["skill_members"][0]["bind_turns"] > 0
+
+        if ignite and mode in ("nested", "multi-victory", "multi-break"):
+            # An active card has its own target stack and charge. Check every
+            # callback, including nested effect callbacks and effect break,
+            # across process restarts without using an actual player inn.
+            saved = root / f"effect-card-{mode}.json"
+            def commands_with_debug(*commands):
+                return [reply["result"] for reply in engine_requests(
+                    *(dict(numeric_display="debug", **command) for command in commands))]
+            baseline_start = [
+                dict(command="start", path=str(path), member_levels=[10]),
+                choose, choose, choose, choose,
+                dict(command="set_battle_action", member_slot=0, hand_index=1, **target),
+                dict(command="start_battle_round"),
+            ]
+            observed = commands_with_debug(*baseline_start, *([choose]*len(expected)))
+            with_inn = [dict(baseline_start[0], inn_path=str(saved)), *baseline_start[1:]]
+            paused, stopped = commands_with_debug(*with_inn, dict(command="suspend"))[-2:]
+            assert paused["message"] == expected[0] and stopped["phase"] == "suspended"
+            def health(view):
+                return (
+                    [(m.get("card_status",{}).get("hp"),m.get("card_status",{}).get("max_hp"))
+                        for m in view.get("members",[])],
+                    [(e.get("debug_details",{}).get("hp",e.get("hp")),
+                      e.get("debug_details",{}).get("max_hp",e.get("max_hp")))
+                        for e in (view.get("battle") or {}).get("enemies",[])],
+                )
+            def uses(view):
+                return [[(item["name"], item.get("remaining_uses")) for item in member.get("items",[])]
+                        for member in view.get("members",[])]
+            pauses = 0
+            for index, text in enumerate(expected):
+                checkpoint = json.loads(saved.read_bytes())["next_checkpoint"]
+                pauses += checkpoint["version"] == 5
+                commands = [dict(command="resume", inn_path=str(saved)),
+                            dict(command="numeric_snapshot"), choose]
+                if index+1 < len(expected):
+                    commands.append(dict(command="suspend"))
+                restored, numeric, after, *more = commands_with_debug(*commands)
+                before = observed[len(baseline_start)-1+index]
+                assert restored["message"] == text and restored["can_save"], (mode,text,restored)
+                assert health(numeric) == health(before), (mode,text,health(numeric),health(before))
+                assert uses(numeric) == uses(before), (mode,text,uses(numeric),uses(before))
+                following = observed[len(baseline_start)+index]
+                assert after.get("message") == following.get("message"), (mode,text,after,following)
+                assert health(after) == health(following), (mode,text,health(after),health(following))
+                assert uses(after) == uses(following), (mode,text,uses(after),uses(following))
+                if more: assert more[0]["phase"] == "suspended", more
+            assert pauses >= 2, (mode,pauses)
+            print("card effect resume", mode, pauses, "effect pauses", flush=True)
 
 
 def check_cast_grant(root):

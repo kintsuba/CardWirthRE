@@ -18,6 +18,7 @@ const LEGACY_WSN_VERSION: u32 = 1;
 const VERSION: u32 = 2;
 const CAPTURE_VERSION: u32 = 3;
 const ORDERED_CAPTURE_VERSION: u32 = 4;
+const EFFECT_CONTINUATION_VERSION: u32 = 5;
 
 #[derive(Deserialize, Serialize)]
 struct SkillUses {
@@ -108,7 +109,9 @@ pub(crate) fn can_save(session: &AreaSession) -> bool {
         && !session.is_skin_system()
         && session.inn.is_some()
         && if let Some(battle) = &session.battle {
-            session.conversation.pending_effect().is_none() && battle.can_suspend_area_battle()
+            let outer_effect = session.conversation.pending_effect();
+            (outer_effect.is_none() || session.conversation.can_checkpoint_effect())
+                && battle.can_suspend_area_battle(outer_effect)
         } else {
             session.scene.flags.is_ok()
                 && session.scene.steps.is_ok()
@@ -147,11 +150,13 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         || session.summary_path.clone(),
         |files| files.path().to_owned(),
     );
+    let outer_effect = session.conversation.pending_effect();
     let battle = session
         .battle
         .as_ref()
-        .map(AreaBattlePause::capture)
+        .map(|runtime| AreaBattlePause::capture(runtime, outer_effect))
         .transpose()?;
+    let effect_continuation = battle.as_ref().is_some_and(AreaBattlePause::has_effects);
     let source_revision = battle
         .as_ref()
         .map(|_| battle_source_revision(&path, scene.wsn_files.is_some()))
@@ -164,7 +169,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
             "classic"
         }
         .into(),
-        version: if captures
+        version: if effect_continuation {
+            EFFECT_CONTINUATION_VERSION
+        } else if captures
             .as_ref()
             .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
         {
@@ -212,7 +219,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         variants: scene.wsn_variables.clone(),
         music: session.music.clone(),
         wsn_music: scene.wsn_files.as_ref().map(|_| scene.wsn_music.clone()),
-        conversation: if battle.is_none() {
+        conversation: if outer_effect.is_some() {
+            Some(session.conversation.checkpoint_effect()?)
+        } else if battle.is_none() {
             session.conversation.checkpoint()?
         } else {
             None
@@ -233,17 +242,30 @@ fn validate_version(value: &Value) -> Result<(), String> {
     let format = format(value);
     let version = value["version"].as_u64();
     if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
-        && !(format == Format::Wsn && version == Some(u64::from(LEGACY_WSN_VERSION)))
+        && !(format == Format::Wsn && matches!(version, Some(v) if v == u64::from(LEGACY_WSN_VERSION) || v == u64::from(EFFECT_CONTINUATION_VERSION)))
     {
         return Err("unsupported area checkpoint version".into());
     }
     Ok(())
 }
 
+fn validate_effect_version(saved: &Checkpoint) -> Result<(), String> {
+    let has_effects = saved.battle.as_ref().is_some_and(AreaBattlePause::has_effects);
+    let outer = saved.conversation.as_ref().is_some_and(event::ConversationPause::is_effect);
+    if has_effects != (saved.version == EFFECT_CONTINUATION_VERSION)
+        || (outer && !has_effects)
+        || (saved.battle.is_some() && saved.conversation.is_some() && !outer)
+    {
+        return Err("invalid area effect checkpoint version or source".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn inspect_checkpoint(value: &Value) -> Result<(), String> {
     validate_version(value)?;
-    serde_json::from_value::<Checkpoint>(value.clone())
-        .map(|_| ()).map_err(|error| format!("invalid area checkpoint: {error}"))
+    let saved = serde_json::from_value::<Checkpoint>(value.clone())
+        .map_err(|error| format!("invalid area checkpoint: {error}"))?;
+    validate_effect_version(&saved)
 }
 
 pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSession, Value), String> {
@@ -254,6 +276,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     let format = format(value);
     let mut saved: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid area checkpoint: {error}"))?;
+    validate_effect_version(&saved)?;
     saved.inn_state.pin_skin_revision()?;
     if saved.remaining_scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
         return Err("invalid checkpoint scene-change count".into());
@@ -261,13 +284,14 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the checkpoint".into());
     }
-    if matches!(saved.version, CAPTURE_VERSION | ORDERED_CAPTURE_VERSION)
-        != saved.captures.is_some()
-        || (saved.version == ORDERED_CAPTURE_VERSION)
-            != saved
-                .captures
-                .as_ref()
-                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+    if saved.version != EFFECT_CONTINUATION_VERSION
+        && (matches!(saved.version, CAPTURE_VERSION | ORDERED_CAPTURE_VERSION)
+            != saved.captures.is_some()
+            || (saved.version == ORDERED_CAPTURE_VERSION)
+                != saved
+                    .captures
+                    .as_ref()
+                    .is_some_and(crate::jpdc::SavedCaptures::has_occurrences))
     {
         return Err("invalid JPDC area checkpoint version".into());
     }
@@ -411,6 +435,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
                 status: saved.status.clone(),
                 selected: saved.selection,
             },
+            conversation.pending_effect(),
         )?)
     } else {
         None

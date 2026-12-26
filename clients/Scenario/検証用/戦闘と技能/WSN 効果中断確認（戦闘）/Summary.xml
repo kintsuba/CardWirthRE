@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Summary dataVersion="4"><Property><Name>WSN 効果中断確認（戦闘）</Name><Author>検証</Author><StartAreaId>1</StartAreaId><Description>検証用パーティーで開始してください。敵2体への特殊効果の適用前・適用後や死亡時の会話で中断し、再開してください。報酬は75SPです。</Description></Property></Summary>
