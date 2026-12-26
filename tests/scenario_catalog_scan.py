@@ -28,14 +28,15 @@ class Engine:
 
 def test(base):
     root=base/'Scenario';root.mkdir();cache=base/'cache'/'catalog.sqlite3'
-    def wsn(path,title,required=''):
-        xml=f'<Summary dataVersion="4"><Property><Name>{title}</Name><Author>作者</Author><RequiredCoupons number="1">{required}</RequiredCoupons><StartAreaId>1</StartAreaId></Property></Summary>'
+    def wsn(path,title,required='',image=False):
+        picture='<ImagePath>poster.bmp</ImagePath>' if image else ''
+        xml=f'<Summary dataVersion="4"><Property><Name>{title}</Name><Author>作者</Author><RequiredCoupons number="1">{required}</RequiredCoupons>{picture}<StartAreaId>1</StartAreaId></Property></Summary>'
         if path.suffix=='.wsn':
             with zipfile.ZipFile(path,'w') as z:z.writestr('Summary.xml',xml)
         else:
             path.parent.mkdir(parents=True,exist_ok=True);path.write_text(xml,encoding='utf8')
         return path
-    a=wsn(root/'a'/'Summary.xml','条件付き','必要');b=wsn(root/'b.wsn','書庫');c=summary(root/'c','古典',40001,bytes(20))
+    a=wsn(root/'a'/'Summary.xml','条件付き','必要',image=True);b=wsn(root/'b.wsn','書庫');c=summary(root/'c','古典',40001,bytes(20))
     external=wsn(base/'external'/'Summary.xml','外部')
     def inn(name,coupons):
         p=base/(name+'.json');p.write_text(json.dumps(dict(format='reiwa-cardwirth-inn',version=7,name=name,party=dict(money=0,backpack=[],members=[dict(name='Member',level=1,coupons=coupons)]),gossips=[],completion_stamps=[],adventurers=[],last_adventurer_id=1),ensure_ascii=False),encoding='utf8');return p
@@ -50,6 +51,11 @@ def test(base):
         args['inn_path']=str(has);warm=e.req('scenario_scan_begin',**args);assert len(warm['scenarios'])==4,warm
         assert next(r for r in warm['scenarios'] if r['path']==str(a))['requirements_met']
         rows,delta=e.collect(warm);assert delta['parsed']==0 and delta['reused']==4,delta
+        # Artwork changes independently of Summary.xml.
+        asset=a.parent/'poster.bmp';asset.write_bytes(b'BM'+bytes(32))
+        rows,delta=e.collect(e.req('scenario_scan_begin',**args));assert delta['parsed']==1 and rows[(str(a),None)]['has_image'],(rows,delta)
+        asset.unlink()
+        rows,delta=e.collect(e.req('scenario_scan_begin',**args));assert delta['parsed']==1 and not rows[(str(a),None)]['has_image'],(rows,delta)
         # A new file, changed summary, removed source, external bookmark unchanged.
         wsn(a,'変更済み','必要');b.unlink();d=wsn(root/'d'/'Summary.xml','追加')
         rows,delta=e.collect(e.req('scenario_scan_begin',**args));assert len(rows)==4 and delta['parsed']==2 and delta['reused']==2,(rows,delta)
