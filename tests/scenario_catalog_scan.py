@@ -56,7 +56,8 @@ def test(base):
         assert rows[(str(a),None)]['title']=='変更済み' and (str(b),None) not in rows and (str(d),None) in rows
         # Force rescan of identical size and timestamps.
         m=a.stat();wsn(a,'更新済み','必要');assert a.stat().st_size==m.st_size;os.utime(a,ns=(m.st_atime_ns,m.st_mtime_ns))
-        rows,delta=e.collect(e.req('scenario_scan_begin',force=True,**args));assert delta['parsed']==4 and rows[(str(a),None)]['title']=='更新済み'
+        rows,delta=e.collect(e.req('scenario_scan_begin',changed_paths=[str(a)],**args));assert delta['parsed']==1 and rows[(str(a),None)]['title']=='更新済み'
+        rows,delta=e.collect(e.req('scenario_scan_begin',force=True,**args));assert delta['parsed']==4
         begin=e.req('scenario_scan_begin',**args);assert e.req('scenario_scan_cancel',scan_id=begin['scan_id'])['cancelled']
         rows,delta=e.collect(e.req('scenario_scan_begin',**args));assert len(rows)==4 and delta['parsed']==0
     damaged=base/'damaged.sqlite3';damaged.write_bytes(b'not a database')

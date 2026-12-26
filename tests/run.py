@@ -39,6 +39,7 @@ SUITES = (
     "scenario_catalog",
     "scenario_catalog_scan",
     "archive_runtime",
+    "catalogue_archives",
     "wsn_scenario",
     "wsn_event_budget",
     "event_limits",

@@ -8,6 +8,7 @@ import zipfile
 from scenario_import import request, result, inspect, install, zip_fixture, cab_fixture, lzh_fixture
 from coupon_roundtrip import write_classic_area, write_summary
 from dialogue import message
+from scenario_import_7z import fixture as sevenz_fixture
 
 
 def copy(path, destination, preview):
@@ -40,7 +41,9 @@ def run(root):
     cab_fixture(cab, contents)
     lzh_fixture(lzh, contents)
     lzh_fixture(lha, contents, compressed=True)
-    for path in [zip_path, native, cab, lzh, lha]:
+    sevenz = directory / "collection.7z"
+    sevenz_fixture(sevenz, list(contents.items()))
+    for path in [zip_path, native, cab, lzh, lha, sevenz]:
         before = {file.name for file in library.iterdir()}
         original = sha(path)
         preview = result(inspect(path))
