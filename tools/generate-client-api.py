@@ -66,8 +66,8 @@ ARRAY = {"type":"array"}
 SLOT = {"type":"integer","minimum":1,"maximum":100}
 PROPS = {
     **{k:STR for k in "path inn_path source_path destination_path destination_directory destination name source_revision revision edit_id skin_id kind source rgba_b64".split()},
-    **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot party_index money initial_shared_money".split()},
-    **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire".split()},
+    **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot party_index money initial_shared_money".split()},
+    **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force".split()},
     "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
     "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},
@@ -86,6 +86,9 @@ RESULTS = {
     "inn_preflight":{"required":["compatible","inn_format","save_version","max_read_version","revision","checkpoint","editing"],
                      "properties":{"compatible":{"const":True},"inn_format":STR,"save_version":UINT,"max_read_version":UINT,"revision":STR,"checkpoint":{"type":["object","null"]},"editing":BOOL,"snapshot":OBJ}},
     "list":{"required":["scenarios"],"properties":{"scenarios":{"type":"array","items":OBJ}}},
+    "scenario_scan_begin":{"required":["scan_id","scenarios","complete"],"properties":{"scan_id":UINT,"scenarios":ARRAY,"complete":BOOL}},
+    "scenario_scan_poll":{"required":["scan_id","upsert","remove","processed","parsed","reused","errors","complete"],"properties":{"scan_id":UINT,"upsert":ARRAY,"remove":ARRAY,"processed":UINT,"parsed":UINT,"reused":UINT,"errors":ARRAY,"complete":BOOL}},
+    "scenario_scan_cancel":{"required":["scan_id","cancelled"],"properties":{"scan_id":UINT,"cancelled":BOOL}},
     "scenario_image":{"required":["image"],"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}}}},
     "scenario_material":{"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}},"data_base64":STR,"file_path":STR,"extension":STR}},
     "inn_get":{"required":["name","members","revision","has_checkpoint"],"properties":{"name":STR,"members":ARRAY,"revision":STR,"has_checkpoint":BOOL}},

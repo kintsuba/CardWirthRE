@@ -37,6 +37,7 @@ SUITES = (
     "card_visual_cues",
     "next_empty_effect",
     "scenario_catalog",
+    "scenario_catalog_scan",
     "wsn_scenario",
     "wsn_event_budget",
     "event_limits",

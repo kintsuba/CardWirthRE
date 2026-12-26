@@ -16,6 +16,7 @@ mod material;
 mod jptx;
 mod scenario;
 mod scenario_import;
+mod scenario_catalog;
 mod scenario_runtime;
 mod script_wait;
 mod skill;
@@ -1500,7 +1501,7 @@ fn dispatch(
             });
         }
         if departure.is_none() && req.get("edit_id").is_some() {
-            req["inn_path"] = json!(inn::edit::route(if command == "list" { "inn_get" } else { command }, &req)?);
+            req["inn_path"] = json!(inn::edit::route(if matches!(command, "list" | "scenario_scan_begin") { "inn_get" } else { command }, &req)?);
         }
     }
     // Only active adventure requests inherit that adventure's root. An
@@ -1567,6 +1568,17 @@ fn dispatch(
             *session = None;
             Ok(result)
         }
+        Some("scenario_scan_begin") => {
+            let inn = req.get("inn_path").map(|v| {
+                let path = v.as_str().filter(|s| !s.is_empty()).ok_or("invalid inn_path")?;
+                let (inn, state) = inn::Inn::open(Path::new(path), None)?;
+                if !inn.exists() { return Err("inn does not exist".to_owned()); }
+                Ok(state)
+            }).transpose()?;
+            scenario_catalog::begin(&req, inn.as_ref())
+        },
+        Some("scenario_scan_poll") => scenario_catalog::poll(&req),
+        Some("scenario_scan_cancel") => scenario_catalog::cancel(&req),
         Some("list") => {
             let directory = req.get("directory").map(|v| v.as_str().map(Path::new)
                 .ok_or("invalid directory")).transpose()?;

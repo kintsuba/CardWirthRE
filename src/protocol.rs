@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 pub(crate) const VERSION: u64 = 1;
 const CAPABILITIES: &[&str] = &[
-    "visual_playback", "yield_waits", "capture_stage",
+    "visual_playback", "yield_waits", "capture_stage", "scenario_catalog",
     "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint", "effect_booster_live_overlay", "effect_booster_screen_overlay", "numeric_display",
 ];
 

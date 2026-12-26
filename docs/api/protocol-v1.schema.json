@@ -2565,6 +2565,209 @@
         }
       }
     },
+    "request_scenario_scan_begin": {
+      "type": "object",
+      "description": "貼紙のキャッシュ済み一覧を返し、差分走査を開始します。",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_scan_begin"
+        },
+        "additional_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "directory": {
+          "type": "string"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true,
+      "anyOf": [
+        {
+          "required": [
+            "directory"
+          ]
+        },
+        {
+          "required": [
+            "additional_paths"
+          ]
+        }
+      ]
+    },
+    "result_scenario_scan_begin": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "scan_id",
+        "scenarios",
+        "complete"
+      ],
+      "properties": {
+        "scan_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scenarios": {
+          "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      }
+    },
+    "request_scenario_scan_poll": {
+      "type": "object",
+      "description": "走査IDの準備済みの差分、進捗と完了状態を返します。",
+      "required": [
+        "version",
+        "command",
+        "scan_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_scan_poll"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "scan_id": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_scan_poll": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "scan_id",
+        "upsert",
+        "remove",
+        "processed",
+        "parsed",
+        "reused",
+        "errors",
+        "complete"
+      ],
+      "properties": {
+        "scan_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "upsert": {
+          "type": "array"
+        },
+        "remove": {
+          "type": "array"
+        },
+        "processed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parsed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "errors": {
+          "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      }
+    },
+    "request_scenario_scan_cancel": {
+      "type": "object",
+      "description": "走査を中止します。",
+      "required": [
+        "version",
+        "command",
+        "scan_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_scan_cancel"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "scan_id": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_scan_cancel": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "scan_id",
+        "cancelled"
+      ],
+      "properties": {
+        "scan_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelled": {
+          "type": "boolean"
+        }
+      }
+    },
     "request_numeric_snapshot": {
       "type": "object",
       "description": "冒険中の数値表示に使用する情報を取得します。",
@@ -3631,6 +3834,15 @@
         },
         {
           "$ref": "#/$defs/request_list"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_scan_begin"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_scan_poll"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_scan_cancel"
         },
         {
           "$ref": "#/$defs/request_numeric_snapshot"

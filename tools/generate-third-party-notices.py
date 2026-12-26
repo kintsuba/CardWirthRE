@@ -50,7 +50,7 @@ def collect():
                 "(MIT OR Apache-2.0) AND Unicode-3.0": "MIT AND Unicode-3.0",
             }.get(expression, "MIT")
             choices = ("LICENSE-MIT", "LICENSE-MIT.md", "license-mit", "LICENSE", "LICENSE.txt")
-        elif expression in {"Apache-2.0", "ICU"}:
+        elif expression in {"Apache-2.0", "ICU", "Zlib"}:
             selected = expression
             choices = (p["license_file"] or "LICENSE",)
         else:
@@ -71,6 +71,12 @@ def collect():
         )
         files = dict.fromkeys((primary, *SUPPLEMENT.get(name, ()), *supplemental))
         out.extend(("=" * 72, f"{name} {version} | {expression}", f"Selected terms: {selected}", ""))
+        if name == "libsqlite3-sys":
+            header = (source / "sqlite3/sqlite3.h").read_text(encoding="utf8")
+            disclaimer = header.split("*************************************************************************", 1)[0]
+            assert "disclaims copyright" in disclaimer
+            out.extend(("Bundled SQLite C library: SQLite 3.x, public domain (see https://sqlite.org/copyright.html).",
+                        "--- sqlite3/sqlite3.h: copyright disclaimer ---", disclaimer.rstrip(), ""))
         for item in files:
             out.extend((f"--- {item} ---", (source / item).read_text(encoding="utf-8").rstrip("\n"), ""))
     return "\n".join(out).encode("utf-8")

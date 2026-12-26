@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 76 commands.
+プロトコル v1 / 79 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -801,6 +801,49 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 
 ```json
 {"version":1,"command":"list","directory":"Scenario"}
+```
+
+## scenario_scan_begin
+
+貼紙のキャッシュ済み一覧を返し、差分走査を開始します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 貼紙を開く時または再検査時
+- データへの影響: 再生成可能なキャッシュの更新
+- 必須: なし
+- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `force`
+- いずれかの組み合わせが必要: `directory` / `additional_paths`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_scan_begin)
+
+```json
+{"version":1,"command":"scenario_scan_begin","directory":"C:/Scenario","inn_path":"C:/Inns/inn.json","force":false}
+```
+
+## scenario_scan_poll
+
+走査IDの準備済みの差分、進捗と完了状態を返します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 走査中
+- データへの影響: 読み取り専用
+- 必須: `scan_id`
+- 任意（条件によって必要）: なし
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_scan_poll)
+
+```json
+{"version":1,"command":"scenario_scan_poll","scan_id":1}
+```
+
+## scenario_scan_cancel
+
+走査を中止します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 貼紙を閉じる時
+- データへの影響: 走査のみ中止
+- 必須: `scan_id`
+- 任意（条件によって必要）: なし
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_scan_cancel)
+
+```json
+{"version":1,"command":"scenario_scan_cancel","scan_id":1}
 ```
 
 ## numeric_snapshot

@@ -1,0 +1,659 @@
+use crate::{error_code, inn, scenario, scenario_import, wsn};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc, Arc,
+};
+use std::time::{Duration, UNIX_EPOCH};
+
+// Bump whenever Summary catalogue parsing or the cached fields change.
+const PARSER: u32 = 1;
+const MAX_SOURCES: usize = 20_000;
+const BATCH: usize = 32;
+const CACHE_BYTES: usize = 256 * 1024 * 1024;
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+thread_local! { static ACTIVE: RefCell<Option<Scan>> = const { RefCell::new(None) }; }
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct Poster {
+    title: String,
+    author: String,
+    description: String,
+    level_range: Option<(u32, u32)>,
+    has_image: bool,
+    skin_type: Option<String>,
+    skin_name: Option<String>,
+    required_coupons: Vec<String>,
+    required_coupon_count: i32,
+    start_area: i32,
+    format: String,
+}
+impl From<scenario::Summary> for Poster {
+    fn from(s: scenario::Summary) -> Self {
+        Self {
+            title: s.title,
+            author: s.author,
+            description: s.description,
+            level_range: s.level_range,
+            has_image: s.has_image,
+            skin_type: s.skin_type,
+            skin_name: s.skin_name,
+            required_coupons: s.required_coupons,
+            required_coupon_count: s.required_coupon_count,
+            start_area: s.start_area,
+            format: s.format.label().into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct Work {
+    member: Option<String>,
+    revision: Option<String>,
+    poster: Result<Poster, String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+struct CachedFile {
+    stamp: String,
+    works: Vec<Work>,
+}
+#[derive(Clone)]
+struct Party {
+    skin: Option<String>,
+    coupons: HashSet<String>,
+}
+impl From<&inn::InnState> for Party {
+    fn from(s: &inn::InnState) -> Self {
+        Self {
+            skin: s.skin.as_ref().map(|skin| skin.world.clone()),
+            coupons: s
+                .party
+                .members
+                .iter()
+                .flatten()
+                .flat_map(|m| m.coupons.keys().cloned())
+                .collect(),
+        }
+    }
+}
+fn row(path: &str, work: &Work, party: Option<&Party>) -> Value {
+    let mut result = json!({"path":path});
+    if let Some(member) = &work.member {
+        result["archive_member"] = json!(member);
+    }
+    if let Some(revision) = &work.revision {
+        result["archive_revision"] = json!(revision);
+    }
+    match &work.poster {
+        Ok(p) => {
+            let (min, max) = p.level_range.unzip();
+            result["title"] = json!(p.title);
+            result["author"] = json!(p.author);
+            result["description"] = json!(p.description);
+            result["format"] = json!(p.format);
+            result["level_min"] = json!(min);
+            result["level_max"] = json!(max);
+            result["has_image"] = json!(p.has_image);
+            result["start_area"] = json!(p.start_area);
+            if let Some(kind) = &p.skin_type {
+                result["skin_type"] = json!(kind);
+            }
+            if let Some(name) = &p.skin_name {
+                result["skin_name"] = json!(name);
+            }
+            if let Some(party) = party {
+                let type_matches = match (&p.skin_type, &party.skin) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                };
+                if p.skin_type.is_some() {
+                    result["skin_type_matches"] = json!(type_matches);
+                }
+                let requires = !p.required_coupons.is_empty() && p.required_coupon_count > 0;
+                result["requires_coupons"] = json!(requires);
+                result["requirements_met"] = json!(
+                    type_matches
+                        && (!requires
+                            || p.required_coupons
+                                .iter()
+                                .filter(|c| party.coupons.contains(*c))
+                                .count()
+                                >= p.required_coupon_count as usize)
+                );
+            }
+        }
+        Err(e) => error_code::attach(&mut result, e),
+    }
+    result
+}
+fn identity(path: &str, work: &Work) -> Value {
+    let mut value = json!({"path":path});
+    if let Some(member) = &work.member {
+        value["archive_member"] = json!(member);
+    }
+    value
+}
+fn cache_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("CARDWIRTHRE_CATALOG_CACHE") {
+        return Some(p.into());
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|p| {
+                p.join("CardWirth REIWA")
+                    .join("Cache")
+                    .join("scenario-catalog-v1.sqlite3")
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|p| p.join(".cache"))
+            })
+            .map(|p| p.join("CardWirthRE").join("scenario-catalog-v1.sqlite3"))
+    }
+}
+struct Store(Connection);
+impl Store {
+    fn open_path(path: &Path) -> rusqlite::Result<Self> {
+        let db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_millis(100))?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA trusted_schema=OFF;
+            CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY, stamp TEXT NOT NULL, works TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS root_members (root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(root,path));")?;
+        let page_size: u64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        db.pragma_update(
+            None,
+            "max_page_count",
+            (CACHE_BYTES as u64 / page_size.max(1)).max(1024),
+        )?;
+        Ok(Self(db))
+    }
+    fn open() -> Option<Self> {
+        let path = cache_path()?;
+        fs::create_dir_all(path.parent()?).ok()?;
+        match Self::open_path(&path) {
+            Ok(store) => Some(store),
+            Err(rusqlite::Error::SqliteFailure(code, _))
+                if matches!(
+                    code.code,
+                    rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
+                ) =>
+            {
+                // Preserve damaged data for inspection; never touch the inn or user library.
+                // Refuse replacement if sidecars exist (another process may have it open).
+                if ["-wal", "-shm"]
+                    .iter()
+                    .any(|suffix| PathBuf::from(format!("{}{suffix}", path.display())).exists())
+                {
+                    return None;
+                }
+                let suffix = std::time::SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()?
+                    .as_nanos();
+                fs::rename(&path, path.with_extension(format!("corrupt-{suffix}"))).ok()?;
+                Self::open_path(&path).ok()
+            }
+            Err(_) => None,
+        }
+    }
+    fn get(&self, path: &str) -> Option<CachedFile> {
+        self.0
+            .query_row(
+                "SELECT stamp,works FROM sources WHERE path=?1",
+                [path],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|(stamp, works)| {
+                Some(CachedFile {
+                    stamp,
+                    works: serde_json::from_str(&works).ok()?,
+                })
+            })
+            .filter(|f| f.stamp.starts_with(&format!("{PARSER}:")))
+    }
+    fn snapshot(&self, root: Option<&str>, additional: &[String]) -> HashMap<String, CachedFile> {
+        let mut result = HashMap::new();
+        if let Some(root) = root {
+            if let Ok(mut stmt)=self.0.prepare("SELECT s.path,s.stamp,s.works FROM root_members r JOIN sources s ON r.path=s.path WHERE r.root=?1 LIMIT ?2"){
+                if let Ok(rows)=stmt.query_map(params![root,MAX_SOURCES as i64],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))){
+                    for (path,stamp,works) in rows.flatten(){
+                        if !stamp.starts_with(&format!("{PARSER}:")){continue;}
+                        if let Ok(works)=serde_json::from_str(&works){result.insert(path,CachedFile{stamp,works});}
+                    }
+                }
+            }
+        }
+        for path in additional.iter().take(MAX_SOURCES) {
+            if !result.contains_key(path) {
+                if let Some(cached) = self.get(path) {
+                    result.insert(path.clone(), cached);
+                }
+            }
+        }
+        result
+    }
+    fn invalidate(&self, path: &str) {
+        let _ = self.0.execute("DELETE FROM sources WHERE path=?1", [path]);
+    }
+    fn save(&self, path: &str, file: &CachedFile) {
+        if let Ok(works) = serde_json::to_string(&file.works) {
+            let _=self.0.execute("INSERT INTO sources(path,stamp,works) VALUES(?1,?2,?3) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,works=excluded.works",params![path,file.stamp,works]);
+        }
+    }
+    fn finish(&mut self, root: &str, paths: &HashSet<String>) -> rusqlite::Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("DELETE FROM root_members WHERE root=?1", [root])?;
+        {
+            let mut stmt = tx.prepare("INSERT INTO root_members(root,path) VALUES(?1,?2)")?;
+            for path in paths {
+                stmt.execute(params![root, path])?;
+            }
+        }
+        // External bookmarks and partial scans can reuse their source metadata even
+        // without a root membership; the cache page cap bounds retained storage.
+        tx.commit()
+    }
+}
+fn absolute(path: &str) -> Result<String, String> {
+    std::path::absolute(path)
+        .map_err(|e| e.to_string())
+        .and_then(|p| {
+            p.into_os_string()
+                .into_string()
+                .map_err(|_| "invalid Unicode path".into())
+        })
+}
+fn is_source(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("summary.wsm"))
+        || wsn::is_path(path)
+}
+fn reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+fn stamp(path: &Path) -> Result<String, String> {
+    let m = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !m.is_file() || reparse(&m) {
+        return Err("not an ordinary scenario file".into());
+    }
+    let time = m.modified().map_err(|e| e.to_string())?;
+    let modified = match time.duration_since(UNIX_EPOCH) {
+        Ok(t) => t.as_nanos().to_string(),
+        Err(e) => format!("-{}", e.duration().as_nanos()),
+    };
+    Ok(format!("{PARSER}:{}:{modified}", m.len()))
+}
+fn parse(path: &Path) -> Vec<Work> {
+    vec![Work {
+        member: None,
+        revision: None,
+        poster: scenario::inspect(path).map(Poster::from),
+    }]
+}
+#[derive(Default)]
+struct Delta {
+    upsert: Vec<Value>,
+    remove: Vec<Value>,
+    processed: usize,
+    parsed: usize,
+    reused: usize,
+    errors: Vec<String>,
+    complete: bool,
+}
+impl Delta {
+    fn append(&mut self, other: Delta) {
+        self.upsert.extend(other.upsert);
+        self.remove.extend(other.remove);
+        self.errors.extend(other.errors);
+        self.processed = other.processed;
+        self.parsed = other.parsed;
+        self.reused = other.reused;
+        self.complete = other.complete;
+    }
+}
+struct Scan {
+    id: u64,
+    cancel: Arc<AtomicBool>,
+    receiver: mpsc::Receiver<Delta>,
+    progress: Delta,
+}
+impl Drop for Scan {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+struct Walker {
+    cancel: Arc<AtomicBool>,
+    tx: mpsc::Sender<Delta>,
+    store: Option<Store>,
+    party: Option<Party>,
+    force: bool,
+    warm: HashMap<String, CachedFile>,
+    seen: HashSet<String>,
+    roots: HashSet<String>,
+    batch: Delta,
+}
+impl Walker {
+    fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+    fn publish(&mut self, complete: bool) -> bool {
+        self.batch.complete = complete;
+        let next = Delta {
+            processed: self.batch.processed,
+            parsed: self.batch.parsed,
+            reused: self.batch.reused,
+            ..Delta::default()
+        };
+        self.tx
+            .send(std::mem::replace(&mut self.batch, next))
+            .is_ok()
+    }
+    fn error(&mut self, path: &Path, e: impl std::fmt::Display) {
+        if self.batch.errors.len() < 16 {
+            self.batch.errors.push(format!("{}: {e}", path.display()));
+        }
+    }
+    fn source(&mut self, path: PathBuf, root: bool) {
+        if self.stopped() || !is_source(&path) {
+            return;
+        }
+        let Some(key) = path.to_str().map(str::to_owned) else {
+            self.error(&path, "invalid Unicode path");
+            return;
+        };
+        if root {
+            self.roots.insert(key.clone());
+        }
+        if !self.seen.insert(key.clone()) {
+            return;
+        }
+        let old = self.warm.remove(&key);
+        let stamp = match stamp(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.error(&path, e);
+                if !path.exists() {
+                    if let Some(s) = &self.store {
+                        s.invalidate(&key);
+                    }
+                    if let Some(old) = old {
+                        self.batch
+                            .remove
+                            .extend(old.works.iter().map(|w| identity(&key, w)));
+                    }
+                }
+                return;
+            }
+        };
+        let existing = if self.force {
+            None
+        } else {
+            old.clone()
+                .or_else(|| self.store.as_ref().and_then(|s| s.get(&key)))
+        };
+        let file = if let Some(f) = existing.filter(|f| f.stamp == stamp) {
+            self.batch.reused += 1;
+            f
+        } else {
+            let works = parse(&path);
+            self.batch.parsed += 1;
+            // Do not publish a partially copied source or persist its errors.
+            if stamp
+                != match crate::scenario_catalog::stamp(&path) {
+                    Ok(s) => s,
+                    Err(_) => String::new(),
+                }
+            {
+                self.error(&path, "scenario changed during scan; retry");
+                return;
+            }
+            let f = CachedFile { stamp, works };
+            if let Some(s) = &self.store {
+                if f.works.iter().all(|w| w.poster.is_ok()) {
+                    s.save(&key, &f);
+                } else {
+                    s.invalidate(&key);
+                }
+            }
+            f
+        };
+        if let Some(old) = old.as_ref() {
+            for w in &old.works {
+                if !file.works.iter().any(|a| a.member == w.member) {
+                    self.batch.remove.push(identity(&key, w));
+                }
+            }
+        }
+        if old.as_ref() != Some(&file) {
+            self.batch
+                .upsert
+                .extend(file.works.iter().map(|w| row(&key, w, self.party.as_ref())));
+        }
+        self.batch.processed += 1;
+        if self.batch.processed % BATCH == 0 {
+            self.publish(false);
+        }
+    }
+    fn run(mut self, root: Option<String>, additional: Vec<String>) {
+        let mut successful = true;
+        let mut directories = 0usize;
+        // Traverse and parse incrementally: a cold scan can publish before the
+        // last directory is enumerated. Never follow a directory reparse point.
+        let mut pending = root.iter().map(PathBuf::from).collect::<Vec<_>>();
+        while let Some(dir) = pending.pop() {
+            if self.stopped() {
+                return;
+            }
+            directories += 1;
+            if directories > 50_000 {
+                successful = false;
+                self.error(&dir, "scenario catalogue directory limit reached");
+                break;
+            }
+            match fs::symlink_metadata(&dir) {
+                Ok(m) if m.is_dir() && !reparse(&m) => {}
+                Ok(_) => {
+                    successful = false;
+                    self.error(&dir, "not an ordinary directory");
+                    continue;
+                }
+                Err(e) => {
+                    successful = false;
+                    self.error(&dir, e);
+                    continue;
+                }
+            }
+            let entries = match fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(e) => {
+                    successful = false;
+                    self.error(&dir, e);
+                    continue;
+                }
+            };
+            for item in entries {
+                if self.stopped() {
+                    return;
+                }
+                if self.seen.len() >= MAX_SOURCES {
+                    successful = false;
+                    self.error(&dir, "scenario catalogue source limit reached");
+                    break;
+                }
+                let item = match item {
+                    Ok(i) => i,
+                    Err(e) => {
+                        successful = false;
+                        self.error(&dir, e);
+                        continue;
+                    }
+                };
+                let path = item.path();
+                let kind = match item.file_type() {
+                    Ok(k) => k,
+                    Err(e) => {
+                        successful = false;
+                        self.error(&path, e);
+                        continue;
+                    }
+                };
+                if kind.is_symlink() {
+                    continue;
+                }
+                if kind.is_dir() {
+                    if !scenario_import::is_stage_name(&item.file_name()) {
+                        pending.push(path);
+                    }
+                } else if kind.is_file() && is_source(&path) {
+                    self.source(path, true);
+                }
+            }
+            if self.seen.len() >= MAX_SOURCES {
+                break;
+            }
+        }
+        for path in additional {
+            if self.stopped() {
+                return;
+            }
+            if self.seen.len() >= MAX_SOURCES {
+                successful = false;
+                break;
+            }
+            self.source(path.into(), false);
+        }
+        if self.stopped() {
+            return;
+        }
+        if successful {
+            for (path, record) in &self.warm {
+                self.batch
+                    .remove
+                    .extend(record.works.iter().map(|w| identity(path, w)));
+            }
+            if let (Some(store), Some(root)) = (self.store.as_mut(), root.as_deref()) {
+                if let Err(e) = store.finish(root, &self.roots) {
+                    self.batch
+                        .errors
+                        .push(format!("catalogue cache update failed: {e}"));
+                }
+            }
+        }
+        self.publish(true);
+    }
+}
+fn get_id(req: &Value) -> Result<u64, String> {
+    req["scan_id"]
+        .as_u64()
+        .ok_or_else(|| "missing scan_id".into())
+}
+pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, String> {
+    let root = req
+        .get("directory")
+        .map(|v| {
+            v.as_str()
+                .ok_or("invalid directory".into())
+                .and_then(absolute)
+        })
+        .transpose()?;
+    let paths: Vec<String> = req
+        .get("additional_paths")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|_| "additional_paths must be an array of paths")?
+        .unwrap_or_default();
+    if root.is_none() && req.get("additional_paths").is_none() {
+        return Err("missing directory".into());
+    }
+    if paths.len() > MAX_SOURCES {
+        return Err("too many additional paths".into());
+    }
+    let additional = paths
+        .iter()
+        .map(|p| absolute(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    ACTIVE.with_borrow_mut(|active| *active = None);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let force = req["force"] == true;
+    let store = Store::open();
+    let party = inn.map(Party::from);
+    let warm = store
+        .as_ref()
+        .map(|s| s.snapshot(root.as_deref(), &additional))
+        .unwrap_or_default();
+    let scenarios = warm
+        .iter()
+        .flat_map(|(path, f)| f.works.iter().map(|w| row(path, w, party.as_ref())))
+        .collect::<Vec<_>>();
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker = Walker {
+        cancel: cancel.clone(),
+        tx,
+        store,
+        party,
+        force,
+        warm,
+        seen: HashSet::new(),
+        roots: HashSet::new(),
+        batch: Delta::default(),
+    };
+    std::thread::Builder::new()
+        .name("scenario-catalogue".into())
+        .stack_size(4 * 1024 * 1024)
+        .spawn(move || worker.run(root, additional))
+        .map_err(|e| e.to_string())?;
+    ACTIVE.with_borrow_mut(|a| {
+        *a = Some(Scan {
+            id,
+            cancel,
+            receiver: rx,
+            progress: Delta::default(),
+        })
+    });
+    Ok(json!({"scan_id":id,"scenarios":scenarios,"complete":false}))
+}
+pub(crate) fn poll(req: &Value) -> Result<Value, String> {
+    let id = get_id(req)?;
+    ACTIVE.with_borrow_mut(|active|{
+    let scan=active.as_mut().filter(|s|s.id==id).ok_or("unknown scenario scan")?;
+    let mut delta=Delta{processed:scan.progress.processed,parsed:scan.progress.parsed,reused:scan.progress.reused,complete:scan.progress.complete,..Delta::default()};
+    for _ in 0..8{match scan.receiver.try_recv(){Ok(next)=>delta.append(next),Err(mpsc::TryRecvError::Empty)=>break,Err(mpsc::TryRecvError::Disconnected)=>{if !delta.complete{delta.errors.push("scenario scan stopped before completion".into());delta.complete=true;}break;}}}
+    scan.progress=Delta{processed:delta.processed,parsed:delta.parsed,reused:delta.reused,complete:delta.complete,..Delta::default()};
+    Ok(json!({"scan_id":id,"upsert":delta.upsert,"remove":delta.remove,"processed":delta.processed,"parsed":delta.parsed,"reused":delta.reused,"errors":delta.errors,"complete":delta.complete}))
+})
+}
+pub(crate) fn cancel(req: &Value) -> Result<Value, String> {
+    let id = get_id(req)?;
+    ACTIVE.with_borrow_mut(|a| {
+        if a.as_ref().is_some_and(|s| s.id == id) {
+            *a = None;
+        }
+    });
+    Ok(json!({"scan_id":id,"cancelled":true}))
+}

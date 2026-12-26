@@ -820,6 +820,54 @@
       ]
     },
     {
+      "command": "scenario_scan_begin",
+      "stability": "optional",
+      "summary": "貼紙のキャッシュ済み一覧を返し、差分走査を開始します。",
+      "required": [],
+      "optional": [
+        "directory",
+        "inn_path",
+        "edit_id",
+        "additional_paths",
+        "force"
+      ],
+      "group": "シナリオ・冒険",
+      "state": "貼紙を開く時または再検査時",
+      "side_effect": "再生成可能なキャッシュの更新",
+      "alternatives": [
+        [
+          "directory"
+        ],
+        [
+          "additional_paths"
+        ]
+      ]
+    },
+    {
+      "command": "scenario_scan_poll",
+      "stability": "optional",
+      "summary": "走査IDの準備済みの差分、進捗と完了状態を返します。",
+      "required": [
+        "scan_id"
+      ],
+      "optional": [],
+      "group": "シナリオ・冒険",
+      "state": "走査中",
+      "side_effect": "読み取り専用"
+    },
+    {
+      "command": "scenario_scan_cancel",
+      "stability": "optional",
+      "summary": "走査を中止します。",
+      "required": [
+        "scan_id"
+      ],
+      "optional": [],
+      "group": "シナリオ・冒険",
+      "state": "貼紙を閉じる時",
+      "side_effect": "走査のみ中止"
+    },
+    {
       "command": "numeric_snapshot",
       "stability": "optional",
       "summary": "冒険中の数値表示に使用する情報を取得します。",

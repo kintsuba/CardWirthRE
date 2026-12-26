@@ -116,6 +116,33 @@ IWAはhelloに対応していない旧REとの接続を拒否します。通信�
 }
 ```
 
+### scenario_scan_begin
+
+接続確認の `scenario_catalog` capability を選択し、`scenario_scan_begin` / `scenario_scan_poll` / `scenario_scan_cancel` が利用可能な場合の任意機能です。`list` と同じ `directory`、`additional_paths`、`inn_path`、`edit_id` を指定します。`force: true` なら不変と見なされる作品も再解析します。`result.scenarios` は保存済みの候補（初回は空）で、必要称号は現在の宿のパーティから判定し条件の文言は返しません。以後の走査はバックグラウンドで行います。走査IDは同じプロセス内のみ有効で、新規開始は前回を中止します。走査は最大20,000実ファイル・50,000ディレクトリを処理し、再解析用SQLiteは利用者別キャッシュに保管します。環境変数 `CARDWIRTHRE_CATALOG_CACHE` はテスト時のDBパスを指定します。書き込み不可の場合はキャッシュを使わず動作します。
+
+```json
+{"version":1,"command":"scenario_scan_begin","directory":"C:/Scenario","inn_path":"C:/Inns/inn.json","force":false}
+{"version":1,"result":{"scan_id":1,"scenarios":[],"complete":false}}
+```
+
+### scenario_scan_poll
+
+`scan_id` を指定します。準備済みの差分のみを受け取り、走査完了を待ちません。`upsert` は `list` と同じ作品行、`remove` は作品を特定する `path`（書庫対応時は `archive_member` も含む）です。`processed`、`parsed`、`reused` は累計実ファイル数。`errors` は個別エラーの説明です。`complete` が true のとき走査終了。権限エラー・中断で未確認の範囲を削除しません。走査中の0件は確定結果ではありません。
+
+```json
+{"version":1,"command":"scenario_scan_poll","scan_id":1}
+{"version":1,"result":{"scan_id":1,"upsert":[],"remove":[],"processed":0,"parsed":0,"reused":0,"complete":false,"errors":[]}}
+```
+
+### scenario_scan_cancel
+
+`scan_id` の走査を中止します。未知または既に終了したIDへの中止は成功します。通信の受信途中を切断する必要はありません。
+
+```json
+{"version":1,"command":"scenario_scan_cancel","scan_id":1}
+{"version":1,"result":{"scan_id":1,"cancelled":true}}
+```
+
 ### scenario_image
 
 `path`（文字列）に `list` が返したパスを渡します。`result.image` は貼紙の挿絵を構成するバイト値（0〜255）の配列です。空の挿絵は空配列を返します。ヘッダーが壊れている場合や挿絵が2 MiBを超える場合はエラーになります。通常は `list` の `has_image` が `true` のときにだけ呼び出します。ZIP 形式の WSN では UTF-8 と CP932 で収録された画像名を読み取れます。
