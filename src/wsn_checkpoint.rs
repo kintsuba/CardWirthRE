@@ -19,6 +19,7 @@ const VERSION: u32 = 2;
 const CAPTURE_VERSION: u32 = 3;
 const ORDERED_CAPTURE_VERSION: u32 = 4;
 const EFFECT_CONTINUATION_VERSION: u32 = 5;
+const PRESENTATION_VERSION: u32 = 6;
 
 #[derive(Deserialize, Serialize)]
 struct SkillUses {
@@ -115,7 +116,8 @@ pub(crate) fn can_save(session: &AreaSession) -> bool {
         } else {
             session.scene.flags.is_ok()
                 && session.scene.steps.is_ok()
-                && session.conversation.can_checkpoint()
+                && (session.conversation.can_checkpoint()
+                    || session.scene.captures.checkpoint_playback && session.conversation.can_checkpoint_capture())
         }
 }
 
@@ -157,6 +159,8 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         .map(|runtime| AreaBattlePause::capture(runtime, outer_effect))
         .transpose()?;
     let effect_continuation = battle.as_ref().is_some_and(AreaBattlePause::has_effects);
+    let presentation = session.conversation.can_checkpoint_capture()
+        || battle.as_ref().is_some_and(AreaBattlePause::has_presentation);
     let source_revision = battle
         .as_ref()
         .map(|_| battle_source_revision(&path, scene.wsn_files.is_some()))
@@ -169,7 +173,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
             "classic"
         }
         .into(),
-        version: if effect_continuation {
+        version: if presentation || captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences) {
+            PRESENTATION_VERSION
+        } else if effect_continuation {
             EFFECT_CONTINUATION_VERSION
         } else if captures
             .as_ref()
@@ -181,7 +187,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         } else {
             VERSION
         },
-        path,
+        path: path.clone(),
         area: scene.area_id,
         remaining_scene_changes: session.wait_area_budget,
         inn_state: inn_state.clone(),
@@ -222,7 +228,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         conversation: if outer_effect.is_some() {
             Some(session.conversation.checkpoint_effect()?)
         } else if battle.is_none() {
-            session.conversation.checkpoint()?
+            if session.conversation.can_checkpoint_capture() {
+                Some(session.conversation.checkpoint_capture(&path)?)
+            } else { session.conversation.checkpoint()? }
         } else {
             None
         },
@@ -241,7 +249,7 @@ fn validate_version(value: &Value) -> Result<(), String> {
     }
     let format = format(value);
     let version = value["version"].as_u64();
-    if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
+    if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION) || v == u64::from(PRESENTATION_VERSION))
         && !(format == Format::Wsn && matches!(version, Some(v) if v == u64::from(LEGACY_WSN_VERSION) || v == u64::from(EFFECT_CONTINUATION_VERSION)))
     {
         return Err("unsupported area checkpoint version".into());
@@ -252,7 +260,11 @@ fn validate_version(value: &Value) -> Result<(), String> {
 fn validate_effect_version(saved: &Checkpoint) -> Result<(), String> {
     let has_effects = saved.battle.as_ref().is_some_and(AreaBattlePause::has_effects);
     let outer = saved.conversation.as_ref().is_some_and(event::ConversationPause::is_effect);
-    if has_effects != (saved.version == EFFECT_CONTINUATION_VERSION)
+    let presentation = saved.conversation.as_ref().is_some_and(event::ConversationPause::is_capture)
+        || saved.battle.as_ref().is_some_and(AreaBattlePause::has_presentation);
+    let new_format = presentation || saved.captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences);
+    if new_format != (saved.version == PRESENTATION_VERSION)
+        || (!new_format && has_effects != (saved.version == EFFECT_CONTINUATION_VERSION))
         || (outer && !has_effects)
         || (saved.battle.is_some() && saved.conversation.is_some() && !outer)
     {
@@ -268,7 +280,7 @@ pub(crate) fn inspect_checkpoint(value: &Value) -> Result<(), String> {
     validate_effect_version(&saved)
 }
 
-pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSession, Value), String> {
+pub(crate) fn resume(inn: Inn, enable_visual_playback: bool, checkpoint_playback: bool) -> Result<(AreaSession, Value), String> {
     let value = inn
         .checkpoint()
         .ok_or("this inn has no saved area adventure")?;
@@ -284,7 +296,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the checkpoint".into());
     }
-    if saved.version != EFFECT_CONTINUATION_VERSION
+    if !matches!(saved.version, EFFECT_CONTINUATION_VERSION | PRESENTATION_VERSION)
         && (matches!(saved.version, CAPTURE_VERSION | ORDERED_CAPTURE_VERSION)
             != saved.captures.is_some()
             || (saved.version == ORDERED_CAPTURE_VERSION)
@@ -397,6 +409,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
     if let Some(captures) = saved.captures.take() {
         scene.captures = captures.restore(&saved.path)?;
     }
+    scene.captures.checkpoint_playback = checkpoint_playback;
     scene.compatibility = event::ClassicCompatibility::load(&directory);
     saved
         .fighters
@@ -409,6 +422,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool) -> Result<(AreaSess
             &scene,
             &directory,
             &saved.status,
+            &saved.path,
         )?,
         None => event::conversation(Vec::new(), Vec::new()),
     };

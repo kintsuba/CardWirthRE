@@ -1,6 +1,7 @@
 //! Cooperative logical-stage captures using virtual scenario materials.
 use crate::effect_booster::{self, Image};
 use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -13,12 +14,13 @@ const ALIAS_LIMIT: usize = 128;
 const BYTE_LIMIT: usize = 8 * 1024 * 1024;
 const BATCH_LIMIT: usize = 24;
 pub(crate) const OCCURRENCE_ROOT: &str = "_reiwa-jpdc-order/";
+pub(crate) const CELL_OCCURRENCE_ROOT: &str = "_reiwa-jpdc-order/cell/";
 
 type Result<T> = std::result::Result<T, String>;
 
 #[path = "jpdc_checkpoint.rs"]
 mod checkpoint;
-pub(crate) use checkpoint::SavedCaptures;
+pub(crate) use checkpoint::{SavedCaptures, encode_base64, decode_base64};
 
 #[derive(Clone, Default)]
 pub(crate) struct Captures {
@@ -26,6 +28,7 @@ pub(crate) struct Captures {
     epoch: u32,
     pub(crate) playback: bool,
     pub(crate) blend_capture: bool,
+    pub(crate) checkpoint_playback: bool,
 }
 
 impl Captures {
@@ -54,6 +57,8 @@ impl Captures {
         self.images.get(&path.to_lowercase()).map(Rc::as_ref)
     }
 
+    pub(crate) fn epoch(&self) -> u32 { self.epoch }
+
     pub(crate) fn used(&self) -> bool {
         self.epoch != 0
     }
@@ -72,7 +77,7 @@ impl Captures {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Copy {
     path: String,
     alias: Option<String>,
@@ -81,6 +86,10 @@ struct Copy {
     size: (u32, u32),
     initial_timeline: bool,
     ordered: bool,
+    #[serde(default)]
+    root_index: Option<usize>,
+    #[serde(default)]
+    cell_key: Option<String>,
 }
 
 #[derive(Clone)]
@@ -105,12 +114,21 @@ impl Plan {
         paths: impl IntoIterator<Item = &'a str>,
         old_mode: bool,
         allow_initial: bool,
+        current_epoch: u32,
     ) -> Result<Option<Self>> {
         let mut bytes = 0usize;
         let mut copies = Vec::new();
-        for (path, default_mode, initial_timeline, ordered) in
-            effect_booster::capture_sources(root, wsn, paths, allow_initial)?
+        let sources = effect_booster::capture_sources(root, wsn, paths, allow_initial)?;
+        let mut counts = HashMap::<String, usize>::new();
+        for (path, ..) in &sources {
+            *counts.entry(path.to_lowercase()).or_default() += 1;
+        }
+        for (path, default_mode, initial_timeline, ordered, root_index) in sources
         {
+            let cell_key = if let Some(index) = root_index.filter(|_| counts[&path.to_lowercase()] > 1) {
+                let epoch = current_epoch.checked_add(1).ok_or("JPDC capture epoch exceeded")?;
+                Some(format!("{CELL_OCCURRENCE_ROOT}{epoch}/{index}.jpdc"))
+            } else { None };
             if path.to_lowercase().starts_with(OCCURRENCE_ROOT) {
                 return Err("reserved internal JPDC path".into());
             }
@@ -158,7 +176,7 @@ impl Plan {
             }) {
                 return Err("JPDC capture alias must use a raster image extension".into());
             }
-            bytes += (size.0 * size.1 * 4) as usize * if alias.is_some() { 2 } else { 1 };
+            bytes += (size.0 * size.1 * 4) as usize * (1 + usize::from(alias.is_some()) + usize::from(cell_key.is_some()));
             if bytes > BYTE_LIMIT {
                 return Err("JPDC capture batch exceeds its memory limit".into());
             }
@@ -171,6 +189,8 @@ impl Plan {
                 size,
                 initial_timeline,
                 ordered,
+                root_index: root_index.filter(|_| cell_key.is_some()),
+                cell_key,
             });
         }
         if copies.is_empty() {
@@ -268,11 +288,24 @@ impl Plan {
             2 => Some(temporal),
             _ => None,
         };
-        Self::install_copies(std::slice::from_ref(copy), buffer, assets, index == 0)
+        Self::install_copies(std::slice::from_ref(copy), buffer, assets, index == 0)?;
+        if let Some(key) = &copy.cell_key {
+            assets.remember_occurrence(key, &copy.path)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn direct_cell_key(&self, root: usize) -> Option<&str> {
+        self.copies.iter().find(|copy| copy.root_index == Some(root))
+            .and_then(|copy| copy.cell_key.as_deref())
     }
 
     pub(crate) fn commit_ordered_images(&mut self, captures: &mut Captures) {
-        if let Some(staged) = self.ordered_images.take() {
+        if let Some(mut staged) = self.ordered_images.take() {
+            // The resuming client negotiates presentation capabilities anew.
+            staged.playback = captures.playback;
+            staged.blend_capture = captures.blend_capture;
+            staged.checkpoint_playback = captures.checkpoint_playback;
             *captures = staged;
         }
     }
@@ -451,6 +484,83 @@ impl Plan {
                 .ok_or("JPDC capture epoch exceeded")?;
         }
         Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SavedPlan {
+    source_revision: String,
+    copies: Vec<Copy>,
+    playback: Option<crate::eb_timeline::SavedPlayback>,
+    backdrop_paths: Option<Rc<Vec<String>>>,
+    best_effort: bool,
+    ordered_images: Option<SavedCaptures>,
+}
+
+impl Plan {
+    pub(crate) fn checkpoint(&self, scenario: &Path) -> Result<SavedPlan> {
+        Ok(SavedPlan {
+            source_revision: checkpoint::source_revision(scenario)?,
+            copies: self.copies.clone(),
+            playback: self.playback.as_ref().map(crate::eb_timeline::Plan::checkpoint).transpose()?,
+            backdrop_paths: self.backdrop_paths.as_ref().map(|paths| {
+                paths.iter().map(|path| effect_booster::relative("", path, 0)).collect::<Result<Vec<_>>>()
+                    .map(Rc::new)
+            }).transpose()?,
+            best_effort: self.best_effort,
+            ordered_images: self.ordered_images.as_ref().map(|images| images.checkpoint(scenario))
+                .transpose()?.flatten(),
+        })
+    }
+}
+
+impl SavedPlan {
+    pub(crate) fn restore(self, scenario: &Path) -> Result<Plan> {
+        if self.source_revision != checkpoint::source_revision(scenario)? {
+            return Err("EffectBooster scenario sources changed since suspension".into());
+        }
+        if self.copies.len() > BATCH_LIMIT
+            || (self.playback.is_some() && self.backdrop_paths.is_some())
+            || (self.ordered_images.is_some() && self.playback.is_none())
+            || self.playback.is_none() && self.backdrop_paths.is_none()
+                && !self.copies.iter().any(|copy| copy.mode != 3)
+        {
+            return Err("invalid EffectBooster checkpoint capture plan".into());
+        }
+        let valid_path = |path: &str| {
+            !path.to_lowercase().starts_with(OCCURRENCE_ROOT)
+                && effect_booster::relative("", path, 0).ok().as_deref() == Some(path)
+        };
+        let mut bytes = BYTE_LIMIT;
+        for copy in &self.copies {
+            let (w, h) = copy.size;
+            if !valid_path(&copy.path) || effect_booster::extension(&copy.path) != "jpdc"
+                || !matches!(copy.mode, 1..=3)
+                || w == 0 || h == 0 || w > WIDTH * 2 || h > HEIGHT * 2
+                || u64::from(w) * u64::from(h) > u64::from(WIDTH * HEIGHT)
+                || copy.root_index.is_some() != copy.cell_key.is_some()
+                || copy.cell_key.as_ref().is_some_and(|name| !name.starts_with(CELL_OCCURRENCE_ROOT)
+                    || effect_booster::relative("", name, 0).ok().as_deref() != Some(name)
+                    || effect_booster::extension(name) != "jpdc")
+                || copy.alias.as_ref().is_some_and(|name| !valid_path(name)
+                    || !matches!(effect_booster::extension(name).as_str(), "bmp"|"png"|"gif"|"jpg"|"jpeg"))
+            {
+                return Err("invalid EffectBooster checkpoint capture recipe".into());
+            }
+            bytes = bytes.checked_sub((w * h * 4) as usize * (1 + usize::from(copy.alias.is_some()) + usize::from(copy.cell_key.is_some())))
+                .ok_or("EffectBooster checkpoint capture batch exceeds limit")?;
+        }
+        if self.backdrop_paths.as_ref().is_some_and(|paths| paths.is_empty() || paths.len() > 4096
+            || paths.iter().any(|path| !valid_path(path) || !matches!(effect_booster::extension(path).as_str(), "jpy1"|"jpdc")))
+        {
+            return Err("invalid EffectBooster checkpoint backdrop recipe".into());
+        }
+        Ok(Plan {
+            id: next_id(), copies: self.copies,
+            playback: self.playback.map(crate::eb_timeline::SavedPlayback::restore).transpose()?,
+            backdrop_paths: self.backdrop_paths, best_effort: self.best_effort,
+            ordered_images: self.ordered_images.map(|images| images.restore(scenario)).transpose()?,
+        })
     }
 }
 

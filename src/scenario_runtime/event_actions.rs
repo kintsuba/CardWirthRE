@@ -160,7 +160,7 @@ fn convert_action(node: &event::Node) -> Action {
         Kind::SetWsnVariable(assignment) => Action::SetWsnVariable(assignment.clone()),
         Kind::BranchWsnVariable(expression) => Action::BranchWsnVariable(expression.clone()),
         Kind::CheckWsnVariable(expression) => Action::CheckWsnVariable(expression.clone()),
-        Kind::ChangeBackground(cells) => Action::ChangeClassicBackground(cells.clone()),
+        Kind::ChangeBackground(cells) | Kind::InitialBackground(cells) => Action::ChangeClassicBackground(cells.clone()),
         Kind::Redisplay => Action::RedisplayClassic,
         Kind::PartyVisibility(visible) => Action::PartyVisibility(*visible),
         Kind::BranchMoney(amount) => Action::BranchMoney((*amount).max(0) as u32),

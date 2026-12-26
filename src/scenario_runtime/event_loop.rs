@@ -40,6 +40,14 @@ pub(super) enum Continuation {
 }
 
 impl Frame {
+    pub(super) fn initial_area_entry(roots: Roots, area: u32) -> Self {
+        let mut frame = Self::entry(roots);
+        if frame.roots.is_empty() {
+            frame.checkpoint_source = Some(next_checkpoint::FrameSource::EmptyAreaEntry(area));
+        }
+        frame
+    }
+
     pub(super) fn entry(roots: Roots) -> Self {
         Self {
             next: roots.first().cloned().map(Continuation::Node),
@@ -82,6 +90,7 @@ pub(super) struct DeferredCapture {
     pub(super) plan: crate::jpdc::Plan,
     pub(super) backgrounds: Vec<Rc<BackgroundCell>>,
     pub(super) redisplay: bool,
+    pub(super) initial: bool,
 }
 
 pub(super) enum Outcome {
@@ -100,31 +109,31 @@ pub(super) enum Outcome {
 }
 
 impl EventState {
-    fn defer_background_capture(
+    pub(super) fn defer_background_capture(
         &mut self,
         cells: &[Rc<BackgroundCell>],
         classic: bool,
         reveal_only: bool,
+        replacement_target: Option<Vec<Rc<BackgroundCell>>>,
     ) -> Result<Option<DeferredCapture>, String> {
         if !self.capture_stage && !self.captures.playback {
             return Ok(None);
         }
-        let paths = cells
-            .iter()
-            .filter_map(|cell| {
+        let recipes = cells
+            .iter().enumerate()
+            .filter_map(|(index, cell)| {
                 let enabled = |name: &str| {
                     self.variables
                         .as_ref()
                         .and_then(|v| v.flags.get(name))
                         .is_none_or(|flag| flag.value)
                 };
-                if reveal_only {
-                    cell.capture_recipe_on_reveal(enabled)
-                } else {
-                    cell.capture_recipe_path(enabled)
-                }
+                let path = if reveal_only { cell.capture_recipe_on_reveal(enabled) } else { cell.capture_recipe_path(enabled) };
+                path.map(|path| (index, path))
             })
             .collect::<Vec<_>>();
+        let paths = recipes.iter().map(|(_, path)| *path).collect::<Vec<_>>();
+        let indices = recipes.iter().map(|(index, _)| *index).collect::<Vec<_>>();
         let mut capture = if self.capture_stage {
             crate::jpdc::Plan::read(
                 &self.directory,
@@ -132,6 +141,7 @@ impl EventState {
                 paths.iter().copied(),
                 self.classic_compatibility.jpdc_before_1_30,
                 self.captures.playback && self.captures.blend_capture,
+                self.captures.epoch(),
             )?
         } else {
             None
@@ -166,17 +176,17 @@ impl EventState {
             plan.install_white(&mut self.captures)?;
             return Ok(None);
         }
-        let mut backgrounds = self.backgrounds.clone();
         if reveal_only {
             plan.allow_legacy_redisplay_fallback();
         }
-        if !reveal_only {
-            compose_background(&mut backgrounds, cells, !classic);
-        }
+        let backgrounds = background::captured_backgrounds(
+            &self.backgrounds, cells, &indices, &plan, replacement_target, reveal_only, !classic,
+        );
         Ok(Some(DeferredCapture {
             plan,
             backgrounds,
             redisplay: classic,
+            initial: false,
         }))
     }
 
@@ -426,7 +436,7 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, result)?;
                 }
                 Action::ChangeBackground(cells) => {
-                    if let Some(capture) = self.defer_background_capture(cells, false, false)? {
+                    if let Some(capture) = self.defer_background_capture(cells, false, false, None)? {
                         return Ok(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, cells, true);
@@ -437,7 +447,7 @@ impl EventState {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
-                    if let Some(capture) = self.defer_background_capture(&cells, true, false)? {
+                    if let Some(capture) = self.defer_background_capture(&cells, true, false, None)? {
                         return Ok(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, &cells, false);
@@ -461,8 +471,7 @@ impl EventState {
                     if let Some(replacements) = replace_wsn_background(
                         &mut backgrounds, path, name, cells, *ignore_effect_booster,
                     )? {
-                        if let Some(mut capture) = self.defer_background_capture(&replacements, true, false)? {
-                            capture.backgrounds = backgrounds;
+                        if let Some(capture) = self.defer_background_capture(&replacements, true, false, Some(backgrounds.clone()))? {
                             return Ok(Outcome::Capture(capture));
                         }
                         self.backgrounds = backgrounds;
@@ -473,7 +482,7 @@ impl EventState {
                     return Err(format!("unsupported WSN event content: {kind}"))
                 }
                 Action::ChangeClassicBackground(cells) => {
-                    if let Some(capture) = self.defer_background_capture(cells, true, false)? {
+                    if let Some(capture) = self.defer_background_capture(cells, true, false, None)? {
                         return Ok(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, cells, false);
@@ -486,7 +495,7 @@ impl EventState {
                         && self.captures.blend_capture
                     {
                         let cells = self.backgrounds.clone();
-                        if let Ok(Some(capture)) = self.defer_background_capture(&cells, true, true)
+                        if let Ok(Some(capture)) = self.defer_background_capture(&cells, true, true, None)
                         {
                             return Ok(Outcome::Capture(capture));
                         }

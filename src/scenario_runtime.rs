@@ -26,6 +26,7 @@ use crate::skill::{
 mod area_queries;
 mod area_session;
 mod background;
+pub(crate) use background::captured_backgrounds;
 mod battle_round;
 mod card_play;
 

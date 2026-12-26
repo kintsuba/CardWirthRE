@@ -2645,6 +2645,9 @@
         "effect_booster_blend_capture": {
           "type": "boolean"
         },
+        "effect_booster_checkpoint": {
+          "type": "boolean"
+        },
         "effect_booster_playback": {
           "type": "boolean"
         },
@@ -2715,6 +2718,9 @@
           "type": "string"
         },
         "effect_booster_blend_capture": {
+          "type": "boolean"
+        },
+        "effect_booster_checkpoint": {
           "type": "boolean"
         },
         "effect_booster_playback": {
@@ -3082,6 +3088,9 @@
         "effect_booster_blend_capture": {
           "type": "boolean"
         },
+        "effect_booster_checkpoint": {
+          "type": "boolean"
+        },
         "effect_booster_playback": {
           "type": "boolean"
         },
@@ -3136,6 +3145,9 @@
           "type": "string"
         },
         "effect_booster_blend_capture": {
+          "type": "boolean"
+        },
+        "effect_booster_checkpoint": {
           "type": "boolean"
         },
         "effect_booster_playback": {

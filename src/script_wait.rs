@@ -35,6 +35,25 @@ pub(crate) struct Work {
     pub(crate) scene_changes: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedWork {
+    actions: usize,
+    last_wait_actions: usize,
+    scene_changes: usize,
+}
+impl SavedWork {
+    pub(crate) fn capture(work: &Work) -> Self {
+        Self { actions: work.actions, last_wait_actions: work.last_wait_actions, scene_changes: work.scene_changes }
+    }
+    pub(crate) fn restore(self) -> Result<Work, String> {
+        if !valid_event_budget(self.actions, self.last_wait_actions) || self.scene_changes > SCENE_CHANGE_LIMIT {
+            return Err("invalid checkpoint event work budget".into());
+        }
+        Ok(Work { actions: self.actions, last_wait_actions: self.last_wait_actions,
+            scene_changes: self.scene_changes, ..Default::default() })
+    }
+}
+
 // Runtime safety budgets, not scenario-format constraints.
 // Slice: uninterrupted execution. Total: includes actual presentation waits.
 pub(crate) const EVENT_ACTION_LIMIT: usize = 131_072;

@@ -5,6 +5,7 @@ use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 
 use crate::effect_booster::Image;
 use crate::jpdc::{HEIGHT, WIDTH};
@@ -60,6 +61,8 @@ pub(crate) struct Plan {
     use_backdrop: bool,
     current: Option<Rc<Raster>>,
     rendered: Option<Rc<Value>>,
+    backdrop: Option<Rc<Image>>,
+    resumed_backdrop: Option<Rc<String>>,
 }
 
 impl Plan {
@@ -96,6 +99,7 @@ impl Plan {
             }
         }
         self.index = index;
+        if index != 0 { self.resumed_backdrop = None; }
         Ok(())
     }
 
@@ -120,6 +124,9 @@ impl Plan {
         }
         if self.use_backdrop {
             view["effect_booster_backdrop"] = true.into();
+            if let Some(png) = &self.resumed_backdrop {
+                view["effect_booster_resume_backdrop_png_b64"] = json!(png.as_str());
+            }
         }
         view
     }
@@ -137,6 +144,145 @@ impl Plan {
         }
         self.load_frame(self.index + 1)?;
         Ok(false)
+    }
+}
+
+fn next_frame_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SavedPlayback {
+    backdrop: Option<String>,
+    frames: Vec<SavedFrame>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedFrame {
+    wait_ms: u32,
+    click: bool,
+    overlay: Option<SavedOverlay>,
+    wav: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum SavedOverlay {
+    Clear,
+    Image { x: i32, y: i32, width: u32, height: u32, packed: String, delta: bool },
+}
+
+const SAVED_FRAME_BYTES_LIMIT: usize = FRAME_BYTES_LIMIT + (WIDTH * HEIGHT * 4) as usize + 1024;
+
+fn unpack_persisted(data: &[u8], size: usize) -> Result<Vec<u8>> {
+    use flate2::{Decompress, FlushDecompress, Status};
+    let mut decoder = Decompress::new(true);
+    let mut out = vec![0; size + 1];
+    let result = decoder.decompress(data, &mut out, FlushDecompress::Finish)
+        .map_err(|_| "invalid EffectBooster checkpoint frame compression")?;
+    if result != Status::StreamEnd || decoder.total_in() != data.len() as u64
+        || decoder.total_out() != size as u64
+    {
+        return Err("invalid EffectBooster checkpoint frame size".into());
+    }
+    out.truncate(size);
+    Ok(out)
+}
+
+impl Plan {
+    pub(crate) fn checkpoint(&self) -> Result<SavedPlayback> {
+        let current = &self.frames[self.index];
+        // The currently displayed raster becomes a full keyframe. Already
+        // started audio is intentionally not replayed after a cold resume.
+        let first = if let Some(r) = &self.current {
+            SavedOverlay::Image {
+                x: r.x, y: r.y, width: r.image.w, height: r.image.h,
+                packed: crate::jpdc::encode_base64(&pack(&r.image.rgba)?), delta: false,
+            }
+        } else {
+            SavedOverlay::Clear
+        };
+        let mut frames = vec![SavedFrame {
+            wait_ms: current.wait_ms, click: current.click, overlay: Some(first), wav: None,
+        }];
+        for frame in &self.frames[self.index + 1..] {
+            let overlay = frame.overlay.as_ref().map(|overlay| match overlay {
+                Overlay::Clear => SavedOverlay::Clear,
+                Overlay::Image { x, y, width, height, packed, delta } => SavedOverlay::Image {
+                    x: *x, y: *y, width: *width, height: *height,
+                    packed: crate::jpdc::encode_base64(packed), delta: *delta,
+                },
+            });
+            frames.push(SavedFrame {
+                wait_ms: frame.wait_ms, click: frame.click, overlay,
+                wav: frame.wav.as_ref().map(|wav| crate::jpdc::encode_base64(wav)),
+            });
+        }
+        let backdrop = self.backdrop.as_ref()
+            .map(|image| pack(&image.rgba).map(|packed| crate::jpdc::encode_base64(&packed)))
+            .transpose()?;
+        Ok(SavedPlayback { backdrop, frames })
+    }
+}
+
+impl SavedPlayback {
+    pub(crate) fn restore(self) -> Result<Plan> {
+        if self.frames.is_empty() || self.frames.len() > FRAME_LIMIT {
+            return Err("invalid EffectBooster checkpoint frame count".into());
+        }
+        let backdrop = self.backdrop.map(|encoded| {
+            let size = (WIDTH * HEIGHT * 4) as usize;
+            let packed = crate::jpdc::decode_base64(&encoded, size + size / 32 + 1024)?;
+            let rgba = unpack_persisted(&packed, size)?;
+            if rgba.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+                return Err("invalid EffectBooster checkpoint backdrop opacity".into());
+            }
+            Ok::<_, String>(Rc::new(Image { w: WIDTH, h: HEIGHT, rgba }))
+        }).transpose()?;
+        let mut frames = Vec::with_capacity(self.frames.len());
+        let mut current = None;
+        let mut remaining = SAVED_FRAME_BYTES_LIMIT;
+        let mut audio_remaining = MAX_WAV_TOTAL;
+        for (index, frame) in self.frames.into_iter().enumerate() {
+            if frame.wait_ms > 60_000 || (frame.click && frame.wait_ms != 0)
+                || (index == 0 && (frame.wav.is_some() || frame.overlay.is_none()))
+            {
+                return Err("invalid EffectBooster checkpoint frame timing".into());
+            }
+            let overlay = match frame.overlay {
+                None => None,
+                Some(SavedOverlay::Clear) => { current = None; Some(Overlay::Clear) }
+                Some(SavedOverlay::Image { x, y, width, height, packed, delta }) => {
+                    if x < 0 || y < 0 || width == 0 || height == 0
+                        || u64::from(width) + x as u64 > u64::from(WIDTH)
+                        || u64::from(height) + y as u64 > u64::from(HEIGHT)
+                        || (delta && current != Some((x, y, width, height)))
+                    {
+                        return Err("invalid EffectBooster checkpoint frame geometry".into());
+                    }
+                    let size = (width * height * 4) as usize;
+                    let packed = crate::jpdc::decode_base64(&packed, remaining.min(size + size / 32 + 1024))?;
+                    remaining = remaining.checked_sub(packed.len()).ok_or("EffectBooster checkpoint frame data exceeds limit")?;
+                    // Validate every queued raster before admitting the save.
+                    unpack_persisted(&packed, size)?;
+                    current = Some((x, y, width, height));
+                    Some(Overlay::Image { x, y, width, height, packed, delta })
+                }
+            };
+            let wav = frame.wav.map(|encoded| {
+                let wav = crate::jpdc::decode_base64(&encoded, audio_remaining.min(crate::eb_wav::MAX_WAV))?;
+                crate::eb_wav::validate(&wav)?;
+                audio_remaining -= wav.len();
+                Ok::<_, String>(wav)
+            }).transpose()?;
+            frames.push(Frame { id: next_frame_id(), wait_ms: frame.wait_ms, click: frame.click, overlay, wav });
+        }
+        let resumed_backdrop = backdrop.as_ref().map(|image| image.timeline_png()
+            .map(|png| Rc::new(base64(&png)))).transpose()?;
+        let mut plan = Plan { frames: Rc::new(frames), index: 0, use_backdrop: backdrop.is_some(),
+            current: None, rendered: None, backdrop, resumed_backdrop };
+        plan.load_frame(0)?;
+        Ok(plan)
     }
 }
 
@@ -193,6 +339,7 @@ impl Builder {
         let mut plan = Plan {
             frames: Rc::new(self.frames), index: 0,
             use_backdrop: self.backdrop.is_some(), current: None, rendered: None,
+            backdrop: self.backdrop.map(Rc::new), resumed_backdrop: None,
         };
         plan.load_frame(0)?;
         Ok(Some(plan))
@@ -376,9 +523,8 @@ impl Builder {
         if wait > 60_000 {
             return Err("EffectBooster timeline delay limit exceeded".into());
         }
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         self.frames.push(Frame {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: next_frame_id(),
             wait_ms: wait.max(0) as u32,
             click: wait < 0,
             overlay,

@@ -47,6 +47,7 @@ pub struct Conversation {
 
 #[derive(Clone)]
 struct PendingCapture {
+    origin: usize,
     plan: crate::jpdc::Plan,
     backgrounds: Vec<Rc<BackgroundCell>>,
     next: Option<usize>,
@@ -102,6 +103,8 @@ pub(crate) struct ConversationPause {
     skill_learning: Option<scenario_runtime::SkillLearning>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     effect: Option<AreaEffectPause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture: Option<AreaCapturePause>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -109,11 +112,43 @@ struct AreaEffectPause {
     next: Option<usize>,
 }
 
+#[derive(Deserialize, Serialize)]
+struct AreaCapturePause {
+    plan: crate::jpdc::SavedPlan,
+    backgrounds: Vec<Rc<BackgroundCell>>,
+    next: Option<usize>,
+    work: crate::script_wait::SavedWork,
+}
+
+
 impl Conversation {
     pub(crate) fn set_source(&mut self, source: ConversationSource) {
         Arc::get_mut(&mut self.tree)
             .expect("newly parsed event tree")
             .source = Some(source);
+    }
+
+    pub(crate) fn prepare_initial_background(&mut self, scene: &mut Scene, cells: Vec<Rc<BackgroundCell>>) {
+        if !cells.iter().any(|cell| cell.effect_recipe_path().is_some()) {
+            scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
+            return;
+        }
+        // The initial load is a source-derived head, not part of the author's
+        // event. It must complete before the first entry command is executed.
+        let tree = Arc::get_mut(&mut self.tree).expect("unshared entry event");
+        let id = tree.nodes.len();
+        tree.nodes.push(Node {
+            name: String::new(), kind: Kind::InitialBackground(cells),
+            children: self.current.into_iter().collect(), selection_columns: 1,
+            message_layout: Default::default(), message_layers: Vec::new(),
+        });
+        tree.roots.insert(0, id);
+        self.current = Some(id);
+    }
+
+    pub(crate) fn initial_background_pending(&self) -> bool {
+        self.pending_capture.as_ref().is_some_and(|capture| self.tree.nodes.get(capture.origin)
+            .is_some_and(|node| matches!(node.kind, Kind::InitialBackground(_))))
     }
 
     pub(crate) fn can_checkpoint(&self) -> bool {
@@ -146,6 +181,35 @@ impl Conversation {
                 && self.pending_wait.is_none()
                 && self.pending_capture.is_none()
         })
+    }
+
+    pub(crate) fn can_checkpoint_capture(&self) -> bool {
+        self.pending_capture.as_ref().is_some_and(|capture| {
+            self.current.is_none() && self.tree.source.is_some()
+                && self.returns.iter().all(|frame| frame.tree.source.is_some())
+                && self.tree.nodes.get(capture.origin).is_some_and(|node| {
+                    matches!(node.kind, Kind::InitialBackground(_) | Kind::ChangeBackground(_) | Kind::WsnBackground(_)
+                        | Kind::WsnReplaceBackground { .. } | Kind::Redisplay)
+                        && capture.next.is_none_or(|id| node.children.contains(&id))
+                })
+                && !self.game_over && !self.ends_scenario() && self.area_change.is_none()
+                && self.pending_effect.is_none() && self.pending_wait.is_none()
+        })
+    }
+
+    pub(crate) fn checkpoint_capture(&self, scenario: &Path) -> Result<ConversationPause, String> {
+        if !self.can_checkpoint_capture() {
+            return Err("this background capture cannot be suspended safely".into());
+        }
+        let capture = self.pending_capture.as_ref().unwrap();
+        let mut saved = self.pause(capture.origin, None);
+        saved.capture = Some(AreaCapturePause {
+            plan: capture.plan.checkpoint(scenario)?,
+            backgrounds: capture.backgrounds.clone(),
+            next: capture.next,
+            work: crate::script_wait::SavedWork::capture(&capture.work),
+        });
+        Ok(saved)
     }
 
     pub(crate) fn checkpoint_effect(&self) -> Result<ConversationPause, String> {
@@ -181,6 +245,7 @@ impl Conversation {
             member_selection: self.member_selection.clone(),
             skill_learning: self.skill_learning.clone(),
             effect,
+            capture: None,
         }
     }
 }
@@ -190,6 +255,8 @@ impl ConversationPause {
         self.effect.is_some()
     }
 
+    pub(crate) fn is_capture(&self) -> bool { self.capture.is_some() }
+
     pub(crate) fn restore(
         self,
         entry: &Conversation,
@@ -197,6 +264,7 @@ impl ConversationPause {
         scene: &Scene,
         directory: &Path,
         status: &[MemberStatus],
+        scenario: &Path,
     ) -> Result<Conversation, String> {
         use ConversationSource::*;
         if self.returns.len() > crate::script_wait::EVENT_CALL_DEPTH_LIMIT
@@ -264,7 +332,25 @@ impl ConversationPause {
         } else {
             None
         };
-        let valid = if pending_effect.is_some() {
+        let pending_capture = if let Some(saved) = self.capture {
+            if pending_effect.is_some()
+                || !matches!(node.kind, Kind::InitialBackground(_) | Kind::ChangeBackground(_) | Kind::WsnBackground(_)
+                    | Kind::WsnReplaceBackground { .. } | Kind::Redisplay)
+                || saved.next.is_some_and(|id| !node.children.contains(&id))
+                || self.member_selection.is_some() || self.dialogue_line.is_some()
+                || self.skill_learning.is_some() || self.message_speaker.is_some()
+                || !self.message_talkers.is_empty()
+            {
+                return Err("invalid paused background capture source".into());
+            }
+            Some(Box::new(PendingCapture {
+                origin: self.current, plan: saved.plan.restore(scenario)?,
+                backgrounds: saved.backgrounds, next: saved.next, work: saved.work.restore()?,
+            }))
+        } else {
+            None
+        };
+        let valid = if pending_effect.is_some() || pending_capture.is_some() {
             true
         } else if let Some(learning) = &self.skill_learning {
             matches!(node.kind, Kind::SkillCard { .. })
@@ -298,8 +384,9 @@ impl ConversationPause {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut conversation = conversation_from_tree(tree);
-        conversation.current = pending_effect.is_none().then_some(self.current);
+        conversation.current = (pending_effect.is_none() && pending_capture.is_none()).then_some(self.current);
         conversation.pending_effect = pending_effect;
+        conversation.pending_capture = pending_capture;
         conversation.returns = returns;
         conversation.jump_depth = self.jump_depth;
         conversation.message_actions = self.message_actions;
@@ -911,6 +998,7 @@ pub(crate) enum Kind {
         call: bool,
     },
     ChangeBackground(Vec<Rc<BackgroundCell>>),
+    InitialBackground(Vec<Rc<BackgroundCell>>),
     WsnBackground(Vec<crate::wsn::Background>),
     WsnMoveBackground(crate::wsn::BackgroundMove),
     WsnMoveCard(crate::wsn_card_move::CardMove),
@@ -1665,16 +1753,18 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
         cells: &[Rc<BackgroundCell>],
+        origin: usize,
         next: Option<usize>,
         work: &crate::script_wait::Work,
         reveal_only: bool,
+        replacement_target: Option<Vec<Rc<BackgroundCell>>>,
     ) -> Result<bool, String> {
         if !scene.capture_stage && !scene.captures.playback {
             return Ok(false);
         }
-        let paths = cells
-            .iter()
-            .filter_map(|cell| {
+        let recipes = cells
+            .iter().enumerate()
+            .filter_map(|(index, cell)| {
                 let enabled = |name: &str| {
                     scene
                         .flags
@@ -1683,13 +1773,12 @@ impl Conversation {
                         .and_then(|flags| flags.get(name))
                         .is_none_or(|flag| flag.value)
                 };
-                if reveal_only {
-                    cell.capture_recipe_on_reveal(enabled)
-                } else {
-                    cell.capture_recipe_path(enabled)
-                }
+                let path = if reveal_only { cell.capture_recipe_on_reveal(enabled) } else { cell.capture_recipe_path(enabled) };
+                path.map(|path| (index, path))
             })
             .collect::<Vec<_>>();
+        let paths = recipes.iter().map(|(_, path)| *path).collect::<Vec<_>>();
+        let indices = recipes.iter().map(|(index, _)| *index).collect::<Vec<_>>();
         let mut capture = if scene.capture_stage {
             crate::jpdc::Plan::read(
                 directory,
@@ -1697,6 +1786,7 @@ impl Conversation {
                 paths.iter().copied(),
                 scene.compatibility.jpdc_before_1_30,
                 scene.captures.playback && scene.captures.blend_capture,
+                scene.captures.epoch(),
             )?
         } else {
             None
@@ -1731,14 +1821,14 @@ impl Conversation {
             plan.install_white(&mut scene.captures)?;
             return Ok(false);
         }
-        let mut backgrounds = scene.backgrounds.clone();
         if reveal_only {
             plan.allow_legacy_redisplay_fallback();
         }
-        if !reveal_only {
-            scenario_runtime::compose_background(&mut backgrounds, cells, false);
-        }
+        let backgrounds = scenario_runtime::captured_backgrounds(
+            &scene.backgrounds, cells, &indices, &plan, replacement_target, reveal_only, false,
+        );
         self.pending_capture = Some(Box::new(PendingCapture {
+            origin,
             plan,
             backgrounds,
             next,
@@ -2393,8 +2483,8 @@ impl Conversation {
                         next = package.current;
                     }
                 }
-                Kind::ChangeBackground(cells) => {
-                    if self.defer_jpdc_background(directory, scene, cells, next, &work, false)? {
+                Kind::ChangeBackground(cells) | Kind::InitialBackground(cells) => {
+                    if self.defer_jpdc_background(directory, scene, cells, id, next, &work, false, None)? {
                         return Ok(());
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, cells, false);
@@ -2406,7 +2496,7 @@ impl Conversation {
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
-                    if self.defer_jpdc_background(directory, scene, &cells, next, &work, false)? {
+                    if self.defer_jpdc_background(directory, scene, &cells, id, next, &work, false, None)? {
                         return Ok(());
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
@@ -2452,8 +2542,7 @@ impl Conversation {
                     if let Some(replacements) = scenario_runtime::replace_wsn_background(
                         &mut backgrounds, path, name, cells, *ignore_effect_booster,
                     )? {
-                        if self.defer_jpdc_background(directory, scene, &replacements, next, &work, false)? {
-                            self.pending_capture.as_mut().expect("deferred capture").backgrounds = backgrounds;
+                        if self.defer_jpdc_background(directory, scene, &replacements, id, next, &work, false, Some(backgrounds.clone()))? {
                             return Ok(());
                         }
                         scene.backgrounds = backgrounds;
@@ -2467,7 +2556,7 @@ impl Conversation {
                     {
                         let cells = scene.backgrounds.clone();
                         if self
-                            .defer_jpdc_background(directory, scene, &cells, next, &work, true)
+                            .defer_jpdc_background(directory, scene, &cells, id, next, &work, true, None)
                             .unwrap_or(false)
                         {
                             return Ok(());
@@ -3599,7 +3688,7 @@ pub fn open_area(
     if cards.is_ok() && !input.is_empty() {
         let cells = scenario_runtime::read_classic_backgrounds(&mut input)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
+        conversation.prepare_initial_background(scene, cells);
     }
     Ok((conversation, cards))
 }

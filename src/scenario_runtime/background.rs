@@ -140,6 +140,8 @@ pub(crate) struct BackgroundCell {
     classic_text_fixed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wsn_text: Option<WsnText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jpdc_result: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -209,6 +211,7 @@ impl BackgroundCell {
             classic_visible: None,
             classic_text_fixed: false,
             wsn_text,
+            jpdc_result: None,
         }
     }
 
@@ -233,7 +236,7 @@ impl BackgroundCell {
         self.effect_recipe_path()
     }
 
-    fn effect_recipe_path(&self) -> Option<&str> {
+    pub(crate) fn effect_recipe_path(&self) -> Option<&str> {
         let path = match &self.layer.as_ref()?.content {
             BackgroundContent::Image(path) => path,
             _ => return None,
@@ -320,6 +323,38 @@ pub(crate) fn compose_background(
         }
         backgrounds.push(first);
         backgrounds.extend(cells);
+    }
+}
+
+/// Bind the result of every repeated direct JPDC root to its actual cell.
+/// Preserve the authored source path for later redisplay and re-capture.
+pub(crate) fn captured_backgrounds(
+    previous: &[Rc<BackgroundCell>], cells: &[Rc<BackgroundCell>],
+    recipe_indices: &[usize], plan: &crate::jpdc::Plan,
+    replacement_target: Option<Vec<Rc<BackgroundCell>>>, reveal_only: bool, next: bool,
+) -> Vec<Rc<BackgroundCell>> {
+    let mut mapped = cells.to_vec();
+    // A newly captured direct cell must not accidentally keep its old key.
+    for (ordinal, &index) in recipe_indices.iter().enumerate() {
+        let key = plan.direct_cell_key(ordinal);
+        if cells[index].jpdc_result.is_some() || key.is_some() {
+            Rc::make_mut(&mut mapped[index]).jpdc_result = key.map(str::to_owned);
+        }
+    }
+    if reveal_only || replacement_target.is_some() {
+        let mut backgrounds = replacement_target.unwrap_or_else(|| previous.to_vec());
+        for (old, new) in cells.iter().zip(mapped) {
+            if !Rc::ptr_eq(old, &new) {
+                if let Some(cell) = backgrounds.iter_mut().find(|cell| Rc::ptr_eq(cell, old)) {
+                    *cell = new;
+                }
+            }
+        }
+        backgrounds
+    } else {
+        let mut backgrounds = previous.to_vec();
+        compose_background(&mut backgrounds, &mapped, next);
+        backgrounds
     }
 }
 
@@ -418,11 +453,11 @@ pub(crate) fn write_background_view(
         .filter(|cell| cell.is_visible(&flag_enabled))
         .filter_map(|cell| cell.layer.as_ref().map(|layer| (cell, layer)))
         .collect();
-    if let [(_, layer)] = layers.as_slice() {
+    if let [(cell, layer)] = layers.as_slice() {
         if let BackgroundContent::Image(path) = &layer.content {
             if layer.covers_area() {
                 view["background"] = json!({
-                    "image_path": path, "x": layer.x, "y": layer.y,
+                    "image_path": cell.jpdc_result.as_deref().unwrap_or(path), "x": layer.x, "y": layer.y,
                     "width": layer.width, "height": layer.height,
                 });
             }
@@ -446,7 +481,9 @@ pub(crate) fn write_background_view(
                         }
                         _ => None,
                     };
-                    layer.view(expanded.as_deref())
+                    let mut view = layer.view(expanded.as_deref());
+                    if let Some(path) = &cell.jpdc_result { view["image_path"] = json!(path); }
+                    view
                 })
                 .collect(),
         );
@@ -708,6 +745,7 @@ pub(crate) fn read_classic_backgrounds(
             classic_visible: None,
             classic_text_fixed: false,
             wsn_text: None,
+            jpdc_result: None,
         }));
     }
     Ok(cells)
@@ -824,6 +862,7 @@ pub(super) fn read_backgrounds(input: &mut &[u8]) -> Result<Vec<Rc<BackgroundCel
             classic_visible: None,
             classic_text_fixed: false,
             wsn_text: None,
+            jpdc_result: None,
         }));
     }
     Ok(cells)

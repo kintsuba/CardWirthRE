@@ -15,6 +15,7 @@ pub fn open_next(
     capture_stage: bool,
     effect_booster_playback: bool,
     effect_booster_blend_capture: bool,
+    effect_booster_checkpoint: bool,
 ) -> Result<(Session, Value), String> {
     let party = &mut inn_state.party;
     let saved_size = party.members.as_ref().map(|members| members.len() as u8);
@@ -112,6 +113,7 @@ pub fn open_next(
     state.capture_stage = capture_stage;
     state.captures.playback = effect_booster_playback;
     state.captures.blend_capture = effect_booster_blend_capture;
+    state.captures.checkpoint_playback = effect_booster_checkpoint;
     let next_source = inn
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
@@ -125,7 +127,15 @@ pub fn open_next(
         camp_open: false,
         party_wiped: false,
     };
-    let view = session.advance(session.state.clone(), vec![Frame::entry(nodes)])?;
+    let mut state = session.state.clone();
+    let mut capture = None;
+    if session.area.backgrounds.iter().any(|cell| cell.effect_recipe_path().is_some()) {
+        // The logical game stage is empty before the first area is loaded.
+        state.backgrounds.clear();
+        capture = state.prepare_entry_background(&session.area.backgrounds)?;
+    }
+    let frame = Frame::initial_area_entry(nodes, session.area.id);
+    let view = session.advance_with_work_and_outcome(state, vec![frame], Default::default(), capture.map(Outcome::Capture))?;
     Ok((session, view))
 }
 
@@ -388,6 +398,10 @@ impl Session {
         self.state.captures.blend_capture = enabled;
     }
 
+    pub(crate) fn set_effect_booster_checkpoint(&mut self, enabled: bool) {
+        self.state.captures.checkpoint_playback = enabled;
+    }
+
     pub(crate) fn captures(&self) -> &crate::jpdc::Captures {
         &self.state.captures
     }
@@ -418,6 +432,10 @@ impl Session {
             view.as_object_mut()
                 .unwrap()
                 .extend(capture.plan.view().as_object().unwrap().clone());
+            if self.state.captures.checkpoint_playback && !self.state.classic {
+                view["can_save"] = json!(Self::can_save_next(&self.state, &self.area, Some(&pending),
+                    self.finished, self.inn.is_some(), self.next_source.is_some()));
+            }
             self.pending = Some(pending);
             return Ok(view);
         }
@@ -455,6 +473,10 @@ impl Session {
             view.as_object_mut()
                 .unwrap()
                 .extend(capture.plan.view().as_object().unwrap().clone());
+            if self.state.captures.checkpoint_playback && !self.state.classic {
+                view["can_save"] = json!(Self::can_save_next(&self.state, &self.area, Some(&pending),
+                    self.finished, self.inn.is_some(), self.next_source.is_some()));
+            }
             self.pending = Some(pending);
             return Ok(view);
         }
@@ -558,14 +580,22 @@ impl Session {
     }
 
     fn advance_with_work(
+        &mut self, state: EventState, frames: Vec<Frame>, work: crate::script_wait::Work,
+    ) -> Result<Value, String> {
+        self.advance_with_work_and_outcome(state, frames, work, None)
+    }
+
+    fn advance_with_work_and_outcome(
         &mut self,
         mut state: EventState,
         mut frames: Vec<Frame>,
         mut work: crate::script_wait::Work,
+        mut deferred: Option<Outcome>,
     ) -> Result<Value, String> {
         let mut area = self.area.clone();
         let (mut pending, mut view, finished) = loop {
-            let outcome = state.walk(&mut frames, &area, &mut work).map_err(|error| {
+            let outcome = if let Some(outcome) = deferred.take() { outcome } else {
+                state.walk(&mut frames, &area, &mut work).map_err(|error| {
                 let path = frames
                     .last()
                     .and_then(|frame| frame.package_path.as_deref())
@@ -576,7 +606,7 @@ impl Session {
                             .map_or(&area.path, |battle| &battle.path)
                     });
                 at(path, error)
-            })?;
+            })? };
             let (outcome, zero_destination) = match outcome {
                 Outcome::AreaChange(0) if !state.classic => {
                     // Standalone NEXT scenarios can use an undefined area 0 to return
@@ -603,11 +633,11 @@ impl Session {
                     area = destination;
                     state.leave_battle();
                     state.battle_round.clear_result_context();
-                    compose_background(&mut state.backgrounds, &area.backgrounds, true);
                     state.moved_menu_cards.clear();
                     state.selected = None;
                     // Area entry replaces the current event, including its callers.
-                    frames = vec![Frame::entry(entry)];
+                    frames = vec![Frame::initial_area_entry(entry, area.id)];
+                    deferred = state.prepare_entry_background(&area.backgrounds)?.map(Outcome::Capture);
                 }
                 Outcome::ClassicAreaChange(id) => {
                     state.leave_card_event(true)?;
@@ -928,7 +958,10 @@ impl Session {
                 ));
             }
         }
-        view["party_visible"] = json!(state.party_visible);
+        let initial_presentation = pending.as_ref().is_some_and(|pending|
+            matches!(&pending.input, PendingInput::Capture(capture, _) if capture.initial));
+        view["party_visible"] = json!(state.party_visible && !initial_presentation);
+        if initial_presentation { view["scene_cards"] = json!([]); }
         state.captures.write_epoch(&mut view);
         view["scene_frame_required"] = json!(state.scene_frame_required(&area));
         state.write_background_view(&mut view);
@@ -1073,7 +1106,7 @@ impl Session {
             }
         }
         if let Some(pending) = &mut pending {
-            if matches!(&pending.input, PendingInput::Capture(capture, _) if capture.plan.is_playback() || capture.plan.awaits_backdrop())
+            if matches!(&pending.input, PendingInput::Capture(capture, _) if capture.plan.is_playback() || capture.plan.awaits_backdrop() || state.captures.checkpoint_playback)
             {
                 let mut snapshot = view.clone();
                 let object = snapshot.as_object_mut().unwrap();
@@ -1088,6 +1121,12 @@ impl Session {
                     "effect_booster_overlay",
                     "effect_booster_sound",
                     "effect_booster_clear_overlay",
+                    "effect_booster_resume_backdrop_png_b64",
+                    "effect_booster_frame_id",
+                    "effect_booster_wait_ms",
+                    "effect_booster_wait_requires_click",
+                    "effect_booster_backdrop",
+                    "capture_path",
                     "capture_kind",
                     "capture_id",
                     "capture_mode",
@@ -1147,6 +1186,17 @@ fn game_over_view(state: &EventState) -> Value {
 }
 
 impl EventState {
+    fn prepare_entry_background(&mut self, cells: &[Rc<BackgroundCell>]) -> Result<Option<event_loop::DeferredCapture>, String> {
+        if cells.iter().any(|cell| cell.effect_recipe_path().is_some()) {
+            if let Some(mut capture) = self.defer_background_capture(cells, false, false, None)? {
+                capture.initial = true;
+                return Ok(Some(capture));
+            }
+        }
+        compose_background(&mut self.backgrounds, cells, true);
+        Ok(None)
+    }
+
     pub(super) fn next_area(
         summary: &Path,
         title: &str,

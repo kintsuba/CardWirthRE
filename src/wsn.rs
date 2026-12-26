@@ -895,7 +895,7 @@ pub(crate) fn open_area(
         .filter(|cell| Background::supports(*cell))
         .map(|cell| Background::parse(cell)?.load(files))
         .collect::<Result<Vec<_>, _>>()?;
-    crate::scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
+    entry.prepare_initial_background(scene, cells);
     Ok(Some((entry, cards)))
 }
 

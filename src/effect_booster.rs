@@ -170,11 +170,12 @@ pub(crate) fn render(
     captures: &crate::jpdc::Captures,
 ) -> Result<(u32, u32, Vec<u8>)> {
     let path = relative("", path, 0)?;
-    if path
-        .to_lowercase()
-        .starts_with(crate::jpdc::OCCURRENCE_ROOT)
-    {
-        return Err("reserved internal JPDC path".into());
+    if path.to_lowercase().starts_with(crate::jpdc::OCCURRENCE_ROOT) {
+        // Only a live, generated direct-cell image may be addressed by its
+        // internal key. Never use an arbitrary internal name as a file path.
+        if !path.to_lowercase().starts_with(crate::jpdc::CELL_OCCURRENCE_ROOT) || captures.get(&path).is_none() {
+            return Err("reserved internal JPDC path".into());
+        }
     }
     if !matches!(extension(&path).as_str(), "jpy1" | "jptx" | "jpdc")
         && captures.get(&path).is_none()
@@ -274,7 +275,7 @@ pub(crate) fn capture_sources<'a>(
     wsn: Option<&crate::wsn::Files>,
     paths: impl IntoIterator<Item = &'a str>,
     allow_initial: bool,
-) -> Result<Vec<(String, u8, bool, bool)>> {
+) -> Result<Vec<(String, u8, bool, bool, Option<usize>)>> {
     let empty = crate::jpdc::Captures::default();
     let mut loader = Renderer::new(root, wsn, &empty)?;
     if allow_initial {
@@ -295,26 +296,15 @@ pub(crate) fn capture_sources<'a>(
             }
         }
     }
-    let mut direct = HashSet::new();
     for (index, path) in paths.iter().enumerate() {
-        if timed_batch && extension(path) == "jpdc" && !direct.insert(path.to_lowercase()) {
-            // A direct background cell has only its path as image identity.
-            // Do not pretend two different captures of that path are identical.
-            return Err("repeated direct JPDC cell in a timed background change".into());
-        }
         loader.find_captures(
-            path,
-            2,
-            timed_batch,
-            0,
-            &mut out,
-            allow_initial && index == 0,
-            timed_batch,
+            path, 2, timed_batch, 0, &mut out,
+            allow_initial && index == 0, timed_batch,
         )?;
-    }
-    for name in direct {
-        if out.iter().filter(|(path, _, _, _)| path.eq_ignore_ascii_case(&name)).count() != 1 {
-            return Err("direct JPDC also captured elsewhere in a timed background change".into());
+        if timed_batch && extension(path) == "jpdc" {
+            // A top-level JPDC cell has its own immutable occurrence when
+            // this path is captured more than once in the timed batch.
+            out.last_mut().expect("direct JPDC source").4 = Some(index);
         }
     }
     Ok(out)
@@ -327,7 +317,7 @@ impl<'a> Renderer<'a> {
         mode: u8,
         temporal: bool,
         depth: u8,
-        out: &mut Vec<(String, u8, bool, bool)>,
+        out: &mut Vec<(String, u8, bool, bool, Option<usize>)>,
         initial: bool,
         ordered: bool,
     ) -> Result<()> {
@@ -342,7 +332,7 @@ impl<'a> Renderer<'a> {
                         "JPDC in an animated JPY1 needs ordered EffectBooster playback".into(),
                     );
                 }
-                out.push((path.to_owned(), mode, temporal, ordered));
+                out.push((path.to_owned(), mode, temporal, ordered, None));
             }
             "jpy1" => {
                 if !self.active.insert((MaterialDirectory::Scenario, path.to_lowercase())) {

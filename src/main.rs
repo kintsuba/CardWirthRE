@@ -164,6 +164,11 @@ impl AreaSession {
     }
 }
 
+fn effect_booster_checkpoint_requested(req: &Value) -> bool {
+    ["capture_stage", "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint"]
+        .into_iter().all(|key| req[key] == true)
+}
+
 fn open_event(
     summary_path: &Path,
     summary: scenario::Summary,
@@ -175,6 +180,7 @@ fn open_event(
     capture_stage: bool,
     effect_booster_playback: bool,
     effect_booster_blend_capture: bool,
+    effect_booster_checkpoint: bool,
 ) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
@@ -189,6 +195,7 @@ fn open_event(
     scene.capture_stage = capture_stage;
     scene.captures.playback = effect_booster_playback;
     scene.captures.blend_capture = effect_booster_blend_capture;
+    scene.captures.checkpoint_playback = effect_booster_checkpoint;
     let mut system_variables = None;
     scene.steps = summary.steps;
     if let Some(mut files) = wsn_files {
@@ -355,7 +362,11 @@ fn view(session: &AreaSession) -> Result<Value, String> {
             result["info_cards"] = json!(session.scene.info_cards.iter().rev().collect::<Vec<_>>());
         }
     }
-    result["party_visible"] = json!(session.scene.party_visible);
+    let initial_presentation = session.conversation.initial_background_pending();
+    result["party_visible"] = json!(session.scene.party_visible && !initial_presentation);
+    if initial_presentation {
+        result["scene_cards"] = json!([]);
+    }
     scenario_runtime::write_background_view(
         &mut result,
         &session.scene.backgrounds,
@@ -1013,7 +1024,7 @@ fn area_view(session: &AreaSession) -> Result<Value, String> {
         let mut view = plan.view();
         view["title"] = json!(title);
         view["bgm"] = json!(conversation.bgm);
-        view["scene_cards"] = json!(visible_cards_view(session)?);
+        view["scene_cards"] = if conversation.initial_background_pending() { json!([]) } else { json!(visible_cards_view(session)?) };
         return Ok(view);
     }
     if let Some(wait) = conversation.pending_wait() {
@@ -1425,7 +1436,7 @@ fn open_system_area(req: &Value, area: i32, files: wsn::Files, state: inn::InnSt
         skin_type: None, skin_name: None, required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
         format: Format::Wsn, next_variables: Ok(Default::default()), flags: Ok(Default::default()), steps: Ok(Default::default()) };
     open_event(&location, summary, Some(files), state, Some(inn),
-                req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true)
+                req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true, false)
 }
 
 fn handle(
@@ -1808,8 +1819,17 @@ fn dispatch(
                     );
                 }
             }
+            let eb_checkpoint = effect_booster_checkpoint_requested(&req);
+            if inn.checkpoint().is_some_and(|saved| {
+                saved["conversation"]["capture"].is_object()
+                    || saved["battle"]["pending"]["input"]["Capture"].is_object()
+                    || saved["pending"]["input"]["Capture"].is_object()
+            }) && !eb_checkpoint
+            {
+                return Err("this presentation checkpoint requires EffectBooster checkpoint capabilities".into());
+            }
             if inn.checkpoint().is_some_and(wsn_checkpoint::is_area) {
-                let (mut opened, mut result) = wsn_checkpoint::resume(inn, enable_visual_playback)?;
+                let (mut opened, mut result) = wsn_checkpoint::resume(inn, enable_visual_playback, eb_checkpoint)?;
                 if result["phase"] == "message" && result["battle"].is_null() && wsn_grouped_table(&opened) {
                     result["scene_cards"] = json!(visible_cards_view(&opened)?);
                 }
@@ -1822,16 +1842,18 @@ fn dispatch(
                     battle.set_capture_stage(opened.scene.capture_stage);
                     battle.set_effect_booster_playback(opened.scene.captures.playback);
                     battle.set_effect_booster_blend_capture(opened.scene.captures.blend_capture);
+                    battle.set_effect_booster_checkpoint(eb_checkpoint);
                 }
                 *session = Some(Session::Area(opened));
                 return Ok(result);
             }
             let (mut opened, title, mut result) =
-                scenario_runtime::resume_next(inn, enable_visual_playback)?;
+                scenario_runtime::resume_next(inn, enable_visual_playback, eb_checkpoint)?;
             opened.set_yield_waits(req["yield_waits"] == true);
             opened.set_capture_stage(req["capture_stage"] == true);
             opened.set_effect_booster_playback(req["effect_booster_playback"] == true);
             opened.set_effect_booster_blend_capture(req["effect_booster_blend_capture"] == true);
+            opened.set_effect_booster_checkpoint(eb_checkpoint);
             result["scenario_path"] = json!(opened.summary_path());
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
@@ -2029,6 +2051,7 @@ fn dispatch(
                     command == "start" && req["capture_stage"] == true,
                     command == "start" && req["effect_booster_playback"] == true,
                     command == "start" && req["effect_booster_blend_capture"] == true,
+                    command == "start" && effect_booster_checkpoint_requested(&req),
                 )?;
                 let result = next_view(&summary.title, result, &opened);
                 if command == "start" {
@@ -2091,6 +2114,7 @@ fn dispatch(
                 command == "start" && req["capture_stage"] == true,
                 command == "start" && req["effect_booster_playback"] == true,
                 command == "start" && req["effect_booster_blend_capture"] == true,
+                    command == "start" && effect_booster_checkpoint_requested(&req),
             )?;
             let mut result = advance_area(&mut opened)?;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {

@@ -7,6 +7,7 @@ use std::sync::Arc;
 const VERSION: u32 = 2;
 const CAPTURE_VERSION: u32 = 3;
 const ORDERED_CAPTURE_VERSION: u32 = 4;
+const PRESENTATION_VERSION: u32 = 5;
 
 // Keep scenario card records, so resuming uses the same bounded binary
 // parsers as normal play and does not deserialize an executable event tree.
@@ -332,6 +333,7 @@ impl SavedBattle {
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub(super) enum FrameSource {
     Area(usize),
+    EmptyAreaEntry(u32),
     Menu(usize),
     Battle(u32, usize),
     Enemy(u32, usize, usize),
@@ -399,6 +401,8 @@ impl FrameSource {
     ) -> Result<(Roots, Option<Rc<Path>>), String> {
         let roots = match *self {
             Self::Area(index) => area.events.get(index).map(|event| event.roots.clone()),
+            Self::EmptyAreaEntry(id) if area.id == id && numeric_event(&area.events, 1).is_none_or(|roots| roots.is_empty()) => Some(Roots::default()),
+            Self::EmptyAreaEntry(_) => return Err("invalid empty area entry source".into()),
             Self::Menu(index) => area.cards()?.get(index).map(|card| card.click.clone()),
             Self::Battle(id, index) => {
                 let battle = matching_battle(state, id)?;
@@ -527,6 +531,17 @@ enum SavedInput {
     Message(Vec<(usize, Option<usize>)>),
     Members(Vec<u8>, usize),
     Skill(SkillLearning),
+    Capture(SavedCapture),
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedCapture {
+    plan: crate::jpdc::SavedPlan,
+    backgrounds: Vec<Rc<BackgroundCell>>,
+    redisplay: bool,
+    #[serde(default)]
+    initial: bool,
+    work: crate::script_wait::SavedWork,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -564,6 +579,8 @@ fn actions_zero(actions: &usize) -> bool {
 }
 
 impl SavedPending {
+    fn has_presentation(&self) -> bool { matches!(self.input, SavedInput::Capture(_)) }
+
     fn has_effects(&self) -> bool {
         self.frames.iter().any(|frame| {
             frame.effect.is_some() || matches!(frame.source,
@@ -574,10 +591,9 @@ impl SavedPending {
     fn capture(
         state: &EventState, area: &Area, pending: &Pending, outer_effect: Option<&EventEffect>,
     ) -> Result<Self, String> {
-        if matches!(
-            pending.input,
-            PendingInput::Wait(..) | PendingInput::Capture(..)
-        ) {
+        if matches!(pending.input, PendingInput::Wait(..))
+            || matches!(pending.input, PendingInput::Capture(..)) && !state.captures.checkpoint_playback
+        {
             return Err("cannot suspend during an active presentation boundary".into());
         }
         let mut effect_count = 0;
@@ -660,20 +676,24 @@ impl SavedPending {
                 index_node(&last.roots, node).ok_or("missing NEXT member selection node")?,
             ),
             PendingInput::SkillLearning(learning) => SavedInput::Skill(learning.clone()),
-            PendingInput::Wait(..) | PendingInput::Capture(..) => {
-                unreachable!("presentation boundaries are not checkpointed")
-            }
+            PendingInput::Capture(capture, work) => SavedInput::Capture(SavedCapture {
+                plan: capture.plan.checkpoint(state.wsn_files.as_deref().map_or(state.summary.as_path(), |f| f.path()))?,
+                backgrounds: capture.backgrounds.clone(), redisplay: capture.redisplay, initial: capture.initial,
+                work: crate::script_wait::SavedWork::capture(work),
+            }),
+            PendingInput::Wait(..) => unreachable!("ordinary waits are not checkpointed"),
         };
+        let mut view = pending.checkpoint_view.clone().ok_or("missing NEXT interaction view")?;
+        if let PendingInput::Capture(capture, _) = &pending.input {
+            view["phase"] = json!(if capture.plan.is_playback() { "effect_booster_playback" } else { "capture_stage" });
+        }
         Ok(Self {
             next_message_actions: pending.next_message_actions,
             next_message_last_wait_actions: pending.next_message_last_wait_actions,
             message_scene_changes: pending.message_scene_changes,
             frames,
             input,
-            view: pending
-                .checkpoint_view
-                .clone()
-                .ok_or("missing NEXT interaction view")?,
+            view,
         })
     }
 
@@ -786,14 +806,37 @@ impl SavedPending {
                 }
                 PendingInput::SkillLearning(learning)
             }
+            SavedInput::Capture(saved) => {
+                // Continue after the original source-backed background command.
+                let node = frames.last().and_then(|frame| frame.next.as_ref());
+                let valid_initial = saved.initial && !state.classic && frames.len() == 1
+                    && matches!(frames[0].checkpoint_source, Some(FrameSource::Area(_) | FrameSource::EmptyAreaEntry(_)))
+                    && match (frames[0].next.as_ref(), frames[0].roots.first()) {
+                        (Some(Continuation::Node(next)), Some(first)) => Rc::ptr_eq(next, first),
+                        (None, None) => true,
+                        _ => false,
+                    };
+                if !valid_initial && (saved.initial || !matches!(node, Some(Continuation::Children(node)) if matches!(node.action,
+                    Action::ChangeBackground(_) | Action::ChangeClassicBackground(_)
+                    | Action::ChangeWsnBackground(_) | Action::ReplaceWsnBackground { .. }
+                    | Action::RedisplayClassic)))
+                {
+                    return Err("invalid saved background presentation event".into());
+                }
+                let scenario = state.wsn_files.as_deref().map_or(state.summary.as_path(), |f| f.path());
+                PendingInput::Capture(event_loop::DeferredCapture {
+                    plan: saved.plan.restore(scenario)?, backgrounds: saved.backgrounds, redisplay: saved.redisplay, initial: saved.initial,
+                }, saved.work.restore()?)
+            }
         };
         let expected = match &input {
             PendingInput::Message(_) => "message",
             PendingInput::MemberSelection(..) => "member_selection",
             PendingInput::SkillLearning(_) => "skill_learning",
-            PendingInput::Wait(..) | PendingInput::Capture(..) => {
-                unreachable!("presentation boundaries are not checkpointed")
-            }
+            PendingInput::Capture(capture, _) => if capture.plan.is_playback() {
+                "effect_booster_playback"
+            } else { "capture_stage" },
+            PendingInput::Wait(..) => unreachable!("ordinary waits are not checkpointed"),
         };
         if self.view["phase"] != expected {
             return Err("invalid NEXT interaction display phase".into());
@@ -966,10 +1009,9 @@ impl Session {
                 .as_ref()
                 .is_none_or(|card| card.next_source.is_some() && pending.is_some())
             && if let Some(pending) = pending {
-                !matches!(
-                    pending.input,
-                    PendingInput::Wait(..) | PendingInput::Capture(..)
-                ) && pending.frames.iter().all(|frame| {
+                !matches!(pending.input, PendingInput::Wait(..))
+                    && (!matches!(pending.input, PendingInput::Capture(..)) || state.captures.checkpoint_playback)
+                    && pending.frames.iter().all(|frame| {
                     FrameSource::capture(area, state, frame).is_some()
                         && !matches!(frame.next, Some(Continuation::Effect(_)))
                 })
@@ -1006,7 +1048,9 @@ impl Session {
             .ok_or("saving an adventure requires inn_path")?;
         let captures = state.captures.checkpoint(&state.summary)?;
         let checkpoint = Checkpoint {
-            version: if captures
+            version: if self.pending.as_ref().is_some_and(|pending| matches!(pending.input, PendingInput::Capture(..))) || captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences) {
+                PRESENTATION_VERSION
+            } else if captures
                 .as_ref()
                 .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
             {
@@ -1100,7 +1144,7 @@ fn validate_version(value: &Value) -> Result<(), String> {
     if value.get("format").is_some() && value["format"].as_str() != Some("next") {
         return Err("unsupported NEXT checkpoint version".into());
     }
-    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION))
+    if !matches!(value["version"].as_u64(), Some(v) if v == 1 || v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION) || v == u64::from(PRESENTATION_VERSION))
     {
         return Err("unsupported NEXT checkpoint version".into());
     }
@@ -1109,13 +1153,23 @@ fn validate_version(value: &Value) -> Result<(), String> {
 
 pub(crate) fn inspect_next_checkpoint(value: &Value) -> Result<(), String> {
     validate_version(value)?;
-    serde_json::from_value::<Checkpoint>(value.clone())
-        .map(|_| ()).map_err(|error| format!("invalid NEXT checkpoint: {error}"))
+    let saved: Checkpoint = serde_json::from_value(value.clone())
+        .map_err(|error| format!("invalid NEXT checkpoint: {error}"))?;
+    validate_presentation_version(&saved)
+}
+
+fn validate_presentation_version(saved: &Checkpoint) -> Result<(), String> {
+    if (saved.version == PRESENTATION_VERSION) != (saved.pending.as_ref().is_some_and(SavedPending::has_presentation)
+        || saved.captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences)) {
+        return Err("invalid NEXT presentation checkpoint version".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn resume_next(
     inn: Inn,
     enable_visual_playback: bool,
+    checkpoint_playback: bool,
 ) -> Result<(Session, String, Value), String> {
     // Check the checkpoint version before decoding fields of this version.
     let value = inn
@@ -1124,11 +1178,12 @@ pub(crate) fn resume_next(
     validate_version(value)?;
     let mut checkpoint: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid NEXT checkpoint: {error}"))?;
+    validate_presentation_version(&checkpoint)?;
     checkpoint.inn_state.pin_skin_revision()?;
     if !checkpoint.summary.is_absolute() {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
     }
-    if matches!(
+    if checkpoint.version != PRESENTATION_VERSION && (matches!(
         checkpoint.version,
         CAPTURE_VERSION | ORDERED_CAPTURE_VERSION
     ) != checkpoint.captures.is_some()
@@ -1136,7 +1191,7 @@ pub(crate) fn resume_next(
             != checkpoint
                 .captures
                 .as_ref()
-                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences)
+                .is_some_and(crate::jpdc::SavedCaptures::has_occurrences))
     {
         return Err("invalid JPDC NEXT checkpoint version".into());
     }
@@ -1274,6 +1329,7 @@ pub(crate) fn resume_next(
             );
         }
     }
+    state.captures.checkpoint_playback = checkpoint_playback;
     state.variables = checkpoint.variables;
     state.backgrounds = checkpoint.backgrounds;
     state.moved_menu_cards = checkpoint.moved_menu_cards;
@@ -1306,6 +1362,9 @@ pub(crate) fn resume_next(
             .checkpoint_view
             .clone()
             .ok_or("missing NEXT interaction view")?;
+        if let PendingInput::Capture(capture, _) = &pending.input {
+            view.as_object_mut().unwrap().extend(capture.plan.view().as_object().unwrap().clone());
+        }
         view["can_save"] = json!(!session.state.restrictions.save());
         session.state.captures.write_epoch(&mut view);
         if !checkpoint.music.is_empty() {
@@ -1408,12 +1467,22 @@ impl Session {
                         || self.state.card_activation.is_some()
                         || self.state.effect_targets.is_some())))
             && self.pending.as_ref().is_none_or(|pending| {
-                SavedPending::capture(&self.state, &self.area, pending, outer_effect).is_ok()
+                if matches!(pending.input, PendingInput::Capture(..)) {
+                    self.state.captures.checkpoint_playback
+                        && pending.frames.iter().all(|frame| {
+                            FrameSource::capture(&self.area, &self.state, frame).is_some()
+                                || matches!(frame.next, Some(Continuation::Effect(_)))
+                        })
+                } else { SavedPending::capture(&self.state, &self.area, pending, outer_effect).is_ok() }
             })
     }
 }
 
 impl AreaBattlePause {
+    pub(crate) fn has_presentation(&self) -> bool {
+        self.pending.as_ref().is_some_and(SavedPending::has_presentation)
+    }
+
     pub(crate) fn has_effects(&self) -> bool {
         self.effect_targets.is_some() || self.pending.as_ref().is_some_and(SavedPending::has_effects)
     }
@@ -1512,10 +1581,11 @@ impl AreaBattlePause {
             .map(|pending| pending.restore(state, &session.area, outer_effect))
             .transpose()?;
         let mut view = if let Some(pending) = &session.pending {
-            pending
-                .checkpoint_view
-                .clone()
-                .ok_or("missing battle interaction view")?
+            let mut view = pending.checkpoint_view.clone().ok_or("missing battle interaction view")?;
+            if let PendingInput::Capture(capture, _) = &pending.input {
+                view.as_object_mut().unwrap().extend(capture.plan.view().as_object().unwrap().clone());
+            }
+            view
         } else {
             session.advance(session.state.clone(), Vec::new())?
         };

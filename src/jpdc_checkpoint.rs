@@ -74,6 +74,10 @@ impl Captures {
 }
 
 impl SavedCaptures {
+    pub(crate) fn has_cell_occurrences(&self) -> bool {
+        self.images.iter().flat_map(|entry| &entry.paths).any(|path| path.starts_with(super::CELL_OCCURRENCE_ROOT))
+    }
+
     pub(crate) fn has_occurrences(&self) -> bool {
         self.images
             .iter()
@@ -131,6 +135,7 @@ impl SavedCaptures {
             // Capability remains negotiated by the resuming client.
             playback: false,
             blend_capture: false,
+            checkpoint_playback: false,
         })
     }
 }
@@ -149,7 +154,7 @@ fn validate_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-fn encode_base64(bytes: &[u8]) -> String {
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for group in bytes.chunks(3) {
         let a = group[0] as usize;
@@ -171,11 +176,9 @@ fn encode_base64(bytes: &[u8]) -> String {
     encoded
 }
 
-fn decode_pixels(text: &str, size: usize) -> Result<Vec<u8>> {
-    // Zlib at level 1 can expand slightly for incompressible material.
-    let max_compressed = size + size / 32 + 1024;
-    if text.is_empty() || text.len() % 4 != 0 || text.len() > max_compressed.div_ceil(3) * 4 {
-        return Err("invalid JPDC checkpoint encoded pixel length".into());
+pub(crate) fn decode_base64(text: &str, limit: usize) -> Result<Vec<u8>> {
+    if text.is_empty() || text.len() % 4 != 0 || text.len() > limit.div_ceil(3) * 4 {
+        return Err("invalid checkpoint encoded byte length".into());
     }
     let mut input = Vec::with_capacity(text.len() / 4 * 3);
     let digit = |b: u8| match b {
@@ -202,6 +205,16 @@ fn decode_pixels(text: &str, size: usize) -> Result<Vec<u8>> {
         let d = digit(chunk[3])?;
         input.push((c << 6) | d);
     }
+    if input.len() > limit {
+        return Err("checkpoint byte limit exceeded".into());
+    }
+    Ok(input)
+}
+
+fn decode_pixels(text: &str, size: usize) -> Result<Vec<u8>> {
+    // Zlib at level 1 can expand slightly for incompressible material.
+    let max_compressed = size + size / 32 + 1024;
+    let input = decode_base64(text, max_compressed)?;
     let mut output = vec![0; size + 1];
     let mut decoder = Decompress::new(true);
     let status = decoder
@@ -217,7 +230,7 @@ fn decode_pixels(text: &str, size: usize) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn source_revision(scenario: &Path) -> Result<String> {
+pub(super) fn source_revision(scenario: &Path) -> Result<String> {
     let source = scenario.canonicalize().map_err(|e| e.to_string())?;
     let root = source
         .parent()

@@ -852,7 +852,8 @@
         "yield_waits",
         "capture_stage",
         "effect_booster_playback",
-        "effect_booster_blend_capture"
+        "effect_booster_blend_capture",
+        "effect_booster_checkpoint"
       ],
       "group": "シナリオ・冒険",
       "state": "宿を指定しない検証用の開始",
@@ -871,7 +872,8 @@
         "yield_waits",
         "capture_stage",
         "effect_booster_playback",
-        "effect_booster_blend_capture"
+        "effect_booster_blend_capture",
+        "effect_booster_checkpoint"
       ],
       "group": "シナリオ・冒険",
       "state": "宿に冒険の中断データがあるとき",
@@ -983,7 +985,8 @@
         "yield_waits",
         "capture_stage",
         "effect_booster_playback",
-        "effect_booster_blend_capture"
+        "effect_booster_blend_capture",
+        "effect_booster_checkpoint"
       ],
       "group": "スキン",
       "state": "スキンを選択した宿で、冒険中・中断中でないとき",
@@ -1008,7 +1011,8 @@
         "yield_waits",
         "capture_stage",
         "effect_booster_playback",
-        "effect_booster_blend_capture"
+        "effect_booster_blend_capture",
+        "effect_booster_checkpoint"
       ],
       "group": "シナリオ・冒険",
       "state": "シナリオを開始できるとき",
