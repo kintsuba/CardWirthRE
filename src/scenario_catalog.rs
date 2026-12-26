@@ -372,6 +372,7 @@ struct Walker {
     store: Option<Store>,
     party: Option<Party>,
     force: bool,
+    changed_paths: HashSet<String>,
     warm: HashMap<String, CachedFile>,
     seen: HashSet<String>,
     roots: HashSet<String>,
@@ -430,7 +431,7 @@ impl Walker {
                 return;
             }
         };
-        let existing = if self.force {
+        let existing = if self.force || self.changed_paths.contains(&key) {
             None
         } else {
             old.clone()
@@ -554,6 +555,7 @@ impl Walker {
                 }
             }
             if self.seen.len() >= MAX_SOURCES {
+                successful = false;
                 break;
             }
         }
@@ -617,6 +619,19 @@ pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, S
         .iter()
         .map(|p| absolute(p))
         .collect::<Result<Vec<_>, _>>()?;
+    let changed: Vec<String> = req
+        .get("changed_paths")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|_| "changed_paths must be an array of paths")?
+        .unwrap_or_default();
+    if changed.len() > MAX_SOURCES {
+        return Err("too many changed paths".into());
+    }
+    let changed_paths = changed
+        .iter()
+        .map(|p| absolute(p))
+        .collect::<Result<HashSet<_>, _>>()?;
     ACTIVE.with_borrow_mut(|active| *active = None);
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let force = req["force"] == true;
@@ -638,6 +653,7 @@ pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, S
         store,
         party,
         force,
+        changed_paths,
         warm,
         seen: HashSet::new(),
         roots: HashSet::new(),

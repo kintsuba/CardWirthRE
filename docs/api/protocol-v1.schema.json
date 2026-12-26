@@ -2585,6 +2585,12 @@
             "type": "string"
           }
         },
+        "changed_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "directory": {
           "type": "string"
         },

@@ -72,7 +72,7 @@ PROPS = {
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
     "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},
     "order":{"type":"array","items":UINT},"member_levels":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255}},
-    "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},
+    "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},"changed_paths":{"type":"array","items":STR},
     "supported_versions":{"type":"array","items":UINT},"client_capabilities":{"type":"array","items":STR},
     "directory":STR,"classic_party_profiles_path":STR,
     "numeric_display":{"enum":["standard","numeric","debug"]},"progress_events":BOOL,

@@ -118,7 +118,7 @@ IWAはhelloに対応していない旧REとの接続を拒否します。通信�
 
 ### scenario_scan_begin
 
-接続確認の `scenario_catalog` capability を選択し、`scenario_scan_begin` / `scenario_scan_poll` / `scenario_scan_cancel` が利用可能な場合の任意機能です。`list` と同じ `directory`、`additional_paths`、`inn_path`、`edit_id` を指定します。`force: true` なら不変と見なされる作品も再解析します。`result.scenarios` は保存済みの候補（初回は空）で、必要称号は現在の宿のパーティから判定し条件の文言は返しません。以後の走査はバックグラウンドで行います。走査IDは同じプロセス内のみ有効で、新規開始は前回を中止します。走査は最大20,000実ファイル・50,000ディレクトリを処理し、再解析用SQLiteは利用者別キャッシュに保管します。環境変数 `CARDWIRTHRE_CATALOG_CACHE` はテスト時のDBパスを指定します。書き込み不可の場合はキャッシュを使わず動作します。
+接続確認の `scenario_catalog` capability を選択し、`scenario_scan_begin` / `scenario_scan_poll` / `scenario_scan_cancel` が利用可能な場合の任意機能です。`list` と同じ `directory`、`additional_paths`、`inn_path`、`edit_id` を指定します。`force: true` なら不変と見なされる作品も再解析します。`changed_paths` の絶対パス文字列配列は変更通知のあった実ファイルのみを強制再解析します（走査範囲は拡張しません）。`result.scenarios` は保存済みの候補（初回は空）で、必要称号は現在の宿のパーティから判定し条件の文言は返しません。以後の走査はバックグラウンドで行います。走査IDは同じプロセス内のみ有効で、新規開始は前回を中止します。走査は最大20,000実ファイル・50,000ディレクトリを処理し、再解析用SQLiteは利用者別キャッシュに保管します。環境変数 `CARDWIRTHRE_CATALOG_CACHE` はテスト時のDBパスを指定します。書き込み不可の場合はキャッシュを使わず動作します。
 
 ```json
 {"version":1,"command":"scenario_scan_begin","directory":"C:/Scenario","inn_path":"C:/Inns/inn.json","force":false}
