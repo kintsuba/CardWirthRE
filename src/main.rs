@@ -2301,7 +2301,7 @@ fn dispatch(
             let encoded = req["rgba_b64"]
                 .as_str()
                 .ok_or("missing logical stage payload")?;
-            let frame = (id, w, h, encoded);
+            let frame = (id, w, h, encoded, req["effect_booster_live_overlay"] == true);
             let session = match session.as_mut().ok_or("no active session")? {
                 Session::Next { title, session } => {
                     let result = session.acknowledge_capture(frame)?;

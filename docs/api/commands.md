@@ -26,7 +26,7 @@
 - 利用条件: ゲーム画面の取得を要求されたとき
 - データへの影響: 画像を受け取り、イベント処理を続けます。
 - 必須: `capture_id`, `width`, `height`, `rgba_b64`
-- 任意（条件によって必要）: なし
+- 任意（条件によって必要）: `effect_booster_live_overlay`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#jpdc-でゲーム画面の一部を使う)
 
 ```json

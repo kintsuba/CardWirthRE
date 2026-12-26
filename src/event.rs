@@ -1680,7 +1680,7 @@ impl Conversation {
 
     pub(crate) fn acknowledge_capture(
         &mut self,
-        frame: (u64, u64, u64, &str),
+        frame: (u64, u64, u64, &str, bool),
         inn_state: &mut InnState,
         status: &mut [MemberStatus],
         directory: &Path,
@@ -1701,7 +1701,7 @@ impl Conversation {
                 return Ok(());
             }
         } else {
-            let (id, w, h, rgba) = frame;
+            let (id, w, h, rgba, _) = frame;
             capture
                 .plan
                 .acknowledge(id, w, h, rgba, &mut scene.captures)?;

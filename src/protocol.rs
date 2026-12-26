@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 pub(crate) const VERSION: u64 = 1;
 const CAPABILITIES: &[&str] = &[
     "visual_playback", "yield_waits", "capture_stage",
-    "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint", "numeric_display",
+    "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint", "effect_booster_live_overlay", "numeric_display",
 ];
 
 pub(crate) fn hello(req: &Value) -> Result<Value, String> {
@@ -29,7 +29,7 @@ pub(crate) fn hello(req: &Value) -> Result<Value, String> {
         selected.retain(|c| *c != "effect_booster_blend_capture");
     }
     if !selected.contains(&"effect_booster_blend_capture") {
-        selected.retain(|c| *c != "effect_booster_checkpoint");
+        selected.retain(|c| !matches!(*c, "effect_booster_checkpoint" | "effect_booster_live_overlay"));
     }
     let manifest: Value = serde_json::from_str(include_str!("../docs/client-api-manifest.json"))
         .expect("checked public API manifest");

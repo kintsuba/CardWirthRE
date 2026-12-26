@@ -29,6 +29,7 @@ pub(crate) struct Captures {
     pub(crate) playback: bool,
     pub(crate) blend_capture: bool,
     pub(crate) checkpoint_playback: bool,
+    pub(crate) live_overlay: bool,
 }
 
 impl Captures {
@@ -306,13 +307,14 @@ impl Plan {
             staged.playback = captures.playback;
             staged.blend_capture = captures.blend_capture;
             staged.checkpoint_playback = captures.checkpoint_playback;
+            staged.live_overlay = captures.live_overlay;
             *captures = staged;
         }
     }
 
     pub(crate) fn acknowledge_backdrop(
         &mut self,
-        (id, w, h, encoded): (u64, u64, u64, &str),
+        (id, w, h, encoded, live_overlay): (u64, u64, u64, &str, bool),
         root: &Path,
         wsn: Option<&crate::wsn::Files>,
         captures: &mut Captures,
@@ -337,6 +339,7 @@ impl Plan {
             rgba,
         };
         let mut staged = captures.clone();
+        staged.live_overlay = live_overlay;
         let mut ordered_images = None;
         let try_playback = || {
             if !self.copies.is_empty()

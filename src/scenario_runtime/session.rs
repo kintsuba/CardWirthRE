@@ -408,7 +408,7 @@ impl Session {
 
     pub(crate) fn acknowledge_capture(
         &mut self,
-        frame: (u64, u64, u64, &str),
+        frame: (u64, u64, u64, &str, bool),
     ) -> Result<Value, String> {
         let mut pending = self.pending.clone().ok_or("no pending JPDC capture")?;
         let PendingInput::Capture(capture, work) = &mut pending.input else {
@@ -440,7 +440,7 @@ impl Session {
             return Ok(view);
         }
         let mut state = self.state.clone();
-        let (id, w, h, pixels) = frame;
+        let (id, w, h, pixels, _) = frame;
         if !was_backdrop {
             capture
                 .plan
@@ -1122,6 +1122,7 @@ impl Session {
                     "effect_booster_sound",
                     "effect_booster_clear_overlay",
                     "effect_booster_resume_backdrop_png_b64",
+                    "effect_booster_live_display",
                     "effect_booster_frame_id",
                     "effect_booster_wait_ms",
                     "effect_booster_wait_requires_click",

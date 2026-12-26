@@ -21,7 +21,9 @@
         "height",
         "rgba_b64"
       ],
-      "optional": [],
+      "optional": [
+        "effect_booster_live_overlay"
+      ],
       "group": "シナリオ・冒険",
       "state": "ゲーム画面の取得を要求されたとき",
       "side_effect": "画像を受け取り、イベント処理を続けます。"
