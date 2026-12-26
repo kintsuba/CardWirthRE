@@ -46,10 +46,10 @@ impl SourceKind {
     }
 }
 
-struct Stage(PathBuf);
+pub(crate) struct Stage(pub(crate) PathBuf);
 
 impl Stage {
-    fn new(root: &Path) -> ImportResult<Self> {
+    pub(crate) fn new(root: &Path) -> ImportResult<Self> {
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "cannot allocate temporary import name")?
@@ -235,7 +235,7 @@ fn requested_path<'a>(request: &'a Value, key: &str) -> ImportResult<&'a Path> {
     Ok(path)
 }
 
-fn canonical(path: &Path) -> ImportResult<PathBuf> {
+pub(crate) fn canonical(path: &Path) -> ImportResult<PathBuf> {
     fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -366,7 +366,7 @@ fn check_size(size: u64, remaining: u64) -> ImportResult<()> {
     }
 }
 
-fn copy_exact(input: impl Read, out: &mut impl io::Write, size: u64) -> ImportResult<()> {
+pub(crate) fn copy_exact(input: impl Read, out: &mut impl io::Write, size: u64) -> ImportResult<()> {
     // The extra read verifies end-of-stream and decoder checksum while bounding
     // disk writes. A changed source or dishonest size field invalidates the stage.
     let actual =
@@ -377,7 +377,7 @@ fn copy_exact(input: impl Read, out: &mut impl io::Write, size: u64) -> ImportRe
     Ok(())
 }
 
-fn file_at(path: &Path) -> ImportResult<File> {
+pub(crate) fn file_at(path: &Path) -> ImportResult<File> {
     let meta = checked_metadata(path)?;
     if !meta.is_file() || meta.len() > ARCHIVE_LIMIT {
         return Err("invalid or oversized scenario archive".into());
@@ -398,7 +398,7 @@ fn decode_name(bytes: &[u8]) -> ImportResult<String> {
         .or_else(|_| decode_legacy(bytes))
 }
 
-fn zip_archive(path: &Path) -> ImportResult<ZipArchive<File>> {
+pub(crate) fn zip_archive(path: &Path) -> ImportResult<ZipArchive<File>> {
     let mut file = file_at(path)?;
     let mut head = [0; 4];
     file.read_exact(&mut head).map_err(|e| e.to_string())?;
@@ -413,6 +413,71 @@ fn zip_archive(path: &Path) -> ImportResult<ZipArchive<File>> {
     Ok(archive)
 }
 
+/// Validate names, file kinds and declared expansion of all ZIP entries before
+/// any poster is shown. During indexing, only poster resources are decoded;
+/// full streaming/CRC validation is required before mounting an adventure.
+pub(crate) fn zip_manifest(path: &Path) -> ImportResult<(ZipArchive<File>, HashMap<String, usize>)> {
+    let mut archive = zip_archive(path)?;
+    let mut manifest = Entries::default();
+    let mut remaining = EXPANDED_LIMIT;
+    let mut files = HashMap::new();
+    for index in 0..archive.len() {
+        let file = archive.by_index(index).map_err(|e| format!("cannot read ZIP entry: {e}"))?;
+        let (name, directory, size) = zip_entry_info(&file)?;
+        manifest.register(&name, if directory { EntryType::Directory } else { EntryType::File })?;
+        if !directory {
+            check_size(size, remaining)?;
+            remaining -= size;
+            files.insert(name.replace('\\', "/"), index);
+        }
+    }
+    Ok((archive, files))
+}
+
+fn zip_entry_info(file: &zip::read::ZipFile<'_, File>) -> ImportResult<(String, bool, u64)> {
+    let directory = file.is_dir();
+    let mode = file.unix_mode().unwrap_or(0) & 0o170000;
+    if file.is_symlink() || !(mode == 0 || mode == if directory { 0o040000 } else { 0o100000 }) {
+        return Err("ZIP contains a symbolic link or special entry".into());
+    }
+    let raw_name = file.name_raw();
+    let name = if raw_name.is_ascii() && file.name() != std::str::from_utf8(raw_name).unwrap() {
+        file.name().to_owned()
+    } else {
+        decode_name(raw_name)?
+    };
+    let size = file.size();
+    if directory && size != 0 {
+        return Err("ZIP directory entry unexpectedly contains data".into());
+    }
+    Ok((name, directory, size))
+}
+
+/// Bounded archive mount, using precisely the import decoder/path policy.
+/// Staging is disposable and never writes to the user's original directory.
+pub(crate) fn stage_archive(path: &Path) -> ImportResult<Stage> {
+    let (path, kind) = source(path)?;
+    if matches!(kind, SourceKind::Directory | SourceKind::Wsn) {
+        return Err("expected a general scenario archive".into());
+    }
+    let root = canonical(&std::env::temp_dir())?;
+    let stage = Stage::new(&root)?;
+    let mut remaining = stage_input(&path, kind, &stage.0)?;
+    // Include inner WSNs in the shared expansion budget. Only the selected
+    // adventure's parser validates its start area, as for a loose scenario.
+    let mut count = 0usize;
+    for (relative, directory) in manifest_paths(&stage.0)? {
+        if directory { continue; }
+        if is_extension(&relative, "wsn") || has_name(&relative, "Summary.xml") || has_name(&relative, "Summary.wsm") {
+            count += 1;
+            if count > SCENARIO_LIMIT { return Err("scenario input contains too many scenarios".into()); }
+            if is_extension(&relative, "wsn") { zip_entries(&stage.0.join(relative), None, &mut remaining)?; }
+        }
+    }
+    if count == 0 { return Err("no readable CardWirth scenario was found; expected Summary.wsm, Summary.xml, or WSN".into()); }
+    Ok(stage)
+}
+
 fn zip_entries(
     path: &Path,
     mut output: Option<&mut Unpack<'_>>,
@@ -425,22 +490,7 @@ fn zip_entries(
         let mut file = archive
             .by_index(index)
             .map_err(|e| format!("cannot read ZIP entry: {e}"))?;
-        let directory = file.is_dir();
-        let mode = file.unix_mode().unwrap_or(0) & 0o170000;
-        if file.is_symlink() || !(mode == 0 || mode == if directory { 0o040000 } else { 0o100000 })
-        {
-            return Err("ZIP contains a symbolic link or special entry".into());
-        }
-        let raw_name = file.name_raw();
-        let name = if raw_name.is_ascii() && file.name() != std::str::from_utf8(raw_name).unwrap() {
-            file.name().to_owned() // parsed Unicode path extension
-        } else {
-            decode_name(raw_name)?
-        };
-        let size = file.size();
-        if directory && size != 0 {
-            return Err("ZIP directory entry unexpectedly contains data".into());
-        }
+        let (name, directory, size) = zip_entry_info(&file)?;
         if let Some(out) = output.as_deref_mut() {
             if directory {
                 out.directory(&name)?;
@@ -665,7 +715,7 @@ struct Found {
     format: scenario::Format,
 }
 
-fn manifest_paths(root: &Path) -> ImportResult<Vec<(PathBuf, bool)>> {
+pub(crate) fn manifest_paths(root: &Path) -> ImportResult<Vec<(PathBuf, bool)>> {
     let mut paths = Vec::new();
     let mut pending = vec![root.to_owned()];
     while let Some(directory) = pending.pop() {

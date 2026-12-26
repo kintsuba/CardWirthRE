@@ -38,6 +38,7 @@ SUITES = (
     "next_empty_effect",
     "scenario_catalog",
     "scenario_catalog_scan",
+    "archive_runtime",
     "wsn_scenario",
     "wsn_event_budget",
     "event_limits",

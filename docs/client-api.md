@@ -152,6 +152,25 @@ IWAはhelloに対応していない旧REとの接続を拒否します。通信�
 {"version":1,"result":{"image":[]}}
 ```
 
+### scenario_documents / scenario_document
+
+`scenario_documents` は指定された作品の Summary と同じ階層の `.txt`、`.md` を列挙します。単体 WSN や一般書庫では作品内の文書だけが対象で、書庫の外にある文書は読みません。`scenario_document` は一覧の `documents` の値を `document` に渡し、UTF-8 または Windows-31J から変換した `text` を取得します。1文書は 2 MiB 以内です。ディレクトリを含む文書名は指定できません。
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/Quest.wsn"}
+{"version":1,"result":{"documents":["readme.txt"]}}
+{"version":1,"command":"scenario_document","path":"C:/Scenario/Quest.wsn","document":"readme.txt"}
+{"version":1,"result":{"text":"作品の説明"}}
+```
+
+一般書庫に含まれる作品については、`path` に原本の絶対パス、`archive_member` に書庫内の `/` 区切り相対 Summary または内包 WSN のパス、`archive_revision` に一覧で得た原本 SHA-256（小文字16進64桁）を指定します。この2項目は `scenario_image`、`preview`、`start` にも共通です。片方だけ、相対パス、対象外の書庫名、異なる内容の版を指定した要求は拒否されます。開始・再開の応答では `scenario_path`、`archive_member`、`archive_revision` に元の作品参照を返します。素材は通常どおり実行中に `scenario_material` で取得します。
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/collection.zip","archive_member":"Quest/Summary.xml","archive_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+原本を読み取り専用で扱い、開始時には宣言展開量・ファイル数・パスの衝突と実際の展開量、圧縮データの整合性を検証します。中断データは原本参照と版を保存し、一時展開先には依存しません。中断した版の原本が見つからない、または版が異なるときは、宿データを保持したまま再開エラーを返します。
+
 ### start
 
 `path`（文字列）に `list` が返したパスを渡します。必要称号条件を満たさないパーティの開始は `scenario.requirements_unmet` で拒否します（中断済みの冒険の `resume` および検証用の `preview` にこの出発時の制限は適用しません）。成功するとプレイセッションが開き、最初の画面の応答を返します。Classic・NEXT・WSN のイベント実行には共通の安全制限を適用します。連続実行は 131,072 命令、作者指定の待機をまたぐ累計は 1,048,576 命令、実際の呼び出し深度は 256 段（ルートを除く）、連続場面移動は 256 回を上限とします。明示的な入力待ちで新しい処理を始め、待機 ACK や自動継続は累計命令数をリセットしません。上限超過はエラーです。これらは作品の仕様ではなく、無限実行を防ぐエンジンの制限です。素材・カード複製数・ファイル解析、および実装内部の再帰的な効果／場面復帰処理の安全制限は別に維持します。Classic・NEXT のバイナリイベント解析の作業量上限も 65,536 に揃えています（Classic は埋め込みイベント等も計上）。

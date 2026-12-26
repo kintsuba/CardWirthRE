@@ -116,6 +116,29 @@ impl Files {
         })
     }
 
+    /// Present a validated outer ZIP's one Summary.xml to the ordinary WSN
+    /// poster reader. Paths remain separate from OS paths.
+    pub(crate) fn outer_zip(path: &Path, zip: ZipArchive<File>, entries: HashMap<String, usize>, member: &str) -> Result<Self, String> {
+        if !entries.contains_key(member) || !safe_path(member) { return Err("invalid archive Summary.xml reference".into()); }
+        let (prefix, summary) = member.rsplit_once('/').map_or((String::new(), member.to_owned()), |(dir, name)| (format!("{dir}/"), name.to_owned()));
+        Ok(Self { path: path.to_owned(), source: Source::Archive { zip: RefCell::new(zip), entries, prefix, summary }, skin_roots: None,
+            indexes: RefCell::new(HashMap::new()), scaled_images: std::cell::Cell::new(None), #[cfg(test)] resource_header_parses: std::cell::Cell::new(0) })
+    }
+
+    /// Document names are always scoped to the selected Summary's directory.
+    pub(crate) fn documents(&self) -> Result<Vec<String>, String> {
+        let mut names: Vec<String> = match &self.source {
+            Source::Directory { root, .. } => fs::read_dir(root).map_err(|e| e.to_string())?.filter_map(|entry| {
+                let entry = entry.ok()?;
+                if entry.file_type().ok()?.is_file() { entry.file_name().into_string().ok() } else { None }
+            }).collect(),
+            Source::Archive { entries, prefix, .. } => entries.keys().filter_map(|name| name.strip_prefix(prefix).filter(|name| !name.contains('/')).map(str::to_owned)).collect(),
+        };
+        names.retain(|name| crate::scenario_archive::is_document(name));
+        crate::scenario_archive::sort_documents(&mut names);
+        Ok(names)
+    }
+
     /// A system area is read from the selected skin, never the active scenario.
     pub(crate) fn open_skin(selection: &crate::skin::Selection) -> Result<Self, String> {
         let roots = crate::skin::material_directories(selection)?;

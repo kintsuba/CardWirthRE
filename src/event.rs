@@ -3645,7 +3645,7 @@ impl BackpackItem {
             id,
             name,
             quantity: 1,
-            origin: directory.to_owned(),
+            origin: crate::scenario_archive::persistent_origin(directory),
             classic_wid: bytes.into(),
             wsn: None,
             remaining_uses: None,

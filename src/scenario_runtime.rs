@@ -487,6 +487,7 @@ impl KeycodeCategory {
 
 #[derive(Clone)]
 pub struct Session {
+    archive: Option<Rc<crate::scenario_archive::Work>>,
     state: EventState,
     area: Rc<Area>,
     pending: Option<Pending>,
@@ -887,6 +888,7 @@ mod tests {
             finished: false,
             camp_open: false,
             party_wiped: false,
+            archive: None,
             next_source: None,
         };
         let question = session

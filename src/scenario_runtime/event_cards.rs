@@ -626,6 +626,7 @@ impl EventState {
             .canonicalize()
             .map_err(|error| at(&self.directory, error))?;
         let materials = super::card_play::capture_binary_materials(&origin, &wid.bytes, if matches!(header, Header::Item) { 3 } else { 6 })?;
+        let origin = crate::scenario_archive::persistent_origin(&origin);
         Ok(NextCardStack {
             materials: Some(materials),
             id,
@@ -1198,6 +1199,7 @@ impl EventState {
             .directory
             .canonicalize()
             .map_err(|error| at(&self.directory, error))?;
+        let origin = crate::scenario_archive::persistent_origin(&origin);
         let backpack = &mut self.inn_state.party.backpack;
         if let Some(stack) = backpack.iter_mut().find_map(|entry| match entry {
             BackpackCard::ClassicBeast(stack)
@@ -1860,6 +1862,7 @@ impl EventState {
             .canonicalize()
             .map_err(|error| at(&self.directory, error))?;
         let materials = super::card_play::capture_binary_materials(&origin, &bytes, 5)?;
+        let origin = crate::scenario_archive::persistent_origin(&origin);
         let card = BackpackSkill {
             materials: Some(materials),
             id,

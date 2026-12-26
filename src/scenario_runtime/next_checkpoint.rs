@@ -953,6 +953,10 @@ struct MemberProgress {
 struct Checkpoint {
     version: u32,
     summary: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive_member: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive_revision: Option<String>,
     area: u32,
     inn_state: InnState,
     status: Vec<MemberStatus>,
@@ -1060,10 +1064,11 @@ impl Session {
             } else {
                 VERSION
             },
-            summary: state
-                .summary
-                .canonicalize()
-                .map_err(|error| at(&state.summary, error))?,
+            summary: if let Some(work) = &self.archive { work.source().to_owned() } else {
+                state.summary.canonicalize().map_err(|error| at(&state.summary, error))?
+            },
+            archive_member: self.archive.as_ref().map(|work| work.member().to_owned()),
+            archive_revision: self.archive.as_ref().map(|work| work.revision().to_owned()),
             area: self.area.id,
             inn_state: state.inn_state.clone(),
             status: state.status.clone(),
@@ -1155,7 +1160,8 @@ pub(crate) fn inspect_next_checkpoint(value: &Value) -> Result<(), String> {
     validate_version(value)?;
     let saved: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid NEXT checkpoint: {error}"))?;
-    validate_presentation_version(&saved)
+    validate_presentation_version(&saved)?;
+    crate::scenario_archive::validate_saved_reference(&saved.summary, saved.archive_member.as_deref(), saved.archive_revision.as_deref())
 }
 
 fn validate_presentation_version(saved: &Checkpoint) -> Result<(), String> {
@@ -1179,6 +1185,8 @@ pub(crate) fn resume_next(
     let mut checkpoint: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid NEXT checkpoint: {error}"))?;
     validate_presentation_version(&checkpoint)?;
+    let archive = crate::scenario_archive::saved(&checkpoint.summary, value.get("archive_member"), value.get("archive_revision"))?;
+    if let Some(archive) = &archive { checkpoint.summary = archive.path().to_owned(); }
     checkpoint.inn_state.pin_skin_revision()?;
     if !checkpoint.summary.is_absolute() {
         return Err("expected an absolute scenario path in the NEXT checkpoint".into());
@@ -1348,6 +1356,7 @@ pub(crate) fn resume_next(
         .map(|pending| pending.restore(&state, &area, None))
         .transpose()?;
     let mut session = Session {
+        archive,
         state,
         next_source: Some(next_source),
         area,

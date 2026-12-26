@@ -2845,6 +2845,12 @@
         "command": {
           "const": "preview"
         },
+        "archive_member": {
+          "type": "string"
+        },
+        "archive_revision": {
+          "type": "string"
+        },
         "capture_stage": {
           "type": "boolean"
         },
@@ -2995,6 +3001,111 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_scenario_document": {
+      "type": "object",
+      "description": "作品の添付文書を取得します。",
+      "required": [
+        "version",
+        "command",
+        "path",
+        "document"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_document"
+        },
+        "archive_member": {
+          "type": "string"
+        },
+        "archive_revision": {
+          "type": "string"
+        },
+        "document": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_document": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "request_scenario_documents": {
+      "type": "object",
+      "description": "作品の添付文書の名前一覧を取得します。",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_documents"
+        },
+        "archive_member": {
+          "type": "string"
+        },
+        "archive_revision": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_documents": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "documents"
+      ],
+      "properties": {
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "request_scenario_image": {
       "type": "object",
       "description": "シナリオの貼紙に使われる挿絵を取得します。",
@@ -3009,6 +3120,12 @@
         },
         "command": {
           "const": "scenario_image"
+        },
+        "archive_member": {
+          "type": "string"
+        },
+        "archive_revision": {
+          "type": "string"
         },
         "numeric_display": {
           "enum": [
@@ -3349,6 +3466,12 @@
         },
         "command": {
           "const": "start"
+        },
+        "archive_member": {
+          "type": "string"
+        },
+        "archive_revision": {
+          "type": "string"
         },
         "capture_stage": {
           "type": "boolean"
@@ -3858,6 +3981,12 @@
         },
         {
           "$ref": "#/$defs/request_save_adventure"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_document"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_documents"
         },
         {
           "$ref": "#/$defs/request_scenario_image"

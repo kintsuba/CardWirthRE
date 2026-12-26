@@ -128,7 +128,7 @@ pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     read().map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
+pub(crate) fn parse_summary(mut input: &[u8]) -> Result<Summary, String> {
     // The classic summary stores the image and four text fields before the
     // coupon count and the starting area ID combined with the data version.
     // https://github.com/shiwano/cwpy/blob/master/cw/binary/summary.py#L9-L21

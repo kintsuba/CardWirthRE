@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 79 commands.
+プロトコル v1 / 81 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -881,7 +881,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 宿を指定しない検証用の開始
 - データへの影響: 冒険の状態をプロセス内に作ります。宿には保存しません。
 - 必須: `path`
-- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
+- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
 
 ```json
@@ -916,6 +916,38 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 {"version":1,"command":"save_adventure"}
 ```
 
+## scenario_document
+
+作品の添付文書を取得します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 出発前
+- データへの影響: 読み取り専用
+- 必須: `path`, `document`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_documents--scenario_document)
+
+```json
+{"version":1,"command":"scenario_document","path":"C:/Scenario/Quest.wsn","document":"readme.txt"}
+```
+
+## scenario_documents
+
+作品の添付文書の名前一覧を取得します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 出発前
+- データへの影響: 読み取り専用
+- 必須: `path`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_documents--scenario_document)
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/Quest.wsn"}
+```
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/collection.zip","archive_member":"Quest/Summary.xml","archive_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
 ## scenario_image
 
 シナリオの貼紙に使われる挿絵を取得します。
@@ -923,7 +955,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 通常は list の has_image が true の作品
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: なし
+- 任意（条件によって必要）: `archive_member`, `archive_revision`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_image)
 
 ```json
@@ -1039,7 +1071,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: シナリオを開始できるとき
 - データへの影響: 冒険を開始します。帰宿時には宿を保存する場合があります。
 - 必須: `path`
-- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
+- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#start)
 
 ```json

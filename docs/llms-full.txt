@@ -19,7 +19,7 @@ Base URL: https://kintsuba.github.io/CardWirthRE/
 
 ## API資料
 
-- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全79コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
+- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全81コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
 - [クライアントAPIの詳しい仕様](https://kintsuba.github.io/CardWirthRE/client-api.md): 通信手順、ゲームの進行、応答例、エラー、宿の保存・移行処理。
 - [コマンド一覧 JSON](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json): コマンド名、区分、必須・任意項目と利用条件をプログラムから参照するための一覧。
 - [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json): 要求と応答の基本構造を検証するためのDraft 2020-12スキーマ。
@@ -39,7 +39,7 @@ Source: https://kintsuba.github.io/CardWirthRE/api/commands.md
 
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 79 commands.
+プロトコル v1 / 81 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](https://kintsuba.github.io/CardWirthRE/client-api.md) と [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -920,7 +920,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 宿を指定しない検証用の開始
 - データへの影響: 冒険の状態をプロセス内に作ります。宿には保存しません。
 - 必須: `path`
-- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
+- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
 
 ```json
@@ -955,6 +955,38 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 {"version":1,"command":"save_adventure"}
 ```
 
+## scenario_document
+
+作品の添付文書を取得します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 出発前
+- データへの影響: 読み取り専用
+- 必須: `path`, `document`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_documents--scenario_document)
+
+```json
+{"version":1,"command":"scenario_document","path":"C:/Scenario/Quest.wsn","document":"readme.txt"}
+```
+
+## scenario_documents
+
+作品の添付文書の名前一覧を取得します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 出発前
+- データへの影響: 読み取り専用
+- 必須: `path`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_documents--scenario_document)
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/Quest.wsn"}
+```
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/collection.zip","archive_member":"Quest/Summary.xml","archive_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
 ## scenario_image
 
 シナリオの貼紙に使われる挿絵を取得します。
@@ -962,7 +994,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 通常は list の has_image が true の作品
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: なし
+- 任意（条件によって必要）: `archive_member`, `archive_revision`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_image)
 
 ```json
@@ -1078,7 +1110,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: シナリオを開始できるとき
 - データへの影響: 冒険を開始します。帰宿時には宿を保存する場合があります。
 - 必須: `path`
-- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
+- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#start)
 
 ```json
@@ -1329,6 +1361,25 @@ IWAはhelloに対応していない旧REとの接続を拒否します。通信�
 {"version":1,"command":"scenario_image","path":"Scenario\\NEXT技能使用\\Summary.wsm"}
 {"version":1,"result":{"image":[]}}
 ```
+
+### scenario_documents / scenario_document
+
+`scenario_documents` は指定された作品の Summary と同じ階層の `.txt`、`.md` を列挙します。単体 WSN や一般書庫では作品内の文書だけが対象で、書庫の外にある文書は読みません。`scenario_document` は一覧の `documents` の値を `document` に渡し、UTF-8 または Windows-31J から変換した `text` を取得します。1文書は 2 MiB 以内です。ディレクトリを含む文書名は指定できません。
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/Quest.wsn"}
+{"version":1,"result":{"documents":["readme.txt"]}}
+{"version":1,"command":"scenario_document","path":"C:/Scenario/Quest.wsn","document":"readme.txt"}
+{"version":1,"result":{"text":"作品の説明"}}
+```
+
+一般書庫に含まれる作品については、`path` に原本の絶対パス、`archive_member` に書庫内の `/` 区切り相対 Summary または内包 WSN のパス、`archive_revision` に一覧で得た原本 SHA-256（小文字16進64桁）を指定します。この2項目は `scenario_image`、`preview`、`start` にも共通です。片方だけ、相対パス、対象外の書庫名、異なる内容の版を指定した要求は拒否されます。開始・再開の応答では `scenario_path`、`archive_member`、`archive_revision` に元の作品参照を返します。素材は通常どおり実行中に `scenario_material` で取得します。
+
+```json
+{"version":1,"command":"scenario_documents","path":"C:/Scenario/collection.zip","archive_member":"Quest/Summary.xml","archive_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+原本を読み取り専用で扱い、開始時には宣言展開量・ファイル数・パスの衝突と実際の展開量、圧縮データの整合性を検証します。中断データは原本参照と版を保存し、一時展開先には依存しません。中断した版の原本が見つからない、または版が異なるときは、宿データを保持したまま再開エラーを返します。
 
 ### start
 

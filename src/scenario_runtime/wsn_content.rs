@@ -705,7 +705,7 @@ pub(super) fn recruited_card(files: &Files, xml: &str, kind: &str, card: &Combat
     let (xml, materials) = event::owned_materials::capture_wsn(files, xml)?;
     let variables = card.selection.wsn.as_ref().and_then(|scope| scope.local.as_ref()).map_or_else(Default::default, |local| local.values());
     Ok(BackpackItem { id, name: card.selection.name.clone(), quantity: 1,
-        origin: fs::canonicalize(files.path()).map_err(|error| at(files.path(), error))?,
+        origin: crate::scenario_archive::persistent_origin(&fs::canonicalize(files.path()).map_err(|error| at(files.path(), error))?),
         classic_wid: Default::default(), materials: None,
         wsn: Some(event::WsnItem { xml, image: image.into(), image_layers, materials: Some(materials), scenario: Some(scenario), variables }),
         remaining_uses: card.uses })
@@ -739,7 +739,7 @@ pub(super) fn load_owned_card(
         id,
         name,
         quantity: 1,
-        origin: fs::canonicalize(files.path()).map_err(|error| at(files.path(), error))?,
+        origin: crate::scenario_archive::persistent_origin(&fs::canonicalize(files.path()).map_err(|error| at(files.path(), error))?),
         classic_wid: Default::default(),
         wsn: Some(event::WsnItem {
             xml,

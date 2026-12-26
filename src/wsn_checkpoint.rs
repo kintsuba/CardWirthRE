@@ -51,6 +51,10 @@ struct Checkpoint {
     format: String,
     version: u32,
     path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive_member: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive_revision: Option<String>,
     area: i32,
     #[serde(default = "default_scene_budget")]
     remaining_scene_changes: usize,
@@ -187,7 +191,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         } else {
             VERSION
         },
-        path: path.clone(),
+        path: session.archive.as_ref().map_or_else(|| path.clone(), |work| work.source().to_owned()),
+        archive_member: session.archive.as_ref().map(|work| work.member().to_owned()),
+        archive_revision: session.archive.as_ref().map(|work| work.revision().to_owned()),
         area: scene.area_id,
         remaining_scene_changes: session.wait_area_budget,
         inn_state: inn_state.clone(),
@@ -277,7 +283,8 @@ pub(crate) fn inspect_checkpoint(value: &Value) -> Result<(), String> {
     validate_version(value)?;
     let saved = serde_json::from_value::<Checkpoint>(value.clone())
         .map_err(|error| format!("invalid area checkpoint: {error}"))?;
-    validate_effect_version(&saved)
+    validate_effect_version(&saved)?;
+    crate::scenario_archive::validate_saved_reference(&saved.path, saved.archive_member.as_deref(), saved.archive_revision.as_deref())
 }
 
 pub(crate) fn resume(inn: Inn, enable_visual_playback: bool, checkpoint_playback: bool) -> Result<(AreaSession, Value), String> {
@@ -289,6 +296,8 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool, checkpoint_playback
     let mut saved: Checkpoint = serde_json::from_value(value.clone())
         .map_err(|error| format!("invalid area checkpoint: {error}"))?;
     validate_effect_version(&saved)?;
+    let archive = crate::scenario_archive::saved(&saved.path, value.get("archive_member"), value.get("archive_revision"))?;
+    if let Some(archive) = &archive { saved.path = archive.path().to_owned(); }
     saved.inn_state.pin_skin_revision()?;
     if saved.remaining_scene_changes > crate::script_wait::SCENE_CHANGE_LIMIT {
         return Err("invalid checkpoint scene-change count".into());
@@ -473,6 +482,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool, checkpoint_playback
         conversation.bgm.push(saved.music.clone());
     }
     let mut session = AreaSession {
+        archive,
         title: summary.title,
         conversation,
         cards,

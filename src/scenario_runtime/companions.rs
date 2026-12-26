@@ -402,6 +402,7 @@ fn retain_card(
     } else {
         super::card_play::capture_binary_materials(&origin, &data, kind)?
     };
+    let origin = crate::scenario_archive::persistent_origin(&origin);
     if kind == 6 {
         if classic {
             member.binary_attachment_materials.push(

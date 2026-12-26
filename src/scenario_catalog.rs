@@ -1,4 +1,4 @@
-use crate::{error_code, inn, scenario, scenario_import, wsn};
+use crate::{error_code, inn, scenario, scenario_archive, scenario_import, wsn};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -283,6 +283,7 @@ fn is_source(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("summary.wsm"))
         || wsn::is_path(path)
+        || scenario_archive::is_path(path)
 }
 fn reparse(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
@@ -308,12 +309,31 @@ fn stamp(path: &Path) -> Result<String, String> {
     Ok(format!("{PARSER}:{}:{modified}", m.len()))
 }
 fn parse(path: &Path) -> Vec<Work> {
+    if scenario_archive::is_path(path) {
+        return match scenario_archive::inspect(path) {
+            Ok(inspected) => inspected
+                .works
+                .into_iter()
+                .map(|(member, summary)| Work {
+                    member: Some(member),
+                    revision: Some(inspected.revision.clone()),
+                    poster: Ok(Poster::from(summary)),
+                })
+                .collect(),
+            Err(error) => vec![Work {
+                member: None,
+                revision: None,
+                poster: Err(error),
+            }],
+        };
+    }
     vec![Work {
         member: None,
         revision: None,
         poster: scenario::inspect(path).map(Poster::from),
     }]
 }
+
 #[derive(Default)]
 struct Delta {
     upsert: Vec<Value>,

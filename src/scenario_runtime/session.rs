@@ -120,6 +120,7 @@ pub fn open_next(
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
     let mut session = Session {
+        archive: None,
         state,
         next_source,
         area,
@@ -142,6 +143,8 @@ pub fn open_next(
 }
 
 impl Session {
+    pub(crate) fn archive(&self) -> Option<&crate::scenario_archive::Work> { self.archive.as_deref() }
+    pub(crate) fn set_archive(&mut self, work: Option<Rc<crate::scenario_archive::Work>>) { self.archive = work; }
     pub(crate) fn summary_path(&self) -> &Path {
         &self.state.summary
     }

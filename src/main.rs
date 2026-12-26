@@ -15,6 +15,7 @@ mod jpdc;
 mod material;
 mod jptx;
 mod scenario;
+mod scenario_archive;
 mod scenario_import;
 mod scenario_catalog;
 mod sevenz;
@@ -101,6 +102,7 @@ enum Session {
 
 #[derive(Clone)]
 struct AreaSession {
+    archive: Option<std::rc::Rc<scenario_archive::Work>>,
     title: String,
     conversation: event::Conversation,
     cards: Result<Vec<cards::Card>, String>,
@@ -234,6 +236,7 @@ fn open_event(
     scene.redisplay(&inn_state, &status, None);
     conversation.start(&mut inn_state, &mut status, &directory, &mut scene)?;
     Ok(AreaSession {
+        archive: None,
         title: summary.title,
         conversation,
         cards,
@@ -1713,8 +1716,14 @@ fn dispatch(
                 }
             }
         }
+        Some("scenario_documents" | "scenario_document") => {
+            let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            scenario_archive::documents(path, &req, req["command"] == "scenario_document")
+        }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            let archive = scenario_archive::request(path, &req)?;
+            let path = archive.as_ref().map_or(path, |work| work.path());
             if !wsn::is_path(path)
                 && !path
                     .file_name()
@@ -1861,6 +1870,7 @@ fn dispatch(
                     battle.set_effect_booster_checkpoint(eb_checkpoint);
                     battle.set_effect_booster_screen(opened.scene.captures.screen_overlay);
                 }
+                if let Some(archive) = &opened.archive { archive.describe(&mut result); }
                 *session = Some(Session::Area(opened));
                 return Ok(result);
             }
@@ -1873,6 +1883,7 @@ fn dispatch(
             opened.set_effect_booster_checkpoint(eb_checkpoint);
             opened.set_effect_booster_screen(req["effect_booster_screen_overlay"] == true && req["effect_booster_playback"] == true);
             result["scenario_path"] = json!(opened.summary_path());
+            if let Some(archive) = opened.archive() { archive.describe(&mut result); }
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
             *session = Some(Session::Next {
@@ -1920,6 +1931,8 @@ fn dispatch(
         }
         Some(command @ ("start" | "preview")) => {
             let path = Path::new(req["path"].as_str().ok_or("missing summary path")?);
+            let archive = scenario_archive::request(path, &req)?;
+            let path = archive.as_ref().map_or(path, |work| work.path());
             let wsn_files = wsn::is_path(path)
                 .then(|| wsn::Files::open(path))
                 .transpose()?;
@@ -2056,7 +2069,7 @@ fn dispatch(
                     } else { summary.requirements_met(std::iter::empty()) };
                     if !met { return Err("scenario required coupons are not met".into()); }
                 }
-                let (opened, result) = scenario_runtime::open_next(
+                let (mut opened, result) = scenario_runtime::open_next(
                     path,
                     &summary,
                     size,
@@ -2072,7 +2085,9 @@ fn dispatch(
                     command == "start" && effect_booster_checkpoint_requested(&req),
                     command == "start" && req["effect_booster_screen_overlay"] == true,
                 )?;
-                let result = next_view(&summary.title, result, &opened);
+                let mut result = next_view(&summary.title, result, &opened);
+                if let Some(archive) = &archive { archive.describe(&mut result); }
+                opened.set_archive(archive);
                 if command == "start" {
                     *session = Some(Session::Next {
                         title: summary.title,
@@ -2137,6 +2152,8 @@ fn dispatch(
                     command == "start" && req["effect_booster_screen_overlay"] == true,
             )?;
             let mut result = advance_area(&mut opened)?;
+            if let Some(archive) = &archive { archive.describe(&mut result); }
+            opened.archive = archive;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {
                 Format::Wsn.label()
             } else {
