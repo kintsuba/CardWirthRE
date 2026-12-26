@@ -13,8 +13,9 @@ use std::sync::{
 use std::time::{Duration, UNIX_EPOCH};
 
 // Bump whenever Summary catalogue parsing or the cached fields change.
-const PARSER: u32 = 1;
+const PARSER: u32 = 2;
 const MAX_SOURCES: usize = 20_000;
+const MAX_POSTERS: usize = 20_000;
 const BATCH: usize = 32;
 const CACHE_BYTES: usize = 256 * 1024 * 1024;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -61,6 +62,7 @@ struct Work {
 struct CachedFile {
     stamp: String,
     works: Vec<Work>,
+    dependencies: Vec<(PathBuf, Option<String>)>,
 }
 #[derive(Clone)]
 struct Party {
@@ -220,21 +222,20 @@ impl Store {
             .ok()
             .flatten()
             .and_then(|(stamp, works)| {
-                Some(CachedFile {
-                    stamp,
-                    works: serde_json::from_str(&works).ok()?,
-                })
+                let file: CachedFile = serde_json::from_str(&works).ok()?;
+                (file.stamp == stamp).then_some(file)
             })
             .filter(|f| f.stamp.starts_with(&format!("{PARSER}:")))
     }
     fn snapshot(&self, root: Option<&str>, additional: &[String]) -> HashMap<String, CachedFile> {
         let mut result = HashMap::new();
+        let mut total = 0usize;
         if let Some(root) = root {
             if let Ok(mut stmt)=self.0.prepare("SELECT s.path,s.stamp,s.works FROM root_members r JOIN sources s ON r.path=s.path WHERE r.root=?1 LIMIT ?2"){
                 if let Ok(rows)=stmt.query_map(params![root,MAX_SOURCES as i64],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))){
                     for (path,stamp,works) in rows.flatten(){
                         if !stamp.starts_with(&format!("{PARSER}:")){continue;}
-                        if let Ok(works)=serde_json::from_str(&works){result.insert(path,CachedFile{stamp,works});}
+                        if let Ok(file)=serde_json::from_str::<CachedFile>(&works){if file.stamp != stamp {continue;} total+=file.works.len(); if total>MAX_POSTERS {break;} result.insert(path,file); }
                     }
                 }
             }
@@ -242,6 +243,10 @@ impl Store {
         for path in additional.iter().take(MAX_SOURCES) {
             if !result.contains_key(path) {
                 if let Some(cached) = self.get(path) {
+                    total += cached.works.len();
+                    if total > MAX_POSTERS {
+                        break;
+                    }
                     result.insert(path.clone(), cached);
                 }
             }
@@ -252,7 +257,7 @@ impl Store {
         let _ = self.0.execute("DELETE FROM sources WHERE path=?1", [path]);
     }
     fn save(&self, path: &str, file: &CachedFile) {
-        if let Ok(works) = serde_json::to_string(&file.works) {
+        if let Ok(works) = serde_json::to_string(file) {
             let _=self.0.execute("INSERT INTO sources(path,stamp,works) VALUES(?1,?2,?3) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,works=excluded.works",params![path,file.stamp,works]);
         }
     }
@@ -306,20 +311,55 @@ fn stamp(path: &Path) -> Result<String, String> {
         Ok(t) => t.as_nanos().to_string(),
         Err(e) => format!("-{}", e.duration().as_nanos()),
     };
-    Ok(format!("{PARSER}:{}:{modified}", m.len()))
+    Ok(format!(
+        "{PARSER}:{}:{modified}:{}",
+        m.len(),
+        std::env::var("CARDWIRTH_MATERIAL_ROOT").unwrap_or_default()
+    ))
+}
+fn dependencies(path: &Path) -> Vec<(PathBuf, Option<String>)> {
+    if !path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("Summary.xml"))
+    {
+        return Vec::new();
+    }
+    let Some(parent) = path.parent() else {
+        return Vec::new();
+    };
+    wsn::catalogue_image_paths(path)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|name| {
+            let candidate = parent.join(name);
+            let version = stamp(&candidate).ok();
+            (candidate, version)
+        })
+        .collect()
+}
+fn stamp_path(path: &Path) -> Option<String> {
+    stamp(path).ok()
 }
 fn parse(path: &Path) -> Vec<Work> {
     if scenario_archive::is_path(path) {
         return match scenario_archive::inspect(path) {
-            Ok(inspected) => inspected
-                .works
-                .into_iter()
-                .map(|(member, summary)| Work {
-                    member: Some(member),
-                    revision: Some(inspected.revision.clone()),
-                    poster: Ok(Poster::from(summary)),
-                })
-                .collect(),
+            Ok(inspected) => {
+                let revision = inspected.revision;
+                inspected
+                    .works
+                    .into_iter()
+                    .map(|(member, summary)| Work {
+                        member: Some(member),
+                        revision: Some(revision.clone()),
+                        poster: Ok(Poster::from(summary)),
+                    })
+                    .chain(inspected.errors.into_iter().map(|(member, error)| Work {
+                        member: Some(member),
+                        revision: Some(revision.clone()),
+                        poster: Err(error),
+                    }))
+                    .collect()
+            }
             Err(error) => vec![Work {
                 member: None,
                 revision: None,
@@ -376,6 +416,8 @@ struct Walker {
     warm: HashMap<String, CachedFile>,
     seen: HashSet<String>,
     roots: HashSet<String>,
+    poster_total: usize,
+    limit_reached: bool,
     batch: Delta,
 }
 impl Walker {
@@ -417,8 +459,12 @@ impl Walker {
         let stamp = match stamp(&path) {
             Ok(s) => s,
             Err(e) => {
-                self.error(&path, e);
-                if !path.exists() {
+                let missing = fs::symlink_metadata(&path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                if root || !missing {
+                    self.error(&path, e);
+                }
+                if missing {
                     if let Some(s) = &self.store {
                         s.invalidate(&key);
                     }
@@ -437,7 +483,9 @@ impl Walker {
             old.clone()
                 .or_else(|| self.store.as_ref().and_then(|s| s.get(&key)))
         };
-        let file = if let Some(f) = existing.filter(|f| f.stamp == stamp) {
+        let file = if let Some(f) = existing.filter(|f| {
+            f.stamp == stamp && f.dependencies.iter().all(|(p, old)| stamp_path(p) == *old)
+        }) {
             self.batch.reused += 1;
             f
         } else {
@@ -453,9 +501,16 @@ impl Walker {
                 self.error(&path, "scenario changed during scan; retry");
                 return;
             }
-            let f = CachedFile { stamp, works };
+            let f = CachedFile {
+                stamp,
+                works,
+                dependencies: dependencies(&path),
+            };
             if let Some(s) = &self.store {
-                if f.works.iter().all(|w| w.poster.is_ok()) {
+                if f.works
+                    .iter()
+                    .all(|w| w.poster.is_ok() || w.revision.is_some())
+                {
                     s.save(&key, &f);
                 } else {
                     s.invalidate(&key);
@@ -463,6 +518,12 @@ impl Walker {
             }
             f
         };
+        self.poster_total += file.works.len();
+        if self.poster_total > MAX_POSTERS {
+            self.limit_reached = true;
+            self.error(&path, "scenario catalogue poster limit reached");
+            return;
+        }
         if let Some(old) = old.as_ref() {
             for w in &old.works {
                 if !file.works.iter().any(|a| a.member == w.member) {
@@ -521,7 +582,7 @@ impl Walker {
                 if self.stopped() {
                     return;
                 }
-                if self.seen.len() >= MAX_SOURCES {
+                if self.limit_reached || self.seen.len() >= MAX_SOURCES {
                     successful = false;
                     self.error(&dir, "scenario catalogue source limit reached");
                     break;
@@ -554,7 +615,7 @@ impl Walker {
                     self.source(path, true);
                 }
             }
-            if self.seen.len() >= MAX_SOURCES {
+            if self.limit_reached || self.seen.len() >= MAX_SOURCES {
                 successful = false;
                 break;
             }
@@ -563,7 +624,7 @@ impl Walker {
             if self.stopped() {
                 return;
             }
-            if self.seen.len() >= MAX_SOURCES {
+            if self.limit_reached || self.seen.len() >= MAX_SOURCES {
                 successful = false;
                 break;
             }
@@ -657,6 +718,8 @@ pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, S
         warm,
         seen: HashSet::new(),
         roots: HashSet::new(),
+        poster_total: 0,
+        limit_reached: false,
         batch: Delta::default(),
     };
     std::thread::Builder::new()

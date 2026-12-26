@@ -141,12 +141,16 @@ fn revision(path: &Path) -> Result<String, String> {
 pub(crate) struct ArchiveInspection {
     pub(crate) revision: String,
     pub(crate) works: Vec<(String, scenario::Summary)>,
+    /// Individual unreadable posters are distinct from an unsafe outer
+    /// archive. Keep the other works discoverable even if one is malformed.
+    pub(crate) errors: Vec<(String, String)>,
 }
 
 pub(crate) fn inspect(path: &Path) -> Result<ArchiveInspection, String> {
     if !path.is_absolute() || !is_path(path) { return Err("expected an absolute general scenario archive path".into()); }
     let before = revision(path)?;
     let mut works = Vec::new();
+    let mut errors = Vec::new();
     if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
         let (mut zip, entries) = imports::zip_manifest(path)?;
         let mut members: Vec<_> = entries.keys().filter(|name| is_work(name)).cloned().collect();
@@ -154,7 +158,7 @@ pub(crate) fn inspect(path: &Path) -> Result<ArchiveInspection, String> {
         if members.len() > MAX_WORKS { return Err("scenario input contains too many scenarios".into()); }
         for member in members {
             let member_path = Path::new(&member);
-            let summary = if member_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {
+            let summary = (|| -> Result<scenario::Summary, String> { if member_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {
                 // Nested WSN is native ZIP; only spool that entry, not the
                 // surrounding material files. Actual decoder limits apply.
                 let stage = RuntimeStage::new()?;
@@ -163,38 +167,46 @@ pub(crate) fn inspect(path: &Path) -> Result<ArchiveInspection, String> {
                 let size = entry.size();
                 imports::copy_exact(&mut entry, &mut File::create(&target).map_err(|e| e.to_string())?, size)?;
                 imports::zip_manifest(&target)?;
-                scenario::inspect(&target)?
+                scenario::inspect(&target)
             } else if wsn::is_path(member_path) {
                 let files = wsn::Files::outer_zip(path, imports::zip_archive(path)?, entries.clone(), &member)?;
-                wsn::inspect_files(&files)?
+                wsn::inspect_files(&files)
             } else {
                 let mut entry = zip.by_index(entries[&member]).map_err(|e| e.to_string())?;
                 let size = entry.size();
                 if size > MAX_POSTER_BYTES as u64 { return Err("archive Summary is too large".into()); }
                 let mut bytes = Vec::with_capacity(size as usize);
                 imports::copy_exact(&mut entry, &mut bytes, size)?;
-                scenario::parse_summary(&bytes)?
-            };
-            works.push((member, summary));
+                scenario::parse_summary(&bytes)
+            } })();
+            match summary {
+                Ok(summary) => works.push((member, summary)),
+                Err(error) => errors.push((member, error)),
+            }
         }
     } else {
         // CAB/LZH cannot always seek directly to an entry. The existing
         // bounded streaming import decoder provides the same validation.
         let stage = RuntimeStage::new()?;
-        imports::stage_archive(path, stage.path())?;
+        let _remaining = imports::stage_archive(path, stage.path())?;
         for (relative, dir) in imports::manifest_paths(stage.path())? {
             let member = relative.to_str().ok_or("non-Unicode scenario path")?.replace('\\', "/");
             if !dir && is_work(&member) {
-                works.push((member, scenario::inspect(&stage.path().join(relative))?));
+                let target = stage.path().join(relative);
+                let result = (|| {
+                    if target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) { imports::zip_manifest(&target)?; }
+                    scenario::inspect(&target)
+                })();
+                match result { Ok(summary) => works.push((member, summary)), Err(error) => errors.push((member, error)) }
             }
         }
     }
-    if works.is_empty() { return Err("no readable CardWirth scenario was found; expected Summary.wsm, Summary.xml, or WSN".into()); }
+    if works.is_empty() && errors.is_empty() { return Err("no readable CardWirth scenario was found; expected Summary.wsm, Summary.xml, or WSN".into()); }
     if revision(path)? != before { return Err("scenario archive changed while reading".into()); }
-    Ok(ArchiveInspection { revision: before, works })
+    Ok(ArchiveInspection { revision: before, works, errors })
 }
 
-struct Storage { source: PathBuf, revision: String, stage: RuntimeStage }
+struct Storage { source: PathBuf, revision: String, stage: RuntimeStage, remaining: u64 }
 
 // The one most recently opened archive can also serve the following poster
 // image/document/start calls. An active game owns an independent strong
@@ -261,9 +273,9 @@ pub(crate) fn open(path: &Path, member: &str, expected: &str) -> Result<Rc<Work>
     let cached = LAST.with_borrow(|last| last.as_ref().filter(|m| m.source == source && m.revision == expected).cloned());
     let storage = if let Some(storage) = cached { storage } else {
         let stage = RuntimeStage::new()?;
-        imports::stage_archive(&source, stage.path())?;
+        let remaining = imports::stage_archive(&source, stage.path())?;
         if revision(path)? != expected { return Err("scenario archive changed while opening".into()); }
-        let storage = Rc::new(Storage { source, revision: expected.to_owned(), stage });
+        let storage = Rc::new(Storage { source, revision: expected.to_owned(), stage, remaining });
         LAST.with_borrow_mut(|last| *last = Some(storage.clone()));
         MOUNTS.with_borrow_mut(|mounts| { mounts.retain(|m| m.strong_count() > 0); mounts.push(Rc::downgrade(&storage)); });
         storage
@@ -273,6 +285,9 @@ pub(crate) fn open(path: &Path, member: &str, expected: &str) -> Result<Rc<Work>
     // In particular do not accidentally select a case-aliased or 8.3 name.
     let actual = real.strip_prefix(storage.stage.path()).ok().and_then(Path::to_str).map(|s| s.replace('\\', "/"));
     if actual.as_deref() != Some(member) || !real.is_file() { return Err("archive member no longer exists".into()); }
+    if real.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {
+        imports::validate_nested_wsn(&real, storage.remaining)?;
+    }
     Ok(Rc::new(Work { storage, source: path.to_owned(), member: member.to_owned(), path: real }))
 }
 
@@ -453,12 +468,33 @@ mod tests {
     }
 
     #[test]
+    fn bad_poster_does_not_hide_unrelated_member() {
+        let stage = imports::Stage::new(&imports::canonical(&std::env::temp_dir()).unwrap()).unwrap();
+        let file = stage.0.join("bundle.zip");
+        let mut zip = ZipWriter::new(File::create(&file).unwrap());
+        zip.start_file("valid/Summary.xml", SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"<Summary><Property><Name>Valid</Name><StartAreaId>1</StartAreaId></Property></Summary>"#).unwrap();
+        zip.start_file("bad/Summary.xml", SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"malformed").unwrap();
+        zip.start_file("bad.wsn", SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"not a zip").unwrap();
+        zip.finish().unwrap();
+        let inspection = inspect(&file).unwrap();
+        assert_eq!(inspection.works.len(), 1);
+        assert_eq!(inspection.works[0].0, "valid/Summary.xml");
+        assert_eq!(inspection.errors.len(), 2);
+        assert!(open(&file, "valid/Summary.xml", &inspection.revision).is_ok());
+        assert!(open(&file, "bad.wsn", &inspection.revision).is_err());
+    }
+
+    #[test]
     fn archive_posters_distinguish_members_and_reject_traversal() {
         let stage = imports::Stage::new(&imports::canonical(&std::env::temp_dir()).unwrap()).unwrap();
         let file = stage.0.join("bundle.zip");
         fixture(&file, false);
         let inspected = inspect(&file).unwrap();
         assert_eq!(inspected.revision.len(), 64);
+        assert!(inspected.errors.is_empty());
         assert_eq!(inspected.works.iter().map(|(member, summary)| (member.as_str(), summary.title.as_str())).collect::<Vec<_>>(), vec![("a/Summary.xml", "First"), ("b/Summary.xml", "Second")]);
         fixture(&file, true);
         assert!(inspect(&file).is_err());

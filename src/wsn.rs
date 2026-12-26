@@ -579,6 +579,22 @@ pub(crate) fn inspect(path: &Path) -> Result<Summary, String> {
     inspect_files(&Files::open(path)?)
 }
 
+/// Local image candidates for a loose poster. Cache stamps track even missing
+/// candidates, so a picture added without editing Summary.xml is noticed.
+pub(crate) fn catalogue_image_paths(path: &Path) -> Result<Vec<String>, String> {
+    let files = Files::open(path)?;
+    let xml = files.summary()?;
+    let doc = parse(&xml, "Summary.xml")?;
+    let root = doc.root_element();
+    let property = property(root, "Summary")?;
+    let Ok(image) = crate::material::normalized_path(&image_path(property)) else { return Ok(Vec::new()) };
+    let mut paths = vec![image.clone()];
+    if crate::wsn_art::scaled_enabled(root) {
+        paths.extend(crate::wsn_art::DENSITIES.into_iter().filter_map(|density| crate::wsn_art::scaled_path_for(&image, density)));
+    }
+    Ok(paths)
+}
+
 pub(crate) fn inspect_files(files: &Files) -> Result<Summary, String> {
     let xml = files.summary()?;
     let doc = parse(&xml, "Summary.xml")?;

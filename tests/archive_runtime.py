@@ -108,6 +108,17 @@ def main(root):
         assert c.result('scenario_document',**reference,document='readme.txt')['text']=='safe document'
         assert c.result('scenario_image',**reference)['image']==[]
         assert 'error' in c.send('start',**reference,member_levels=[3])
+    # A malformed sibling poster or nested WSN must not prevent valid work
+    # from the same safe outer archive starting. Selecting the corrupt member
+    # still fails closed.
+    mixed=root/'mixed-invalid.zip'
+    zip_fixture(mixed,{'Classic/Summary.wsm':members['Classic/Summary.wsm'],
+        'Classic/Area1.wid':members['Classic/Area1.wid'],'bad/Summary.xml':'invalid','bad.wsn':b'not zip'})
+    with Client() as c:
+        v=c.result('start',**ref(mixed,'Classic/Summary.wsm'),member_levels=[3])
+        assert v['message']=='Classic opened',v
+        assert 'error' in c.send('start',**ref(mixed,'bad/Summary.xml'),member_levels=[3])
+        assert 'error' in c.send('start',**ref(mixed,'bad.wsn'),member_levels=[3])
     # Abrupt process exit releases the stage lease. The next mount reclaims
     # only the crashed process's dedicated stage, never an actively used one.
     suffix=f'-{os.getuid()}' if sys.platform in ('linux','darwin') else ''

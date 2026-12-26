@@ -455,25 +455,28 @@ fn zip_entry_info(file: &zip::read::ZipFile<'_, File>) -> ImportResult<(String, 
 
 /// Bounded archive mount, using precisely the import decoder/path policy.
 /// Staging is disposable and never writes to the user's original directory.
-pub(crate) fn stage_archive(path: &Path, destination: &Path) -> ImportResult<()> {
+pub(crate) fn stage_archive(path: &Path, destination: &Path) -> ImportResult<u64> {
     let (path, kind) = source(path)?;
     if matches!(kind, SourceKind::Directory | SourceKind::Wsn) {
         return Err("expected a general scenario archive".into());
     }
-    let mut remaining = stage_input(&path, kind, destination)?;
-    // Include inner WSNs in the shared expansion budget. Only the selected
-    // adventure's parser validates its start area, as for a loose scenario.
+    let remaining = stage_input(&path, kind, destination)?;
+    // Nested WSNs remain compressed here. Only the one being played is
+    // subject to additional native WSN validation within the same budget.
     let mut count = 0usize;
     for (relative, directory) in manifest_paths(destination)? {
         if directory { continue; }
         if is_extension(&relative, "wsn") || has_name(&relative, "Summary.xml") || has_name(&relative, "Summary.wsm") {
             count += 1;
             if count > SCENARIO_LIMIT { return Err("scenario input contains too many scenarios".into()); }
-            if is_extension(&relative, "wsn") { zip_entries(&destination.join(relative), None, &mut remaining)?; }
         }
     }
     if count == 0 { return Err("no readable CardWirth scenario was found; expected Summary.wsm, Summary.xml, or WSN".into()); }
-    Ok(())
+    Ok(remaining)
+}
+
+pub(crate) fn validate_nested_wsn(path: &Path, mut remaining: u64) -> ImportResult<()> {
+    zip_entries(path, None, &mut remaining)
 }
 
 fn zip_entries(

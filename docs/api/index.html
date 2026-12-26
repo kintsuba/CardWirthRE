@@ -2285,7 +2285,7 @@ Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ�
     &quot;complete&quot;: false
   }
 }</pre></div>
-<details><summary>詳しい仕様：scenario_scan_begin</summary><pre class="detail">接続確認の `scenario_catalog` capability を選択し、`scenario_scan_begin` / `scenario_scan_poll` / `scenario_scan_cancel` が利用可能な場合の任意機能です。`list` と同じ `directory`、`additional_paths`、`inn_path`、`edit_id` を指定します。`force: true` なら不変と見なされる作品も再解析します。`changed_paths` の絶対パス文字列配列は変更通知のあった実ファイルのみを強制再解析します（走査範囲は拡張しません）。`result.scenarios` は保存済みの候補（初回は空）で、必要称号は現在の宿のパーティから判定し条件の文言は返しません。以後の走査はバックグラウンドで行います。走査IDは同じプロセス内のみ有効で、新規開始は前回を中止します。走査は最大20,000実ファイル・50,000ディレクトリを処理し、再解析用SQLiteは利用者別キャッシュに保管します。環境変数 `CARDWIRTHRE_CATALOG_CACHE` はテスト時のDBパスを指定します。書き込み不可の場合はキャッシュを使わず動作します。
+<details><summary>詳しい仕様：scenario_scan_begin</summary><pre class="detail">接続確認の `scenario_catalog` capability を選択し、`scenario_scan_begin` / `scenario_scan_poll` / `scenario_scan_cancel` が利用可能な場合の任意機能です。`list` と同じ `directory`、`additional_paths`、`inn_path`、`edit_id` を指定します。`force: true` なら不変と見なされる作品も再解析します。`changed_paths` の絶対パス文字列配列は変更通知のあった実ファイルのみを強制再解析します（走査範囲は拡張しません）。`result.scenarios` は保存済みの候補（初回は空）で、必要称号は現在の宿のパーティから判定し条件の文言は返しません。以後の走査はバックグラウンドで行います。走査IDは同じプロセス内のみ有効で、新規開始は前回を中止します。走査は最大20,000実ファイル・20,000作品・50,000ディレクトリを処理し、再解析用SQLiteは利用者別キャッシュに保管します。環境変数 `CARDWIRTHRE_CATALOG_CACHE` はテスト時のDBパスを指定します。書き込み不可の場合はキャッシュを使わず動作します。
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;scenario_scan_begin&quot;,&quot;directory&quot;:&quot;C:/Scenario&quot;,&quot;inn_path&quot;:&quot;C:/Inns/inn.json&quot;,&quot;force&quot;:false}
@@ -2526,7 +2526,7 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 {&quot;version&quot;:1,&quot;result&quot;:{&quot;text&quot;:&quot;作品の説明&quot;}}
 ```
 
-一般書庫に含まれる作品については、`path` に原本の絶対パス、`archive_member` に書庫内の `/` 区切り相対 Summary または内包 WSN のパス、`archive_revision` に一覧で得た原本 SHA-256（小文字16進64桁）を指定します。この2項目は `scenario_image`、`preview`、`start` にも共通です。片方だけ、相対パス、対象外の書庫名、異なる内容の版を指定した要求は拒否されます。開始・再開の応答では `scenario_path`、`archive_member`、`archive_revision` に元の作品参照を返します。素材は通常どおり実行中に `scenario_material` で取得します。
+一般書庫に含まれる作品については、`path` に原本の絶対パス、`archive_member` に書庫内の `/` 区切り相対 Summary または内包 WSN のパス、`archive_revision` に一覧で得た原本 SHA-256（小文字16進64桁）を指定します。不正な Summary を含む書庫でも、書庫自体の安全条件を満たす場合は、正常な別の作品を利用できます。この2項目は `scenario_image`、`preview`、`start` にも共通です。片方だけ、相対パス、対象外の書庫名、異なる内容の版を指定した要求は拒否されます。開始・再開の応答では `scenario_path`、`archive_member`、`archive_revision` に元の作品参照を返します。素材は通常どおり実行中に `scenario_material` で取得します。
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;scenario_documents&quot;,&quot;path&quot;:&quot;C:/Scenario/collection.zip&quot;,&quot;archive_member&quot;:&quot;Quest/Summary.xml&quot;,&quot;archive_revision&quot;:&quot;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&quot;}
@@ -2565,7 +2565,7 @@ ZIP の挿絵・添付文書は必要なエントリだけを読み、内包 WSN
 {&quot;version&quot;:1,&quot;result&quot;:{&quot;text&quot;:&quot;作品の説明&quot;}}
 ```
 
-一般書庫に含まれる作品については、`path` に原本の絶対パス、`archive_member` に書庫内の `/` 区切り相対 Summary または内包 WSN のパス、`archive_revision` に一覧で得た原本 SHA-256（小文字16進64桁）を指定します。この2項目は `scenario_image`、`preview`、`start` にも共通です。片方だけ、相対パス、対象外の書庫名、異なる内容の版を指定した要求は拒否されます。開始・再開の応答では `scenario_path`、`archive_member`、`archive_revision` に元の作品参照を返します。素材は通常どおり実行中に `scenario_material` で取得します。
+一般書庫に含まれる作品については、`path` に原本の絶対パス、`archive_member` に書庫内の `/` 区切り相対 Summary または内包 WSN のパス、`archive_revision` に一覧で得た原本 SHA-256（小文字16進64桁）を指定します。不正な Summary を含む書庫でも、書庫自体の安全条件を満たす場合は、正常な別の作品を利用できます。この2項目は `scenario_image`、`preview`、`start` にも共通です。片方だけ、相対パス、対象外の書庫名、異なる内容の版を指定した要求は拒否されます。開始・再開の応答では `scenario_path`、`archive_member`、`archive_revision` に元の作品参照を返します。素材は通常どおり実行中に `scenario_material` で取得します。
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;scenario_documents&quot;,&quot;path&quot;:&quot;C:/Scenario/collection.zip&quot;,&quot;archive_member&quot;:&quot;Quest/Summary.xml&quot;,&quot;archive_revision&quot;:&quot;0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&quot;}
