@@ -173,7 +173,8 @@ impl Store {
         db.busy_timeout(Duration::from_millis(100))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA trusted_schema=OFF;
             CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY, stamp TEXT NOT NULL, works TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS root_members (root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(root,path));")?;
+            CREATE TABLE IF NOT EXISTS root_members (root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(root,path));
+            CREATE INDEX IF NOT EXISTS root_members_path ON root_members(path);")?;
         let page_size: u64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
         db.pragma_update(
             None,
@@ -261,7 +262,12 @@ impl Store {
             let _=self.0.execute("INSERT INTO sources(path,stamp,works) VALUES(?1,?2,?3) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,works=excluded.works",params![path,file.stamp,works]);
         }
     }
-    fn finish(&mut self, root: &str, paths: &HashSet<String>) -> rusqlite::Result<()> {
+    fn finish(
+        &mut self,
+        root: &str,
+        paths: &HashSet<String>,
+        seen: &HashSet<String>,
+    ) -> rusqlite::Result<()> {
         let tx = self.0.transaction()?;
         tx.execute("DELETE FROM root_members WHERE root=?1", [root])?;
         {
@@ -270,8 +276,16 @@ impl Store {
                 stmt.execute(params![root, path])?;
             }
         }
-        // External bookmarks and partial scans can reuse their source metadata even
-        // without a root membership; the cache page cap bounds retained storage.
+        // Reclaim sources no longer referenced by a successfully scanned root or
+        // the current extra bookmarks. Do not prune on a failed/cancelled scan.
+        tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS current_extras(path TEXT PRIMARY KEY); DELETE FROM current_extras;")?;
+        {
+            let mut stmt = tx.prepare("INSERT INTO current_extras(path) VALUES(?1)")?;
+            for path in seen.difference(paths) {
+                stmt.execute([path])?;
+            }
+        }
+        tx.execute("DELETE FROM sources WHERE NOT EXISTS(SELECT 1 FROM root_members WHERE root_members.path=sources.path) AND NOT EXISTS(SELECT 1 FROM current_extras WHERE current_extras.path=sources.path)",[])?;
         tx.commit()
     }
 }
@@ -640,7 +654,7 @@ impl Walker {
                     .extend(record.works.iter().map(|w| identity(path, w)));
             }
             if let (Some(store), Some(root)) = (self.store.as_mut(), root.as_deref()) {
-                if let Err(e) = store.finish(root, &self.roots) {
+                if let Err(e) = store.finish(root, &self.roots, &self.seen) {
                     self.batch
                         .errors
                         .push(format!("catalogue cache update failed: {e}"));

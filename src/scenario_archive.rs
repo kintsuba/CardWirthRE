@@ -121,6 +121,7 @@ fn is_work(path: &str) -> bool {
 }
 
 fn revision(path: &Path) -> Result<String, String> {
+    if fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) { return Err("scenario archive is missing".into()); }
     let mut file = imports::file_at(path)?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     let mut hash = Sha256::new();
