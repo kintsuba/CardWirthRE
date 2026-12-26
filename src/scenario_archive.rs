@@ -4,7 +4,7 @@
 //! selected archive is then fully validated with the import decoder; a mounted
 //! stage remains alive while the adventure owns it. No stage path is a public
 //! scenario reference or a saved adventure identity.
-use std::{cell::RefCell, fs::{self, File}, io::Read, path::{Path, PathBuf}, rc::{Rc, Weak}};
+use std::{cell::RefCell, fs::{self, File, OpenOptions}, io::Read, path::{Path, PathBuf}, rc::{Rc, Weak}};
 use sha2::{Digest, Sha256};
 use serde_json::{json, Value};
 use crate::{scenario, scenario_import as imports, wsn};
@@ -12,6 +12,104 @@ use crate::{scenario, scenario_import as imports, wsn};
 const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_POSTER_BYTES: usize = 32 * 1024 * 1024;
 const MAX_WORKS: usize = 64;
+
+// Archive runtime stages have their own directory and lifetime lease. Do not
+// scan or delete the normal import staging area or a user's scenario root.
+const LEASE: &str = "lease.lock";
+const CONTENTS: &str = "contents";
+
+struct RuntimeStage {
+    // Drop the lease first, then the Stage guard. An interrupted process only
+    // releases the lock; the next runtime can safely reclaim this stage.
+    _lease: File,
+    _stage: imports::Stage,
+    contents: PathBuf,
+}
+
+impl RuntimeStage {
+    fn new() -> Result<Self, String> {
+        let temp = imports::canonical(&std::env::temp_dir())?;
+        let name = "CardWirthRE-archive-runtime-v1";
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let name = format!("{name}-{}", unsafe { libc::geteuid() });
+        let root = temp.join(name);
+        #[cfg(unix)]
+        let builder = { use std::os::unix::fs::DirBuilderExt; let mut builder = fs::DirBuilder::new(); builder.mode(0o700); builder };
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
+        if let Err(error) = builder.create(&root) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists { return Err(error.to_string()); }
+        }
+        let meta = imports::checked_metadata(&root)?;
+        if !meta.is_dir() || imports::canonical(&root)? != root { return Err("invalid archive runtime storage".into()); }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 { return Err("archive runtime storage is not private".into()); }
+        }
+        Self::new_at(&root)
+    }
+    fn path(&self) -> &Path { &self.contents }
+    fn new_at(root: &Path) -> Result<Self, String> {
+        // Serializes stage creation and orphan checks, so a lease file cannot
+        // be mistaken for an abandoned one while another process opens it.
+        let registry = lock_file(&root.join("registry.lock"), true)?;
+        let mut locked = false;
+        for _ in 0..100 {
+            match registry.try_lock() {
+                Ok(()) => { locked = true; break; }
+                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                Err(error) => return Err(format!("archive temporary storage lock: {error}")),
+            }
+        }
+        if !locked { return Err("archive temporary storage is busy; retry".into()); }
+        reclaim_orphans(root);
+        let stage = imports::Stage::new(root)?;
+        let lease = lock_file(&stage.0.join(LEASE), true)?;
+        lease.try_lock().map_err(|error| format!("archive temporary stage lease: {error}"))?;
+        let contents = stage.0.join(CONTENTS);
+        fs::create_dir(&contents).map_err(|e| e.to_string())?;
+        Ok(Self { _lease: lease, _stage: stage, contents })
+    }
+}
+
+fn lock_file(path: &Path, create: bool) -> Result<File, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => if !imports::checked_metadata(path)?.is_file() || imports::canonical(path)? != path { return Err("invalid archive temporary storage lock file".into()); },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => (),
+        Err(error) => return Err(error.to_string()),
+    }
+    OpenOptions::new().read(true).write(true).create(create).open(path).map_err(|e| e.to_string())
+}
+
+fn owned_runtime_stage(name: &str) -> bool {
+    let Some(name) = name.strip_prefix(".reiwa-import-").and_then(|name| name.strip_suffix(".partial")) else { return false; };
+    let mut components = name.split('-');
+    components.next().and_then(|n| n.parse::<u32>().ok()).is_some_and(|pid| pid != 0)
+        && components.next().and_then(|n| u128::from_str_radix(n, 16).ok()).is_some()
+        && components.next().and_then(|n| u64::from_str_radix(n, 16).ok()).is_some()
+        && components.next().is_none()
+}
+
+fn reclaim_orphans(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else { return; };
+    for entry in entries.flatten().take(4096) {
+        let path = entry.path();
+        if !entry.file_name().to_str().is_some_and(owned_runtime_stage)
+            || !imports::checked_metadata(&path).is_ok_and(|meta| meta.is_dir())
+            || !imports::canonical(&path).is_ok_and(|canonical| canonical == path && canonical.parent() == Some(root)) { continue; }
+        let lease = path.join(LEASE);
+        let orphan = match fs::symlink_metadata(&lease) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Ok(_) => lock_file(&lease, false).is_ok_and(|file| file.try_lock().is_ok()),
+            _ => false,
+        };
+        // The registry lock still excludes creation. remove_dir_all does not
+        // follow links; only this exact verified child of the dedicated root
+        // is ever considered. Failures (e.g. streaming audio) retry later.
+        if orphan { let _ = fs::remove_dir_all(path); }
+    }
+}
 
 pub(crate) fn is_path(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ["zip", "cab", "lzh", "lha", "7z"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)))
@@ -59,8 +157,8 @@ pub(crate) fn inspect(path: &Path) -> Result<ArchiveInspection, String> {
             let summary = if member_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {
                 // Nested WSN is native ZIP; only spool that entry, not the
                 // surrounding material files. Actual decoder limits apply.
-                let stage = imports::Stage::new(&imports::canonical(&std::env::temp_dir())?)?;
-                let target = stage.0.join("nested.wsn");
+                let stage = RuntimeStage::new()?;
+                let target = stage.path().join("nested.wsn");
                 let mut entry = zip.by_index(entries[&member]).map_err(|e| e.to_string())?;
                 let size = entry.size();
                 imports::copy_exact(&mut entry, &mut File::create(&target).map_err(|e| e.to_string())?, size)?;
@@ -82,11 +180,12 @@ pub(crate) fn inspect(path: &Path) -> Result<ArchiveInspection, String> {
     } else {
         // CAB/LZH cannot always seek directly to an entry. The existing
         // bounded streaming import decoder provides the same validation.
-        let stage = imports::stage_archive(path)?;
-        for (relative, dir) in imports::manifest_paths(&stage.0)? {
+        let stage = RuntimeStage::new()?;
+        imports::stage_archive(path, stage.path())?;
+        for (relative, dir) in imports::manifest_paths(stage.path())? {
             let member = relative.to_str().ok_or("non-Unicode scenario path")?.replace('\\', "/");
             if !dir && is_work(&member) {
-                works.push((member, scenario::inspect(&stage.0.join(relative))?));
+                works.push((member, scenario::inspect(&stage.path().join(relative))?));
             }
         }
     }
@@ -95,7 +194,7 @@ pub(crate) fn inspect(path: &Path) -> Result<ArchiveInspection, String> {
     Ok(ArchiveInspection { revision: before, works })
 }
 
-struct Storage { source: PathBuf, revision: String, stage: imports::Stage }
+struct Storage { source: PathBuf, revision: String, stage: RuntimeStage }
 
 // The one most recently opened archive can also serve the following poster
 // image/document/start calls. An active game owns an independent strong
@@ -131,7 +230,7 @@ pub(crate) fn persistent_origin(path: &Path) -> PathBuf {
     MOUNTS.with_borrow_mut(|mounts| {
         mounts.retain(|m| m.strong_count() > 0);
         for mount in mounts.iter().filter_map(Weak::upgrade) {
-            if path.starts_with(&mount.stage.0) { return mount.source.clone(); }
+            if path.starts_with(mount.stage.path()) { return mount.source.clone(); }
         }
         path.to_owned()
     })
@@ -161,17 +260,18 @@ pub(crate) fn open(path: &Path, member: &str, expected: &str) -> Result<Rc<Work>
     let source = imports::canonical(path)?;
     let cached = LAST.with_borrow(|last| last.as_ref().filter(|m| m.source == source && m.revision == expected).cloned());
     let storage = if let Some(storage) = cached { storage } else {
-        let stage = imports::stage_archive(&source)?;
+        let stage = RuntimeStage::new()?;
+        imports::stage_archive(&source, stage.path())?;
         if revision(path)? != expected { return Err("scenario archive changed while opening".into()); }
         let storage = Rc::new(Storage { source, revision: expected.to_owned(), stage });
         LAST.with_borrow_mut(|last| *last = Some(storage.clone()));
         MOUNTS.with_borrow_mut(|mounts| { mounts.retain(|m| m.strong_count() > 0); mounts.push(Rc::downgrade(&storage)); });
         storage
     };
-    let selected = storage.stage.0.join(member);
+    let selected = storage.stage.path().join(member);
     let real = imports::canonical(&selected)?;
     // In particular do not accidentally select a case-aliased or 8.3 name.
-    let actual = real.strip_prefix(&storage.stage.0).ok().and_then(Path::to_str).map(|s| s.replace('\\', "/"));
+    let actual = real.strip_prefix(storage.stage.path()).ok().and_then(Path::to_str).map(|s| s.replace('\\', "/"));
     if actual.as_deref() != Some(member) || !real.is_file() { return Err("archive member no longer exists".into()); }
     Ok(Rc::new(Work { storage, source: path.to_owned(), member: member.to_owned(), path: real }))
 }
@@ -239,8 +339,8 @@ pub(crate) fn zip_detail(path: &Path, req: &Value, image: bool, read: bool) -> R
     let index = *entries.get(member).ok_or("archive member no longer exists")?;
     let member_path = Path::new(member);
     let result = if member_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {
-        let stage = imports::Stage::new(&imports::canonical(&std::env::temp_dir())?)?;
-        let target = stage.0.join("nested.wsn");
+        let stage = RuntimeStage::new()?;
+        let target = stage.path().join("nested.wsn");
         let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
         let size = entry.size();
         imports::copy_exact(&mut entry, &mut File::create(&target).map_err(|e| e.to_string())?, size)?;
@@ -333,6 +433,25 @@ mod tests {
         }
         zip.finish().unwrap();
     }
+    #[test]
+    fn runtime_storage_reclaims_only_abandoned_leases() {
+        let root = imports::Stage::new(&imports::canonical(&std::env::temp_dir()).unwrap()).unwrap();
+        let live = RuntimeStage::new_at(&root.0).unwrap();
+        let unrelated = root.0.join("ordinary-user-folder");
+        fs::create_dir(&unrelated).unwrap();
+        let orphan = imports::Stage::new(&root.0).unwrap();
+        let orphan_path = orphan.0.clone();
+        let lock = lock_file(&orphan_path.join(LEASE), true).unwrap();
+        lock.try_lock().unwrap();
+        drop(lock);
+        std::mem::forget(orphan); // model a process interrupted before Drop
+        let next = RuntimeStage::new_at(&root.0).unwrap();
+        assert!(live.path().is_dir());
+        assert!(next.path().is_dir());
+        assert!(unrelated.is_dir());
+        assert!(!orphan_path.exists());
+    }
+
     #[test]
     fn archive_posters_distinguish_members_and_reject_traversal() {
         let stage = imports::Stage::new(&imports::canonical(&std::env::temp_dir()).unwrap()).unwrap();

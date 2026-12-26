@@ -199,7 +199,7 @@ fn safe_component(part: &str) -> ImportResult<()> {
     Ok(())
 }
 
-fn checked_metadata(path: &Path) -> ImportResult<Metadata> {
+pub(crate) fn checked_metadata(path: &Path) -> ImportResult<Metadata> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if meta.file_type().is_symlink()
         || has_reparse_point(&meta)
@@ -455,27 +455,25 @@ fn zip_entry_info(file: &zip::read::ZipFile<'_, File>) -> ImportResult<(String, 
 
 /// Bounded archive mount, using precisely the import decoder/path policy.
 /// Staging is disposable and never writes to the user's original directory.
-pub(crate) fn stage_archive(path: &Path) -> ImportResult<Stage> {
+pub(crate) fn stage_archive(path: &Path, destination: &Path) -> ImportResult<()> {
     let (path, kind) = source(path)?;
     if matches!(kind, SourceKind::Directory | SourceKind::Wsn) {
         return Err("expected a general scenario archive".into());
     }
-    let root = canonical(&std::env::temp_dir())?;
-    let stage = Stage::new(&root)?;
-    let mut remaining = stage_input(&path, kind, &stage.0)?;
+    let mut remaining = stage_input(&path, kind, destination)?;
     // Include inner WSNs in the shared expansion budget. Only the selected
     // adventure's parser validates its start area, as for a loose scenario.
     let mut count = 0usize;
-    for (relative, directory) in manifest_paths(&stage.0)? {
+    for (relative, directory) in manifest_paths(destination)? {
         if directory { continue; }
         if is_extension(&relative, "wsn") || has_name(&relative, "Summary.xml") || has_name(&relative, "Summary.wsm") {
             count += 1;
             if count > SCENARIO_LIMIT { return Err("scenario input contains too many scenarios".into()); }
-            if is_extension(&relative, "wsn") { zip_entries(&stage.0.join(relative), None, &mut remaining)?; }
+            if is_extension(&relative, "wsn") { zip_entries(&destination.join(relative), None, &mut remaining)?; }
         }
     }
     if count == 0 { return Err("no readable CardWirth scenario was found; expected Summary.wsm, Summary.xml, or WSN".into()); }
-    Ok(stage)
+    Ok(())
 }
 
 fn zip_entries(

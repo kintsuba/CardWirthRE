@@ -2,6 +2,9 @@
 import hashlib
 import io
 import json
+import os
+import sys
+import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -105,6 +108,18 @@ def main(root):
         assert c.result('scenario_document',**reference,document='readme.txt')['text']=='safe document'
         assert c.result('scenario_image',**reference)['image']==[]
         assert 'error' in c.send('start',**reference,member_levels=[3])
+    # Abrupt process exit releases the stage lease. The next mount reclaims
+    # only the crashed process's dedicated stage, never an actively used one.
+    suffix=f'-{os.getuid()}' if sys.platform in ('linux','darwin') else ''
+    runtime=Path(tempfile.gettempdir())/('CardWirthRE-archive-runtime-v1'+suffix)
+    with Client() as c:
+        c.result('start',**ref(bundle,'Classic/Summary.wsm'),member_levels=[3])
+        orphans=list(runtime.glob(f'.reiwa-import-{c.proc.pid}-*.partial'))
+        assert orphans, runtime
+        c.proc.kill();c.proc.wait(timeout=8)
+    with Client() as c:
+        c.result('start',**ref(bundle,'Classic/Summary.wsm'),member_levels=[3])
+        assert all(not p.exists() for p in orphans),orphans
     # Loose WSN documents are inside their own wrapping folder.
     native=root/'own.wsn';native.write_bytes(nested.getvalue());(root/'README.txt').write_text('wrong')
     with Client() as c:
