@@ -66,6 +66,7 @@ fn classify(message: &str) -> (&'static str, Value) {
         "ZIP contains a symbolic link or special entry" | "LZH contains a symbolic link or special entry" | "7z contains a symbolic link, reparse point, or special entry" | "scenario contains an unsafe file or folder name" | "scenario contains a reserved Windows device name" => "scenario.unsafe_entry",
         "scenario entry path is too long" | "scenario directory tree is too deep" | "CAB entry name is too long" => "scenario.long_path",
         "no readable CardWirth scenario was found; expected Summary.wsm, Summary.xml, or WSN" => "scenario.empty",
+        "archive copy requires a packed scenario" => "scenario.unsupported_input",
         "scenario source changed after inspection; inspect it again" => "scenario.source_changed",
         "scenario destination changed during import" => "scenario.destination_changed",
         "destination_directory must be an existing scenario folder" => "scenario.destination_missing",

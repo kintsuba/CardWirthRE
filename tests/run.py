@@ -85,6 +85,7 @@ SUITES = (
     "keyboard_progress",
     "scenario_import",
     "scenario_import_7z",
+    "scenario_archive_copy",
     "skin_metadata",
     "skin_registration",
     "skin_slot_coupons",

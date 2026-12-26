@@ -800,6 +800,53 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_import_scenario_archive": {
+      "type": "object",
+      "description": "確認済みのシナリオ書庫を圧縮状態のまま指定先にコピーします。",
+      "required": [
+        "version",
+        "command",
+        "path",
+        "source_revision",
+        "archive_source_revision",
+        "destination_directory"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "import_scenario_archive"
+        },
+        "archive_source_revision": {
+          "type": "string"
+        },
+        "destination_directory": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "source_revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_import_scenario_archive": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request_import_skin": {
       "type": "object",
       "description": "確認済みのPyスキンを設定されたスキンフォルダーに導入します。",
@@ -3852,6 +3899,9 @@
         },
         {
           "$ref": "#/$defs/request_import_scenario"
+        },
+        {
+          "$ref": "#/$defs/request_import_scenario_archive"
         },
         {
           "$ref": "#/$defs/request_import_skin"

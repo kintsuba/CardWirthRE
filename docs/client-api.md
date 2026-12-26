@@ -646,11 +646,14 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 `import_scenario` には同じ絶対パス、確認した `source_revision`、既存のシナリオ置き場の絶対パス `destination_directory` を渡します。変更・破損・非対応形式なら失敗し、再検査が必要です。検証できたファイル一式を新しいサブフォルダにまとめて配置し、`installed_path` と各シナリオの `path` を返します。同名のフォルダや取り込み元のデータは上書きしません。WSNは展開して入れ替えず、そのままコピーします。
 
+`hello.commands` に `import_scenario_archive` があるエンジンでは、書庫の検査応答に原本のバイト列を検証した `archive_source_revision` (SHA-256、小文字16進64桁) が追加されます。`import_scenario_archive` に `path`、`source_revision`、`archive_source_revision`、`destination_directory` を渡すと、確認した書庫を展開せずそのままコピーします。展開済みフォルダーには利用できません。検証を隔離した原本コピーに対して行い、バイト列と展開内容の両方が確認結果と一致しなければ拒否します。元のファイルと既存の配置は変更しません。同名は連番で別ファイルとして配置し、成功時に書庫自体の `installed_path` を返します。`scenarios` の各 `path` はコピーした書庫のパスであり、一般書庫には `archive_member` と `archive_revision` も含まれます。旧エンジンにはこの操作を送らず、従来の `import_scenario` を利用してください。
+
 元データの読み出しと一時フォルダでの展開には上限があり、リンク、Windowsで衝突する名前、暗号化ZIP・7z、分割CAB・7zなどは取り込めません。ZIP・7z・CAB・LZHに入っている別のZIPなどは再帰展開しません（既存の読み込み形式であるWSNは対象）。RAR・自己解凍書庫の展開には対応していません。7zはCopy（無圧縮）・LZMA・LZMA2の単一コーダーで、ソリッド・非ソリッドに対応します。圧縮目録は展開後16MiB、復号辞書は128MiBを上限とし、暗号化や追加フィルターなどの未対応圧縮方式、外部ストリームを含む書庫はエラーにします。7zの `source_kind` は `7z` です。成功はSummaryと開始エリアが読めることを示し、全イベントの互換性を保証するものではありません。
 
 ```json
 {"version":1,"command":"inspect_scenario_import","path":"C:/Incoming/scenario.zip"}
 {"version":1,"command":"import_scenario","path":"C:/Incoming/scenario.zip","source_revision":"検査応答の値","destination_directory":"C:/CardWirth/Scenario"}
+{"version":1,"command":"import_scenario_archive","path":"C:/Incoming/scenario.zip","source_revision":"検査応答の値","archive_source_revision":"検査応答の値","destination_directory":"C:/CardWirth/Scenario"}
 ```
 
 ## 宿と編成

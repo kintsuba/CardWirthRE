@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 81 commands.
+プロトコル v1 / 82 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -277,6 +277,20 @@ REの宿をPy形式で書き出します。
 
 ```json
 {"version":1,"command":"import_scenario","path":"C:/Incoming/scenario.zip","source_revision":"検査応答の値","destination_directory":"C:/CardWirth/Scenario"}
+```
+
+## import_scenario_archive
+
+確認済みのシナリオ書庫を圧縮状態のまま指定先にコピーします。
+- 区分: 任意 / 移行・取り込み
+- 利用条件: 取り込み内容を確認した後
+- データへの影響: 指定した場所に書庫を上書きせずコピーします。
+- 必須: `path`, `source_revision`, `archive_source_revision`, `destination_directory`
+- 任意（条件によって必要）: なし
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#シナリオの取り込み)
+
+```json
+{"version":1,"command":"import_scenario_archive","path":"C:/Incoming/scenario.zip","source_revision":"検査応答の値","archive_source_revision":"検査応答の値","destination_directory":"C:/CardWirth/Scenario"}
 ```
 
 ## import_skin

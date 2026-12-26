@@ -249,6 +249,21 @@
       "side_effect": "指定した場所にシナリオを取り込みます。"
     },
     {
+      "command": "import_scenario_archive",
+      "stability": "optional",
+      "summary": "確認済みのシナリオ書庫を圧縮状態のまま指定先にコピーします。",
+      "required": [
+        "path",
+        "source_revision",
+        "archive_source_revision",
+        "destination_directory"
+      ],
+      "optional": [],
+      "group": "移行・取り込み",
+      "state": "取り込み内容を確認した後",
+      "side_effect": "指定した場所に書庫を上書きせずコピーします。"
+    },
+    {
       "command": "import_skin",
       "stability": "experimental",
       "summary": "確認済みのPyスキンを設定されたスキンフォルダーに導入します。",

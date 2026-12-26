@@ -1609,7 +1609,7 @@ fn dispatch(
         Some(command @ ("inspect_inn_import" | "import_inn")) => {
             inn::migration::handle(command, &req)
         }
-        Some(command @ ("inspect_scenario_import" | "import_scenario")) => {
+        Some(command @ ("inspect_scenario_import" | "import_scenario" | "import_scenario_archive")) => {
             scenario_import::handle(command, &req)
         }
         Some("scenario_material") => {

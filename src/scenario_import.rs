@@ -1007,9 +1007,63 @@ pub(crate) fn handle_skin(command: &str, request: &Value) -> ImportResult<Value>
     Ok(result)
 }
 
+/// Snapshot an archive before inspection/copy. The bounded, private copy is
+/// the exact byte sequence we validate; neither a same-size source edit nor a
+/// change to container metadata can bypass the later byte-digest check.
+fn snapshot_archive(source: &Path, stage: &Stage) -> ImportResult<(PathBuf, String)> {
+    let name = source.file_name().and_then(|name| name.to_str()).ok_or("invalid archive file name")?;
+    safe_component(name)?;
+    let path = stage.0.join(name);
+    let input = file_at(source)?;
+    let size = input.metadata().map_err(|e| e.to_string())?.len();
+    if size > ARCHIVE_LIMIT { return Err("scenario archive exceeds the input size limit".into()); }
+    let mut output = OpenOptions::new().write(true).create_new(true).open(&path)
+        .map_err(|e| format!("cannot stage source archive: {e}"))?;
+    copy_exact(input, &mut output, size)?;
+    output.sync_all().map_err(|e| e.to_string())?;
+    drop(output);
+    let mut input = file_at(&path)?;
+    let mut digest = Sha256::new();
+    let mut chunk = [0u8; 32 * 1024];
+    loop {
+        let count = input.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 { break; }
+        digest.update(&chunk[..count]);
+    }
+    Ok((path, format!("{:x}", digest.finalize())))
+}
+
+/// Publish the checked snapshot without replacing any prior archive or folder.
+fn install_archive(snapshot: &Path, destination: &Path) -> ImportResult<PathBuf> {
+    let filename = snapshot.file_name().and_then(|name| name.to_str()).ok_or("invalid archive file name")?;
+    safe_component(filename)?;
+    let extension = snapshot.extension().and_then(|name| name.to_str()).ok_or("invalid archive extension")?;
+    let stem = snapshot.file_stem().and_then(|name| name.to_str()).ok_or("invalid archive file name")?;
+    let base = install_name(stem);
+    for number in 1..=1000 {
+        let name = if number == 1 { filename.to_owned() } else { format!("{base} ({number}).{extension}") };
+        let candidate = destination.join(name);
+        match fs::symlink_metadata(&candidate) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string()),
+        }
+        match rename_new(snapshot, &candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(_) if fs::symlink_metadata(&candidate).is_ok() => continue,
+            Err(e) => return Err(format!("cannot install scenario without replacing existing files: {e}")),
+        }
+    }
+    Err("too many copies of this scenario already exist".into())
+}
+
 pub(crate) fn handle(command: &str, request: &Value) -> ImportResult<Value> {
     let (source, kind) = source(requested_path(request, "path")?)?;
-    let destination = if command == "import_scenario" {
+    let copy_archive = command == "import_scenario_archive";
+    if copy_archive && matches!(kind, SourceKind::Directory) {
+        return Err("archive copy requires a packed scenario".into());
+    }
+    let destination = if command == "import_scenario" || copy_archive {
         let expected = request["source_revision"]
             .as_str()
             .ok_or("missing source_revision; inspect the scenario first")?;
@@ -1032,8 +1086,18 @@ pub(crate) fn handle(command: &str, request: &Value) -> ImportResult<Value> {
     if stage_root.starts_with(&source) {
         return Err("cannot stage an import inside its source folder".into());
     }
+    let snapshot_stage = if !matches!(kind, SourceKind::Directory) && (copy_archive || destination.is_none()) {
+        Some(Stage::new(&stage_root)?)
+    } else { None };
+    let snapshot = snapshot_stage.as_ref().map(|stage| snapshot_archive(&source, stage)).transpose()?;
+    if copy_archive {
+        if request["archive_source_revision"].as_str() != snapshot.as_ref().map(|(_, revision)| revision.as_str()) {
+            return Err("scenario source changed after inspection; inspect it again".into());
+        }
+    }
     let mut stage = Stage::new(&stage_root)?;
-    let remaining = stage_input(&source, kind, &stage.0)?;
+    let validation_source = snapshot.as_ref().map(|(path, _)| path.as_path()).unwrap_or(&source);
+    let remaining = stage_input(validation_source, kind, &stage.0)?;
     let (revision, scenarios) = validate(&stage.0, remaining)?;
     let installed = if let Some(destination) = &destination {
         if request["source_revision"].as_str() != Some(&revision) {
@@ -1042,15 +1106,19 @@ pub(crate) fn handle(command: &str, request: &Value) -> ImportResult<Value> {
         if canonical(destination)? != *destination || !checked_metadata(destination)?.is_dir() {
             return Err("scenario destination changed during import".into());
         }
-        let base = if scenarios.len() == 1 {
-            scenarios[0].title.as_str()
+        if copy_archive {
+            Some(install_archive(validation_source, destination)?)
         } else {
-            source
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("CardWirth scenarios")
-        };
-        Some(install(&mut stage, destination, base)?)
+            let base = if scenarios.len() == 1 {
+                scenarios[0].title.as_str()
+            } else {
+                source
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("CardWirth scenarios")
+            };
+            Some(install(&mut stage, destination, base)?)
+        }
     } else {
         None
     };
@@ -1059,13 +1127,24 @@ pub(crate) fn handle(command: &str, request: &Value) -> ImportResult<Value> {
         .map(|entry| {
             let mut value = json!({"title":entry.title,"format":entry.format.label()});
             if let Some(root) = &installed {
-                value["path"] = json!(root.join(entry.relative));
+                if copy_archive {
+                    value["path"] = json!(root);
+                    if !matches!(kind, SourceKind::Wsn) {
+                        value["archive_member"] = json!(entry.relative.to_string_lossy().replace('\\', "/"));
+                        value["archive_revision"] = json!(snapshot.as_ref().unwrap().1);
+                    }
+                } else {
+                    value["path"] = json!(root.join(entry.relative));
+                }
             }
             value
         })
         .collect::<Vec<_>>();
     let mut response =
         json!({"source_kind":kind.label(),"source_revision":revision,"scenarios":scenarios});
+    if let Some((_, revision)) = snapshot {
+        response["archive_source_revision"] = json!(revision);
+    }
     if let Some(path) = installed {
         response["installed_path"] = json!(path);
     }
