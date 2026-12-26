@@ -26,10 +26,20 @@ def png_pixels(response):
     raw = zlib.decompress(b"".join(chunks))
     stride = 1 + w * 4
     assert len(raw) == h * stride
-    assert all(raw[y * stride] == 0 for y in range(h))
-    return [[tuple(raw[offset:offset + 4])
-             for offset in range(y * stride + 1, (y + 1) * stride, 4)]
-            for y in range(h)]
+    previous = bytearray(w * 4)
+    pixels = []
+    for y in range(h):
+        kind = raw[y * stride]
+        row = bytearray(raw[y * stride + 1:(y + 1) * stride])
+        assert kind in (0, 1, 2), kind
+        if kind == 1:
+            for i in range(4, len(row)):
+                row[i] = (row[i] + row[i - 4]) & 255
+        elif kind == 2:
+            row = bytearray((value + above) & 255 for value, above in zip(row, previous))
+        pixels.append([tuple(row[i:i + 4]) for i in range(0, len(row), 4)])
+        previous = row
+    return pixels
 
 
 def main():

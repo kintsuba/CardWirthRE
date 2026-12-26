@@ -90,7 +90,7 @@ WSN の自動整列戦闘では、敵の表示フラグが変わって表示数�
 {&quot;phase&quot;:&quot;capture_stage&quot;,&quot;finished&quot;:false,&quot;can_save&quot;:false,&quot;capture_id&quot;:12,&quot;capture_mode&quot;:2,&quot;capture_paths&quot;:[&quot;Material/1.jpdc&quot;,&quot;Material/2.jpdc&quot;]}
 ```
 
-同じ背景変更にある複数の切り抜きは、一度の応答で処理されます。`capture_mode` は使用する画面レイヤーの指定です。1 は選択表示を外した通常のゲーム画面、2 は対応している一時描画も含む画面です。一時描画を含む JPY1 の内部の取得は、前述の冒頭の取得だけに対応します。3 は白一色で、RE 内で生成します。省略時は直接と JPY1 の `[init]` で 2、静止 JPY1 の名前付き部分で 1 です。1.30 未満の互換モードと明示されない限り、作者が明示した 1 は 2 として処理します。
+同じ背景変更にある複数の切り抜きは、一度の応答で処理されます。`capture_mode` は使用する画面レイヤーの指定です。1 は選択表示を外した通常のゲーム画面、2 は対応している一時描画も含む画面です。一時描画を含むJPY1内での取得は、前述の順序付き描画と下地取得を併用します。3 は白一色で、RE 内で生成します。省略時は直接と JPY1 の `[init]` で 2、静止 JPY1 の名前付き部分で 1 です。1.30 未満の互換モードと明示されない限り、作者が明示した 1 は 2 として処理します。
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;ack_capture&quot;,&quot;capture_id&quot;:12,&quot;width&quot;:632,&quot;height&quot;:420,&quot;rgba_b64&quot;:&quot;...&quot;}
@@ -100,7 +100,7 @@ WSN の自動整列戦闘では、敵の表示フラグが変わって表示数�
 
 元のシナリオや BMP ファイルには書き込みません。画面取得や一時描画を処理中は中断保存できませんが、処理が完了した会話・行動選択などの保存可能な場面では、仮の画像と別名も中断データに含めます。保存せずに終了すれば仮の画像は失われます。
 
-仮の画像を含む冒険中断データは v3 以降になり、再開には `capture_stage: true` が必要です。EffectBooster の一時描画を有効にした冒険では `effect_booster_playback: true` も必要です。古いエンジンや機能を宣言しないクライアント、元のシナリオのイベント・演出データが変更された場合は再開を拒否し、中断データを上書きしません。再開時は新しいセッションとして画像キャッシュを空にして、応答の `effect_booster_aliases` から取り直してください。開始時の背景や背景セルの部分置換では、クライアントへの専用の待機通知は行いません。</pre></details>
+仮の画像を含む冒険中断データは v3 以降になり、再開には `capture_stage: true` が必要です。EffectBooster の一時描画を有効にした冒険では `effect_booster_playback: true` も必要です。古いエンジンや機能を宣言しないクライアント、元のシナリオのイベント・演出データが変更された場合は再開を拒否し、中断データを上書きしません。再開時は新しいセッションとして画像キャッシュを空にして、応答の `effect_booster_aliases` から取り直してください。エリアに入ったときの初期背景での専用の取得・再生通知は未対応です。</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#jpdc-でゲーム画面の一部を使う">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="ack_effect_booster_frame" data-stability="experimental">
 <h2><code>ack_effect_booster_frame</code> <span class="badge experimental">試験的</span></h2>
 <p>EffectBoosterの一時描画を終え、次の処理へ進みます。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：EffectBoosterの一時描画の完了待ち<br>データへの影響：次の描画またはイベント処理へ進みます。</p>
@@ -123,11 +123,11 @@ WSN の自動整列戦闘では、敵の表示フラグが変わって表示数�
 {&quot;version&quot;:1,&quot;command&quot;:&quot;ack_effect_booster_frame&quot;,&quot;effect_booster_frame_id&quot;:21}
 ```
 
-ID は一回限りです。`choose` や `ack_wait` では進みません。最後の通知後に背景を確定し、後続のシナリオ処理に進みます。次に JPDC が来る場合は、この確定済み背景をキャプチャしてください。途中の保存・再開はできません。同一背景変更に混在する動的 JPY1 と JPDC は、後述の冒頭の取得を除いて、対象外です。初期背景の読み込みや背景セルの部分置換では、クライアントへの専用の再生通知は行いません。
+ID は一回限りです。`choose` や `ack_wait` では進みません。最後の通知後に背景を確定し、後続のシナリオ処理に進みます。次に JPDC が来る場合は、この確定済み背景をキャプチャしてください。途中の保存・再開はできません。WSN の名前付き背景セルの置換も対象とし、置換するセルだけを処理した後に新しい背景を確定します。置換対象がない場合や `ignoreeffectbooster=True` で除外される素材は再生・撮影しません。エリアに入ったときの初期背景の読み込みでは、専用の再生通知は行いません。
 
-`animespeed` が正なら移動先までの途中位置も、この同じ描画フレームとして順に返します。速度は 1 ステップあたりの論理座標の距離です。1–7ms の短い待機はまとめ、8ms 以上は各ステップ、負数は各表示ステップでクリックを待ちます。範囲外や過剰な演出は安全な上限で止めます。
+`animespeed` が正なら移動先までの途中位置も、この同じ描画フレームとして順に返します。速度は 1 ステップあたりの論理座標の距離です。1–7ms の短い待機はまとめ、8ms 以上は各ステップ、負数は各表示ステップでクリックを待ちます。描画上限は背景変更あたり512フレーム、差分圧縮済みの画素データ合計24 MiB、一時描画の合計64 Miピクセル、1回の待機60秒です。前のフレームとの差分を可逆圧縮して蓄え、応答が必要になったフレームだけPNGへ変換します。時間付きの描画を含む背景変更には、別途96 Miピクセルの画像処理枠があります。素材の読み込み・入れ子・画像寸法にも別の上限があります。
 
-シナリオ内（アーカイブを含む）の対応 WAV（モノラル／ステレオ PCM・32bit float）は、読み込み位置に音声専用フレームを返します。1音 1MiB、背景変更あたり合計 4MiB を上限とし、外部 URL や任意パスは渡しません。`dirtype=5` は実行ファイル脇の `ClassicAudio` に同名 WAV がある場合に限ります。未配布のスキン効果音や OGG の代替を補いません。
+シナリオ内（アーカイブを含む）の対応 WAV（モノラル／ステレオ PCM・32bit float）は、読み込み位置に音声専用フレームを返します。1音 1MiB、背景変更あたり合計 4MiB を上限とし、外部 URL や任意パスは渡しません。`dirtype=5` は選択した共通素材のWaveまたは実行ファイル脇の `ClassicAudio` に同名 WAV がある場合に限ります。欠けている素材や OGG の代替を勝手に補いません。
 
 ```json
 {&quot;phase&quot;:&quot;effect_booster_playback&quot;,&quot;finished&quot;:false,&quot;can_save&quot;:false,&quot;effect_booster_frame_id&quot;:22,&quot;effect_booster_wait_ms&quot;:0,&quot;effect_booster_wait_requires_click&quot;:false,&quot;effect_booster_sound&quot;:{&quot;wav_b64&quot;:&quot;...&quot;}}
@@ -445,7 +445,14 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 成功時の `result` は `{&quot;width&quot;:80,&quot;height&quot;:16,&quot;png&quot;:[137,80,78,71,...]}` です。`png` は PNG を構成するバイトの配列、幅と高さは生成画像のピクセル数です。描画位置と表示サイズは背景レイヤーに従ってください。`mask` の既定値は `false` です。画像は必要になった時だけ取得し、同じ冒険内ではパスとマスク指定ごとに結果を再利用できます。この命令で冒険は進まず、ファイルの作成・書き換えや画面の撮影は行いません。
 
-日本語の JPTX と、静止画像を重ねる JPY1 に対応します（画像素材のデコード・JPTX の描画は Windows）。参照先は開始したシナリオの素材、またはエンジンに同梱された `ClassicTable` に限ります。待機・一時アニメーションと一部の画像加工は未対応です。JPDC は以下の手順で取得します。対応外の命令や不明な素材は通常の `error` 応答となります。成功時の PNG はおよそ 2 MiB までで、入力・ピクセル・入れ子にも上限があります。</pre></details>
+日本語の JPTX と、静止画像を重ねる JPY1 に対応します（画像素材のデコード・JPTX の描画は Windows）。参照先は開始したシナリオの素材、選択したスキン・共通素材、または同梱された `ClassicTable` です。この画像取得命令自体は待機や一時描画を進めません。画像加工と演出の対応範囲は後述のとおりです。対応外の設定や復元できない素材は通常の `error` 応答となります。成功時の PNG はおよそ 2 MiB までで、入力・ピクセル・入れ子にも上限があります。
+
+JPY1 の実使用範囲（[調査一覧](https://github.com/kintsuba/CardWirthRE/issues/101#issuecomment-7795709465)）では以下を扱います。すべての版の原作と画素単位で一致するという意味ではありません。
+
+- 背景・部品の寸法、位置・切り抜き、色、`visible`、`transparent`、`alpha`、`paintmode=0/1/2/3/4`、`mask=1/2/3`。
+- `filter=1/2/4/8/9`、`colormap=1/2/4/6/10`、`noise=1/3/5`、`noisepoint`、`flip/mirror`、`turn=1/2`。これらの加工には `effect_booster_playback: true` を指定します。乱数を含む加工は同じ入力から同じ結果を生成します。
+- `loadcache/savecache=1–8`、画像・JPY1・JPTX・JPDC の参照、素材ディレクトリの指定（`dirtype=1/2/3/4/6`、WAV は `5` も）、`dirdepth`。素材は許可されたルート内に限ります。JPDCの撮影レシピはシナリオ内の素材が対象です。ローカル素材が存在しない場合は指定されたキャッシュや寸法・色を使えるときだけ補い、循環参照や不正なパスはエラーにします。
+- 色チャンネル交換、スムーズ拡大、完成背景への反転・回転・切り抜きの一部は未対応です。外部BMPの書き出しも行いません。</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#effectbooster-の静止画像">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="equip_item" data-stability="optional">
 <h2><code>equip_item</code> <span class="badge optional">任意</span></h2>
 <p>冒険中に荷物袋のアイテムカードを冒険者に渡します。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：冒険中に所有カードを移動できるとき<br>データへの影響：冒険中の荷物袋と所有カードを更新します。</p>

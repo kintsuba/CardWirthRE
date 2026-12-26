@@ -367,15 +367,15 @@ pub(crate) fn replace_wsn_background(
     name: &str,
     cells: &[crate::wsn::Background],
     ignore_effect_booster: bool,
-) -> Result<bool, String> {
+) -> Result<Option<Vec<Rc<BackgroundCell>>>, String> {
     if name.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let matches = |cell: &Rc<BackgroundCell>| {
         cell.name == name && !(ignore_effect_booster && cell.is_effect_booster())
     };
     let Some(index) = backgrounds.iter().position(matches) else {
-        return Ok(false);
+        return Ok(None);
     };
     let replacements = if cells.is_empty() {
         Vec::new()
@@ -383,8 +383,8 @@ pub(crate) fn replace_wsn_background(
         crate::wsn::read_backgrounds(files, cells, ignore_effect_booster)?
     };
     backgrounds.retain(|cell| !matches(cell));
-    backgrounds.splice(index..index, replacements);
-    Ok(true)
+    backgrounds.splice(index..index, replacements.iter().cloned());
+    Ok(Some(replacements))
 }
 
 /// Only decorative, opaque, full-stage backdrops can be safely cropped. Include

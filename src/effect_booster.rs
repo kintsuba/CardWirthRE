@@ -16,6 +16,16 @@ const MAX_ZOOM_PIXELS: u32 = 2 * MAX_PIXELS;
 // Grant only bounded per-frame work, independently of the ordinary static budget.
 const TIMED_FRAME_PIXELS: u32 = 2 * crate::jpdc::WIDTH * crate::jpdc::HEIGHT;
 const TIMED_TOTAL_PIXELS: u32 = 32 * 1024 * 1024;
+// Several independent timed background cells may form a single opening.
+// Keep the static-image allowance at 32 Mi pixels; give the acknowledged
+// playback batch its own finite bound, in addition to clipping/draw limits.
+const TIMED_PLAYBACK_PIXELS: u32 = 96 * 1024 * 1024;
+// A frame can traverse multiple named parts and nested recipes before it
+// produces one acknowledged image. Budget that finite work separately from
+// the published-frame limit, including nested and static parts; retain
+// depth, file, and pixel limits.
+const STATIC_SECTION_WORK: u32 = 128;
+const PLAYBACK_SECTION_WORK: u32 = 2048;
 type Result<T> = std::result::Result<T, String>;
 type Section = HashMap<String, String>;
 type LoadResult<T> = std::result::Result<T, LoadError>;
@@ -87,17 +97,29 @@ fn playback_impl<'a>(
 )> {
     let mut renderer = Renderer::new(root, wsn, captures)?;
     renderer.ordered = ordered;
+    renderer.timed_pixel_budget = TIMED_PLAYBACK_PIXELS;
     if backdrop.is_some() {
         // A complete logical-stage recipe can legitimately combine several
         // full-size retouches with a second timed layer (still bounded).
         renderer.pixel_budget = 16 * 1024 * 1024;
     }
     renderer.timeline = Some(crate::eb_timeline::Builder::new(backdrop));
-    let mut opened_timeline = false;
-    for path in paths.into_iter().filter(|name| extension(name) == "jpy1") {
+    for path in paths {
         let path = relative("", path, 0)?;
+        let kind = extension(&path);
+        if kind == "jpdc" && ordered.is_some() {
+            // A direct cell captures from the same logical canvas as nested
+            // recipes, without resetting the transient sprite or recipe cache.
+            renderer.recipe_capture_prefix = None;
+            renderer.recipe_capture_index = 0;
+            renderer.image(&path, MaterialDirectory::Scenario, false, 0)?;
+            continue;
+        }
+        if kind != "jpy1" {
+            continue;
+        }
         let animated = renderer.has_animation(&path, MaterialDirectory::Scenario, 0)?;
-        if animated || ordered.is_some() && opened_timeline {
+        if animated || ordered.is_some() {
             renderer
                 .timeline
                 .as_mut()
@@ -105,9 +127,9 @@ fn playback_impl<'a>(
                 .new_recipe(ordered.is_some());
             renderer.cache = std::array::from_fn(|_| None);
             renderer.begin_recipe(&path);
-            renderer.image(&path, MaterialDirectory::Scenario, false, 0)?;
+            renderer.image(&path, MaterialDirectory::Scenario, false, 0)
+                .map_err(|error| format!("{} ({path})", String::from(error)))?;
         }
-        opened_timeline |= animated;
     }
     if let Some(plan) = renderer.ordered {
         if renderer.ordered_index != plan.ordered_len() {
@@ -118,7 +140,9 @@ fn playback_impl<'a>(
         renderer
             .timeline
             .take()
-            .and_then(crate::eb_timeline::Builder::finish),
+            .map(crate::eb_timeline::Builder::finish)
+            .transpose()?
+            .flatten(),
         renderer.ordered_images,
     ))
 }
@@ -253,22 +277,45 @@ pub(crate) fn capture_sources<'a>(
 ) -> Result<Vec<(String, u8, bool, bool)>> {
     let empty = crate::jpdc::Captures::default();
     let mut loader = Renderer::new(root, wsn, &empty)?;
+    if allow_initial {
+        loader.steps = PLAYBACK_SECTION_WORK;
+    }
     let mut out = Vec::new();
-    let mut opened_timeline = false;
-    for (index, path) in paths.into_iter().enumerate() {
-        let path = relative("", path, 0)?;
-        let jpy = extension(&path) == "jpy1";
-        let animated = allow_initial && jpy && loader.has_animation(&path, MaterialDirectory::Scenario, 0)?;
+    let paths = paths.into_iter().map(|path| relative("", path, 0))
+        .collect::<Result<Vec<_>>>()?;
+    // All captures in a timed background change must execute in cell order,
+    // including direct JPDC cells and static JPY1 before the first animation.
+    let mut timed_batch = false;
+    if allow_initial {
+        for path in &paths {
+            if extension(path) == "jpy1"
+                && loader.has_animation(path, MaterialDirectory::Scenario, 0)?
+            {
+                timed_batch = true;
+            }
+        }
+    }
+    let mut direct = HashSet::new();
+    for (index, path) in paths.iter().enumerate() {
+        if timed_batch && extension(path) == "jpdc" && !direct.insert(path.to_lowercase()) {
+            // A direct background cell has only its path as image identity.
+            // Do not pretend two different captures of that path are identical.
+            return Err("repeated direct JPDC cell in a timed background change".into());
+        }
         loader.find_captures(
-            &path,
+            path,
             2,
-            jpy && (animated || opened_timeline),
+            timed_batch,
             0,
             &mut out,
             allow_initial && index == 0,
-            allow_initial && jpy && (animated || opened_timeline),
+            timed_batch,
         )?;
-        opened_timeline |= animated;
+    }
+    for name in direct {
+        if out.iter().filter(|(path, _, _, _)| path.eq_ignore_ascii_case(&name)).count() != 1 {
+            return Err("direct JPDC also captured elsewhere in a timed background change".into());
+        }
     }
     Ok(out)
 }
@@ -341,7 +388,7 @@ impl<'a> Renderer<'a> {
                     let animation = int(sec, "animation", 0);
                     if section != "init" {
                         animated_canvas |= matches!(animation, 1..=3);
-                        safe_prefix &= matches!(animation, 0..=3);
+                        safe_prefix &= matches!(animation, 0..=4);
                     }
                     pristine &= section == "init"
                         && int(sec, "animation", 0) == 0
@@ -394,7 +441,7 @@ impl<'a> Renderer<'a> {
             pixel_budget: 8 * 1024 * 1024,
             timed_pixel_budget: TIMED_TOTAL_PIXELS,
             timed_frame_credit: 0,
-            steps: 128,
+            steps: if captures.playback { PLAYBACK_SECTION_WORK } else { STATIC_SECTION_WORK },
             legacy_section_duplicates: crate::event::ClassicCompatibility::load(root)
                 .jpdc_before_1_30,
             active: HashSet::new(),
@@ -643,10 +690,9 @@ impl<'a> Renderer<'a> {
                     );
                 }
                 plan.install_ordered(self.ordered_index, name, stage, temporal, images)?;
-                let key = capture_key
-                    .as_deref()
-                    .ok_or("missing ordered JPDC recipe context")?;
-                images.remember_occurrence(key, name)?;
+                if let Some(key) = capture_key.as_deref() {
+                    images.remember_occurrence(key, name)?;
+                }
                 self.ordered_index += 1;
             }
             let images = self.ordered_images.as_ref().unwrap_or(self.captures);
@@ -718,9 +764,14 @@ impl<'a> Renderer<'a> {
                     self.record_animation(sec, part.as_ref(), false)?;
                     if let Some(part) = part {
                         if int(sec, "visible", 1) != 0 && int(sec, "paintmode", 0) != 4 {
-                            self.charge(part.w, part.h)?;
                             let [x, y] = list(sec, "position", [0, 0])?;
-                            base.blit(&part, x, y, int(sec, "paintmode", 0));
+                            // Many animated JPY1 parts are logical-stage size
+                            // but their completed background is only 1–3 px.
+                            // Charge and iterate the actual intersection.
+                            if let Some((left, top, right, bottom)) = base.blit_bounds(&part, x, y) {
+                                self.charge_pixels((right - left) * (bottom - top))?;
+                                base.blit(&part, x, y, int(sec, "paintmode", 0));
+                            }
                             if mask && !matches!(int(sec, "paintmode", 0), 1 | 2) {
                                 crate::eb_retouch::mask_pattern(
                                     &mut base.rgba,
@@ -1406,17 +1457,23 @@ impl Image {
         }
         Self { w, h, rgba }
     }
+    fn blit_bounds(&self, part: &Self, x: i32, y: i32) -> Option<(u32, u32, u32, u32)> {
+        let (x, y) = (i64::from(x), i64::from(y));
+        let left = (-x).max(0).min(i64::from(part.w)) as u32;
+        let top = (-y).max(0).min(i64::from(part.h)) as u32;
+        let right = (i64::from(self.w) - x).clamp(0, i64::from(part.w)) as u32;
+        let bottom = (i64::from(self.h) - y).clamp(0, i64::from(part.h)) as u32;
+        (left < right && top < bottom).then_some((left, top, right, bottom))
+    }
+
     pub(crate) fn blit(&mut self, part: &Self, x: i32, y: i32, mode: i32) {
-        for yy in 0..part.h {
-            let dest_y = y.saturating_add(yy as i32);
-            if !(0..self.h as i32).contains(&dest_y) {
-                continue;
-            }
-            for xx in 0..part.w {
-                let dest_x = x.saturating_add(xx as i32);
-                if !(0..self.w as i32).contains(&dest_x) {
-                    continue;
-                }
+        let Some((left, top, right, bottom)) = self.blit_bounds(part, x, y) else {
+            return;
+        };
+        for yy in top..bottom {
+            let dest_y = y + yy as i32;
+            for xx in left..right {
+                let dest_x = x + xx as i32;
                 let src = ((yy * part.w + xx) * 4) as usize;
                 let dst = ((dest_y as u32 * self.w + dest_x as u32) * 4) as usize;
                 let p = &part.rgba[src..src + 4];
@@ -1440,11 +1497,55 @@ impl Image {
         }
     }
     pub(crate) fn png(&self) -> Result<Vec<u8>> {
-        let mut zlib = ZlibEncoder::new(Vec::new(), Compression::fast());
-        for row in self.rgba.chunks_exact(self.w as usize * 4) {
-            zlib.write_all(&[0])
-                .and_then(|_| zlib.write_all(row))
+        self.encode_png(false)
+    }
+
+    /// Full-stage animations often contain photographic gradients. Predict
+    /// rows before compression rather than retaining megabytes of redundant
+    /// RGB samples across a finite sequence. Static raster responses keep
+    /// their existing encoding; the decoded pixels are identical either way.
+    pub(crate) fn timeline_png(&self) -> Result<Vec<u8>> {
+        self.encode_png(true)
+    }
+
+    fn encode_png(&self, filtered: bool) -> Result<Vec<u8>> {
+        let mut zlib = ZlibEncoder::new(Vec::new(), if filtered {
+            Compression::default()
+        } else {
+            Compression::fast()
+        });
+        let stride = self.w as usize * 4;
+        let mut sub = vec![0; if filtered { stride } else { 0 }];
+        let mut up = sub.clone();
+        let mut previous: Option<&[u8]> = None;
+        for row in self.rgba.chunks_exact(stride) {
+            let (kind, data) = if filtered {
+                // PNG filter 1 (left) and 2 (above), scored by signed
+                // residual magnitude. Equal scores prefer the simpler form.
+                let mut raw_cost = 0u32;
+                let mut sub_cost = 0u32;
+                let mut up_cost = 0u32;
+                for (i, &value) in row.iter().enumerate() {
+                    sub[i] = value.wrapping_sub(if i >= 4 { row[i - 4] } else { 0 });
+                    up[i] = value.wrapping_sub(previous.map_or(0, |prior| prior[i]));
+                    raw_cost += u32::from((value as i8).unsigned_abs());
+                    sub_cost += u32::from((sub[i] as i8).unsigned_abs());
+                    up_cost += u32::from((up[i] as i8).unsigned_abs());
+                }
+                if sub_cost < raw_cost && sub_cost <= up_cost {
+                    (1, sub.as_slice())
+                } else if up_cost < raw_cost {
+                    (2, up.as_slice())
+                } else {
+                    (0, row)
+                }
+            } else {
+                (0, row)
+            };
+            zlib.write_all(&[kind])
+                .and_then(|_| zlib.write_all(data))
                 .map_err(|e| e.to_string())?;
+            previous = Some(row);
         }
         let compressed = zlib.finish().map_err(|e| e.to_string())?;
         if compressed.len() > MAX_PNG {

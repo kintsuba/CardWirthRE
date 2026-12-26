@@ -1,0 +1,1 @@
+<Summary dataVersion="4"><Property><Name>WSN EffectBooster 撮影順確認</Name><Author>REIWA検証用</Author><Description>青い領域を撮影し、赤い一時描画の後にもう一度撮影します。撮影完了後に中断・再開し、青と赤の画像が保持されることを確認してください。</Description><StartAreaId>1</StartAreaId></Property></Summary>

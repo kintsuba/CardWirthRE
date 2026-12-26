@@ -1,0 +1,7 @@
+[init]
+backwidth=120
+backheight=80
+backcolor=#3d984e
+animation=3
+animeposition=256,45
+wait=-1

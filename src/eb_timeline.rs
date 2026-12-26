@@ -1,5 +1,7 @@
 //! Bounded, acknowledged JPY1 temporary drawing. The scenario only resumes after the last frame.
+use std::io::{Read, Write};
 use std::rc::Rc;
+use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Value};
@@ -8,18 +10,47 @@ use crate::effect_booster::Image;
 use crate::jpdc::{HEIGHT, WIDTH};
 
 type Result<T> = std::result::Result<T, String>;
-const FRAME_LIMIT: usize = 128;
-const PNG_LIMIT: usize = 8 * 1024 * 1024;
+// Some authored background changes batch several fade recipes. A frame
+// count measures acknowledgements, not image size: the compressed raster, drawing
+// work, audio and delay budgets independently cap the expensive resources.
+const FRAME_LIMIT: usize = 512;
+// Keep keyframes and lossless XOR differences, not a PNG/base64 copy of
+// every fade step. The currently visible frame is encoded on demand; the
+// total retained compressed raster data remains independently bounded.
+const FRAME_BYTES_LIMIT: usize = 24 * 1024 * 1024;
 const MAX_MOTION_STEPS: usize = 2048;
-const DRAW_PIXEL_LIMIT: u32 = 32 * 1024 * 1024;
+const DRAW_PIXEL_LIMIT: u32 = 64 * 1024 * 1024;
 const MAX_WAV_TOTAL: usize = 4 * 1024 * 1024;
 
 struct Frame {
     id: u64,
     wait_ms: u32,
     click: bool,
-    overlay: Option<Value>,
-    wav_b64: Option<String>,
+    overlay: Option<Overlay>,
+    wav: Option<Vec<u8>>,
+}
+
+enum Overlay {
+    Clear,
+    Image { x: i32, y: i32, width: u32, height: u32, packed: Vec<u8>, delta: bool },
+}
+
+struct Raster {
+    x: i32,
+    y: i32,
+    image: Image,
+}
+
+impl Raster {
+    fn matches(&self, x: i32, y: i32, w: u32, h: u32) -> bool {
+        (self.x, self.y, self.image.w, self.image.h) == (x, y, w, h)
+    }
+}
+
+fn pack(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(bytes).map_err(|error| error.to_string())?;
+    encoder.finish().map_err(|error| error.to_string())
 }
 
 #[derive(Clone)]
@@ -27,9 +58,47 @@ pub(crate) struct Plan {
     frames: Rc<Vec<Frame>>,
     index: usize,
     use_backdrop: bool,
+    current: Option<Rc<Raster>>,
+    rendered: Option<Rc<Value>>,
 }
 
 impl Plan {
+    fn load_frame(&mut self, index: usize) -> Result<()> {
+        // Sound-only frames keep the previous canvas but do not send it.
+        match &self.frames[index].overlay {
+            None => { self.rendered = None; }
+            Some(Overlay::Clear) => {
+                self.current = None;
+                self.rendered = None;
+            }
+            Some(Overlay::Image { x, y, width, height, packed, delta }) => {
+                let size = (*width as usize) * (*height as usize) * 4;
+                let mut pixels = Vec::with_capacity(size);
+                ZlibDecoder::new(packed.as_slice()).take(size as u64 + 1)
+                    .read_to_end(&mut pixels).map_err(|error| error.to_string())?;
+                if pixels.len() != size {
+                    return Err("invalid EffectBooster frame data".into());
+                }
+                if *delta {
+                    let previous = self.current.as_ref()
+                        .filter(|r| r.matches(*x, *y, *width, *height))
+                        .ok_or("missing previous EffectBooster raster")?;
+                    for (pixel, prior) in pixels.iter_mut().zip(&previous.image.rgba) {
+                        *pixel ^= prior;
+                    }
+                }
+                let image = Image { w: *width, h: *height, rgba: pixels };
+                let png = image.timeline_png()?;
+                self.rendered = Some(Rc::new(json!({
+                    "x":x,"y":y,"width":width,"height":height,"png_b64":base64(&png)
+                })));
+                self.current = Some(Rc::new(Raster { x: *x, y: *y, image }));
+            }
+        }
+        self.index = index;
+        Ok(())
+    }
+
     pub(crate) fn view(&self) -> Value {
         let frame = &self.frames[self.index];
         let mut view = json!({
@@ -39,12 +108,15 @@ impl Plan {
             "effect_booster_wait_requires_click":frame.click,
         });
         match &frame.overlay {
-            Some(Value::Null) => view["effect_booster_clear_overlay"] = true.into(),
-            Some(overlay) => view["effect_booster_overlay"] = overlay.clone(),
+            Some(Overlay::Clear) => view["effect_booster_clear_overlay"] = true.into(),
+            Some(Overlay::Image { .. }) => {
+                view["effect_booster_overlay"] = self.rendered.as_deref()
+                    .expect("loaded current EffectBooster frame").clone();
+            }
             None => {}
         }
-        if let Some(wav) = &frame.wav_b64 {
-            view["effect_booster_sound"] = json!({"wav_b64":wav});
+        if let Some(wav) = &frame.wav {
+            view["effect_booster_sound"] = json!({"wav_b64":base64(wav)});
         }
         if self.use_backdrop {
             view["effect_booster_backdrop"] = true.into();
@@ -63,7 +135,7 @@ impl Plan {
         if self.index + 1 == self.frames.len() {
             return Ok(true);
         }
-        self.index += 1;
+        self.load_frame(self.index + 1)?;
         Ok(false)
     }
 }
@@ -77,6 +149,7 @@ pub(crate) struct Builder {
     encoded: usize,
     audio_bytes: usize,
     remaining_draw_pixels: u32,
+    previous: Option<Raster>,
 }
 
 impl Builder {
@@ -94,6 +167,7 @@ impl Builder {
             encoded: 0,
             audio_bytes: 0,
             remaining_draw_pixels: DRAW_PIXEL_LIMIT,
+            previous: None,
         }
     }
 
@@ -112,12 +186,16 @@ impl Builder {
         ))
     }
 
-    pub(crate) fn finish(self) -> Option<Plan> {
-        (!self.frames.is_empty()).then(|| Plan {
-            frames: Rc::new(self.frames),
-            index: 0,
-            use_backdrop: self.backdrop.is_some(),
-        })
+    pub(crate) fn finish(self) -> Result<Option<Plan>> {
+        if self.frames.is_empty() {
+            return Ok(None);
+        }
+        let mut plan = Plan {
+            frames: Rc::new(self.frames), index: 0,
+            use_backdrop: self.backdrop.is_some(), current: None, rendered: None,
+        };
+        plan.load_frame(0)?;
+        Ok(Some(plan))
     }
 
     pub(crate) fn new_recipe(&mut self, carry_temporal: bool) {
@@ -137,7 +215,7 @@ impl Builder {
             .filter(|bytes| *bytes <= MAX_WAV_TOTAL)
             .ok_or("EffectBooster timeline WAV byte limit exceeded")?;
         // A sound-only frame retains the last shown overlay without recoding its PNG.
-        self.push(0, None, Some(base64(wav)))
+        self.push(0, None, Some(wav.to_vec()))
     }
 
     pub(crate) fn add(&mut self, command: Draw<'_>) -> Result<()> {
@@ -268,24 +346,35 @@ impl Builder {
             ];
         }
         let overlay = if bounds[2] < bounds[0] {
-            Value::Null
+            self.previous = None;
+            Overlay::Clear
         } else {
             let [x, y, r, b] = bounds;
             let (image, _, _) = clip_image(canvas, 0, 0, [x, y, r - x + 1, b - y + 1]).unwrap();
-            let png = image.png()?;
-            self.encoded = self
-                .encoded
-                .checked_add(png.len())
-                .filter(|n| *n <= PNG_LIMIT)
+            let (width, height) = (image.w, image.h);
+            let previous = self.previous.as_ref().filter(|r| r.matches(x, y, width, height));
+            let (packed, delta) = if let Some(previous) = previous {
+                let differences = image.rgba.iter().zip(&previous.image.rgba)
+                    .map(|(pixel, prior)| pixel ^ prior).collect::<Vec<_>>();
+                (pack(&differences)?, true)
+            } else {
+                (pack(&image.rgba)?, false)
+            };
+            self.encoded = self.encoded.checked_add(packed.len())
+                .filter(|n| *n <= FRAME_BYTES_LIMIT)
                 .ok_or("EffectBooster timeline exceeds total encoded image limit")?;
-            json!({ "x":x, "y":y, "width":image.w, "height":image.h, "png_b64": base64(&png) })
+            self.previous = Some(Raster { x, y, image });
+            Overlay::Image { x, y, width, height, packed, delta }
         };
         self.push(wait, Some(overlay), None)
     }
 
-    fn push(&mut self, wait: i32, overlay: Option<Value>, wav_b64: Option<String>) -> Result<()> {
-        if self.frames.len() >= FRAME_LIMIT || wait > 60_000 {
-            return Err("EffectBooster timeline frame or delay limit exceeded".into());
+    fn push(&mut self, wait: i32, overlay: Option<Overlay>, wav: Option<Vec<u8>>) -> Result<()> {
+        if self.frames.len() >= FRAME_LIMIT {
+            return Err("EffectBooster timeline frame count limit exceeded".into());
+        }
+        if wait > 60_000 {
+            return Err("EffectBooster timeline delay limit exceeded".into());
         }
         static NEXT: AtomicU64 = AtomicU64::new(1);
         self.frames.push(Frame {
@@ -293,7 +382,7 @@ impl Builder {
             wait_ms: wait.max(0) as u32,
             click: wait < 0,
             overlay,
-            wav_b64,
+            wav,
         });
         Ok(())
     }

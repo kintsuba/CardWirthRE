@@ -457,13 +457,15 @@ impl EventState {
                         .wsn_files
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
-                    if replace_wsn_background(
-                        &mut self.backgrounds,
-                        path,
-                        name,
-                        cells,
-                        *ignore_effect_booster,
+                    let mut backgrounds = self.backgrounds.clone();
+                    if let Some(replacements) = replace_wsn_background(
+                        &mut backgrounds, path, name, cells, *ignore_effect_booster,
                     )? {
+                        if let Some(mut capture) = self.defer_background_capture(&replacements, true, false)? {
+                            capture.backgrounds = backgrounds;
+                            return Ok(Outcome::Capture(capture));
+                        }
+                        self.backgrounds = backgrounds;
                         self.redisplay_classic()?;
                     }
                 }

@@ -2448,13 +2448,15 @@ impl Conversation {
                         .wsn_files
                         .as_deref()
                         .ok_or("missing WSN scenario path")?;
-                    if scenario_runtime::replace_wsn_background(
-                        &mut scene.backgrounds,
-                        path,
-                        name,
-                        cells,
-                        *ignore_effect_booster,
+                    let mut backgrounds = scene.backgrounds.clone();
+                    if let Some(replacements) = scenario_runtime::replace_wsn_background(
+                        &mut backgrounds, path, name, cells, *ignore_effect_booster,
                     )? {
+                        if self.defer_jpdc_background(directory, scene, &replacements, next, &work, false)? {
+                            self.pending_capture.as_mut().expect("deferred capture").backgrounds = backgrounds;
+                            return Ok(());
+                        }
+                        scene.backgrounds = backgrounds;
                         scene.redisplay(inn_state, status, self.selected_slot());
                     }
                 }

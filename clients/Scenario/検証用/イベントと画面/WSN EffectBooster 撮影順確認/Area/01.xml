@@ -1,0 +1,18 @@
+<Area><Property><Id>1</Id><Name>撮影の確認</Name></Property>
+<BgImages>
+<ColorCell><BlendMode>Normal</BlendMode><Color r="24" g="35" b="48" a="255"/><Location left="0" top="0"/><Size width="632" height="420"/></ColorCell>
+<ColorCell cellname="標的"><BlendMode>Normal</BlendMode><Color r="25" g="90" b="205" a="255"/><Location left="256" top="45"/><Size width="120" height="80"/></ColorCell>
+</BgImages><Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine>
+<Talk type="Message"><Text>上の青い領域を撮影します。続けると赤く描画されたところでも撮影します。</Text></Talk>
+<Get type="Money" value="5"/>
+<Change type="BgImage"><BgImages>
+<BgImage mask="False"><ImagePath>before.jpdc</ImagePath><Location left="90" top="340"/><Size width="120" height="80"/></BgImage>
+<BgImage mask="False"><ImagePath>paint.jpy1</ImagePath><Location left="0" top="0"/><Size width="1" height="1"/></BgImage>
+<BgImage mask="False"><ImagePath>after.jpdc</ImagePath><Location left="422" top="340"/><Size width="120" height="80"/></BgImage>
+</BgImages></Change>
+<Get type="Money" value="7"/>
+<Talk type="Message"><Text>撮影完了。左が描画前、右が描画後です。冒険を中断して再開しても、左右の色は変わりません。</Text></Talk>
+<Replace type="BgImage" cellname="標的"><BgImages><BgImage cellname="標的" mask="False"><ImagePath>replace.jpy1</ImagePath><Location left="256" top="45"/><Size width="120" height="80"/></BgImage></BgImages></Replace>
+<Talk type="Message"><Text>背景の一部だけを緑に置き換えました。左右の撮影画像はそのままです。</Text></Talk>
+<End complete="True"/>
+</ContentsLine></Contents></Event></Events></Area>

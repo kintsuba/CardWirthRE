@@ -266,6 +266,80 @@ def full_stage_fade(folder):
         assert "pixel work limit exceeded" in reply.get("error", ""), reply
 
 
+def many_small_frames(folder):
+    """Multiple finite recipes may exceed 128 acknowledgements, not byte or pixel budgets."""
+    from eb_motion import setup
+    folder.mkdir()
+    summary=setup(folder)
+    recipe=folder/"effect.jpy1"
+    def write(count):
+        children=[]
+        for start in range(0,count,80):
+            name=f"part{start}.jpy1"
+            children.append(f"[part{start}]\nfilename={name}\nvisible=0\n")
+            (folder/name).write_text("[init]\nbackwidth=1\nbackheight=1\n" + "".join(
+                f"[frame{i}]\nwidth=1\nheight=1\ncolor=#123456\nvisible=0\ntransparent=0\nanimation=3\nanimeposition={i%32},0\nwait=1\n"
+                for i in range(start,min(start+80,count))),encoding="ascii")
+        recipe.write_text("[init]\nbackwidth=1\nbackheight=1\n"+"".join(children),encoding="ascii")
+    req=dict(path=str(summary),member_levels=[2],effect_booster_playback=True)
+    write(300)
+    with Client() as c:
+        c.result("start",**req)
+        frame=c.result("choose",id=0)
+        for i in range(300):
+            assert frame["phase"]=="effect_booster_playback"
+            assert frame["effect_booster_overlay"]["x"]==i%32 and frame["effect_booster_wait_ms"]==1
+            frame=ack(c,frame)
+        assert frame["message"]=="After"
+    write(513)
+    with Client() as c:
+        c.result("start",**req)
+        assert "frame count limit exceeded" in c.send("choose",id=0)["error"]
+
+
+def photographic_fade(folder):
+    """Repeated full-stage rasters fit the existing PNG budget losslessly."""
+    import random
+    import struct
+    import zlib
+    from eb_motion import setup
+    folder.mkdir()
+    summary=setup(folder,"photo.jpy1")
+    w,h=632,420
+    randomizer=random.Random(103)
+    rgb=[]
+    for y in range(h):
+        start=[randomizer.randrange(256) for _ in range(3)]
+        step=[randomizer.randrange(1,128) for _ in range(3)]
+        rgb.append([tuple((start[c]+x*step[c])%256 for c in range(3)) for x in range(w)])
+    rows=b"".join(bytes(channel for pixel in row for channel in reversed(pixel)) for row in reversed(rgb))
+    bmp=struct.pack("<2sIHHI",b"BM",54+len(rows),0,0,54)+struct.pack("<IiiHHIIiiII",40,w,h,1,24,0,len(rows),0,0,0,0)+rows
+    (folder/"source.bmp").write_bytes(bmp)
+    raw=b"".join(b"\0"+bytes(c for pixel in row for c in (*pixel,255)) for row in rgb)
+    # A finite photographic-like sequence exceeded the previous 8 MiB
+    # encoded frame cap with unfiltered scanlines.
+    count=30
+    assert len(zlib.compress(raw,1))*count > 8*1024*1024
+    recipe="[init]\nbackwidth=632\nbackheight=420\n[seed]\nfilename=source.bmp\nvisible=0\ntransparent=0\nsavecache=1\n"
+    for i in range(1,count+1):
+        recipe+=f"[frame{i}]\nloadcache=1\ntransparent=0\nvisible=0\npaintmode=3\nalpha={i*255//count}\nanimation=3\nwait=33\n"
+    (folder/"photo.jpy1").write_text(recipe,encoding="ascii")
+    with Client() as c:
+        c.result("start",path=str(summary),member_levels=[2],effect_booster_playback=True)
+        frame=c.result("choose",id=0)
+        total=0
+        for i in range(1,count+1):
+            assert frame["phase"]=="effect_booster_playback" and frame["effect_booster_wait_ms"]==33
+            total+=len(base64.b64decode(frame["effect_booster_overlay"]["png_b64"]))
+            if i in (1,15,30):
+                pixels=overlay_pixels(frame)
+                for x,y in ((0,0),(251,120),(631,419)):
+                    assert pixels[y][x]==(*rgb[y][x],i*255//count)
+            frame=ack(c,frame)
+        assert frame["message"]=="After" and total < 8*1024*1024
+    print("Lossless full-stage gradient fade: 30 frames, bounded PNG data, exact RGBA samples.")
+
+
 def actual_wait_asset(path, folder):
     # Only the authored recipe is reused. We do not claim to have played to its original event.
     (folder / "Area").mkdir()
@@ -294,6 +368,8 @@ if __name__=="__main__":
         binary_fixture(Path(tmp)/"classic", False)
         binary_fixture(Path(tmp)/"next", True)
         full_stage_fade(Path(tmp)/"full-stage")
+        photographic_fade(Path(tmp)/"photographic")
+        many_small_frames(Path(tmp)/"many-small")
     if args.wait_asset:
         with tempfile.TemporaryDirectory() as tmp:
             actual_wait_asset(args.wait_asset, Path(tmp))

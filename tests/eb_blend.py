@@ -232,7 +232,7 @@ def authored_boss(root, source):
     assert snapshot(source) == before
     print("Authored boss + thunder: initial JPDC snapshot, 19 frames, 5 ordered original WAV cues, final background rerenders.")
 
-    # Unsupported later capture must remain an error rather than reusing stale stage pixels.
+    # A wait before capture must not change the canvas or reuse an earlier run.
     bad = (root / boss).read_bytes().replace(b"[1]\r\n", b"[earlier]\r\nanimation=4\r\nwait=1\r\n\r\n[1]\r\n")
     if bad == (root / boss).read_bytes():
         bad = (root / boss).read_bytes().replace(b"[1]\n", b"[earlier]\nanimation=4\nwait=1\n\n[1]\n")
@@ -240,7 +240,14 @@ def authored_boss(root, source):
     with Client() as c:
         c.result("start", path=str(summary), member_levels=[2], capture_stage=True,
                  effect_booster_playback=True, effect_booster_blend_capture=True)
-        assert "JPDC in an animated JPY1" in c.send("choose", id=0)["error"]
+        waiting = c.result("choose", id=0)
+        assert waiting["capture_kind"] == "effect_booster_backdrop"
+        frame = c.result("ack_capture", **capture_request(waiting, stage((160,96,112,255))))
+        assert frame["effect_booster_wait_ms"] == 1
+        while frame.get("phase") == "effect_booster_playback":
+            frame = ack(c, frame, True)
+        assert frame["message"] == "After"
+        assert png_pixels(c.send("effect_booster_image", path="default.jpdc"))[0][0] == (160,96,112,255)
 
 
 def verify_initial_capture(root):
@@ -266,7 +273,14 @@ def verify_initial_capture(root):
     recipe.write_bytes(authored.replace(b"[first]", b"[earlier]\nanimation=4\nwait=1\n[first]"))
     with Client() as c:
         c.result("start", **req)
-        assert "JPDC in an animated JPY1" in c.send("choose", id=0)["error"]
+        waiting = c.result("choose", id=0)
+        assert waiting["capture_kind"] == "effect_booster_backdrop"
+        view = c.result("ack_capture", **capture_request(waiting, stage((120,99,65,255))))
+        assert view["effect_booster_wait_ms"] == 1
+        view = ack(c, view)
+        assert view["effect_booster_wait_ms"] == 33
+        assert overlay_pixels(view)[0][0] == (150,129,95,255)
+        assert ack(c, view)["message"] == "After"
 
 
 def verify_classic_redisplay(folder):
