@@ -24,6 +24,21 @@ fn classify(message: &str) -> (&'static str, Value) {
     {
         return ("scenario.unsupported_content", json!({"name": kind}));
     }
+    if let Some(reason) = message.strip_prefix("invalid 7z archive: ") {
+        let code = match reason {
+            "decoder dictionary memory exceeds limit" | "expanded size exceeds limit" |
+            "expanded size overflow" | "entry exceeds expanded size limit" => "scenario.expanded_limit",
+            "too many packed streams" | "too many compression blocks" | "too many substreams" |
+            "too many files" => "scenario.entry_limit",
+            "empty 7z archive" => "scenario.archive_contents",
+            "file name is too long" => "scenario.long_path",
+            _ => "scenario.invalid_7z",
+        };
+        return (code, json!({}));
+    }
+    if message.starts_with("7z archive uses an unsupported compression or container feature: ") {
+        return ("scenario.unsupported_compression", json!({}));
+    }
     // Inn and card operations may prepend a path or a move number.
     let reason = message
         .rsplit_once(": ")
@@ -43,12 +58,12 @@ fn classify(message: &str) -> (&'static str, Value) {
         "input is not a CAB archive" => "scenario.invalid_cab",
         "input is not a supported LZH archive" => "scenario.invalid_lzh",
         "LZH archive uses an unsupported compression method" => "scenario.unsupported_compression",
-        "unsupported scenario input; select a folder, Summary.wsm, Summary.xml, WSN, ZIP, CAB, LZH or LHA" => "scenario.unsupported_input",
+        "unsupported scenario input; select a folder, Summary.wsm, Summary.xml, WSN, ZIP, CAB, LZH or LHA" | "unsupported scenario input; select a folder, Summary.wsm, Summary.xml, WSN, ZIP, 7z, CAB, LZH or LHA" => "scenario.unsupported_input",
         "scenario archive exceeds the input size limit" => "scenario.archive_limit",
         "scenario exceeds the expanded size limit" | "CAB exceeds the decompression work limit" => "scenario.expanded_limit",
         "archive or folder has too many entries" | "scenario input contains too many scenarios" => "scenario.entry_limit",
         "ZIP archive is empty or has too many entries" | "CAB is empty, has too many entries, or spans multiple files" | "LZH archive is empty" | "invalid or oversized scenario archive" => "scenario.archive_contents",
-        "ZIP contains a symbolic link or special entry" | "LZH contains a symbolic link or special entry" | "scenario contains an unsafe file or folder name" | "scenario contains a reserved Windows device name" => "scenario.unsafe_entry",
+        "ZIP contains a symbolic link or special entry" | "LZH contains a symbolic link or special entry" | "7z contains a symbolic link, reparse point, or special entry" | "scenario contains an unsafe file or folder name" | "scenario contains a reserved Windows device name" => "scenario.unsafe_entry",
         "scenario entry path is too long" | "scenario directory tree is too deep" | "CAB entry name is too long" => "scenario.long_path",
         "no readable CardWirth scenario was found; expected Summary.wsm, Summary.xml, or WSN" => "scenario.empty",
         "scenario source changed after inspection; inspect it again" => "scenario.source_changed",

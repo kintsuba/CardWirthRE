@@ -13,12 +13,12 @@ use zip::ZipArchive;
 
 use crate::{event, scenario, wsn};
 
-const ENTRY_LIMIT: usize = 8192;
+pub(crate) const ENTRY_LIMIT: usize = 8192;
 const SCENARIO_LIMIT: usize = 64;
 const DEPTH_LIMIT: usize = 24;
-const FILE_LIMIT: u64 = 128 * 1024 * 1024;
-const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
-const EXPANDED_LIMIT: u64 = 768 * 1024 * 1024;
+pub(crate) const FILE_LIMIT: u64 = 128 * 1024 * 1024;
+pub(crate) const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
+pub(crate) const EXPANDED_LIMIT: u64 = 768 * 1024 * 1024;
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 type ImportResult<T> = Result<T, String>;
@@ -29,6 +29,7 @@ enum SourceKind {
     Wsn,
     Zip,
     Cab,
+    SevenZ,
     Lzh,
 }
 
@@ -39,6 +40,7 @@ impl SourceKind {
             Self::Wsn => "WSN",
             Self::Zip => "ZIP",
             Self::Cab => "CAB",
+            Self::SevenZ => "7z",
             Self::Lzh => "LZH",
         }
     }
@@ -269,12 +271,14 @@ fn source(path: &Path) -> ImportResult<(PathBuf, SourceKind)> {
         SourceKind::Wsn
     } else if is_extension(path, "zip") {
         SourceKind::Zip
+    } else if is_extension(path, "7z") {
+        SourceKind::SevenZ
     } else if is_extension(path, "cab") {
         SourceKind::Cab
     } else if is_extension(path, "lzh") || is_extension(path, "lha") {
         SourceKind::Lzh
     } else {
-        return Err("unsupported scenario input; select a folder, Summary.wsm, Summary.xml, WSN, ZIP, CAB, LZH or LHA".into());
+        return Err("unsupported scenario input; select a folder, Summary.wsm, Summary.xml, WSN, ZIP, 7z, CAB, LZH or LHA".into());
     };
     Ok((canonical_path, kind))
 }
@@ -624,6 +628,16 @@ fn unpack_lzh(path: &Path, out: &mut Unpack<'_>) -> ImportResult<()> {
     Ok(())
 }
 
+fn unpack_7z(path: &Path, out: &mut Unpack<'_>) -> ImportResult<()> {
+    crate::sevenz::for_each_entry(file_at(path)?, |name, directory, size, reader| {
+        if directory {
+            out.directory(name)
+        } else {
+            out.file(name, size, reader)
+        }
+    })
+}
+
 fn stage_input(path: &Path, kind: SourceKind, root: &Path) -> ImportResult<u64> {
     let mut out = Unpack::new(root);
     match kind {
@@ -639,6 +653,7 @@ fn stage_input(path: &Path, kind: SourceKind, root: &Path) -> ImportResult<u64> 
         }
         SourceKind::Zip => zip_entries(path, Some(&mut out), &mut 0)?,
         SourceKind::Cab => unpack_cab(path, &mut out)?,
+        SourceKind::SevenZ => unpack_7z(path, &mut out)?,
         SourceKind::Lzh => unpack_lzh(path, &mut out)?,
     }
     Ok(out.remaining)

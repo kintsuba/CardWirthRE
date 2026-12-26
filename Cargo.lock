@@ -85,12 +85,14 @@ name = "cardwirth-engine"
 version = "0.1.0"
 dependencies = [
  "cab",
+ "crc32fast",
  "dec",
  "delharc",
  "encoding_rs",
  "flate2",
  "glob",
  "libc",
+ "lzma-rust2",
  "regex",
  "roxmltree",
  "rusqlite",
@@ -421,6 +423,12 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "lzma-rust2"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f94f2e376f3537c02e3d5a705ad136e65820e23d7232c856c0f630f7d943ccf0"
 
 [[package]]
 name = "lzxd"

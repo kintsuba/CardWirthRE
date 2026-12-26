@@ -17,6 +17,7 @@ mod jptx;
 mod scenario;
 mod scenario_import;
 mod scenario_catalog;
+mod sevenz;
 mod scenario_runtime;
 mod script_wait;
 mod skill;

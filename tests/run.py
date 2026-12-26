@@ -83,6 +83,7 @@ SUITES = (
     "script_wait",
     "keyboard_progress",
     "scenario_import",
+    "scenario_import_7z",
     "skin_metadata",
     "skin_registration",
     "skin_slot_coupons",

@@ -60,7 +60,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 分類 | error_code |
 | --- | --- |
 | engine | `engine.unknown`、`engine.unknown_command`、`engine.version` |
-| scenario | `scenario.invalid_archive`、`scenario.invalid_cab`、`scenario.invalid_lzh`、`scenario.unsupported_compression`、`scenario.unsupported_input`、`scenario.archive_limit`、`scenario.expanded_limit`、`scenario.entry_limit`、`scenario.archive_contents`、`scenario.unsafe_entry`、`scenario.long_path`、`scenario.empty`、`scenario.source_changed`、`scenario.destination_changed`、`scenario.destination_missing`、`scenario.nested_destination`、`scenario.duplicates`、`scenario.missing_resource`、`scenario.unsupported_content`、`scenario.invalid` |
+| scenario | `scenario.invalid_archive`、`scenario.invalid_cab`、`scenario.invalid_lzh`、`scenario.invalid_7z`、`scenario.unsupported_compression`、`scenario.unsupported_input`、`scenario.archive_limit`、`scenario.expanded_limit`、`scenario.entry_limit`、`scenario.archive_contents`、`scenario.unsafe_entry`、`scenario.long_path`、`scenario.empty`、`scenario.source_changed`、`scenario.destination_changed`、`scenario.destination_missing`、`scenario.nested_destination`、`scenario.duplicates`、`scenario.missing_resource`、`scenario.unsupported_content`、`scenario.invalid` |
 | inn | `inn.exists`、`inn.missing`、`inn.conflict`、`inn.committed_conflict`、`inn.invalid`、`inn.unsupported`、`inn.edit_missing`、`inn.edit_exists` |
 | snapshot | `snapshot.conflict`、`snapshot.name`、`snapshot.missing`、`snapshot.suspended` |
 | party | `party.full`、`party.empty`、`party.member`、`party.money` |
@@ -623,11 +623,11 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 
 ### シナリオの取り込み
 
-`inspect_scenario_import` で、ローカルのフォルダ、`Summary.wsm` / `Summary.xml`、`.wsn`、`.zip`、`.cab`、`.lzh`、`.lha` を検査します。Summaryファイルを指定したときは、その親フォルダが取り込み元になります。応答の `scenarios` には読み込めた全シナリオのタイトルと形式、`source_revision` には展開後の内容を照合するトークンが入ります。検査だけではシナリオ置き場は変更しません。
+`inspect_scenario_import` で、ローカルのフォルダ、`Summary.wsm` / `Summary.xml`、`.wsn`、`.zip`、`.7z`、`.cab`、`.lzh`、`.lha` を検査します。Summaryファイルを指定したときは、その親フォルダが取り込み元になります。応答の `scenarios` には読み込めた全シナリオのタイトルと形式、`source_revision` には展開後の内容を照合するトークンが入ります。検査だけではシナリオ置き場は変更しません。
 
 `import_scenario` には同じ絶対パス、確認した `source_revision`、既存のシナリオ置き場の絶対パス `destination_directory` を渡します。変更・破損・非対応形式なら失敗し、再検査が必要です。検証できたファイル一式を新しいサブフォルダにまとめて配置し、`installed_path` と各シナリオの `path` を返します。同名のフォルダや取り込み元のデータは上書きしません。WSNは展開して入れ替えず、そのままコピーします。
 
-元データの読み出しと一時フォルダでの展開には上限があり、リンク、Windowsで衝突する名前、暗号化ZIP、分割CABなどは取り込めません。ZIP・CAB・LZHに入っている別のZIPなどは再帰展開しません（既存の読み込み形式であるWSNは対象）。RAR・7z・自己解凍書庫の展開には対応していません。成功はSummaryと開始エリアが読めることを示し、全イベントの互換性を保証するものではありません。
+元データの読み出しと一時フォルダでの展開には上限があり、リンク、Windowsで衝突する名前、暗号化ZIP・7z、分割CAB・7zなどは取り込めません。ZIP・7z・CAB・LZHに入っている別のZIPなどは再帰展開しません（既存の読み込み形式であるWSNは対象）。RAR・自己解凍書庫の展開には対応していません。7zはCopy（無圧縮）・LZMA・LZMA2の単一コーダーで、ソリッド・非ソリッドに対応します。圧縮目録は展開後16MiB、復号辞書は128MiBを上限とし、暗号化や追加フィルターなどの未対応圧縮方式、外部ストリームを含む書庫はエラーにします。7zの `source_kind` は `7z` です。成功はSummaryと開始エリアが読めることを示し、全イベントの互換性を保証するものではありません。
 
 ```json
 {"version":1,"command":"inspect_scenario_import","path":"C:/Incoming/scenario.zip"}
