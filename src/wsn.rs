@@ -736,11 +736,14 @@ pub(crate) fn read_image(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn read_image_variants(path: &Path) -> Result<(Vec<u8>, Vec<crate::wsn_art::Variant>), String> {
-    let files = Files::open(path)?;
+    read_image_variants_files(&Files::open(path)?)
+}
+
+pub(crate) fn read_image_variants_files(files: &Files) -> Result<(Vec<u8>, Vec<crate::wsn_art::Variant>), String> {
     let xml = files.summary()?;
     let doc = parse(&xml, "Summary.xml")?;
     let property = property(doc.root_element(), "Summary")?;
-    portrait_variants(&files, &image_path(property), files.scaled_images()?)
+    portrait_variants(files, &image_path(property), files.scaled_images()?)
 }
 
 pub(crate) fn read_info_card(files: &Files, id: u32) -> Result<Option<(String, String)>, String> {

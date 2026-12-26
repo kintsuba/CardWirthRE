@@ -198,7 +198,88 @@ pub(crate) fn sort_documents(names: &mut [String]) {
     });
 }
 
+fn document_text(bytes: &[u8]) -> Value {
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    let text = match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_owned(),
+        Err(_) => encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0.into_owned()
+    };
+    json!({"text":text})
+}
+
+fn image_view(image: Vec<u8>, variants: Vec<crate::wsn_art::Variant>) -> Value {
+    let mut view = json!({"image":image});
+    if !variants.is_empty() { view["image_variants"] = json!(variants); }
+    view
+}
+
+fn wsn_detail(files: &wsn::Files, req: &Value, image: bool, read: bool) -> Result<Value, String> {
+    if image {
+        let (image, variants) = wsn::read_image_variants_files(files)?;
+        return Ok(image_view(image, variants));
+    }
+    let names = files.documents()?;
+    if !read { return Ok(json!({"documents":names})); }
+    let doc = req["document"].as_str().ok_or("missing document")?;
+    if !names.iter().any(|name| name == doc) { return Err("unknown scenario document".into()); }
+    let bytes = files.read(doc, MAX_DOCUMENT_BYTES)?.ok_or("scenario document no longer exists")?;
+    Ok(document_text(&bytes))
+}
+
+/// Stored ZIP entries are seekable: read only the selected poster/document,
+/// never mount the entire archive just to browse. Classic binary and a loose
+/// WSN Summary.xml can be read in place; WSN nested in ZIP spools only itself.
+pub(crate) fn zip_detail(path: &Path, req: &Value, image: bool, read: bool) -> Result<Option<Value>, String> {
+    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) { return Ok(None); }
+    let member = req["archive_member"].as_str().ok_or("invalid archive_member")?;
+    let expected = req["archive_revision"].as_str().ok_or("invalid archive_revision")?;
+    validate_saved_reference(path, Some(member), Some(expected))?;
+    if revision(path)? != expected { return Err("scenario archive changed after inspection; select the scenario again".into()); }
+    let (mut zip, entries) = imports::zip_manifest(path)?;
+    let index = *entries.get(member).ok_or("archive member no longer exists")?;
+    let member_path = Path::new(member);
+    let result = if member_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {
+        let stage = imports::Stage::new(&imports::canonical(&std::env::temp_dir())?)?;
+        let target = stage.0.join("nested.wsn");
+        let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
+        let size = entry.size();
+        imports::copy_exact(&mut entry, &mut File::create(&target).map_err(|e| e.to_string())?, size)?;
+        imports::zip_manifest(&target)?;
+        wsn_detail(&wsn::Files::open(&target)?, req, image, read)?
+    } else if wsn::is_path(member_path) {
+        wsn_detail(&wsn::Files::outer_zip(path, zip, entries, member)?, req, image, read)?
+    } else if image {
+        let bytes = zip_contents(&mut zip, index, MAX_POSTER_BYTES)?;
+        let length = i32::from_le_bytes(bytes.get(..4).ok_or("invalid summary image length")?.try_into().unwrap());
+        let length = usize::try_from(length).ok().filter(|len| *len <= scenario::MAX_IMAGE_BYTES).ok_or("invalid summary image length")?;
+        image_view(bytes.get(4..4+length).ok_or("invalid summary image length")?.to_vec(), Vec::new())
+    } else {
+        let prefix = member.rsplit_once('/').map_or(String::new(), |(dir, _)| format!("{dir}/"));
+        let mut names: Vec<String> = entries.keys().filter_map(|name| name.strip_prefix(&prefix).filter(|name| is_document(name)).map(str::to_owned)).collect();
+        sort_documents(&mut names);
+        if !read { json!({"documents":names}) }
+        else {
+            let doc = req["document"].as_str().ok_or("missing document")?;
+            if !names.iter().any(|name| name == doc) { return Err("unknown scenario document".into()); }
+            let index = entries[&format!("{prefix}{doc}")];
+            document_text(&zip_contents(&mut zip, index, MAX_DOCUMENT_BYTES)?)
+        }
+    };
+    if revision(path)? != expected { return Err("scenario archive changed while reading".into()); }
+    Ok(Some(result))
+}
+
+fn zip_contents(zip: &mut zip::ZipArchive<File>, index: usize, limit: usize) -> Result<Vec<u8>, String> {
+    let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
+    let size = entry.size();
+    if size > limit as u64 { return Err("archive resource exceeds the size limit".into()); }
+    let mut bytes = Vec::with_capacity(size as usize);
+    imports::copy_exact(&mut entry, &mut bytes, size)?;
+    Ok(bytes)
+}
+
 pub(crate) fn documents(path: &Path, req: &Value, read: bool) -> Result<Value, String> {
+    if let Some(result) = zip_detail(path, req, false, read)? { return Ok(result); }
     let mounted = request(path, req)?;
     let path = mounted.as_ref().map_or(path, |work| work.path());
     let (names, files) = if wsn::is_path(path) {
@@ -230,9 +311,7 @@ pub(crate) fn documents(path: &Path, req: &Value, read: bool) -> Result<Value, S
         if bytes.len() > MAX_DOCUMENT_BYTES { return Err("scenario document exceeds the size limit".into()); }
         bytes
     };
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    let text = match std::str::from_utf8(bytes) { Ok(s) => s.to_owned(), Err(_) => encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0.into_owned() };
-    Ok(json!({"text":text}))
+    Ok(document_text(&bytes))
 }
 
 #[cfg(test)]

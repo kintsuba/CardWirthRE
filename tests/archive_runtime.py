@@ -90,6 +90,21 @@ def main(root):
     assert bytes(owned['image'])==IMAGE and bytes(owned['materials']['files']['Beast.wav'])==BEAST_AUDIO
     for idx,(member,expected,fmt) in enumerate([('Classic/Summary.wsm','Classic opened','Classic'),('NEXT/Summary.wsm','NEXT opened','NEXT'),('Native.wsn','Nested opened','WSN')]):
         workout(bundle,member,expected,root/f'save{idx}.json',fmt)
+    # The ZIP detail path does not decode unrelated assets. A corrupt unused
+    # entry cannot expose bytes or start an adventure: full validation happens
+    # on mount rather than every browse operation.
+    partial=root/'partial.zip'
+    with ZipFile(partial,'w') as z:
+        z.writestr('Classic/Summary.wsm',members['Classic/Summary.wsm'])
+        z.writestr('Classic/Area1.wid',members['Classic/Area1.wid'])
+        z.writestr('Classic/readme.txt','safe document')
+        z.writestr('Classic/unrelated.bin',b'UNIQUE-CRC-PAYLOAD')
+    partial.write_bytes(partial.read_bytes().replace(b'UNIQUE-CRC-PAYLOAD',b'UNIQUE-CRC-PAYLOAZ'))
+    with Client() as c:
+        reference=ref(partial,'Classic/Summary.wsm')
+        assert c.result('scenario_document',**reference,document='readme.txt')['text']=='safe document'
+        assert c.result('scenario_image',**reference)['image']==[]
+        assert 'error' in c.send('start',**reference,member_levels=[3])
     # Loose WSN documents are inside their own wrapping folder.
     native=root/'own.wsn';native.write_bytes(nested.getvalue());(root/'README.txt').write_text('wrong')
     with Client() as c:
