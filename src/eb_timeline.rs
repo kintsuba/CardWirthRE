@@ -67,6 +67,7 @@ pub(crate) struct Plan {
     backdrop: Option<Rc<Image>>,
     resumed_backdrop: Option<Rc<String>>,
     live: Option<Box<Plan>>,
+    screen: Option<Box<Plan>>,
 }
 
 impl Plan {
@@ -103,6 +104,7 @@ impl Plan {
             }
         }
         if let Some(live) = &mut self.live { live.load_frame(index)?; }
+        if let Some(screen) = &mut self.screen { screen.load_frame(index)?; }
         self.index = index;
         if index != 0 { self.resumed_backdrop = None; }
         Ok(())
@@ -136,6 +138,16 @@ impl Plan {
                 None => {}
             }
             view["effect_booster_live_display"] = display;
+        }
+        if let Some(screen) = &self.screen {
+            let mut display = json!({});
+            match &screen.frames[screen.index].overlay {
+                Some(Overlay::Clear) => display["clear"] = true.into(),
+                Some(Overlay::Image { .. }) => display["rgba"] = json!(screen.current.as_ref()
+                    .expect("loaded uniform EffectBooster frame").image.rgba),
+                None => {}
+            }
+            view["effect_booster_screen_display"] = display;
         }
         if self.use_backdrop {
             view["effect_booster_backdrop"] = true.into();
@@ -173,6 +185,8 @@ pub(crate) struct SavedPlayback {
     frames: Vec<SavedFrame>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     live: Option<Box<SavedPlayback>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    screen: Option<Box<SavedPlayback>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -239,17 +253,18 @@ impl Plan {
             .map(|image| pack(&image.rgba).map(|packed| crate::jpdc::encode_base64(&packed)))
             .transpose()?;
         let live = self.live.as_ref().map(|plan| plan.checkpoint().map(Box::new)).transpose()?;
-        Ok(SavedPlayback { backdrop, frames, live })
+        let screen = self.screen.as_ref().map(|plan| plan.checkpoint().map(Box::new)).transpose()?;
+        Ok(SavedPlayback { backdrop, frames, live, screen })
     }
 }
 
 impl SavedPlayback {
     pub(crate) fn restore(self) -> Result<Plan> {
-        self.restore_inner(false)
+        self.restore_inner(0)
     }
 
-    fn restore_inner(self, alternative: bool) -> Result<Plan> {
-        if alternative && (self.backdrop.is_some() || self.live.is_some()) {
+    fn restore_inner(self, alternative: u8) -> Result<Plan> {
+        if alternative != 0 && (self.backdrop.is_some() || self.live.is_some() || self.screen.is_some()) {
             return Err("invalid nested EffectBooster live presentation".into());
         }
         if self.frames.is_empty() || self.frames.len() > FRAME_LIMIT {
@@ -266,7 +281,7 @@ impl SavedPlayback {
         }).transpose()?;
         let mut frames = Vec::with_capacity(self.frames.len());
         let mut current = None;
-        let mut remaining = if alternative { LIVE_FRAME_LIMIT + (WIDTH * HEIGHT * 4) as usize + 1024 } else { SAVED_FRAME_BYTES_LIMIT };
+        let mut remaining = if alternative != 0 { LIVE_FRAME_LIMIT + (WIDTH * HEIGHT * 4) as usize + 1024 } else { SAVED_FRAME_BYTES_LIMIT };
         let mut audio_remaining = MAX_WAV_TOTAL;
         for (index, frame) in self.frames.into_iter().enumerate() {
             if frame.wait_ms > 60_000 || (frame.click && frame.wait_ms != 0)
@@ -281,7 +296,8 @@ impl SavedPlayback {
                     if x < 0 || y < 0 || width == 0 || height == 0
                         || u64::from(width) + x as u64 > u64::from(WIDTH)
                         || u64::from(height) + y as u64 > u64::from(HEIGHT)
-                        || (alternative && u64::from(height) + y as u64 > LIVE_BOTTOM as u64)
+                        || (alternative == 1 && u64::from(height) + y as u64 > LIVE_BOTTOM as u64)
+                        || (alternative == 2 && (x,y,width,height) != (0,0,1,1))
                         || (delta && current != Some((x, y, width, height)))
                     {
                         return Err("invalid EffectBooster checkpoint frame geometry".into());
@@ -295,7 +311,7 @@ impl SavedPlayback {
                     Some(Overlay::Image { x, y, width, height, packed, delta })
                 }
             };
-            if alternative && frame.wav.is_some() { return Err("invalid live presentation audio".into()); }
+            if alternative != 0 && frame.wav.is_some() { return Err("invalid live presentation audio".into()); }
             let wav = frame.wav.map(|encoded| {
                 let wav = crate::jpdc::decode_base64(&encoded, audio_remaining.min(crate::eb_wav::MAX_WAV))?;
                 crate::eb_wav::validate(&wav)?;
@@ -305,17 +321,25 @@ impl SavedPlayback {
             frames.push(Frame { id: next_frame_id(), wait_ms: frame.wait_ms, click: frame.click, overlay, wav });
         }
         let live = self.live.map(|saved| {
-            let plan = saved.restore_inner(true)?;
+            let plan = saved.restore_inner(1)?;
             if backdrop.is_none() || plan.frames.len() != frames.len() ||
                 plan.frames.iter().zip(&frames).any(|(a,b)| a.wait_ms != b.wait_ms || a.click != b.click) {
                 return Err("invalid EffectBooster live presentation timing".into());
             }
             Ok::<_, String>(Box::new(plan))
         }).transpose()?;
+        let screen = self.screen.map(|saved| {
+            let plan = saved.restore_inner(2)?;
+            if plan.frames.len() != frames.len() ||
+                plan.frames.iter().zip(&frames).any(|(a,b)| a.wait_ms != b.wait_ms || a.click != b.click) {
+                return Err("invalid EffectBooster uniform presentation timing".into());
+            }
+            Ok::<_, String>(Box::new(plan))
+        }).transpose()?;
         let resumed_backdrop = backdrop.as_ref().map(|image| image.timeline_png()
             .map(|png| Rc::new(base64(&png)))).transpose()?;
         let mut plan = Plan { frames: Rc::new(frames), index: 0, use_backdrop: backdrop.is_some(),
-            current: None, rendered: None, backdrop, resumed_backdrop, live };
+            current: None, rendered: None, backdrop, resumed_backdrop, live, screen };
         plan.load_frame(0)?;
         Ok(plan)
     }
@@ -332,6 +356,7 @@ pub(crate) struct Builder {
     remaining_draw_pixels: u32,
     previous: Option<Raster>,
     live: Option<Box<Builder>>,
+    screen: Option<Box<Builder>>,
 }
 
 impl Builder {
@@ -351,12 +376,14 @@ impl Builder {
             remaining_draw_pixels: DRAW_PIXEL_LIMIT,
             previous: None,
             live: None,
+            screen: None,
         }
     }
 
-    pub(crate) fn with_live(backdrop: Option<Image>, allow: bool) -> Self {
+    pub(crate) fn with_live(backdrop: Option<Image>, allow: bool, screen: bool) -> Self {
         let mut builder = Self::new(backdrop);
         if allow && builder.backdrop.is_some() { builder.live = Some(Box::new(Self::new(None))); }
+        if screen { builder.screen = Some(Box::new(Self::new(None))); }
         builder
     }
 
@@ -381,10 +408,12 @@ impl Builder {
         }
         let live = self.live.map(|builder| builder.finish().map(|plan| plan.map(Box::new)))
             .transpose()?.flatten();
+        let screen = self.screen.map(|builder| builder.finish().map(|plan| plan.map(Box::new)))
+            .transpose()?.flatten();
         let mut plan = Plan {
             frames: Rc::new(self.frames), index: 0,
             use_backdrop: self.backdrop.is_some(), current: None, rendered: None,
-            backdrop: self.backdrop.map(Rc::new), resumed_backdrop: None, live,
+            backdrop: self.backdrop.map(Rc::new), resumed_backdrop: None, live, screen,
         };
         plan.load_frame(0)?;
         Ok(Some(plan))
@@ -393,6 +422,12 @@ impl Builder {
     pub(crate) fn new_recipe(&mut self, carry_temporal: bool) {
         // Positions are recipe-local; the temporal canvas itself belongs to the background change.
         self.last_position = [0, 0];
+        if let Some(screen) = &mut self.screen {
+            screen.last_position = [0, 0];
+            if let Some(transient) = screen.transient.take() {
+                if self.backdrop.is_none() || carry_temporal { screen.permanent = transient; }
+            }
+        }
         if let Some(live) = &mut self.live {
             live.last_position = [0, 0];
             if let Some(transient) = live.transient.take() {
@@ -415,6 +450,9 @@ impl Builder {
         // A sound-only frame retains the last shown overlay without recoding its PNG.
         if let Some(live) = &mut self.live {
             if live.push(0, None, None).is_err() { self.live = None; }
+        }
+        if let Some(screen) = &mut self.screen {
+            if screen.push(0, None, None).is_err() { self.screen = None; }
         }
         self.push(0, None, Some(wav.to_vec()))
     }
@@ -491,14 +529,26 @@ impl Builder {
         // Mirror only bounded, source-over drawing above the logical party row.
         // A later incompatible draw discards the entire optional presentation.
         if let Some(live) = &mut self.live { live.transient = None; }
+        if let Some(screen) = &mut self.screen { screen.transient = None; }
         let Some((clipped, cx, cy)) = image.and_then(|image| clip_image(image, x, y, clip)) else {
             return Ok(());
         };
         if let Some(live) = &mut self.live {
-            if paint != 0 || cy < 0 || cy + clipped.h as i32 > LIVE_BOTTOM ||
+            if !matches!(paint, 0 | 3) || cy < 0 || cy + clipped.h as i32 > LIVE_BOTTOM ||
                 live.draw(animation, Some(&clipped), [cx, cy], clip, paint).is_err() {
                 self.live = None;
             }
+        }
+        if let Some(screen) = &mut self.screen {
+            // An arbitrary full-size raster is not a fade. Accept only a constant
+            // RGBA over the entire logical area, with source-over-equivalent paint.
+            let rgba = &clipped.rgba[..4];
+            let equivalent = matches!(paint, 0 | 3) || (paint == 1 && rgba[..3] == [0,0,0]) ||
+                (paint == 2 && rgba[..3] == [255,255,255]);
+            let uniform = cx == 0 && cy == 0 && clipped.w == WIDTH && clipped.h == HEIGHT &&
+                equivalent && clipped.rgba.chunks_exact(4).all(|p| p == rgba);
+            if !uniform || screen.draw(animation, Some(&Image { w: 1, h: 1, rgba: rgba.to_vec() }),
+                [0,0], [0,0,1,1], 0).is_err() { self.screen = None; }
         }
         self.remaining_draw_pixels = self
             .remaining_draw_pixels
@@ -517,6 +567,9 @@ impl Builder {
     fn record(&mut self, wait: i32) -> Result<()> {
         if let Some(live) = &mut self.live {
             if live.record(wait).is_err() || live.encoded > LIVE_FRAME_LIMIT { self.live = None; }
+        }
+        if let Some(screen) = &mut self.screen {
+            if screen.record(wait).is_err() || screen.encoded > LIVE_FRAME_LIMIT { self.screen = None; }
         }
         let canvas = self.transient.as_ref().unwrap_or(&self.permanent);
         // Publish only the resulting changed pixels on top of the unchanged client scene.

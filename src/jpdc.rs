@@ -30,6 +30,7 @@ pub(crate) struct Captures {
     pub(crate) blend_capture: bool,
     pub(crate) checkpoint_playback: bool,
     pub(crate) live_overlay: bool,
+    pub(crate) screen_overlay: bool,
 }
 
 impl Captures {
@@ -308,6 +309,7 @@ impl Plan {
             staged.blend_capture = captures.blend_capture;
             staged.checkpoint_playback = captures.checkpoint_playback;
             staged.live_overlay = captures.live_overlay;
+            staged.screen_overlay = captures.screen_overlay;
             *captures = staged;
         }
     }

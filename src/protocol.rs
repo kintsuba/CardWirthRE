@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 pub(crate) const VERSION: u64 = 1;
 const CAPABILITIES: &[&str] = &[
     "visual_playback", "yield_waits", "capture_stage",
-    "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint", "effect_booster_live_overlay", "numeric_display",
+    "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint", "effect_booster_live_overlay", "effect_booster_screen_overlay", "numeric_display",
 ];
 
 pub(crate) fn hello(req: &Value) -> Result<Value, String> {
@@ -23,7 +23,7 @@ pub(crate) fn hello(req: &Value) -> Result<Value, String> {
     let mut selected: Vec<&str> = CAPABILITIES.iter().copied().filter(|c| offered.contains(c)).collect();
     // Captures and blend frames require the corresponding playback protocol.
     if !selected.contains(&"effect_booster_playback") {
-        selected.retain(|c| *c != "effect_booster_blend_capture");
+        selected.retain(|c| !matches!(*c, "effect_booster_blend_capture" | "effect_booster_screen_overlay"));
     }
     if !selected.contains(&"capture_stage") {
         selected.retain(|c| *c != "effect_booster_blend_capture");

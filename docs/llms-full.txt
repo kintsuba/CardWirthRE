@@ -877,7 +877,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 宿を指定しない検証用の開始
 - データへの影響: 冒険の状態をプロセス内に作ります。宿には保存しません。
 - 必須: `path`
-- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`
+- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
 
 ```json
@@ -891,7 +891,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 宿に冒険の中断データがあるとき
 - データへの影響: 中断データを読み込んで冒険の状態を復元します。
 - 必須: `inn_path`
-- 任意（条件によって必要）: `edit_id`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`
+- 任意（条件によって必要）: `edit_id`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険の保存再開)
 
 ```json
@@ -1021,7 +1021,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: スキンを選択した宿で、冒険中・中断中でないとき
 - データへの影響: 専用の宿画面の操作状態を作ります。宿にはまだ保存しません。
 - 必須: `inn_path`
-- 任意（条件によって必要）: `edit_id`, `area_id`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`
+- 任意（条件によって必要）: `edit_id`, `area_id`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#skin_system_open--skin_system_close--skin_system_cancel)
 
 ```json
@@ -1035,7 +1035,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: シナリオを開始できるとき
 - データへの影響: 冒険を開始します。帰宿時には宿を保存する場合があります。
 - 必須: `path`
-- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`
+- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#start)
 
 ```json
@@ -1214,10 +1214,10 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","numeric_display"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
-応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json) と一致します。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`numeric_display`。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
+応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json) と一致します。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
 
 IWAはhelloに対応していない旧REとの接続を拒否します。通信バージョンがv1で一致しているだけでは互換性があるとは判断しません。新しいREでも既存のv1コマンドは引き続き使えます。任意のコマンドが使えない場合、IWAは対応する操作を無効にします。進行に必要なコマンドが使えない場合は開始できません。
 
@@ -1646,11 +1646,18 @@ Classic の再描画命令では、フラグが変わって初めて表示され
 
 `hello` で `effect_booster_live_overlay` が選択された場合、クライアントは `capture_kind: "effect_booster_backdrop"` に対する `ack_capture` に `effect_booster_live_overlay: true` を指定できます。メニューカード・敵・前景のカードなど、撮影位置と表示位置の違いが問題になる場合は指定しません。撮影元と取得画像は従来どおり632×420の論理画面です。
 
-REは背景を使う演出全体について、通常合成で、実際の描画範囲が論理画面上端から270px以内のときだけ、表示用の透過画像を別に用意します。合成方法や範囲、追加圧縮データ4 MiBの上限を満たさない場合、従来方式のままです。全画面効果・カードを個別に描く効果はこの試験対応に含みません。
+REは背景を使う演出全体について、通常合成で、実際の描画範囲が論理画面上端から270px以内のときだけ、表示用の透過画像を別に用意します。合成方法や範囲、追加圧縮データ4 MiBの上限を満たさない場合、従来方式のままです。カードを個別に描く効果はこの試験対応に含みません。全画面の一様な演出は次項の機能で扱います。
 
 該当プランの全フレームには `effect_booster_live_display` が入り、内容は `{"image":{"x":5,"y":8,"width":1,"height":1,"png_b64":"..."}}`、`{"clear":true}`、または前の描画を残す `{}` のいずれかです。この場合だけ下地の画像でライブ画面を置き換えず、表示用の画像を通常のゲーム画面に重ねます。通常の `effect_booster_overlay` は論理撮影用・従来表示用のまま残るため、モード2の再撮影には表示用画像を使いません。演出途中で表示方式は変わりません。
 
 中断を保存する際は、従来フレームと表示用フレームを独立して保存します。再開時に任意機能に対応しないクライアントは従来フレームと下地を使えます。新しい表示属性のない従来のセーブも引き続き再開できます。
+
+### 全画面の一様な暗転・閃光（試験的）
+
+`hello` で `effect_booster_screen_overlay` が選択された場合、`start` / `resume` に `effect_booster_screen_overlay: true` と `effect_booster_playback: true` を指定できます。一時描画がすべて、論理画面全体（632×420）を覆う一様なRGBAで、通常合成（paintmode 0/3）、黒のMIN、または白のADDの場合のみ、通常の画面配置での表示を選べます。部分描画、模様、通常合成と等価でない特殊合成が1コマでも含まれる場合は、演出全体を従来の方式で処理します。
+
+選択できる演出の全コマに `effect_booster_screen_display` があり、`{"rgba":[0,0,0,128]}` は現在のゲーム領域全体（カードを含む）への色と透明度、`{"clear":true}` は消去、`{}` は保持を表します。下部バーや会話、操作ボタンには重ねません。従来の論理描画とJPDC取得結果は変更しません。中断データには従来描画と全画面表示を保持し、旧クライアントでも従来描画で復帰できます。
+
 
 ### JPDC でゲーム画面の一部を使う
 

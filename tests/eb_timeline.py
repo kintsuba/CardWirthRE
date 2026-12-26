@@ -218,13 +218,14 @@ def full_stage_fade(folder):
             script += (f"[frame{i}]\nloadcache=1\ntransparent=0\npaintmode=3\n"
                        f"alpha={i * 255 // count}\nanimation={animation}\nwait={wait}\n")
         (folder / "fade.jpy1").write_text(script, encoding="ascii")
-    req = dict(path=str(summary), member_levels=[2], effect_booster_playback=True)
+    req = dict(path=str(summary), member_levels=[2], effect_booster_playback=True, effect_booster_screen_overlay=True)
     write_fade(33)
     with Client() as c:
         frame = c.result("start", **req)
         for i in range(1, 31):
             assert frame["phase"] == "effect_booster_playback", frame.get("phase")
             assert frame["effect_booster_wait_ms"] == 33
+            assert frame["effect_booster_screen_display"]["rgba"] == [0, 0, 0, i * 255 // 30]
             if i in (1, 15, 30):
                 image = overlay_pixels(frame)
                 assert (len(image), len(image[0])) == (420, 632)

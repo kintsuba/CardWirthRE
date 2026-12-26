@@ -16,6 +16,7 @@ pub fn open_next(
     effect_booster_playback: bool,
     effect_booster_blend_capture: bool,
     effect_booster_checkpoint: bool,
+    effect_booster_screen: bool,
 ) -> Result<(Session, Value), String> {
     let party = &mut inn_state.party;
     let saved_size = party.members.as_ref().map(|members| members.len() as u8);
@@ -114,6 +115,7 @@ pub fn open_next(
     state.captures.playback = effect_booster_playback;
     state.captures.blend_capture = effect_booster_blend_capture;
     state.captures.checkpoint_playback = effect_booster_checkpoint;
+    state.captures.screen_overlay = effect_booster_screen && effect_booster_playback;
     let next_source = inn
         .as_ref()
         .and_then(|_| next_checkpoint::source_revision(summary).ok());
@@ -400,6 +402,10 @@ impl Session {
 
     pub(crate) fn set_effect_booster_checkpoint(&mut self, enabled: bool) {
         self.state.captures.checkpoint_playback = enabled;
+    }
+
+    pub(crate) fn set_effect_booster_screen(&mut self, enabled: bool) {
+        self.state.captures.screen_overlay = enabled;
     }
 
     pub(crate) fn captures(&self) -> &crate::jpdc::Captures {
@@ -1123,6 +1129,7 @@ impl Session {
                     "effect_booster_clear_overlay",
                     "effect_booster_resume_backdrop_png_b64",
                     "effect_booster_live_display",
+                    "effect_booster_screen_display",
                     "effect_booster_frame_id",
                     "effect_booster_wait_ms",
                     "effect_booster_wait_requires_click",

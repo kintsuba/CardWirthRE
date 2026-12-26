@@ -2654,6 +2654,9 @@
         "effect_booster_playback": {
           "type": "boolean"
         },
+        "effect_booster_screen_overlay": {
+          "type": "boolean"
+        },
         "member_levels": {
           "type": "array",
           "items": {
@@ -2727,6 +2730,9 @@
           "type": "boolean"
         },
         "effect_booster_playback": {
+          "type": "boolean"
+        },
+        "effect_booster_screen_overlay": {
           "type": "boolean"
         },
         "inn_path": {
@@ -3097,6 +3103,9 @@
         "effect_booster_playback": {
           "type": "boolean"
         },
+        "effect_booster_screen_overlay": {
+          "type": "boolean"
+        },
         "inn_path": {
           "type": "string"
         },
@@ -3154,6 +3163,9 @@
           "type": "boolean"
         },
         "effect_booster_playback": {
+          "type": "boolean"
+        },
+        "effect_booster_screen_overlay": {
           "type": "boolean"
         },
         "inn_path": {

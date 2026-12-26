@@ -181,6 +181,7 @@ fn open_event(
     effect_booster_playback: bool,
     effect_booster_blend_capture: bool,
     effect_booster_checkpoint: bool,
+    effect_booster_screen: bool,
 ) -> Result<AreaSession, String> {
     let directory = summary_path
         .parent()
@@ -196,6 +197,7 @@ fn open_event(
     scene.captures.playback = effect_booster_playback;
     scene.captures.blend_capture = effect_booster_blend_capture;
     scene.captures.checkpoint_playback = effect_booster_checkpoint;
+    scene.captures.screen_overlay = effect_booster_screen && effect_booster_playback;
     let mut system_variables = None;
     scene.steps = summary.steps;
     if let Some(mut files) = wsn_files {
@@ -1436,7 +1438,7 @@ fn open_system_area(req: &Value, area: i32, files: wsn::Files, state: inn::InnSt
         skin_type: None, skin_name: None, required_coupons: Vec::new(), required_coupon_count: 0, has_image: false, start_area: area,
         format: Format::Wsn, next_variables: Ok(Default::default()), flags: Ok(Default::default()), steps: Ok(Default::default()) };
     open_event(&location, summary, Some(files), state, Some(inn),
-                req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true, false)
+                req["visual_playback"] == true, req["yield_waits"] == true, req["capture_stage"] == true, req["effect_booster_playback"] == true, req["effect_booster_blend_capture"] == true, false, req["effect_booster_screen_overlay"] == true)
 }
 
 fn handle(
@@ -1837,12 +1839,14 @@ fn dispatch(
                 opened.scene.capture_stage = req["capture_stage"] == true;
                 opened.scene.captures.playback = req["effect_booster_playback"] == true;
                 opened.scene.captures.blend_capture = req["effect_booster_blend_capture"] == true;
+                opened.scene.captures.screen_overlay = req["effect_booster_screen_overlay"] == true && opened.scene.captures.playback;
                 if let Some(battle) = &mut opened.battle {
                     battle.set_yield_waits(opened.scene.yield_waits);
                     battle.set_capture_stage(opened.scene.capture_stage);
                     battle.set_effect_booster_playback(opened.scene.captures.playback);
                     battle.set_effect_booster_blend_capture(opened.scene.captures.blend_capture);
                     battle.set_effect_booster_checkpoint(eb_checkpoint);
+                    battle.set_effect_booster_screen(opened.scene.captures.screen_overlay);
                 }
                 *session = Some(Session::Area(opened));
                 return Ok(result);
@@ -1854,6 +1858,7 @@ fn dispatch(
             opened.set_effect_booster_playback(req["effect_booster_playback"] == true);
             opened.set_effect_booster_blend_capture(req["effect_booster_blend_capture"] == true);
             opened.set_effect_booster_checkpoint(eb_checkpoint);
+            opened.set_effect_booster_screen(req["effect_booster_screen_overlay"] == true && req["effect_booster_playback"] == true);
             result["scenario_path"] = json!(opened.summary_path());
             result["scenario_format"] = json!(Format::Next.label());
             let result = next_view(&title, result, &opened);
@@ -2052,6 +2057,7 @@ fn dispatch(
                     command == "start" && req["effect_booster_playback"] == true,
                     command == "start" && req["effect_booster_blend_capture"] == true,
                     command == "start" && effect_booster_checkpoint_requested(&req),
+                    command == "start" && req["effect_booster_screen_overlay"] == true,
                 )?;
                 let result = next_view(&summary.title, result, &opened);
                 if command == "start" {
@@ -2115,6 +2121,7 @@ fn dispatch(
                 command == "start" && req["effect_booster_playback"] == true,
                 command == "start" && req["effect_booster_blend_capture"] == true,
                     command == "start" && effect_booster_checkpoint_requested(&req),
+                    command == "start" && req["effect_booster_screen_overlay"] == true,
             )?;
             let mut result = advance_area(&mut opened)?;
             result["scenario_format"] = json!(if opened.scene.wsn_files.is_some() {

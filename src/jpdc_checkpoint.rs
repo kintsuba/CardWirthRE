@@ -137,6 +137,7 @@ impl SavedCaptures {
             blend_capture: false,
             checkpoint_playback: false,
             live_overlay: false,
+            screen_overlay: false,
         })
     }
 }

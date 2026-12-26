@@ -103,7 +103,7 @@ fn playback_impl<'a>(
         // full-size retouches with a second timed layer (still bounded).
         renderer.pixel_budget = 16 * 1024 * 1024;
     }
-    renderer.timeline = Some(crate::eb_timeline::Builder::with_live(backdrop, captures.live_overlay));
+    renderer.timeline = Some(crate::eb_timeline::Builder::with_live(backdrop, captures.live_overlay, captures.screen_overlay));
     for path in paths {
         let path = relative("", path, 0)?;
         let kind = extension(&path);

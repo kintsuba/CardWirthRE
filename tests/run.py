@@ -73,6 +73,7 @@ SUITES = (
     "jpdc_mixed_order",
     "eb_active_checkpoint",
     "eb_live_overlay",
+    "eb_screen_overlay",
     "eb_initial_background",
     "jpdc_direct_occurrences",
     "suspend_area",
