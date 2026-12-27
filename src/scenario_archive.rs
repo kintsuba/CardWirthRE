@@ -334,12 +334,25 @@ fn wsn_detail(files: &wsn::Files, req: &Value, image: bool, read: bool) -> Resul
         let (image, variants) = wsn::read_image_variants_files(files)?;
         return Ok(image_view(image, variants));
     }
-    let names = files.documents()?;
+    wsn_documents(files, req, read)
+}
+
+fn wsn_documents(files: &wsn::Files, req: &Value, read: bool) -> Result<Value, String> {
+    document_response(files.documents()?, req, read, |doc| {
+        files.read(doc, MAX_DOCUMENT_BYTES)?.ok_or_else(|| "scenario document no longer exists".into())
+    })
+}
+
+fn document_response(
+    names: Vec<String>,
+    req: &Value,
+    read: bool,
+    load: impl FnOnce(&str) -> Result<Vec<u8>, String>,
+) -> Result<Value, String> {
     if !read { return Ok(json!({"documents":names})); }
     let doc = req["document"].as_str().ok_or("missing document")?;
     if !names.iter().any(|name| name == doc) { return Err("unknown scenario document".into()); }
-    let bytes = files.read(doc, MAX_DOCUMENT_BYTES)?.ok_or("scenario document no longer exists")?;
-    Ok(document_text(&bytes))
+    Ok(document_text(&load(doc)?))
 }
 
 /// Stored ZIP entries are seekable: read only the selected poster/document,
@@ -373,13 +386,10 @@ pub(crate) fn zip_detail(path: &Path, req: &Value, image: bool, read: bool) -> R
         let prefix = member.rsplit_once('/').map_or(String::new(), |(dir, _)| format!("{dir}/"));
         let mut names: Vec<String> = entries.keys().filter_map(|name| name.strip_prefix(&prefix).filter(|name| is_document(name)).map(str::to_owned)).collect();
         sort_documents(&mut names);
-        if !read { json!({"documents":names}) }
-        else {
-            let doc = req["document"].as_str().ok_or("missing document")?;
-            if !names.iter().any(|name| name == doc) { return Err("unknown scenario document".into()); }
+        document_response(names, req, read, |doc| {
             let index = entries[&format!("{prefix}{doc}")];
-            document_text(&zip_contents(&mut zip, index, MAX_DOCUMENT_BYTES)?)
-        }
+            zip_contents(&mut zip, index, MAX_DOCUMENT_BYTES)
+        })?
     };
     if revision(path)? != expected { return Err("scenario archive changed while reading".into()); }
     Ok(Some(result))
@@ -398,36 +408,27 @@ pub(crate) fn documents(path: &Path, req: &Value, read: bool) -> Result<Value, S
     if let Some(result) = zip_detail(path, req, false, read)? { return Ok(result); }
     let mounted = request(path, req)?;
     let path = mounted.as_ref().map_or(path, |work| work.path());
-    let (names, files) = if wsn::is_path(path) {
-        let files = wsn::Files::open(path)?;
-        (files.documents()?, Some(files))
-    } else {
-        if !is_work(path.file_name().and_then(|s| s.to_str()).unwrap_or("")) { return Err("expected scenario Summary path".into()); }
-        let directory = path.parent().ok_or("missing scenario directory")?;
-        let mut names = Vec::new();
-        for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            if !entry.file_type().map_err(|e| e.to_string())?.is_file() { continue; }
-            if let Ok(name) = entry.file_name().into_string() { if is_document(&name) { names.push(name); } }
-        }
-        sort_documents(&mut names);
-        (names, None)
-    };
-    if !read { return Ok(json!({"documents":names})); }
-    let doc = req["document"].as_str().ok_or("missing document")?;
-    if !names.iter().any(|name| name == doc) { return Err("unknown scenario document".into()); }
-    let bytes = if let Some(files) = files {
-        files.read(doc, MAX_DOCUMENT_BYTES)?.ok_or("scenario document no longer exists")?
-    } else {
-        let root = imports::canonical(path.parent().ok_or("missing scenario directory")?)?;
+    if wsn::is_path(path) {
+        return wsn_documents(&wsn::Files::open(path)?, req, read);
+    }
+    if !is_work(path.file_name().and_then(|s| s.to_str()).unwrap_or("")) { return Err("expected scenario Summary path".into()); }
+    let directory = path.parent().ok_or("missing scenario directory")?;
+    let mut names = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() { continue; }
+        if let Ok(name) = entry.file_name().into_string() { if is_document(&name) { names.push(name); } }
+    }
+    sort_documents(&mut names);
+    document_response(names, req, read, |doc| {
+        let root = imports::canonical(directory)?;
         let file = imports::canonical(&root.join(doc))?;
         if file.parent() != Some(root.as_path()) { return Err("invalid scenario document path".into()); }
         let mut bytes = Vec::new();
         File::open(file).map_err(|e| e.to_string())?.take(MAX_DOCUMENT_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         if bytes.len() > MAX_DOCUMENT_BYTES { return Err("scenario document exceeds the size limit".into()); }
-        bytes
-    };
-    Ok(document_text(&bytes))
+        Ok(bytes)
+    })
 }
 
 #[cfg(test)]
