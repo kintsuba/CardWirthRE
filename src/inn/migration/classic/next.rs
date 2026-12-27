@@ -165,6 +165,7 @@ pub(super) fn member(
         wsn_attachments: vec![],
         coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
+        auto_hold_pockets: Default::default(),
         first_slot_coupon: None,
     })
 }

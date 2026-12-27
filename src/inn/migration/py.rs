@@ -371,6 +371,8 @@ fn person(
         aptitudes: Some(abilities(p, level)?),
         coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
+        auto_hold_pockets: ["SkillCards", "ItemCards"].map(|group| child(n, group)
+            .and_then(|pocket| pocket.attribute("hold_all")).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1"))),
         first_slot_coupon: None,
         binary_attachment_materials: Default::default(),
         classic_attachments: vec![],
@@ -592,4 +594,25 @@ pub(super) fn read(files: &Files, report: &mut Report, root: &Path) -> Result<In
     }
     state.adventurers = people.into_values().collect();
     Ok(state)
+}
+
+#[cfg(test)]
+mod auto_hold_tests {
+    use super::*;
+
+    #[test]
+    fn imports_py_pocket_hold_flags_without_altering_cards() {
+        let xml = r#"<Adventurer><Property><Name>Test</Name><Level>2</Level><Ability>
+          <Physical dex="6" agl="6" int="6" str="6" vit="6" min="6"/><Mental/>
+          <Enhance/></Ability></Property><SkillCards hold_all="True"/><ItemCards hold_all="1"/>
+          <BeastCards hold_all="True"/></Adventurer>"#;
+        let doc = wsn::parse(xml, "test adventurer").unwrap();
+        let member = person(doc.root_element(), "test", &Files::new(), Path::new("."), &mut Report::default(), 1).unwrap();
+        assert_eq!(member.auto_hold_pockets, [true, true]);
+        assert!(member.skills.is_empty() && member.items.is_empty());
+        let saved = serde_json::to_value(&member).unwrap();
+        assert_eq!(saved["auto_hold_pockets"], json!([true, true]));
+        let mut old = saved; old.as_object_mut().unwrap().remove("auto_hold_pockets");
+        assert_eq!(serde_json::from_value::<Member>(old).unwrap().auto_hold_pockets, [false, false]);
+    }
 }

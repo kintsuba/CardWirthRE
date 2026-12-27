@@ -182,6 +182,7 @@ mod tests {
                 coupon_order: Vec::new(),
                 status: MemberStatus::for_cast(1, 10, 10, 0),
                 withdrawn: false,
+                auto_hold_pockets: Default::default(),
                 deck: BattleDeck::default(),
                 items: Vec::new(),
                 item_cards: Vec::new(),

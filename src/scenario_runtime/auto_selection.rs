@@ -1,6 +1,7 @@
 //! Opt-in Reboot-style automatic orders. Never used by the legacy selector.
 use super::super::event_effect::StatusMotion;
 use super::*;
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum BonusKind {
@@ -155,7 +156,7 @@ fn is_effective_motion(motion: &CharacterMotion, status: &MemberStatus) -> bool 
         Status(StatusMotion::Timed(kind, turns)) => {
             let present = status.condition_turns(*kind) > 0;
             if *turns == 0 {
-                present && (!matches!(kind, TimedCondition::FaceUp) || conscious)
+                present && (matches!(kind, TimedCondition::Bind) || conscious)
             } else {
                 conscious && !present
             }
@@ -169,9 +170,9 @@ fn is_effective_motion(motion: &CharacterMotion, status: &MemberStatus) -> bool 
                 && if *value == 0 {
                     current != 0
                 } else if *value < 0 {
-                    *value < current
+                    (*value).clamp(-10, 10) < current
                 } else {
-                    current < *value
+                    current < (*value).clamp(-10, 10)
                 }
         }
         Summon(_) | DismissSummons | VanishTarget => event_effect::can_apply_motion(motion, status),
@@ -181,7 +182,7 @@ fn is_effective_motion(motion: &CharacterMotion, status: &MemberStatus) -> bool 
 
 // Standard action definitions used only for selection when no skin action XML
 // is loaded. Execution still uses the existing engine's action implementation.
-// Runaway is only selected when its real skin definition is available.
+// The enemy escape action has an independent WSN fallback definition.
 fn standard_action(id: i8) -> Option<CardSelection> {
     use CharacterMotion::*;
     let (physical, mental, target, motion, element, enhancements) = match id {
@@ -210,6 +211,7 @@ fn standard_action(id: i8) -> Option<CardSelection> {
         skill: false,
         name: BattleCard::action_name(id).into(),
         effect: CardEffect {
+            auto_hold: false,
             target,
             all: false,
             spell: false,
@@ -246,12 +248,13 @@ impl EventState {
     ) -> Result<Option<CardSelection>, String> {
         match card {
             BattleCard::Action(id) => {
-                if *id == 7 && !matches!(actor, Selected::Enemy(_)) {
+                if !self.experimental_action_allowed(actor, *id) {
                     return Ok(None);
                 }
                 let level = self.card_status(actor)?.level;
                 match wsn_content::skin_action_selection(*id, level) {
                     Ok(Some(selection)) => Ok(Some(selection)),
+                    Ok(None) if *id == 7 => Ok(Some(wsn_content::default_runaway_selection(level)?)),
                     Ok(None) => Ok(standard_action(*id)),
                     Err(_) => Ok(None), // An unavailable skin action must not abort the round.
                 }
@@ -284,8 +287,9 @@ impl EventState {
         if effect.check_supported().is_err() {
             return Ok(None);
         }
-        let penalty = effect.keycodes.iter().any(|key| key == "ペナルティ");
-        if !beast && !penalty && selection.wsn.as_ref().is_some_and(|scope| scope.auto_hold) {
+        let penalty = effect.keycodes.iter().any(|key| crate::material::is_skin_penalty_keycode(key))
+            || crate::material::is_skin_penalty_keycode(&selection.name);
+        if !beast && !penalty && selection.effect.auto_hold {
             return Ok(None);
         }
         let actor_status = self.card_status(actor)?;
@@ -302,7 +306,8 @@ impl EventState {
             return Ok(None);
         }
         let motions = effect.motions.as_deref().unwrap_or_default();
-        let no_effect = effect.target == 0 || motions.is_empty();
+        let no_effect_motions = selection.wsn.as_ref().map(|scope| scope.auto_noeffect.as_slice()).unwrap_or_default();
+        let no_effect = effect.target == 0 || (motions.is_empty() && no_effect_motions.is_empty());
         if no_effect && effect.enhancements.iter().all(|&value| value == 0) {
             return Ok(None);
         }
@@ -322,7 +327,15 @@ impl EventState {
             self.card_candidates(actor, effect.target)?
         };
         let mut ranked = Vec::new();
-        for (motion_index, motion) in motions.iter().enumerate() {
+        let mut actual_motions = motions.iter();
+        let mut noops = no_effect_motions.iter().peekable();
+        for motion_index in 0..motions.len() + no_effect_motions.len() {
+            let (element, motion) = if noops.peek().is_some_and(|(index, _)| *index == motion_index) {
+                (noops.next().unwrap().1, None)
+            } else {
+                let motion = actual_motions.next().expect("authored motion order");
+                (motion.element, Some(&motion.motion))
+            };
             for target in &candidates {
                 let profile = self.fighter_profile(*target);
                 let status = self.card_status(*target)?;
@@ -332,21 +345,22 @@ impl EventState {
                 if beast || penalty || !matches!(actor, Selected::Party(_)) {
                     filter_status.set_condition(TimedCondition::AntiMagic, 0);
                 }
-                if profile.blocks_effect(effect.attribute.unwrap(), &filter_status)
-                    || profile.blocks_element(motion.element)
-                    || !is_effective_motion(&motion.motion, status)
+                let immune = profile.blocks_effect(effect.attribute.unwrap(), &filter_status);
+                if profile.blocks_element(element)
+                    || !motion.map_or_else(|| !status.matches_life_status(LifeStatus::Unconscious),
+                        |motion| is_effective_motion(motion, status))
                 {
                     continue;
                 }
                 let (hp, max, level) = (status.hp(), status.max_hp(), status.level);
-                let effective = match &motion.motion {
-                    CharacterMotion::Summon(cards) => {
+                let effective = match motion {
+                    Some(CharacterMotion::Summon(cards)) => {
                         let beasts = self.beasts_mut(*target)?;
                         let capacity = (usize::from(level) + 2).div_ceil(4).clamp(1, 10);
                         beasts.iter().filter(|card| !card.exhausted_beast()).count() < capacity
                             && cards.iter().any(|card| !card.beast_removes(&filter_status))
                     }
-                    CharacterMotion::DismissSummons => {
+                    Some(CharacterMotion::DismissSummons) => {
                         self.beasts_mut(*target)?.iter().any(|card| {
                             !card.attached && !card.exhausted_beast() && card.limit.is_some()
                         })
@@ -356,12 +370,17 @@ impl EventState {
                 if !effective {
                     continue;
                 }
-                let bonus = bonus_kind(&motion.motion, runaway).map_or(0, |kind| {
+                let bonus = motion.and_then(|motion| bonus_kind(motion, runaway)).map_or(0, |kind| {
                     life_bonus(kind, hp, max, plans.count(*target, kind, beast))
                 });
-                ranked.push((bonus, motion_index, *target));
+                ranked.push((bonus, motion_index, *target, immune));
             }
         }
+        // The first filter checks card-wide immunity. When an all-range card
+        // has at least one effective target, Reboot's bonus pass considers
+        // all original targets and only the motion/element filter.
+        if !ranked.iter().any(|row| !row.3) { return Ok(None); }
+        if !effect.all { ranked.retain(|row| !row.3); }
         let Some(max_bonus) = ranked.iter().map(|row| row.0).max() else {
             return Ok(None);
         };
@@ -378,12 +397,11 @@ impl EventState {
                 .map(|row| row.1)
                 .min()
                 .unwrap();
-            ranked
-                .into_iter()
-                .filter_map(|(bonus, motion, target)| {
-                    (bonus == max_bonus && motion == first).then_some(target)
-                })
-                .collect()
+            let best_targets = ranked.iter().filter(|row| row.0 == max_bonus)
+                .map(|row| row.2).collect::<HashSet<_>>();
+            ranked.into_iter().filter_map(|(_, motion, target, _)| {
+                (motion == first && best_targets.contains(&target)).then_some(target)
+            }).collect()
         };
         Ok(Some(TargetPlan {
             bonus: max_bonus,
@@ -404,12 +422,37 @@ impl EventState {
             let Some(selection) = self.experimental_selection(actor, card)? else {
                 continue;
             };
+            let pocket = match card {
+                BattleCard::Skill { .. } => Some(0),
+                BattleCard::Item { .. } => Some(1),
+                _ => None,
+            };
+            let penalty = selection.effect.keycodes.iter().any(|key| crate::material::is_skin_penalty_keycode(key))
+                || crate::material::is_skin_penalty_keycode(&selection.name);
+            if let Some(pocket) = pocket.filter(|_| !penalty) {
+                let holds = match actor {
+                    Selected::Party(slot) => self.inn_state.party.members.as_ref()
+                        .and_then(|members| members.get(usize::from(slot)))
+                        .map_or([false; 2], |member| member.auto_hold_pockets),
+                    _ => self.cast_state(actor)?.auto_hold_pockets,
+                };
+                if holds[pocket] { continue; }
+            }
             let runaway = matches!(card, BattleCard::Action(7));
             let Some(targets) =
                 self.experimental_target_plan(actor, &selection, runaway, false, plans)?
             else {
                 continue;
             };
+            let mut targets = targets;
+            if matches!(card, BattleCard::Action(1..=4)) && selection.wsn.is_none() {
+                let mut executable = Vec::new();
+                for fighter in targets.options {
+                    if self.card_status(fighter)?.matches_life_status(LifeStatus::Alive) { executable.push(fighter); }
+                }
+                if executable.is_empty() { continue; }
+                targets.options = executable;
+            }
             let aptitude = self
                 .fighter_profile(actor)
                 .aptitude(selection.effect.physical, selection.effect.mental);

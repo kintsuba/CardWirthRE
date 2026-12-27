@@ -188,6 +188,7 @@ struct SkinMaterialContext {
     directories: Vec<PathBuf>,
     actions: BTreeMap<i8,SkinAction>,
     vocation120: bool,
+    penalty_keycode: Option<String>,
     definition_revision: Option<String>,
 }
 thread_local! {
@@ -245,6 +246,9 @@ pub(crate) fn has_skin_actions()->bool {
 pub(crate) fn skin_definition_revision() -> Option<String> {
     SKIN_MATERIAL_DIRS.with(|cell| cell.borrow().definition_revision.clone())
 }
+pub(crate) fn is_skin_penalty_keycode(code: &str) -> bool {
+    SKIN_MATERIAL_DIRS.with(|cell| code == cell.borrow().penalty_keycode.as_deref().unwrap_or("ペナルティ"))
+}
 pub(crate) fn skin_vocation120() -> bool {
     SKIN_MATERIAL_DIRS.with(|cell| cell.borrow().vocation120)
 }
@@ -253,6 +257,7 @@ impl SkinMaterialScope {
         let directories = selection.map(crate::skin::material_directories).transpose()?.unwrap_or_default();
         let actions=read_skin_actions(&directories)?;
         let mut vocation120 = false;
+        let mut penalty_keycode = None;
         let definition_revision = if let Some(selection) = selection {
             // Definition bytes, not timestamps or absolute installation paths.
             // Pin both Skin.xml files and every effective action definition.
@@ -268,8 +273,13 @@ impl SkinMaterialScope {
             for (i, directory) in directories.iter().enumerate() {
                 let xml = crate::skin::read_skin_xml(&directory.join("Skin.xml"))?;
                 put(&mut digest, xml.as_bytes());
+                let doc = crate::wsn::parse(&xml, "Skin.xml")?;
+                if penalty_keycode.is_none() {
+                    penalty_keycode = crate::wsn::elements(crate::wsn::child(doc.root_element(), "Messages"))
+                        .find(|node| node.has_tag_name("Message") && node.attribute("key") == Some("penalty_keycode"))
+                        .and_then(|node| node.text()).map(str::to_owned);
+                }
                 if i == 0 {
-                    let doc = crate::wsn::parse(&xml, "Skin.xml")?;
                     let value = crate::wsn::child(doc.root_element(), "Property")
                         .map(|p| crate::wsn::text(p, "CW120VocationLevel")).unwrap_or_default();
                     vocation120 = !value.is_empty() && crate::wsn::bool_value(value,"CW120VocationLevel")?;
@@ -282,7 +292,7 @@ impl SkinMaterialScope {
             }
             Some(format!("{:x}", digest.finalize()))
         } else { None };
-        Ok(Self(SKIN_MATERIAL_DIRS.with(|cell|cell.replace(SkinMaterialContext{directories,actions,vocation120,definition_revision}))))
+        Ok(Self(SKIN_MATERIAL_DIRS.with(|cell|cell.replace(SkinMaterialContext{directories,actions,vocation120,penalty_keycode,definition_revision}))))
     }
 }
 impl Drop for SkinMaterialScope {

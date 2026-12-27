@@ -350,12 +350,13 @@ impl Output {
         let f = &a.innate;
         let bit = |i: u8| boolean(f.flags & (1 << i) != 0);
         let scaled = if m.source_profile.as_ref().is_some_and(|p| p.portrait_layers.iter().any(|l| !l.variants.is_empty())) { r#" scaledimage="True""# } else { "" };
+        let skill_hold = if m.auto_hold_pockets[0] { r#" hold_all="True""# } else { "" };
         let mut xml = format!(
             r#"<Adventurer{scaled}><Property>{p}<Life max="{hp}" coefficient="{coeff}">{hp}</Life>
 <Feature><NoEffect weapon="{}" magic="{}"/><Type undead="{}" automaton="{}" unholy="{}" constructure="{}"/><Resist fire="{}" ice="{}"/><Weakness fire="{}" ice="{}"/></Feature>
 <Ability><Physical dex="{dex}" agl="{agl}" int="{int}" str="{str}" vit="{vit}" min="{min}"/><Mental aggressive="{ag}" cheerful="{ch}" brave="{br}" cautious="{ca}" trickish="{tr}"/><Enhance avoid="{}" resist="{}" defense="{}"/></Ability>
 <Status><Mentality duration="0">Normal</Mentality><Paralyze>0</Paralyze><Poison>0</Poison><Bind duration="0"/><Silence duration="0"/><FaceUp duration="0"/><AntiMagic duration="0"/></Status>
-<Enhance><Action duration="0">0</Action><Avoid duration="0">0</Avoid><Resist duration="0">0</Resist><Defense duration="0">0</Defense></Enhance><Coefficient level="{growth_level}" ep="{growth_ep}"/></Property><SkillCards>"#,
+<Enhance><Action duration="0">0</Action><Avoid duration="0">0</Avoid><Resist duration="0">0</Resist><Defense duration="0">0</Defense></Enhance><Coefficient level="{growth_level}" ep="{growth_ep}"/></Property><SkillCards{skill_hold}>"#,
             bit(0),
             bit(1),
             bit(2),
@@ -373,7 +374,7 @@ impl Output {
         for s in &m.skills {
             xml.push_str(&self.card(s.wsn.as_ref(), &s.wid, None, "SkillCard", s.materials.as_ref())?);
         }
-        xml.push_str("</SkillCards><ItemCards>");
+        xml.push_str(if m.auto_hold_pockets[1] { "</SkillCards><ItemCards hold_all=\"True\">" } else { "</SkillCards><ItemCards>" });
         for item in &m.items {
             let (data, raw, uses, quantity, materials) = match item {
                 EquippedItem::Classic(i) => (
@@ -568,4 +569,22 @@ fn publish(dst: &Path, files: &Files, environment: &str) -> Result<(), String> {
         return Err(at(dst, e));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod auto_hold_tests {
+    use super::*;
+
+    #[test]
+    fn exports_py_pocket_hold_flags() {
+        let member: Member = serde_json::from_value(json!({"name":"Test","level":2,"coupons":{},
+            "aptitudes":{"physical":[6,6,6,6,6,6],"mental":[0,0,0,0,0]},"auto_hold_pockets":[true,true]})).unwrap();
+        let mut output = Output::default();
+        let id = output.person(&member).unwrap();
+        let xml = std::str::from_utf8(&output.files[&format!("Adventurer/{id}.xml")]).unwrap();
+        let doc = crate::wsn::parse(xml, "exported adventurer").unwrap();
+        for tag in ["SkillCards", "ItemCards"] {
+            assert_eq!(crate::wsn::child(doc.root_element(), tag).unwrap().attribute("hold_all"), Some("True"));
+        }
+    }
 }

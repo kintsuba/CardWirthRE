@@ -528,6 +528,7 @@ enum BattleMusic {
 }
 
 struct Enemy {
+    auto_actions: [bool; 9],
     layer: Option<u32>,
     group: String,
     dealing_speed: Option<u8>,
@@ -548,6 +549,7 @@ struct Enemy {
 
 #[derive(Clone)]
 struct CastState {
+    auto_hold_pockets: [bool; 2],
     coupons: BTreeMap<String, i32>,
     coupon_order: Vec<String>,
     status: MemberStatus,
@@ -771,6 +773,7 @@ mod tests {
                 coupon_order: Vec::new(),
                 status: MemberStatus::for_cast(1, 8, 8, 0),
                 withdrawn: false,
+                auto_hold_pockets: Default::default(),
                 deck: BattleDeck::default(),
                 items: Vec::new(),
                 item_cards: Vec::new(),
@@ -992,6 +995,7 @@ mod tests {
                 source_profile: None,
                 coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
+                auto_hold_pockets: Default::default(),
                 first_slot_coupon: None,
                 binary_attachment_materials: Default::default(),
                 classic_attachments: Vec::new(),
@@ -1009,6 +1013,7 @@ mod tests {
                 source_profile: None,
                 coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
+                auto_hold_pockets: Default::default(),
                 first_slot_coupon: None,
                 binary_attachment_materials: Default::default(),
                 classic_attachments: Vec::new(),

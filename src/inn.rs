@@ -267,6 +267,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 source_profile: None,
                 coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
+                auto_hold_pockets: Default::default(),
                 first_slot_coupon: None,
                 level: crate::event::default_member_level(),
                 registration: None,

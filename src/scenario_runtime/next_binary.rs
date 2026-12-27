@@ -90,6 +90,7 @@ pub(super) fn read_next_cast_state(mut input: &[u8]) -> Result<(BattleProfile, C
             coupon_order,
             status,
             withdrawn: false,
+            auto_hold_pockets: Default::default(),
             deck: BattleDeck::default(),
             items,
             item_cards,
@@ -687,6 +688,7 @@ pub(super) fn read_card_effect(
         }
     }
     Ok(CardEffect {
+        auto_hold: false,
         target: options[2],
         all: options[1] != 0,
         spell: options[0] != 0,
@@ -1497,6 +1499,7 @@ impl Battle {
                 cast_name.clone()
             };
             enemies.push(Enemy {
+                auto_actions: [true; 9],
                 layer: None,
                 group: String::new(),
                 dealing_speed: None,

@@ -68,6 +68,7 @@ fn read_battle_record(directory: &Path, id: u32, wid: &Wid) -> Result<Battle, St
             }
         };
         enemies.push(Enemy {
+            auto_actions: [true; 9],
             layer: None,
             group: String::new(),
             dealing_speed: None,
@@ -245,6 +246,7 @@ pub(super) fn read_cast(input: &mut &[u8]) -> Result<(BattleProfile, CastState),
             coupon_order,
             status,
             withdrawn: false,
+            auto_hold_pockets: Default::default(),
             deck: BattleDeck::default(),
             items,
             item_cards,
@@ -472,6 +474,7 @@ pub(crate) fn read_inn_member(
         next_attachments: Vec::new(),
         coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
+        auto_hold_pockets: Default::default(),
         first_slot_coupon: None,
         skills,
         items,
@@ -601,6 +604,7 @@ pub(super) fn read_card_with_budget(
         0
     };
     let mut authored_by = None;
+    let mut auto_hold = false;
     let events = if version >= 4 {
         let scenario = read_field(input, "classic card scenario")?;
         let author = read_field(input, "classic card author")?;
@@ -614,7 +618,7 @@ pub(super) fn read_card_with_budget(
                     .map(|event| event_roots(&event))
             })
             .collect::<Result<_, _>>()?;
-        byte(input, "classic card hold flag")?;
+        auto_hold = byte(input, "classic card hold flag")? != 0;
         events
     } else {
         Vec::new()
@@ -661,6 +665,7 @@ pub(super) fn read_card_with_budget(
         _ => unreachable!(),
     };
     let effect = CardEffect {
+        auto_hold,
         target: *target,
         all: *all != 0,
         spell: *spell != 0,

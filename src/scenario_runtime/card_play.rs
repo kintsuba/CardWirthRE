@@ -20,7 +20,7 @@ pub(super) struct WsnCardScope {
     pub(super) local: Option<crate::wsn_variables::Local>,
     pub(super) invocation: Option<Rc<[LifeStatus]>>,
     pub(super) remove_unconscious: bool,
-    pub(super) auto_hold: bool,
+    pub(super) auto_noeffect: Vec<(usize, MotionElement)>,
     pub(super) scaled_images: bool,
 }
 
@@ -1140,7 +1140,12 @@ impl EventState {
     ) -> Option<CheckpointCard> {
         let card = card?;
         let source = match (actor, card) {
-            (_, BattleCard::Action(id)) => CardSource::Wsn { xml: crate::material::skin_action(*id)?.xml, depth: 0 },
+            (_, BattleCard::Action(id)) => {
+                let xml = crate::material::skin_action(*id).map(|card| card.xml)
+                    .or_else(|| (*id == 7 && self.wsn_files.is_some() && matches!(actor, Selected::Enemy(_)))
+                        .then(|| Rc::from(wsn_content::DEFAULT_RUNAWAY)))?;
+                CardSource::Wsn { xml, depth: 0 }
+            },
             (Selected::Party(slot), BattleCard::Item { slot: index, .. }) => {
                 let item = self
                     .inn_state
@@ -1399,7 +1404,8 @@ impl EventState {
                     "outcome": outcome,
                 }));
                 card.finish_target(target);
-                let suppress_death = card.effect.keycodes.iter().any(|code| code == "逃走");
+                let suppress_death = card.effect.keycodes.iter().any(|code| code == "逃走")
+                    || card.in_use_card.as_ref().is_some_and(|used| matches!(used.source, Some(BattleCard::Action(7))));
                 let wsn = self.wsn_files.is_some();
                 let died = if wsn {
                     self.update_effect_death(target, was_alive)?
@@ -1916,6 +1922,7 @@ pub(super) fn write_item_use_view(
 
 #[derive(Clone)]
 pub(super) struct CardEffect {
+    pub(super) auto_hold: bool,
     pub(super) target: u8,
     pub(super) all: bool,
     pub(super) spell: bool,

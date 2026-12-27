@@ -4,6 +4,7 @@ High aptitude differences make choices independent of random die outcomes.
 The legacy selector is compared with the same scenario and stays the default.
 """
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -176,6 +177,156 @@ def verify_native_formats(root):
     print("Classic/NEXT maintain legacy orders even with the option",flush=True)
 
 
+def rewrite(path, adjust):
+    with ZipFile(path) as archive:
+        records = {name: archive.read(name).decode("utf8") for name in archive.namelist()}
+    adjust(records)
+    with ZipFile(path,"w") as archive:
+        for name,xml in records.items():
+            archive.writestr(name,xml)
+
+
+def verify_hold_all(root):
+    root.mkdir()
+    for penalty in (False, True):
+        path=root/f"hold-{penalty}.wsn"; fixture(path,penalty=penalty,beasts=False)
+        def adjust(records):
+            for id in (1,2):
+                key=f"CastCard/{id:02}.xml"
+                records[key]=records[key].replace('<ItemCards>','<ItemCards hold_all="True">')
+        rewrite(path,adjust)
+        inn=root/f"hold-{penalty}.json";create_inn(inn)
+        data=json.loads(inn.read_text(encoding="utf8"))
+        for m in data["party"]["members"]: m["auto_hold_pockets"]=[False,True]
+        inn.write_text(json.dumps(data),encoding="utf8")
+        first,stop=result(dict(command="start",path=str(path),inn_path=str(inn)),dict(command="suspend"))
+        if penalty: assert selected(first)==["Held"]*2,first
+        else:
+            assert all(o is None or first["battle_hands"][i][o["hand_index"]]["kind"]!="item"
+                       for i,o in enumerate(first["battle_orders"])),first
+        saved=json.loads(inn.read_text(encoding="utf8"))["next_checkpoint"]
+        assert saved["battle"]["battle"]["enemies"]["0"]["auto_hold_pockets"]==[False,True],saved
+        _,done=result(dict(command="resume",inn_path=str(inn)),ROUND)
+        cast=[a for a in done["battle_actions"] if a["actor"]["side"] in ("enemy","companion")]
+        if penalty: assert [a["card"]["name"] for a in cast]==["Cast Held"]*2,cast
+        else: assert all(a["card"]["kind"]!="item" for a in cast),cast
+    print("owner-wide hold and penalty exception, after resume",flush=True)
+
+
+def verify_noeffect(root):
+    root.mkdir()
+    path=root/"noeffect.wsn";fixture(path,beasts=False)
+    def adjust(records):
+        records["ItemCard/03.xml"] = item(3,"NoEffect",motion="NoEffect")
+    rewrite(path,adjust)
+    inn=root/"inn.json";create_inn(inn)
+    first,=result(dict(command="start",path=str(path),inn_path=str(inn)))
+    assert selected(first)==["NoEffect"]*2,first
+    print("authored NoEffect remains auto-selectable",flush=True)
+
+
+def verify_mind(root):
+    root.mkdir()
+    for mentality, ids in (("Overheat",{2}),("Panic",{5,6}),("Brave",{1,2,3})):
+        path=root/f"{mentality}.wsn";fixture(path,beasts=False)
+        def adjust(records):
+            opening=records["Area/01.xml"]
+            for id in (1,2,3):
+                opening=opening.replace(f'<Get type="Item" id="{id}" targets="Party"/>','')
+            opening=opening.replace('</Motions></Effect>',f'<Motion type="{mentality}" element="All" duration="50"/></Motions></Effect>')
+            records["Area/01.xml"]=opening
+        rewrite(path,adjust)
+        inn=root/f"{mentality}.json";create_inn(inn)
+        first,stop=result(dict(command="start",path=str(path),inn_path=str(inn)),dict(command="suspend"))
+        for hand in first["battle_hands"]:
+            assert hand[0]["id"]==0 and len(hand)>2,hand
+            assert {c["id"] for c in hand[1:]} <= ids,(mentality,hand)
+        restored,=result(dict(command="resume",inn_path=str(inn)))
+        assert restored["battle_hands"]==first["battle_hands"],(first,restored)
+        print("mental draws",mentality,flush=True)
+    path=root/"reserved.wsn";fixture(path,beasts=False)
+    def adjust(records):
+        opening=records["Area/01.xml"]
+        for id in (1,2,3):
+            opening=opening.replace(f'<Get type="Item" id="{id}" targets="Party"/>','')
+        records["Area/01.xml"]=opening.replace('</Motions></Effect>','<Motion type="Overheat" element="All" duration="50"/></Motions></Effect>')
+        deal='<Effect targetm="Party" effecttype="None" resisttype="Unfail"><Motions><Motion type="DealAttackCard" element="All"/></Motions></Effect>'
+        records["Battle/01.xml"]=records["Battle/01.xml"].replace("</Battle>",event(deal,5)+"</Battle>")
+    rewrite(path,adjust)
+    inn=root/"reserved.json";create_inn(inn)
+    first,=result(dict(command="start",path=str(path),inn_path=str(inn)))
+    for hand in first["battle_hands"]:
+        assert hand[1]["id"]==1 and all(c["id"]==2 for c in hand[2:]),hand
+    print("explicit deal before mental draws",flush=True)
+
+
+def verify_skin_penalty(root):
+    root.mkdir()
+    path=root/"penalty.wsn";fixture(path,penalty=True,beasts=False)
+    def adjust(records):
+        for name in ("ItemCard/01.xml","ItemCard/04.xml"):
+            records[name]=records[name].replace("ペナルティ","CustomPenalty")
+    rewrite(path,adjust)
+    skin=root/"Skin"/"Custom";skin.mkdir(parents=True)
+    (skin/"Skin.xml").write_text('<Skin dataVersion="11"><Property><Name>Custom</Name><Type>MedievalFantasy</Type></Property><Messages><Message key="penalty_keycode">CustomPenalty</Message></Messages></Skin>',encoding="utf8")
+    inn=root/"inn.json";create_inn(inn)
+    data=json.loads(inn.read_text(encoding="utf8"));data.update(version=13,skin=dict(id="Custom",type="MedievalFantasy"))
+    inn.write_text(json.dumps(data),encoding="utf8")
+    prev=os.environ.get("CARDWIRTH_SKIN_ROOT")
+    os.environ["CARDWIRTH_SKIN_ROOT"]=str(skin.parent)
+    try:
+        first,=result(dict(command="start",path=str(path),inn_path=str(inn)))
+        assert selected(first)==["Held"]*2,first
+    finally:
+        if prev is None: os.environ.pop("CARDWIRTH_SKIN_ROOT",None)
+        else: os.environ["CARDWIRTH_SKIN_ROOT"]=prev
+    print("localized skin penalty keycode",flush=True)
+
+
+def verify_enemy_actions(root):
+    root.mkdir()
+    path=root/"restricted.wsn";fixture(path,beasts=False)
+    def adjust(records):
+        records["CastCard/01.xml"]=records["CastCard/01.xml"].replace('<ItemCards>','<ItemCards hold_all="True">')
+        allowed='<Actions>'+''.join(f'<Action id="{i}">{str(i==2)}</Action>' for i in range(-1,8))+'</Actions>'
+        records["Battle/01.xml"]=records["Battle/01.xml"].replace('<EnemyCard>','<EnemyCard escape="True">').replace('</Id></Property></EnemyCard>',f'</Id>{allowed}</Property></EnemyCard>')
+    rewrite(path,adjust)
+    inn=root/"inn.json";create_inn(inn)
+    manual=[dict(command="set_battle_action",member_slot=i,hand_index=0) for i in range(2)]
+    first,_,_,done=result(dict(command="start",path=str(path),inn_path=str(inn)),*manual,ROUND)
+    enemies=[a["card"] for a in done["battle_actions"] if a["actor"]["side"]=="enemy"]
+    assert len(enemies)==1 and enemies[0]["kind"]=="action" and enemies[0]["id"]==2,enemies
+    print("WSN4 action mask overrides legacy escape and exchange",flush=True)
+
+
+def verify_runaway(root):
+    root.mkdir()
+    path=root/"runaway.wsn";fixture(path,beasts=False)
+    def adjust(records):
+        records["Area/01.xml"]=records["Area/01.xml"].replace('<Get type="Cast" id="2" startaction="Now"/>','')
+        ignition=('<Events><Event><Ignitions><KeyCodes>逃走</KeyCodes></Ignitions><Contents>'
+                  '<Talk type="Message"><Text>Enemy escape</Text></Talk></Contents></Event>'
+                  '<Event><Ignitions><Number>1</Number></Ignitions><Contents>'
+                  '<Talk type="Message"><Text>Unexpected death event</Text></Talk></Contents></Event></Events>')
+        records["Battle/01.xml"]=records["Battle/01.xml"].replace('<EnemyCard>','<EnemyCard escape="True">').replace('</EnemyCard>',ignition+'</EnemyCard>')
+    rewrite(path,adjust)
+    inn=root/"inn.json";create_inn(inn)
+    first,stop=result(dict(command="start",path=str(path),inn_path=str(inn)),dict(command="suspend"))
+    saved=json.loads(inn.read_text(encoding="utf8"))
+    deck=saved["next_checkpoint"]["battle"]["battle"]["enemies"]["0"]["deck"]
+    # Force the one action in an otherwise valid suspended battle; no random
+    # draw is required to reliably exercise escape, keycode and resume.
+    deck["hand"]=[{"Action":7}]
+    inn.write_text(json.dumps(saved),encoding="utf8")
+    resume=dict(command="resume",inn_path=str(inn))
+    manual=[dict(command="set_battle_action",member_slot=i,hand_index=0) for i in range(2)]
+    _,_,_,paused,stop=result(resume,*manual,ROUND,dict(command="suspend"))
+    assert paused["message"]=="Enemy escape" and stop["phase"]=="suspended",(paused,stop)
+    restored,done=result(resume,dict(command="choose",id=0),experimental=False)
+    assert restored["message"]=="Enemy escape" and done["phase"]=="area",(restored,done)
+    print("fallback enemy escape, keycode pause, no death event, resumed with option off",flush=True)
+
+
 if __name__=="__main__":
     hello, invalid = engine_requests(dict(command="hello",client_capabilities=["experimental_auto_selection"]),
         dict(command="hello",experimental_auto_selection="unknown"))
@@ -189,3 +340,9 @@ if __name__=="__main__":
         verify_skill(root/"skill")
         verify_summon_capacity(root/"summons")
         verify_native_formats(root)
+        verify_hold_all(root/"hold-all")
+        verify_noeffect(root/"noeffect")
+        verify_mind(root/"mind")
+        verify_skin_penalty(root/"localized-penalty")
+        verify_enemy_actions(root/"actions")
+        verify_runaway(root/"runaway")

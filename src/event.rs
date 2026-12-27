@@ -588,6 +588,8 @@ pub struct Member {
     pub(crate) coupon_order: Vec<String>,
     #[serde(skip)]
     pub(crate) classic_slot_coupons: [Option<bool>; 6],
+    #[serde(default, skip_serializing_if = "no_pocket_holds")]
+    pub(crate) auto_hold_pockets: [bool; 2],
     /// The Py skin can rename only the first temporary party-number title.
     /// Persist the alias in a checkpoint so a resumed event does not change meaning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -614,6 +616,8 @@ pub struct Member {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<EquippedItem>,
 }
+
+pub(crate) fn no_pocket_holds(holds: &[bool; 2]) -> bool { !holds.iter().any(|&hold| hold) }
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct SourceProfile {

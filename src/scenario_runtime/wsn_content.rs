@@ -104,7 +104,16 @@ pub(super) fn read_battle(files: &Files, id: u32) -> Result<Battle, String> {
         let scale = child(props, "Size")
             .and_then(|node| node.attribute("scale"))
             .map(|scale| scale.trim_end_matches('%'));
+        let mut auto_actions = [true; 9];
+        auto_actions[8] = bool_value(card.attribute("escape").unwrap_or("False"), "enemy escape").unwrap_or(false);
+        for action in elements(child(props, "Actions")).filter(|node| node.has_tag_name("Action")) {
+            let id = integer(action.attribute("id"), i32::MAX, "enemy action ID").unwrap_or(i32::MAX);
+            if (-1..=7).contains(&id) {
+                auto_actions[(id + 1) as usize] = bool_value(action.text().unwrap_or("True"), "enemy action enabled").unwrap_or(true);
+            }
+        }
         enemies.push(Enemy {
+            auto_actions,
             layer: wsn::card_layer(props)?,
             group: text(props, "CardGroup").to_owned(),
             dealing_speed: wsn::card_dealing_speed(text(props, "DealingSpeed"))?,
@@ -273,6 +282,8 @@ fn parse_cast(files: &Files, file: &str, xml: &str) -> Result<Cast, String> {
             skill_cards,
             beasts,
             withdrawn: false,
+            auto_hold_pockets: ["SkillCards", "ItemCards"].map(|group| child(root, group)
+                .and_then(|pocket| pocket.attribute("hold_all")).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1"))),
             deck: BattleDeck::default(),
         },
         wsn::image(files, &wsn::image_path(props))?.into(),
@@ -298,6 +309,19 @@ fn resolve_card(
     let (file, xml) = load(files, kind, link)?;
     let doc = wsn::parse(&xml, &file)?;
     read_card(doc.root_element(), Some(files), level, depth)
+}
+
+// SkinBase's enemy-only escape action; also usable without installed skin XML.
+// Store this small definition in the normal WSN checkpoint source so a keycode
+// dialogue can be resumed even if the option is subsequently disabled.
+pub(super) const DEFAULT_RUNAWAY: &str = r#"<ActionCard><Property><Id>7</Id><Name>逃走</Name>
+<Ability physical="Agl" mental="Unbrave"/><Target>User</Target><EffectType>Normal</EffectType>
+<ResistType>Unfail</ResistType><VisualEffect>Reverse</VisualEffect><Enhance avoid="-5" resist="-5" defense="0"/>
+<KeyCodes>逃走</KeyCodes><UseLimit>5</UseLimit></Property><Motions><Motion type="VanishTarget" element="All"/></Motions></ActionCard>"#;
+
+pub(super) fn default_runaway_selection(level: u8) -> Result<CardSelection, String> {
+    let doc = wsn::parse(DEFAULT_RUNAWAY, "default runaway")?;
+    Ok(read_card(doc.root_element(), None, level, 0)?.selection)
 }
 
 /// Parse a skin-owned card without inheriting the current scenario's XML links.
@@ -430,6 +454,7 @@ pub(super) fn read_card(
         statuses(Some(node)).any(|name| name == "Unconscious")
     });
     let effect = CardEffect {
+        auto_hold: text(props, "Hold").eq_ignore_ascii_case("True"),
         visual: event_effect::EffectVisual::from_wsn(text(props, "VisualEffect")),
         target: match text(props, "Target") {
             "" | "None" => 0,
@@ -488,7 +513,10 @@ pub(super) fn read_card(
                 local,
                 invocation,
                 remove_unconscious,
-                auto_hold: text(props, "Hold").eq_ignore_ascii_case("True"),
+                auto_noeffect: elements(child(root, "Motions")).enumerate()
+                    .filter(|(_, motion)| motion.attribute("type") == Some("NoEffect"))
+                    .map(|(index, motion)| (index, motion_element(motion.attribute("element").unwrap_or("All")).unwrap_or(MotionElement::All)))
+                    .collect(),
                 scaled_images: crate::wsn_art::scaled_enabled(root),
             }),
             effect,
@@ -550,6 +578,19 @@ fn mentality(value: &str) -> Option<Mentality> {
     }
 }
 
+fn motion_element(element: &str) -> Option<MotionElement> {
+    Some(match element {
+        "All" => MotionElement::All,
+        "Health" => MotionElement::Health,
+        "Mind" => MotionElement::Mind,
+        "Miracle" => MotionElement::Miracle,
+        "Magic" => MotionElement::Arcane,
+        "Fire" => MotionElement::Fire,
+        "Ice" => MotionElement::Ice,
+        _ => return None,
+    })
+}
+
 pub(super) fn motions(
     root: Xml<'_, '_>,
     files: Option<&Files>,
@@ -561,15 +602,8 @@ pub(super) fn motions(
         if kind == "NoEffect" {
             continue;
         }
-        let element = match node.attribute("element").unwrap_or("All") {
-            "All" => MotionElement::All,
-            "Health" => MotionElement::Health,
-            "Mind" => MotionElement::Mind,
-            "Miracle" => MotionElement::Miracle,
-            "Magic" => MotionElement::Arcane,
-            "Fire" => MotionElement::Fire,
-            "Ice" => MotionElement::Ice,
-            _ => return Ok(None),
+        let Some(element) = motion_element(node.attribute("element").unwrap_or("All")) else {
+            return Ok(None);
         };
         let value = || integer(node.attribute("value"), 0, "motion value");
         let turns = || {

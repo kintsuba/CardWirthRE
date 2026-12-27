@@ -175,6 +175,8 @@ struct SavedCompanion {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     coupon_order: Vec<String>,
     withdrawn: bool,
+    #[serde(default, skip_serializing_if = "event::no_pocket_holds")]
+    auto_hold_pockets: [bool; 2],
     items: Vec<SavedCard>,
     skills: Vec<SavedCard>,
     beasts: Vec<SavedCard>,
@@ -194,6 +196,7 @@ impl SavedCompanion {
             coupons: state.coupons.clone(),
             coupon_order: state.ordered_coupon_names().into_iter().map(str::to_owned).collect(),
             withdrawn: state.withdrawn,
+            auto_hold_pockets: state.auto_hold_pockets,
             items: capture_cards(&state.item_cards)?,
             skills: capture_cards(&state.skill_cards)?,
             beasts: capture_cards(&state.beasts)?,
@@ -207,26 +210,28 @@ impl SavedCompanion {
         wsn_files: Option<&crate::wsn::Files>,
         classic: bool,
     ) -> Result<companions::Companion, String> {
-        let (name, profile) = if let Some(path) = wsn_files {
+        let (name, profile, authored_holds) = if let Some(path) = wsn_files {
             let companion = wsn_content::load_companion(path, self.id)?
                 .ok_or("missing WSN companion in checkpoint")?;
-            (companion.name, companion.profile)
+            (companion.name, companion.profile, Some(companion.state.auto_hold_pockets))
         } else if classic {
             let wid = classic_binary::find_wid_optional(directory, self.id, 2)?
                 .ok_or("missing Classic companion in checkpoint")?;
             let (profile, _) = classic_binary::read_cast(&mut &wid.bytes[wid.offset..])?;
-            (wid.name, profile)
+            (wid.name, profile, None)
         } else {
             let wid = find_wid(directory, self.id, Header::Cast)?;
             let (_, profile) = read_cast_status(&mut &wid.bytes[wid.offset..])?;
-            (wid.name, profile)
+            (wid.name, profile, None)
         };
         let id = self.id;
+        let mut state = self.restore_state(wsn_files)?;
+        if let Some(holds) = authored_holds { state.auto_hold_pockets = holds; }
         Ok(companions::Companion {
             id,
             name,
             profile,
-            state: self.restore_state(wsn_files)?,
+            state,
         })
     }
 
@@ -252,6 +257,7 @@ impl SavedCompanion {
             coupon_order: self.coupon_order,
             status: self.status,
             withdrawn: self.withdrawn,
+            auto_hold_pockets: self.auto_hold_pockets,
             deck: self.deck,
             items,
             item_cards,
@@ -313,7 +319,13 @@ impl SavedBattle {
                 {
                     return Err("invalid NEXT enemy in checkpoint".into());
                 }
-                Ok((index, saved.restore_state(state.wsn_files.as_deref())?))
+                let mut cast = saved.restore_state(state.wsn_files.as_deref())?;
+                if state.wsn_files.is_some() {
+                    if let Some(initial) = battle.enemies[index].classic_state.as_ref() {
+                        cast.auto_hold_pockets = initial.auto_hold_pockets;
+                    }
+                }
+                Ok((index, cast))
             })
             .collect::<Result<_, String>>()?;
         state.battle_decks = self.party_decks;

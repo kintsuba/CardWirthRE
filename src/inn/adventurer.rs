@@ -191,6 +191,7 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
         source_profile: None,
         coupon_order,
         classic_slot_coupons: Default::default(),
+        auto_hold_pockets: Default::default(),
         first_slot_coupon: None,
         aptitudes: Some(MemberAptitudes {
             growth: Default::default(),
@@ -284,7 +285,7 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
     stats.import_life(level, initial_life as u32, None);
     let coupon_order=ordered.iter().map(|(n,_)|n.clone()).collect();
     Ok(Member { name:Some(name),level,coupons:ordered.into_iter().collect(),source_profile:None,coupon_order,
-        classic_slot_coupons:Default::default(),first_slot_coupon:None,aptitudes:Some(stats),
+        classic_slot_coupons:Default::default(),auto_hold_pockets:Default::default(),first_slot_coupon:None,aptitudes:Some(stats),
         registration:Some(Registration{id,profile:Some(profile)}),binary_attachment_materials:Default::default(),
         classic_attachments:vec![],next_attachments:vec![],wsn_attachments:vec![],skills:vec![],items:vec![]})
 }

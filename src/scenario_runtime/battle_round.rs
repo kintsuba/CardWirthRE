@@ -1302,7 +1302,7 @@ impl EventState {
                 self.battle_round.companions.push(companion.id);
             }
             if !reversed && active(&state.status) {
-                state.draw(false);
+                state.draw(false, self.wsn_files.is_some() && crate::reboot_auto_selection(), PLAYER_AUTO_ACTIONS);
             } else {
                 state.deck.discard_hand = true;
             }
@@ -1340,8 +1340,8 @@ impl EventState {
                                 )
                             }),
                     );
-                    if crate::material::skin_definition_revision().is_some() { deck.remove_runaway(); }
-                    deck.draw(status.level, &items);
+                    if crate::material::skin_definition_revision().is_some() || (self.wsn_files.is_some() && crate::reboot_auto_selection()) { deck.remove_runaway(); }
+                    deck.draw_with_policy(status.level, &items, DrawPolicy::for_status(status, PLAYER_AUTO_ACTIONS, self.wsn_files.is_some() && crate::reboot_auto_selection()));
                 } else {
                     deck.discard_hand = true;
                 }
@@ -1349,7 +1349,7 @@ impl EventState {
             for index in self.living_enemies(battle)? {
                 if let Some(enemy) = self.enemy_states.get_mut(&index) {
                     if active(&enemy.status) {
-                        enemy.draw(true);
+                        enemy.draw(true, self.wsn_files.is_some() && crate::reboot_auto_selection(), battle.enemies[index].auto_actions);
                     } else {
                         enemy.deck.discard_hand = true;
                     }
@@ -1475,12 +1475,13 @@ impl EventState {
         plans: &mut SelectionPlans,
     ) -> Result<Option<QueuedAction>, String> {
         let experimental = self.wsn_files.is_some() && crate::reboot_auto_selection();
+        let allowed = self.experimental_actions(actor);
         let cast = self.cast_state(actor)?;
         if !active(&cast.status) {
             return Ok(None);
         }
         if cast.deck.hand.is_empty() {
-            cast.draw(matches!(actor, Selected::Enemy(_)));
+            cast.draw(matches!(actor, Selected::Enemy(_)), experimental, allowed);
         }
         if experimental {
             let hand = cast.deck.hand.clone();
@@ -1555,6 +1556,8 @@ impl EventState {
                 let level=self.card_status(action.actor)?.level;
                 if let Some(card)=wsn_content::skin_action_selection(id,level)? {
                     Some(card.effect.enhancements)
+                } else if id == 7 && self.wsn_files.is_some() && matches!(action.actor, Selected::Enemy(_)) {
+                    Some([-5, -5, 0])
                 } else { BattleCard::action_bonus(id) }
             },
             BattleCard::Item { .. } | BattleCard::Skill { .. } => match action.actor {
@@ -1590,6 +1593,9 @@ impl EventState {
         let mut actions = Vec::new();
         let mut initiatives = HashMap::new();
         let mut plans = SelectionPlans::default();
+        let mut friend_plans = SelectionPlans::default();
+        let mut enemy_plans = SelectionPlans::default();
+        let experimental = self.wsn_files.is_some() && crate::reboot_auto_selection();
         for &slot in &living_party {
             let actor = Selected::Party(slot as u8);
             let initiative = self.fighter_profile(actor).initiative();
@@ -1610,19 +1616,18 @@ impl EventState {
                 ));
             }
         }
-        if self.wsn_files.is_some() && crate::reboot_auto_selection() {
+        if experimental {
             for (_, action) in &actions { self.register_experimental_action(action, &mut plans)?; }
         }
         let companions = self.battle_round.companions.clone();
-        let cast_members = enemies
-            .iter()
-            .copied()
-            .map(Selected::Enemy)
-            .chain(companions.iter().copied().map(Selected::Companion));
+        let mut cast_members: Vec<_> = enemies.iter().copied().map(Selected::Enemy)
+            .chain(companions.iter().copied().map(Selected::Companion)).collect();
+        if experimental { cast_members.sort_by_key(|actor| matches!(actor, Selected::Enemy(_))); }
         for actor in cast_members {
             let initiative = self.fighter_profile(actor).initiative();
             initiatives.insert(actor, initiative);
-            if let Some(action) = self.cast_round_action(actor, &living_party, &enemies, &mut plans)? {
+            let group = if !experimental { &mut plans } else if matches!(actor, Selected::Enemy(_)) { &mut enemy_plans } else { &mut friend_plans };
+            if let Some(action) = self.cast_round_action(actor, &living_party, &enemies, group)? {
                 actions.push((initiative, action));
             }
         }
@@ -1643,13 +1648,18 @@ impl EventState {
             // independently of the later initiative sort.
             fighters.sort_by_key(|(actor, _)| match actor {
                 Selected::Party(slot) => (0, usize::from(*slot)),
-                Selected::Enemy(index) => (1, *index),
-                Selected::Companion(id) => (2, companions.iter().position(|member| member == id).unwrap_or(usize::MAX)),
+                Selected::Enemy(index) => (2, *index),
+                Selected::Companion(id) => (1, companions.iter().position(|member| member == id).unwrap_or(usize::MAX)),
             });
         }
         for (actor, initiative) in fighters {
+            let group = if !experimental { &mut plans } else { match actor {
+                Selected::Party(_) => &mut plans,
+                Selected::Enemy(_) => &mut enemy_plans,
+                Selected::Companion(_) => &mut friend_plans,
+            }};
             actions.extend(
-                self.beast_round_actions(actor, &mut plans)?
+                self.beast_round_actions(actor, group)?
                     .into_iter()
                     .map(|action| (initiative, action)),
             );
@@ -1965,7 +1975,11 @@ impl EventState {
         }
         if let BattleCard::Action(id)=card {
             let actor_level=self.card_status(action.actor)?.level;
-            if let Some(selection)=wsn_content::skin_action_selection(*id,actor_level)?{
+            let mut selection = wsn_content::skin_action_selection(*id,actor_level)?;
+            if selection.is_none() && *id == 7 && self.wsn_files.is_some() && self.experimental_action_allowed(action.actor, *id) {
+                selection = Some(wsn_content::default_runaway_selection(actor_level)?);
+            }
+            if let Some(selection)=selection {
                 let Ok(targets)=self.card_targets(action.actor,&selection.effect,action.target) else{return Ok(None);};
                 let (_, deck)=self.fighter_mut(action.actor)?;
                 if *id != 0 {
@@ -2141,7 +2155,7 @@ impl CastState {
             .collect()
     }
 
-    fn draw(&mut self, enemy: bool) {
+    fn draw(&mut self, enemy: bool, experimental: bool, allowed: [bool; 9]) {
         let items: Vec<_> = self
             .items
             .iter()
@@ -2150,15 +2164,15 @@ impl CastState {
             .collect();
         if self.deck.talon.is_empty() && self.deck.hand.is_empty() {
             self.deck
-                .prepare(self.status.level, &items, self.deck_skills(), enemy);
+                .prepare(&self.status, &items, self.deck_skills(), enemy, DrawPolicy::for_status(&self.status, allowed, experimental));
         } else {
             self.deck.sync_skills(
                 self.skill_cards.iter().enumerate().map(|(slot, card)| {
                     (slot, card.selection.name.as_str(), card.uses.unwrap_or(0))
                 }),
             );
-            if !enemy && crate::material::skin_definition_revision().is_some() { self.deck.remove_runaway(); }
-            self.deck.draw(self.status.level, &items);
+            if !enemy && (crate::material::skin_definition_revision().is_some() || experimental) { self.deck.remove_runaway(); }
+            self.deck.draw_with_policy(self.status.level, &items, DrawPolicy::for_status(&self.status, allowed, experimental));
         }
     }
 }
@@ -2395,22 +2409,35 @@ impl BattleDeck {
         }
     }
 
-    fn prepare(&mut self, level: u8, items: &[BattleCard], skills: Vec<BattleCard>, enemy: bool) {
+    fn prepare(&mut self, status: &MemberStatus, items: &[BattleCard], skills: Vec<BattleCard>, enemy: bool, policy: Option<DrawPolicy>) {
         // SkinBase action-card distribution. Exchange is always available in the hand.
         self.talon = skills;
         for (index, count) in [40, 15, 5, 10, 15, 15, 5].into_iter().enumerate() {
             let id=(index+1) as i8;
-            if id == 7 && !enemy && crate::material::skin_definition_revision().is_some() { continue; }
+            if id == 7 && !enemy && crate::material::skin_definition_revision().is_some() || policy.is_some_and(|policy| !policy.allows(id)) { continue; }
             let count=crate::material::skin_action(id).map_or(count,|card|card.copies);
             self.talon.extend(std::iter::repeat_n(BattleCard::Action(id),count));
         }
-        self.draw(level, items);
+        self.draw_with_policy(status.level, items, policy);
     }
 
     fn remove_runaway(&mut self) {
         self.hand.retain(|card| !matches!(card, BattleCard::Action(7)));
         self.talon.retain(|card| !matches!(card, BattleCard::Action(7)));
         self.next_cards.retain(|draw| !matches!(draw, NextDraw::Action(7)));
+    }
+
+    fn take_reboot_draw(&mut self, draw: NextDraw, policy: DrawPolicy) -> Option<BattleCard> {
+        match draw {
+            NextDraw::Skill => self.talon.iter().position(|card| matches!(card, BattleCard::Skill { .. }))
+                .map(|index| self.talon.remove(index)),
+            NextDraw::Action(id) if !policy.allows(id) => None,
+            NextDraw::Action(id) => {
+                let card = BattleCard::Action(id);
+                if let Some(index) = self.talon.iter().position(|entry| *entry == card) { self.talon.remove(index); }
+                Some(card)
+            }
+        }
     }
 
     fn shuffle(&mut self) {
@@ -2420,7 +2447,17 @@ impl BattleDeck {
         }
     }
 
+    #[cfg(test)]
     fn draw(&mut self, level: u8, items: &[BattleCard]) {
+        self.draw_with_policy(level, items, None);
+    }
+
+    fn draw_with_policy(&mut self, level: u8, items: &[BattleCard], policy: Option<DrawPolicy>) {
+        if let Some(policy) = policy {
+            let allowed = |card: &BattleCard| !matches!(card, BattleCard::Action(id) if !policy.allows(*id));
+            self.hand.retain(allowed);
+            self.talon.retain(allowed);
+        }
         if self.discard_hand || self.hand.is_empty() {
             self.talon.extend(
                 self.hand.drain(..).filter(|card| {
@@ -2428,14 +2465,27 @@ impl BattleDeck {
                 }),
             );
             self.shuffle();
-            self.hand.push(BattleCard::Action(0));
+            if policy.is_none_or(|policy| policy.allows(0)) { self.hand.push(BattleCard::Action(0)); }
             self.hand.extend_from_slice(items);
             self.discard_hand = false;
         }
         let max = (usize::from(level).div_ceil(2) + 4).clamp(5, 12);
-        self.hand.truncate(max);
+        if policy.is_some() && self.hand.len() > max {
+            self.talon.extend(self.hand.split_off(max).into_iter().filter(|card|
+                matches!(card, BattleCard::Action(1..) | BattleCard::Skill { .. })));
+        } else { self.hand.truncate(max); }
         while self.hand.len() < max && !self.talon.is_empty() {
-            let next = match self.next_cards.pop_front() {
+            let reserved = self.next_cards.pop_front();
+            if let Some(policy) = policy {
+                // Explicit Deal* motions outrank mental-state draws. If an
+                // unavailable skill/action was reserved, fall back to the mind.
+                let next = reserved.and_then(|draw| self.take_reboot_draw(draw, policy))
+                    .or_else(|| policy.next(self).and_then(|draw| self.take_reboot_draw(draw, policy)))
+                    .unwrap_or_else(|| self.talon.pop().unwrap());
+                self.hand.push(next);
+                continue;
+            }
+            let next = match reserved {
                 Some(NextDraw::Action(id)) => {
                     let card = BattleCard::Action(id);
                     if let Some(index) = self.talon.iter().position(|entry| *entry == card) {
@@ -2460,7 +2510,59 @@ impl BattleDeck {
     }
 }
 
+const PLAYER_AUTO_ACTIONS: [bool; 9] = [true, true, true, true, true, true, true, true, false];
+
+#[derive(Clone, Copy)]
+struct DrawPolicy {
+    mentality: Option<Mentality>,
+    actions: [bool; 9],
+}
+
+impl DrawPolicy {
+    fn for_status(status: &MemberStatus, actions: [bool; 9], experimental: bool) -> Option<Self> {
+        experimental.then(|| Self {
+            mentality: [Mentality::Panic, Mentality::Brave, Mentality::Overheat, Mentality::Confuse]
+                .into_iter().find(|&mind| status.matches_life_status(LifeStatus::Mentality(mind))),
+            actions,
+        })
+    }
+
+    fn allows(self, id: i8) -> bool {
+        (-1..=7).contains(&id) && self.actions[(id + 1) as usize]
+    }
+
+    fn random_action(self, ids: &[i8]) -> Option<NextDraw> {
+        let available: Vec<_> = ids.iter().copied().filter(|&id| self.allows(id)).collect();
+        (!available.is_empty()).then(|| NextDraw::Action(available[random_below(available.len() as u32) as usize]))
+    }
+
+    fn next(self, deck: &BattleDeck) -> Option<NextDraw> {
+        match self.mentality? {
+            Mentality::Panic => self.random_action(&[5, 6, 7]),
+            Mentality::Overheat => self.random_action(&[2]),
+            Mentality::Brave => {
+                let skills = deck.talon.iter().filter(|card| matches!(card, BattleCard::Skill { .. })).count();
+                if random_below(deck.talon.len() as u32) < skills as u32 { Some(NextDraw::Skill) }
+                else { self.random_action(&[1, 2, 3]) }
+            }
+            Mentality::Confuse if random_below(3) > 0 => self.random_action(&[-1]),
+            _ => None,
+        }
+    }
+}
+
 impl EventState {
+    fn experimental_actions(&self, actor: Selected) -> [bool; 9] {
+        match actor {
+            Selected::Enemy(id) => self.battle.as_ref().and_then(|battle| battle.enemies.get(id)).map_or(PLAYER_AUTO_ACTIONS, |enemy| enemy.auto_actions),
+            _ => PLAYER_AUTO_ACTIONS,
+        }
+    }
+
+    pub(super) fn experimental_action_allowed(&self, actor: Selected, id: i8) -> bool {
+        (-1..=7).contains(&id) && self.experimental_actions(actor)[(id + 1) as usize]
+    }
+
     fn prepare_battle_hands(&mut self) -> Result<(), String> {
         let battle = self.battle.clone().ok_or("no NEXT battle")?;
         for (slot, (deck, status)) in self.battle_decks.iter_mut().zip(&self.status).enumerate() {
@@ -2483,7 +2585,7 @@ impl EventState {
                     ));
                 }
             }
-            deck.prepare(status.level, &equipped_battle_items(member), skills, false);
+            deck.prepare(status, &equipped_battle_items(member), skills, false, DrawPolicy::for_status(status, PLAYER_AUTO_ACTIONS, self.wsn_files.is_some() && crate::reboot_auto_selection()));
             if !status.matches_life_status(LifeStatus::Active) {
                 deck.discard_hand = true;
             }
@@ -2495,7 +2597,7 @@ impl EventState {
                     if state.status.matches_life_status(LifeStatus::Active) {
                         state
                             .deck
-                            .prepare(state.status.level, &state.items, state.deck_skills(), true);
+                            .prepare(&state.status, &state.items, state.deck_skills(), true, DrawPolicy::for_status(&state.status, enemy.auto_actions, self.wsn_files.is_some() && crate::reboot_auto_selection()));
                     }
                 }
             }
@@ -2853,6 +2955,7 @@ mod tests {
             coupon_order: Vec::new(),
             status: MemberStatus::for_cast(1, 10, 10, 0),
             withdrawn: false,
+            auto_hold_pockets: Default::default(),
             deck: BattleDeck {
                 hand: cards.clone(),
                 ..BattleDeck::default()
