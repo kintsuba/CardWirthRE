@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Area>
+  <Property><Id>1</Id><Name>依頼の部屋</Name></Property>
+  <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents>
+    <Talk type="Message"><Text>依頼を引き受けますか？</Text><Contents>
+      <Start name="引き受けます"/>
+      <End name="断ります" complete="False"/>
+    </Contents></Talk>
+  </Contents></Event></Events>
+  <MenuCards><MenuCard><Property><Name>依頼を完了</Name><ImagePath>Material/marker.bmp</ImagePath></Property>
+    <Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><End complete="True"/></Contents></Event></Events>
+  </MenuCard></MenuCards>
+</Area>

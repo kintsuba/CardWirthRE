@@ -27,4 +27,5 @@ Base URL: https://kintsuba.github.io/CardWirthRE/
 - [API資料の全内容](llms-full.txt): コマンド早見表と通信仕様、互換性、Pyスキンの資料をまとめたテキスト。個別のページを取得できない場合や、全体を把握したい場合に使用。
 - [検索できるAPIリファレンス](api/): ブラウザ向けの表示。
 - [CardWirthRE](https://github.com/kintsuba/CardWirthRE): エンジンのソースコード。
+- [Node.jsのサンプルクライアント](https://github.com/kintsuba/CardWirthRE/blob/main/clients/jsonl-client.mjs): 外部ライブラリなしで受注・会話選択・帰宿を行う最小構成の実装例。
 - [IWA](https://github.com/kintsuba/IWA): Windowsクライアントの実装例。

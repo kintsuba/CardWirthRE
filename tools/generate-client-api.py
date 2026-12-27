@@ -30,6 +30,14 @@ def check_dispatch():
     declared = [r["command"] for r in ROWS]
     assert len(declared) == len(set(declared)) and set(declared) == found, (found-set(declared),set(declared)-found)
     assert all(r["stability"] in {"core","optional","experimental"} for r in ROWS)
+    # Keep the published hello example synchronized with the engine and manifest.
+    hello = RESPONSES["hello"][0]["result"]
+    assert set(hello["commands"]) == set(declared), "Stale hello commands example"
+    protocol = (ROOT / "src/protocol.rs").read_text(encoding="utf8")
+    capabilities = re.search(r'const CAPABILITIES:.*?=\s*&\[(.*?)\];', protocol, re.S)
+    assert capabilities, "CAPABILITIES not found"
+    assert set(hello["capabilities"]) == set(re.findall(r'"([a-z_]+)"', capabilities.group(1))), "Stale hello capabilities example"
+
 
 
 def collect_examples():
@@ -190,7 +198,7 @@ header{position:sticky;top:0;background:#1e2839;padding:1rem 1.5rem;z-index:2;di
 .layout{display:grid;grid-template-columns:17rem minmax(0,1fr);max-width:1500px;margin:auto}nav{position:sticky;top:4.5rem;max-height:calc(100vh - 5rem);overflow:auto;padding:1rem}nav a{display:block;padding:.25rem;font:14px monospace;text-decoration:none}main{min-width:0;padding:1.2rem;max-width:1050px}article{scroll-margin-top:7rem;background:var(--panel);padding:1.2rem;margin-bottom:1.1rem;border-radius:.6rem;border:1px solid #38465a}
 h2{font-size:1.2rem;margin:0;overflow-wrap:anywhere}h3{font-size:1rem}.badge{font-size:.75rem;border:1px solid;border-radius:.3rem;padding:.13rem .4rem}.core{color:#9fe1b0}.optional{color:#a9c8ff}.experimental{color:#f8cd8f}.quiet{color:var(--muted)}pre{overflow:auto;background:#111826;padding:.9rem;border-radius:.4rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem}pre.detail{font-family:inherit}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #3a485d}.sample{position:relative}.copy{float:right;margin:.5rem;cursor:pointer}details{margin:1rem 0}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}
 @media(max-width:760px){.layout{display:block}nav{position:static;max-height:16rem;border-bottom:1px solid #38465a}header{position:static}main{padding:.7rem}article{scroll-margin-top:1rem}}
-</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="コマンドの区分"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験的</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>CardWirthREはクライアントから子プロセスとして起動し、UTF-8のJSON Linesで通信します。HTTP APIではありません。まず <a href="#hello">hello</a> で対応する通信バージョンや機能を確認し、<a href="#inn_preflight">inn_preflight</a> で宿の保存形式を確認してください。<a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api-compatibility.md">互換性について</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md">詳しい通信仕様（GitHub）</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンド一覧（JSON）</a> · <a href="../llms.txt">AI向け llms.txt</a> · <a href="../llms-full.txt">API資料の全内容</a> · <a href="commands.md">コマンド早見表（Markdown）</a></p>
+</style></head><body><header><h1>CardWirthRE API v1</h1><input id="search" type="search" placeholder="コマンド・用語を検索" aria-label="API検索"><select id="stability" aria-label="コマンドの区分"><option value="">すべて</option><option value="core">必須</option><option value="optional">任意</option><option value="experimental">試験的</option></select><span id="count"></span></header><div class="layout"><nav aria-label="コマンド一覧">'''+''.join(nav)+'''</nav><main><p>CardWirthREはクライアントから子プロセスとして起動し、UTF-8のJSON Linesで通信します。HTTP APIではありません。まず <a href="#hello">hello</a> で対応する通信バージョンや機能を確認し、<a href="#inn_preflight">inn_preflight</a> で宿の保存形式を確認してください。<a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api-compatibility.md">互換性について</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md">詳しい通信仕様（GitHub）</a> · <a href="protocol-v1.schema.json">JSON Schema</a> · <a href="../client-api-manifest.json">コマンド一覧（JSON）</a> · <a href="../llms.txt">AI向け llms.txt</a> · <a href="../llms-full.txt">API資料の全内容</a> · <a href="commands.md">コマンド早見表（Markdown）</a> · <a href="https://github.com/kintsuba/CardWirthRE/blob/main/clients/jsonl-client.mjs">Node.jsサンプル</a></p>
 <p class="quiet">掲載している型と応答例は基本的なものです。コマンドの利用条件や試験的な機能、ゲームの進行に伴う応答の変化は、各項目の詳しい仕様を確認してください。</p>'''+''.join(cards)+'''</main></div>
 <script>
 const search=document.getElementById('search'), stability=document.getElementById('stability'), cards=[...document.querySelectorAll('article')], nav=[...document.querySelectorAll('[data-nav]')];
@@ -233,6 +241,7 @@ Base URL: {PUBLIC_URL}
 - [API資料の全内容](llms-full.txt): コマンド早見表と通信仕様、互換性、Pyスキンの資料をまとめたテキスト。個別のページを取得できない場合や、全体を把握したい場合に使用。
 - [検索できるAPIリファレンス](api/): ブラウザ向けの表示。
 - [CardWirthRE](https://github.com/kintsuba/CardWirthRE): エンジンのソースコード。
+- [Node.jsのサンプルクライアント](https://github.com/kintsuba/CardWirthRE/blob/main/clients/jsonl-client.mjs): 外部ライブラリなしで受注・会話選択・帰宿を行う最小構成の実装例。
 - [IWA](https://github.com/kintsuba/IWA): Windowsクライアントの実装例。
 """
 

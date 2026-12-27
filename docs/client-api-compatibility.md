@@ -34,6 +34,7 @@ IWAでは、未対応時に安全に操作を無効化できないコマンド�
 | 任意 | resume, discard_adventure, save_adventure, suspend | 中断データ。対応形式とセッション状態の確認が必要 |
 | 任意 | open_camp, close_camp, adventure_inventory, equip_skill, unequip_skill, use_skill, equip_item, unequip_item, use_item, finish_skill_moves | 冒険内のキャンプ・カード移動使用。対応形式と状態は個別 |
 | 任意 | inspect_scenario_import, import_scenario, inspect_inn_import, import_inn, export_py_inn, inspect_next_transfer_inn, export_next_transfer_inn | 外部ファイル検査・別保存先への入出力 |
+| 任意 | scenario_scan_begin, scenario_scan_poll, scenario_scan_cancel, scenario_documents, scenario_document, import_scenario_archive | 一覧の段階的な取得、添付文書の参照、検査済みの書庫のコピー |
 | 任意 | inspect_member, preview, numeric_snapshot | 表示・検証用、previewは宿を伴わない |
 | 試験的 | effect_booster_image, ack_effect_booster_frame, ack_capture, ack_wait | 開始時に指定した描画機能と組み合わせて使う。対応しない描画や待機機能は開始要求で有効にしない |
 | 試験的 | skin_list, inspect_skin_import, import_skin, inn_set_skin, inn_grow_adventurer, skin_system_open, skin_system_close, skin_system_cancel, skin_background | Pyスキンの操作。スキンの定義、宿や専用画面の状態によって利用条件が異なる |
@@ -44,8 +45,32 @@ IWAでは、未対応時に安全に操作を無効化できないコマンド�
 2. 既存のv1に接続時の確認処理を追加します。バージョンが一致しない場合や必要な機能が足りない場合は保存データを変更せずに操作を拒否します。
 3. 保存形式を別途確認します。互換性が不明な宿を開いて書き換えることはしません。
 4. 共通の仕様に基づいてJSON Schemaと公開リファレンスを作成し、実装や通信例と食い違っていないかを確認します。
-5. 別のプログラミング言語で作ったクライアントと新旧RE/IWAの組み合わせを検証します（別の作業項目）。
+5. 別のプログラミング言語で作ったクライアントと新旧RE/IWAの組み合わせを検証します。下記の独立クライアントと実機の組み合わせで確認しました。
 
 ## コマンド一覧のJSONファイル
 
 [client-api-manifest.json](client-api-manifest.json) には実装済みの全コマンドと安定性区分が記載されています。要求を送る前に未対応の機能を判定してください。
+
+## 独立クライアントと実機の組み合わせ検証（#8）
+
+Node.jsのサンプルはREの公開JSON Lines APIのみを使用します。`node --test tests/jsonl-client.test.mjs` で接続拒否、不正な応答、タイムアウト、EOF、機能交渉、更新要求を再送しないことを確認できます。実エンジンでのデモは別途、受注から帰宿までを検証します。
+
+2026-12-27、配布済みの旧版と現行ビルドを使い、同じ検証用シナリオで確認しました。新旧は下表に限った呼称です。
+
+| IWA | RE | 結果 |
+| --- | --- | --- |
+| 857fe42 | c0ef6bc | 受注・会話選択・帰宿・保存成功 |
+| 857fe42 | 51754d1 | 同上 |
+| b572ab3 | c0ef6bc | 同上 |
+| b572ab3 | 51754d1 | 同上 |
+| b572ab3 | fd70d4f (hello未対応) | 接続拒否、宿は不変 |
+| b572ab3 / 857fe42 | c0ef6bc（対応外の中断データv8） | それぞれ宿の利用を拒否、ファイルは不変 |
+| 3bdf4d3 (hello導入前) | 51754d1 | 旧版と互換のある検証用宿で受注・会話選択・帰宿・保存成功 |
+
+IWA側の再現用テストは、IWAリポジトリで次のように実行します（各パスは使用するビルドの場所に置き換えてください）。
+
+```powershell
+python -X utf8 tests/Test-EngineCompatibility.py "C:\new\App" "C:\old\App" "C:\legacy\App\cardwirth-engine.exe" --legacy-iwa "C:\legacy\App"
+```
+
+実際に各クライアントを起動し、テスト専用宿のファイルの変更有無を検証します。IWAとREの差し替えは再起動時に行います。すべてのシナリオや過去のバージョンに対する互換性を保証するものではありません。hello導入前のIWAは事前確認機能を持たないため、対応外の新しい保存データでは使用しないでください。
