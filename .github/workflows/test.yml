@@ -23,10 +23,9 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
         run: python tests/run.py
       - name: Independent Node.js client tests
-        run: |
-          node --version
-          node --test tests/jsonl-client.test.mjs
-          node clients/jsonl-client.mjs --demo target/debug/cardwirth-engine.exe
+        run: node --test tests/jsonl-client.test.mjs
+      - name: Independent Node.js client demo
+        run: node clients/jsonl-client.mjs --demo target/debug/cardwirth-engine.exe
       - name: Check Windows dependency notices
         env:
           RUSTUP_TOOLCHAIN: stable
