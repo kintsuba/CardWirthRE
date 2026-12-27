@@ -1488,6 +1488,10 @@ impl Session {
 }
 
 impl AreaBattlePause {
+    pub(crate) fn has_runtime_charge(&self) -> bool {
+        self.activation.as_ref().is_some_and(card_play::SavedActivation::has_runtime_charge)
+    }
+
     pub(crate) fn has_presentation(&self) -> bool {
         self.pending.as_ref().is_some_and(SavedPending::has_presentation)
     }

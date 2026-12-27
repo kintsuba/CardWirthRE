@@ -175,6 +175,37 @@ def verify():
     assert decide(actor,[([target],exchange),([target],weak),([target],strong)])[1] is strong
     print("Reboot deck/selection: limit 3 minus hand 1 = 2; fixed dice, ties and exchange")
 
+    # Reboot's target bonuses are not only an aptitude roll. Confirm the
+    # actual life thresholds, already-planned healing and all-range behavior.
+    get_bonus=method("character.py","Character","get_targetingbonus")
+    choose_targets=method("character.py","Character","_get_targetingbonus_and_targets")
+    cw.sprite.card.CWPyCard=Character
+    battle.priorityacts=[]
+    battle.priorityacts_beast=[]
+    injured=PlayerCard("injured")
+    critical=PlayerCard("critical")
+    injured.get_lifeper=lambda:60
+    critical.get_lifeper=lambda:10
+    for c in (injured,critical):
+        c.is_effective=lambda header,motion: True
+        c.get_targetingbonus=lambda motion,beast=False,c=c:get_bonus(c,motion,beast)
+    assert get_bonus(injured,"Heal")==-1 and get_bonus(critical,"Heal")==7
+    assert get_bonus(injured,"Runaway")==3 and get_bonus(critical,"Runaway")==11
+    heal=Header("SkillCard",3)
+    heal.allrange=False
+    chooser=NS(_get_motions=lambda header:[{"type":"Heal"}],
+               _is_bonusedmtype=lambda name:name in ("Heal","Runaway"))
+    assert choose_targets(chooser,heal,[injured,critical])==(7,[critical])
+    heal.allrange=True
+    assert choose_targets(chooser,heal,[injured,critical])==(7,[injured,critical])
+    heal.allrange=False
+    battle.priorityacts=[("Heal",[critical],None),("Heal",[critical],None)]
+    assert get_bonus(critical,"Heal")==-2
+    assert choose_targets(chooser,heal,[injured,critical])==(-1,[injured])
+    assert choose_targets(chooser,heal,[injured,critical],beast=True)==(7,[critical])
+    battle.priorityacts=[]
+    print("Reboot target bonuses: critical healing, area preservation, duplicate plans, separate summon plans")
+
     # When actor A's attack kills enemy A, the next actor's scheduled
     # target stays A; check_enabledtarget removes it before target ignition.
     enabled=method("effectmotion.py","Effect","check_enabledtarget")

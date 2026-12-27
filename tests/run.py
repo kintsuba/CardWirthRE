@@ -34,6 +34,7 @@ SUITES = (
     "next_opening",
     "next_combat_cards",
     "card_battle_compatibility",
+    "runtime_card_consumption",
     "card_visual_cues",
     "next_empty_effect",
     "scenario_catalog",

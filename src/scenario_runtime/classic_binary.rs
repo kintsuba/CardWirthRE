@@ -652,6 +652,7 @@ pub(super) fn read_card_with_budget(
         visual,
     };
     Ok(CombatCard {
+        identity: Rc::new(()),
         authored_by,
         description,
         selection: CardSelection {

@@ -1397,7 +1397,10 @@ impl EventState {
         // An active card can still be referenced by the running event, but its
         // physical pocket position is no longer valid.
         if let Some(active) = &mut self.card_activation {
-            if let Some(in_use) = &mut active.in_use_card {
+            if active.runtime_charge.is_some() {
+                active.runtime_pocket_removed(owner, expected, index,
+                    expected != Kind::Beast || self.battle.is_none());
+            } else if let Some(in_use) = &mut active.in_use_card {
                 if (expected == Kind::Beast || !matches!(owner, Selected::Party(_)))
                     && in_use.owner == Some(owner) && in_use.kind == expected
                     && in_use.source.as_ref() == card.source.as_ref() {
@@ -1445,6 +1448,9 @@ impl EventState {
                 if let Some(beasts) = self.party_beasts.get_mut(&slot) {
                     for index in remove(beasts, &mut remaining) {
                         rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot), wsn_keycode::Kind::Beast, index, false);
+                        if let Some(active) = &mut self.card_activation {
+                            active.runtime_pocket_removed(Selected::Party(slot), wsn_keycode::Kind::Beast, index, false);
+                        }
                     }
                 }
             }
@@ -1452,6 +1458,9 @@ impl EventState {
             if let Some(beasts) = self.party_beasts.get_mut(&slot) {
                 for index in remove(beasts, &mut remaining) {
                     rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot), wsn_keycode::Kind::Beast, index, false);
+                    if let Some(active) = &mut self.card_activation {
+                        active.runtime_pocket_removed(Selected::Party(slot), wsn_keycode::Kind::Beast, index, false);
+                    }
                 }
             }
         }
@@ -1468,6 +1477,9 @@ impl EventState {
             let positions = remove(&mut self.cast_state(target)?.beasts, &mut remaining);
             for index in positions {
                 rebase_selected_pocket(&mut self.wsn_selected_card, target, wsn_keycode::Kind::Beast, index, false);
+                if let Some(active) = &mut self.card_activation {
+                    active.runtime_pocket_removed(target, wsn_keycode::Kind::Beast, index, false);
+                }
             }
             if remaining == Some(0) {
                 break;
@@ -1478,6 +1490,9 @@ impl EventState {
                 for (index, card) in beasts.iter().enumerate().rev() {
                     if card.exhausted_beast() {
                         rebase_selected_pocket(&mut self.wsn_selected_card, Selected::Party(slot), wsn_keycode::Kind::Beast, index, true);
+                        if let Some(active) = &mut self.card_activation {
+                            active.runtime_pocket_removed(Selected::Party(slot), wsn_keycode::Kind::Beast, index, true);
+                        }
                     }
                 }
                 beasts.retain(|card| !card.exhausted_beast());
@@ -1593,6 +1608,9 @@ impl EventState {
                 };
                 for slot in matches.into_iter().rev() {
                     rebase_selected_pocket(&mut self.wsn_selected_card, target, wsn_keycode::Kind::Item, slot, true);
+                    if let Some(active) = &mut self.card_activation {
+                        active.runtime_pocket_removed(target, wsn_keycode::Kind::Item, slot, true);
+                    }
                     self.battle_round.remove_cast_pocket_card(
                         cast,
                         target,
@@ -2206,6 +2224,9 @@ impl EventState {
             remaining -= positions.len();
             for index in positions.into_iter().rev() {
                 rebase_selected_pocket(&mut self.wsn_selected_card, target, wsn_keycode::Kind::Skill, index, true);
+                if let Some(active) = &mut self.card_activation {
+                    active.runtime_pocket_removed(target, wsn_keycode::Kind::Skill, index, true);
+                }
                 self.battle_round.remove_cast_pocket_card(
                     cast,
                     target,

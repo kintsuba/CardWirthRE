@@ -20,6 +20,7 @@ const CAPTURE_VERSION: u32 = 3;
 const ORDERED_CAPTURE_VERSION: u32 = 4;
 const EFFECT_CONTINUATION_VERSION: u32 = 5;
 const PRESENTATION_VERSION: u32 = 6;
+const RUNTIME_CHARGE_VERSION: u32 = 7;
 
 #[derive(Deserialize, Serialize)]
 struct SkillUses {
@@ -177,7 +178,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
             "classic"
         }
         .into(),
-        version: if presentation || captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences) {
+        version: if battle.as_ref().is_some_and(AreaBattlePause::has_runtime_charge) {
+            RUNTIME_CHARGE_VERSION
+        } else if presentation || captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences) {
             PRESENTATION_VERSION
         } else if effect_continuation {
             EFFECT_CONTINUATION_VERSION
@@ -256,7 +259,7 @@ fn validate_version(value: &Value) -> Result<(), String> {
     let format = format(value);
     let version = value["version"].as_u64();
     if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION) || v == u64::from(PRESENTATION_VERSION))
-        && !(format == Format::Wsn && matches!(version, Some(v) if v == u64::from(LEGACY_WSN_VERSION) || v == u64::from(EFFECT_CONTINUATION_VERSION)))
+        && !(format == Format::Wsn && matches!(version, Some(v) if v == u64::from(LEGACY_WSN_VERSION) || v == u64::from(EFFECT_CONTINUATION_VERSION) || v == u64::from(RUNTIME_CHARGE_VERSION)))
     {
         return Err("unsupported area checkpoint version".into());
     }
@@ -269,8 +272,11 @@ fn validate_effect_version(saved: &Checkpoint) -> Result<(), String> {
     let presentation = saved.conversation.as_ref().is_some_and(event::ConversationPause::is_capture)
         || saved.battle.as_ref().is_some_and(AreaBattlePause::has_presentation);
     let new_format = presentation || saved.captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences);
-    if new_format != (saved.version == PRESENTATION_VERSION)
-        || (!new_format && has_effects != (saved.version == EFFECT_CONTINUATION_VERSION))
+    let runtime_charge = saved.battle.as_ref().is_some_and(AreaBattlePause::has_runtime_charge);
+    let runtime_version = saved.version == RUNTIME_CHARGE_VERSION;
+    if runtime_charge != runtime_version
+        || (!runtime_version && (new_format != (saved.version == PRESENTATION_VERSION)
+            || (!new_format && has_effects != (saved.version == EFFECT_CONTINUATION_VERSION))))
         || (outer && !has_effects)
         || (saved.battle.is_some() && saved.conversation.is_some() && !outer)
     {
@@ -305,7 +311,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool, checkpoint_playback
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the checkpoint".into());
     }
-    if !matches!(saved.version, EFFECT_CONTINUATION_VERSION | PRESENTATION_VERSION)
+    if !matches!(saved.version, EFFECT_CONTINUATION_VERSION | PRESENTATION_VERSION | RUNTIME_CHARGE_VERSION)
         && (matches!(saved.version, CAPTURE_VERSION | ORDERED_CAPTURE_VERSION)
             != saved.captures.is_some()
             || (saved.version == ORDERED_CAPTURE_VERSION)

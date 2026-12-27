@@ -150,6 +150,7 @@ pub(super) fn read_next_cast_card(
         _ => return Err("unsupported NEXT cast card kind".into()),
     };
     Ok(CombatCard {
+        identity: Rc::new(()),
         authored_by,
         description,
         selection: CardSelection {
@@ -608,6 +609,7 @@ pub(super) fn read_beast_record(
     Ok((
         id,
         CombatCard {
+            identity: Rc::new(()),
             authored_by: None,
             description,
             selection: CardSelection {

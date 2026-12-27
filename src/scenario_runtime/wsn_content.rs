@@ -466,6 +466,7 @@ pub(super) fn read_card(
         self_heal: None,
     };
     Ok(CombatCard {
+        identity: Rc::new(()),
         authored_by: None,
         selection: CardSelection {
             materials: None,

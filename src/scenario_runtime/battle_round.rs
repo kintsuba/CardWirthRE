@@ -1837,10 +1837,17 @@ impl EventState {
             else {
                 return Ok(None);
             };
-            self.beasts_mut(action.actor)?[index].spend();
-            return self
-                .begin_card(action.actor, selection, targets, log, None, Some(card))
-                .map(Some);
+            // Py consumes the card after its event, including EffectBreak's
+            // consumecard attribute. Keep native-format prepayment unchanged.
+            let deferred = self.wsn_files.is_some();
+            let stored = &mut self.beasts_mut(action.actor)?[index];
+            let charge = deferred.then(|| card_play::RuntimeCharge::new(card_play::RuntimePocket::Beast, stored));
+            if !deferred {
+                stored.spend();
+            }
+            let roots = self.begin_card(action.actor, selection, targets, log, None, Some(card))?;
+            self.card_activation.as_mut().unwrap().runtime_charge = charge;
+            return Ok(Some(roots));
         }
         if let Selected::Party(slot) = action.actor {
             let slot = usize::from(slot);
@@ -1882,18 +1889,26 @@ impl EventState {
                 else {
                     return Ok(None);
                 };
+                let deferred = self.wsn_files.is_some();
                 let cast = self.cast_state(action.actor)?;
                 let stored = match card {
                     BattleCard::Item { slot, .. } => &mut cast.item_cards[*slot as usize],
                     BattleCard::Skill { slot, .. } => &mut cast.skill_cards[*slot as usize],
                     _ => unreachable!(),
                 };
-                stored.spend();
+                let pocket = if matches!(card, BattleCard::Skill { .. }) {
+                    card_play::RuntimePocket::Skill
+                } else { card_play::RuntimePocket::Item };
+                let charge = deferred.then(|| card_play::RuntimeCharge::new(pocket, stored));
+                if !deferred {
+                    stored.spend();
+                }
                 if matches!(card, BattleCard::Skill { .. }) || stored.uses == Some(0) {
                     cast.deck.hand.remove(action.index);
                 }
                 let roots =
                     self.begin_card(action.actor, selection, targets, log, None, Some(card))?;
+                self.card_activation.as_mut().unwrap().runtime_charge = charge;
                 return Ok(Some(roots));
             }
         } else if let Selected::Party(slot) = action.actor {
@@ -2001,7 +2016,7 @@ impl EventState {
         Ok(None)
     }
 
-    fn beasts_mut(&mut self, actor: Selected) -> Result<&mut Vec<CombatCard>, String> {
+    pub(super) fn beasts_mut(&mut self, actor: Selected) -> Result<&mut Vec<CombatCard>, String> {
         Ok(match actor {
             Selected::Party(slot) => self.party_beasts.entry(slot).or_default(),
             Selected::Enemy(_) | Selected::Companion(_) => &mut self.cast_state(actor)?.beasts,
@@ -2795,6 +2810,7 @@ mod tests {
             items: cards.clone(),
             item_cards: ["木札", "傷薬"]
                 .map(|name| CombatCard {
+                    identity: Rc::new(()),
                     authored_by: None,
                     selection: CardSelection {
                         materials: None,

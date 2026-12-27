@@ -117,6 +117,7 @@ fn collect_card_materials(effect: &CardEffect, events: &[Roots], capture: &mut i
 
 #[derive(Clone)]
 pub(crate) struct CombatCard {
+    pub(super) identity: Rc<()>,
     pub(super) selection: CardSelection,
     pub(super) description: String,
     pub(super) uses: Option<u32>,
@@ -149,6 +150,7 @@ impl CombatCard {
 
     pub(super) fn new_instance(&self) -> Self {
         let mut card = self.clone();
+        card.identity = Rc::new(());
         if let Some(local) = card
             .selection
             .wsn
@@ -221,6 +223,40 @@ impl CombatCard {
     }
 }
 
+// A runtime card can disappear or change pocket position while its event is
+// running. A pending charge follows the instance, not its name or old index.
+// Only the current pocket position is serialized; legacy saves have already paid.
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+pub(super) enum RuntimePocket {
+    Item,
+    Skill,
+    Beast,
+}
+
+#[derive(Clone)]
+pub(super) struct RuntimeCharge {
+    pocket: RuntimePocket,
+    identity: Rc<()>,
+}
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+struct SavedRuntimeCharge {
+    pocket: RuntimePocket,
+    index: usize,
+}
+
+impl RuntimeCharge {
+    pub(super) fn new(pocket: RuntimePocket, stored: &CombatCard) -> Self {
+        Self { pocket, identity: stored.identity.clone() }
+    }
+
+    fn position(&self, state: &EventState, actor: Selected) -> Option<SavedRuntimeCharge> {
+        let index = state.runtime_pocket(actor, self.pocket)?.iter().position(|card|
+            Rc::ptr_eq(&card.identity, &self.identity) && card.uses != Some(0))?;
+        Some(SavedRuntimeCharge { pocket: self.pocket, index })
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct CardActivation {
     pub(super) in_use_card: Option<WsnSelectedCard>,
@@ -242,6 +278,7 @@ pub(super) struct CardActivation {
     healed: u32,
     damage: u32,
     charge: Option<(usize, usize, bool)>,
+    pub(super) runtime_charge: Option<RuntimeCharge>,
     pub(super) wsn_scope: Option<WsnCardScope>,
     pub(super) foreign_wsn: bool,
     pub(super) next_source: Option<CheckpointCard>,
@@ -376,6 +413,8 @@ pub(super) struct SavedActivation {
     damage: u32,
     charge: Option<(usize, usize, bool)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime_charge: Option<SavedRuntimeCharge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     wsn_local: Option<crate::wsn_variables::SavedValues>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wsn_beast_slot: Option<usize>,
@@ -384,6 +423,10 @@ pub(super) struct SavedActivation {
 }
 
 impl SavedActivation {
+    pub(super) fn has_runtime_charge(&self) -> bool {
+        self.runtime_charge.is_some()
+    }
+
     pub(super) fn capture(state: &EventState, card: &CardActivation) -> Result<Self, String> {
         let source = card
             .next_source
@@ -399,13 +442,29 @@ impl SavedActivation {
                 state.party_beasts.get(&slot).and_then(|beasts| {
                     beasts
                         .iter()
-                        .position(|candidate| same_local_card(candidate, local))
+                        .position(|candidate| !candidate.exhausted_beast() && same_local_card(candidate, local))
                 })
             } else {
                 None
             };
+        let runtime_charge = card.runtime_charge.as_ref().and_then(|charge| charge.position(state, card.actor));
+        let mut in_use_card = card.in_use_card.clone();
+        if card.runtime_charge.is_some() {
+            if let Some(used) = &mut in_use_card {
+                used.source = runtime_charge.map(|position| {
+                    let slot = position.index as u32;
+                    let name = used.name.as_str().into();
+                    match position.pocket {
+                        RuntimePocket::Item => BattleCard::Item { slot, name },
+                        RuntimePocket::Skill => BattleCard::Skill { slot, name },
+                        RuntimePocket::Beast => BattleCard::Beast { slot, name },
+                    }
+                });
+            }
+        }
         if local.is_some() && card.charge.is_none() && wsn_beast_slot.is_none()
-            && !card.in_use_card.as_ref().is_some_and(|card| card.source.is_none()) {
+            && card.runtime_charge.is_none()
+            && !in_use_card.as_ref().is_some_and(|card| card.source.is_none()) {
             return Err("cannot restore this card-local variable owner".into());
         }
         let field = match card.field {
@@ -417,7 +476,7 @@ impl SavedActivation {
         };
         Ok(Self {
             source,
-            in_use_card: card.in_use_card.clone(),
+            in_use_card,
             materials: card.materials.clone(),
             actor: card.actor,
             targets: card.targets.clone(),
@@ -435,6 +494,7 @@ impl SavedActivation {
             healed: card.healed,
             damage: card.damage,
             charge: card.charge,
+            runtime_charge,
             wsn_local: local.map(crate::wsn_variables::Local::values),
             wsn_beast_slot,
             foreign_wsn: card.foreign_wsn,
@@ -523,11 +583,41 @@ impl SavedActivation {
             bind_effect_materials(&mut effect, materials);
         }
         effect.check_supported()?;
+        let runtime_card = if let Some(position) = self.runtime_charge {
+            if state.wsn_files.is_none() {
+                return Err("runtime charge requires a WSN battle".into());
+            }
+            let stored = state.runtime_pocket(self.actor, position.pocket)
+                .and_then(|cards| cards.get(position.index))
+                .filter(|card| card.uses != Some(0))
+                .ok_or("invalid active runtime card pocket")?;
+            let kind = match position.pocket {
+                RuntimePocket::Item => wsn_keycode::Kind::Item,
+                RuntimePocket::Skill => wsn_keycode::Kind::Skill,
+                RuntimePocket::Beast => wsn_keycode::Kind::Beast,
+            };
+            if self.charge.is_some() || !self.in_use_card.as_ref().is_some_and(|card|
+                card.owner == Some(self.actor) && card.kind == kind && card.name == stored.selection.name) {
+                return Err("invalid active runtime card identity".into());
+            }
+            Some((position.pocket, stored))
+        } else { None };
+        let runtime_charge = runtime_card.map(|(pocket, stored)| RuntimeCharge::new(pocket, stored));
+        // resume_card closes the card-local scope before the first global or
+        // target ignition. A subsequent checkpoint may still have a pending
+        // charge, but must not reopen or demand those already saved variables.
+        if self.global_checked && self.wsn_local.is_none() {
+            scope = None;
+        }
         let local = scope.as_mut().and_then(|scope| scope.local.as_mut());
         match (local, self.wsn_local) {
             (Some(local), Some(values)) => {
                 local.apply(&values);
-                if let Some(index) = self.wsn_beast_slot {
+                if let Some((_, stored)) = runtime_card {
+                    let bound = stored.selection.wsn.as_ref().and_then(|scope| scope.local.as_ref())
+                        .ok_or("missing active runtime card local variables")?;
+                    local.identity = bound.identity.clone();
+                } else if let Some(index) = self.wsn_beast_slot {
                     let Selected::Party(slot) = self.actor else {
                         return Err("invalid active WSN beast owner".into());
                     };
@@ -566,6 +656,7 @@ impl SavedActivation {
             healed: self.healed,
             damage: self.damage,
             charge: self.charge,
+            runtime_charge,
             wsn_scope: scope,
             foreign_wsn: self.foreign_wsn,
             next_source: Some(self.source),
@@ -610,6 +701,26 @@ impl CardActivation {
 
     pub(super) fn charge_to(&mut self, slot: usize, index: usize, item: bool) {
         self.charge = Some((slot, index, item));
+    }
+
+    // Match the active header separately from the pending charge. The event
+    // may keep referring to its original card even after it has been lost.
+    pub(super) fn runtime_pocket_removed(
+        &mut self, owner: Selected, kind: wsn_keycode::Kind, index: usize, compact: bool,
+    ) {
+        if self.runtime_charge.is_none() { return; }
+        let Some(card) = self.in_use_card.as_mut() else { return; };
+        if card.owner != Some(owner) || card.kind != kind { return; }
+        let slot = match card.source.as_mut() {
+            Some(BattleCard::Item { slot, .. } | BattleCard::Skill { slot, .. } |
+                BattleCard::Beast { slot, .. }) => slot,
+            _ => return,
+        };
+        if *slot as usize == index {
+            card.source = None;
+        } else if compact && *slot as usize > index {
+            *slot -= 1;
+        }
     }
 
     pub(super) fn pocket_card_removed(
@@ -960,6 +1071,7 @@ impl EventState {
             healed: 0,
             damage: 0,
             charge: None,
+            runtime_charge: None,
             next_source,
             next_roots,
         });
@@ -1175,6 +1287,7 @@ impl EventState {
                         if card.actor == target {
                             self.charge_card(&card, true)?;
                             card.charge = None;
+                            card.runtime_charge = None;
                         }
                         if !self.status[usize::from(slot)].vanish_pending {
                             recover_vanished_items(&mut self.inn_state.party, usize::from(slot))?;
@@ -1272,6 +1385,7 @@ impl EventState {
                 self.finish_card_variables(&mut card);
                 self.charge_card(&card, true)?;
                 card.charge = None;
+                card.runtime_charge = None;
             }
             card.fighter_left(fighter);
             self.card_activation = Some(card);
@@ -1334,7 +1448,61 @@ impl EventState {
         }
     }
 
+    fn runtime_pocket(&self, actor: Selected, pocket: RuntimePocket) -> Option<&[CombatCard]> {
+        let cast = match actor {
+            Selected::Party(slot) => return match pocket {
+                RuntimePocket::Beast => self.party_beasts.get(&slot).map(Vec::as_slice),
+                _ => None,
+            },
+            Selected::Enemy(index) => self.enemy_states.get(&index)?,
+            Selected::Companion(id) => &self.classic_companions.get(id)?.state,
+        };
+        Some(match pocket {
+            RuntimePocket::Item => &cast.item_cards,
+            RuntimePocket::Skill => &cast.skill_cards,
+            RuntimePocket::Beast => &cast.beasts,
+        })
+    }
+
+    fn settle_runtime_charge(&mut self, card: &CardActivation, spend_skill: bool) -> Result<(), String> {
+        let Some(position) = card.runtime_charge.as_ref().and_then(|charge| charge.position(self, card.actor)) else {
+            return Ok(());
+        };
+        if matches!(position.pocket, RuntimePocket::Beast) {
+            if !card.skip_party_charge {
+                self.beasts_mut(card.actor)?[position.index].spend();
+            }
+            return Ok(());
+        }
+        let cast = self.cast_state(card.actor)?;
+        match position.pocket {
+            RuntimePocket::Item => {
+                if !card.skip_party_charge {
+                    let stored = &mut cast.item_cards[position.index];
+                    stored.spend();
+                    if stored.uses == Some(0) {
+                        cast.deck.hand.retain(|draw| !matches!(draw,
+                            BattleCard::Item { slot, .. } if *slot as usize == position.index));
+                    }
+                }
+            }
+            RuntimePocket::Skill => {
+                let stored = &mut cast.skill_cards[position.index];
+                if !card.skip_party_charge && spend_skill {
+                    stored.spend();
+                } else {
+                    cast.deck.return_unspent_skill(BattleCard::Skill {
+                        slot: position.index as u32, name: stored.selection.name.as_str().into(),
+                    });
+                }
+            }
+            RuntimePocket::Beast => unreachable!(),
+        }
+        Ok(())
+    }
+
     fn charge_card(&mut self, card: &CardActivation, spend_skill: bool) -> Result<(), String> {
+        self.settle_runtime_charge(card, spend_skill)?;
         if card.skip_party_charge {
             // A skill draw was removed at the beginning of a battle action.
             // Py returns the unspent draw to the bottom of the talon.
@@ -1412,6 +1580,7 @@ impl SkillDefinition {
     pub(super) fn cast_card(&self, data: std::sync::Arc<[u8]>, owner_level: u8) -> CombatCard {
         let uses = Some(u32::from(skill_use_limit(owner_level, self.level)));
         CombatCard {
+            identity: Rc::new(()),
             authored_by: None,
             selection: CardSelection {
                 materials: None,
