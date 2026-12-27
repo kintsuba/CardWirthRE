@@ -20,6 +20,7 @@ pub(super) struct WsnCardScope {
     pub(super) local: Option<crate::wsn_variables::Local>,
     pub(super) invocation: Option<Rc<[LifeStatus]>>,
     pub(super) remove_unconscious: bool,
+    pub(super) auto_hold: bool,
     pub(super) scaled_images: bool,
 }
 
@@ -892,7 +893,7 @@ impl EventState {
         Ok(targets)
     }
 
-    fn card_candidates(&mut self, actor: Selected, target: u8) -> Result<Vec<Selected>, String> {
+    pub(super) fn card_candidates(&mut self, actor: Selected, target: u8) -> Result<Vec<Selected>, String> {
         let same_side =
             |fighter| matches!(actor, Selected::Enemy(_)) == matches!(fighter, Selected::Enemy(_));
         let in_scope = |fighter| match target {

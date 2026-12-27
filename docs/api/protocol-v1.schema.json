@@ -25,6 +25,12 @@
         "command": {
           "const": "accept_defeat"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -59,6 +65,12 @@
         },
         "command": {
           "const": "ack_capture"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "capture_id": {
           "type": "integer",
@@ -110,6 +122,12 @@
         "command": {
           "const": "ack_effect_booster_frame"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "effect_booster_clicked": {
           "type": "boolean"
         },
@@ -149,6 +167,12 @@
         "command": {
           "const": "ack_wait"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -184,6 +208,12 @@
         "command": {
           "const": "adventure_inventory"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -215,6 +245,12 @@
         },
         "command": {
           "const": "choose"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "id": {
           "type": "integer",
@@ -252,6 +288,12 @@
         "command": {
           "const": "click"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "id": {
           "type": "integer",
           "minimum": 0
@@ -287,6 +329,12 @@
         "command": {
           "const": "close_camp"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -319,6 +367,12 @@
         },
         "command": {
           "const": "discard_adventure"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "edit_id": {
           "type": "string"
@@ -361,6 +415,12 @@
         "command": {
           "const": "effect_booster_image"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "mask": {
           "type": "boolean"
         },
@@ -399,6 +459,12 @@
         },
         "command": {
           "const": "equip_item"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "backpack_index": {
           "type": "integer",
@@ -441,6 +507,12 @@
         "command": {
           "const": "equip_skill"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "backpack_index": {
           "type": "integer",
           "minimum": 0
@@ -480,6 +552,12 @@
         "command": {
           "const": "escape_battle"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -513,6 +591,12 @@
         },
         "command": {
           "const": "export_next_transfer_inn"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "allow_py_omissions": {
           "type": "boolean"
@@ -560,6 +644,12 @@
         "command": {
           "const": "export_py_inn"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "destination_path": {
           "type": "string"
         },
@@ -603,6 +693,12 @@
         "command": {
           "const": "finish_skill_moves"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -633,6 +729,12 @@
         },
         "command": {
           "const": "hello"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "client_capabilities": {
           "type": "array",
@@ -728,6 +830,12 @@
         "command": {
           "const": "import_inn"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "allow_partial": {
           "type": "boolean"
         },
@@ -774,6 +882,12 @@
         "command": {
           "const": "import_scenario"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "destination_directory": {
           "type": "string"
         },
@@ -817,6 +931,12 @@
         },
         "command": {
           "const": "import_scenario_archive"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "archive_source_revision": {
           "type": "string"
@@ -863,6 +983,12 @@
         "command": {
           "const": "import_skin"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -902,6 +1028,12 @@
         },
         "command": {
           "const": "inn_add_member"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "edit_id": {
           "type": "string"
@@ -947,6 +1079,12 @@
         "command": {
           "const": "inn_album"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -985,6 +1123,12 @@
         },
         "command": {
           "const": "inn_create"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "initial_shared_money": {
           "type": "integer",
@@ -1052,6 +1196,12 @@
         "command": {
           "const": "inn_delete"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "inn_path": {
           "type": "string"
         },
@@ -1094,6 +1244,12 @@
         },
         "command": {
           "const": "inn_dismiss_adventurer"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "edit_id": {
           "type": "string"
@@ -1141,6 +1297,12 @@
         "command": {
           "const": "inn_dissolve_party"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1184,6 +1346,12 @@
         },
         "command": {
           "const": "inn_duplicate"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "destination": {
           "type": "string"
@@ -1231,6 +1399,12 @@
         "command": {
           "const": "inn_edit_begin"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1273,6 +1447,12 @@
         },
         "command": {
           "const": "inn_edit_commit"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "edit_id": {
           "type": "string"
@@ -1317,6 +1497,12 @@
         "command": {
           "const": "inn_edit_discard"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1359,6 +1545,12 @@
         "command": {
           "const": "inn_edit_status"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1398,6 +1590,12 @@
         },
         "command": {
           "const": "inn_enlist_adventurer"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "adventurer_id": {
           "type": "integer",
@@ -1443,6 +1641,12 @@
         },
         "command": {
           "const": "inn_get"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "edit_id": {
           "type": "string"
@@ -1504,6 +1708,12 @@
         "command": {
           "const": "inn_grow_adventurer"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "adventurer_id": {
           "type": "integer",
           "minimum": 0
@@ -1551,6 +1761,12 @@
         },
         "command": {
           "const": "inn_inspect_member"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "adventurer_id": {
           "type": "integer",
@@ -1610,6 +1826,12 @@
         "command": {
           "const": "inn_inventory"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1652,6 +1874,12 @@
         },
         "command": {
           "const": "inn_move_card"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "card_index": {
           "type": "integer",
@@ -1711,6 +1939,12 @@
         "command": {
           "const": "inn_move_cards"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1764,6 +1998,12 @@
         "command": {
           "const": "inn_move_storage_cards"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1815,6 +2055,12 @@
         "command": {
           "const": "inn_park_party"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -1855,6 +2101,12 @@
         },
         "command": {
           "const": "inn_preflight"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "edit_id": {
           "type": "string"
@@ -1945,6 +2197,12 @@
         "command": {
           "const": "inn_register_adventurer"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -2006,6 +2264,12 @@
         "command": {
           "const": "inn_reorder"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -2056,6 +2320,12 @@
         },
         "command": {
           "const": "inn_restore_snapshot"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "destination": {
           "type": "string"
@@ -2110,6 +2380,12 @@
         "command": {
           "const": "inn_save_snapshot"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "inn_path": {
           "type": "string"
         },
@@ -2161,6 +2437,12 @@
         "command": {
           "const": "inn_set_party_money"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -2208,6 +2490,12 @@
         "command": {
           "const": "inn_set_skin"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "edit_id": {
           "type": "string"
         },
@@ -2252,6 +2540,12 @@
         "command": {
           "const": "inn_snapshot_list"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "inn_path": {
           "type": "string"
         },
@@ -2286,6 +2580,12 @@
         },
         "command": {
           "const": "inn_snapshot_status"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "inn_path": {
           "type": "string"
@@ -2328,6 +2628,12 @@
         },
         "command": {
           "const": "inn_switch_party"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "edit_id": {
           "type": "string"
@@ -2374,6 +2680,12 @@
         "command": {
           "const": "inspect_inn_import"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -2408,6 +2720,12 @@
         },
         "command": {
           "const": "inspect_member"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "member_slot": {
           "type": "integer",
@@ -2446,6 +2764,12 @@
         },
         "command": {
           "const": "inspect_next_transfer_inn"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "destination_path": {
           "type": "string"
@@ -2488,6 +2812,12 @@
         "command": {
           "const": "inspect_scenario_import"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -2523,6 +2853,12 @@
         "command": {
           "const": "inspect_skin_import"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -2556,6 +2892,12 @@
         },
         "command": {
           "const": "list"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "additional_paths": {
           "type": "array",
@@ -2625,6 +2967,12 @@
         },
         "command": {
           "const": "scenario_scan_begin"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "additional_paths": {
           "type": "array",
@@ -2711,6 +3059,12 @@
         "command": {
           "const": "scenario_scan_poll"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -2787,6 +3141,12 @@
         "command": {
           "const": "scenario_scan_cancel"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -2835,6 +3195,12 @@
         "command": {
           "const": "numeric_snapshot"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -2865,6 +3231,12 @@
         },
         "command": {
           "const": "open_camp"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "numeric_display": {
           "enum": [
@@ -2897,6 +3269,12 @@
         },
         "command": {
           "const": "preview"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "archive_member": {
           "type": "string"
@@ -2979,6 +3357,12 @@
         "command": {
           "const": "resume"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "capture_stage": {
           "type": "boolean"
         },
@@ -3037,6 +3421,12 @@
         "command": {
           "const": "save_adventure"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -3069,6 +3459,12 @@
         },
         "command": {
           "const": "scenario_document"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "archive_member": {
           "type": "string"
@@ -3122,6 +3518,12 @@
         "command": {
           "const": "scenario_documents"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "archive_member": {
           "type": "string"
         },
@@ -3173,6 +3575,12 @@
         },
         "command": {
           "const": "scenario_image"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "archive_member": {
           "type": "string"
@@ -3227,6 +3635,12 @@
         },
         "command": {
           "const": "scenario_material"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "kind": {
           "type": "string"
@@ -3286,6 +3700,12 @@
         "command": {
           "const": "set_battle_action"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "enemy_id": {
           "type": "integer",
           "minimum": 0
@@ -3333,6 +3753,12 @@
         "command": {
           "const": "skin_list"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -3363,6 +3789,12 @@
         },
         "command": {
           "const": "skin_background"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "numeric_display": {
           "enum": [
@@ -3395,6 +3827,12 @@
         "command": {
           "const": "skin_system_cancel"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -3425,6 +3863,12 @@
         },
         "command": {
           "const": "skin_system_close"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "numeric_display": {
           "enum": [
@@ -3457,6 +3901,12 @@
         },
         "command": {
           "const": "skin_system_open"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "area_id": {
           "type": "integer"
@@ -3519,6 +3969,12 @@
         },
         "command": {
           "const": "start"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "archive_member": {
           "type": "string"
@@ -3613,6 +4069,7 @@
         "command": {
           "const": "start_battle_round"
         },
+        "experimental_auto_selection": {},
         "numeric_display": {
           "enum": [
             "standard",
@@ -3643,6 +4100,12 @@
         },
         "command": {
           "const": "suspend"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "numeric_display": {
           "enum": [
@@ -3676,6 +4139,12 @@
         },
         "command": {
           "const": "unequip_item"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "item_index": {
           "type": "integer",
@@ -3718,6 +4187,12 @@
         "command": {
           "const": "unequip_skill"
         },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
         "member_slot": {
           "type": "integer",
           "minimum": 0
@@ -3758,6 +4233,12 @@
         },
         "command": {
           "const": "use_item"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "enemy_id": {
           "type": "integer",
@@ -3807,6 +4288,12 @@
         },
         "command": {
           "const": "use_skill"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
         },
         "enemy_id": {
           "type": "integer",

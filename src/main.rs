@@ -1386,6 +1386,12 @@ thread_local! {
     static PROGRESS_EVENTS: std::cell::RefCell<Option<Vec<Value>>> = const { std::cell::RefCell::new(None) };
     // Request-scoped opt in; this is presentation only and never part of a checkpoint.
     static NUMERIC_DISPLAY: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    // Explicitly experimental, request-scoped. Legacy clients never enable it.
+    static REBOOT_AUTO_SELECTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn reboot_auto_selection() -> bool {
+    REBOOT_AUTO_SELECTION.get()
 }
 
 pub(crate) fn numeric_display() -> bool {
@@ -2516,6 +2522,16 @@ fn run_protocol() -> io::Result<()> {
                     Some("debug") => 2,
                     _ => 0,
                 });
+                REBOOT_AUTO_SELECTION.set(false);
+                let experimental = match req.get("experimental_auto_selection") {
+                    None => false,
+                    Some(value) => match value.as_str() {
+                        Some("legacy") => false,
+                        Some("reboot") => true,
+                        _ => return Err("invalid experimental_auto_selection".into()),
+                    },
+                };
+                REBOOT_AUTO_SELECTION.set(experimental);
                 let track = req["progress_events"] == true;
                 PROGRESS_EVENTS.with_borrow_mut(|events| *events = track.then(Vec::new));
                 handle(req, &mut session, &mut archive_audio)

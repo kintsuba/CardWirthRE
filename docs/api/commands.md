@@ -1110,6 +1110,10 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 {"version":1,"command":"start_battle_round"}
 ```
 
+```json
+{"version":1,"command":"start_battle_round","experimental_auto_selection":"reboot"}
+```
+
 ## suspend
 
 冒険の状態を保存して中断します。

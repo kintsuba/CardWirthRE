@@ -477,6 +477,7 @@ pub(super) fn read_card(
                 local,
                 invocation,
                 remove_unconscious,
+                auto_hold: text(props, "Hold").eq_ignore_ascii_case("True"),
                 scaled_images: crate::wsn_art::scaled_enabled(root),
             }),
             effect,

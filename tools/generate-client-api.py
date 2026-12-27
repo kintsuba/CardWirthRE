@@ -107,7 +107,7 @@ def make_schema():
             keys.update(k for k in example if k not in ("command","version"))
         props={k:PROPS.get(k,{}) for k in sorted(keys)}
         schema={"type":"object","description":row["summary"],"required":["version","command",*row["required"]],
-                "properties":{"version":{"const":1},"command":{"const":c},**props},"additionalProperties":True}
+                "properties":{"version":{"const":1},"command":{"const":c},"experimental_auto_selection":{"enum":["legacy","reboot"]},**props},"additionalProperties":True}
         if "alternatives" in row:
             schema["anyOf"]=[{"required":v} for v in row["alternatives"]]
         defs["request_"+c]=schema

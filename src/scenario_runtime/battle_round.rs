@@ -1,6 +1,10 @@
 use super::event_cards::{PocketKind, PocketRemoval};
 use super::*;
 
+#[path = "auto_selection.rs"]
+mod auto_selection;
+use auto_selection::SelectionPlans;
+
 #[derive(Clone, Copy)]
 pub(super) struct BattleProfile {
     dexterity: i32,
@@ -1353,18 +1357,32 @@ impl EventState {
             }
         }
         let enemies = self.living_enemies(battle)?;
-        self.battle_round.orders = self
-            .battle_decks
-            .iter()
-            .zip(&self.status)
-            .enumerate()
-            .map(|(slot, (deck, status))| {
-                (active(status)
-                    && !(self.classic && self.inn_state.party.member_reversed(slot as u8)))
-                .then(|| auto_order(deck, &enemies, Selected::Enemy, Selected::Party(slot as u8)))
-                .flatten()
-            })
-            .collect();
+        if self.wsn_files.is_some() && crate::reboot_auto_selection() {
+            let mut plans = SelectionPlans::default();
+            let mut orders = Vec::with_capacity(self.battle_decks.len());
+            for slot in 0..self.battle_decks.len() {
+                let actor = Selected::Party(slot as u8);
+                let order = if active(&self.status[slot]) && !self.fighter_reversed(actor) {
+                    let hand = self.battle_decks[slot].hand.clone();
+                    self.experimental_order(actor, &hand, &mut plans)?
+                } else { None };
+                orders.push(order);
+            }
+            self.battle_round.orders = orders;
+        } else {
+            self.battle_round.orders = self
+                .battle_decks
+                .iter()
+                .zip(&self.status)
+                .enumerate()
+                .map(|(slot, (deck, status))| {
+                    (active(status)
+                        && !(self.classic && self.inn_state.party.member_reversed(slot as u8)))
+                    .then(|| auto_order(deck, &enemies, Selected::Enemy, Selected::Party(slot as u8)))
+                    .flatten()
+                })
+                .collect();
+        }
         // Reboot checks the number of flag-true enemies after drawing hands.
         if self.wsn_files.is_some() && battle.auto_arrange {
             let count = self.wsn_visible_enemies(battle)?.count();
@@ -1433,8 +1451,14 @@ impl EventState {
         if self.battle_round.queue.is_some() {
             // Reboot appends a recruit to the fighters that still get to act.
             let enemies = self.living_enemies(battle)?;
-            let mut actions = self.beast_round_actions(actor)?;
-            if let Some(action) = self.cast_round_action(actor, &[], &enemies)? {
+            let mut plans = SelectionPlans::default();
+            if crate::reboot_auto_selection() {
+                // Reuse resolved targets of actions still in the queue.
+                let queue = self.battle_round.queue.as_ref().unwrap().clone();
+                for action in queue { self.register_experimental_action(&action, &mut plans)?; }
+            }
+            let mut actions = self.beast_round_actions(actor, &mut plans)?;
+            if let Some(action) = self.cast_round_action(actor, &[], &enemies, &mut plans)? {
                 self.apply_action_bonuses(&action)?;
                 actions.push(action);
             }
@@ -1448,13 +1472,21 @@ impl EventState {
         actor: Selected,
         living_party: &[usize],
         enemies: &[usize],
+        plans: &mut SelectionPlans,
     ) -> Result<Option<QueuedAction>, String> {
+        let experimental = self.wsn_files.is_some() && crate::reboot_auto_selection();
         let cast = self.cast_state(actor)?;
         if !active(&cast.status) {
             return Ok(None);
         }
         if cast.deck.hand.is_empty() {
             cast.draw(matches!(actor, Selected::Enemy(_)));
+        }
+        if experimental {
+            let hand = cast.deck.hand.clone();
+            return Ok(self.experimental_order(actor, &hand, plans)?.map(|order| QueuedAction {
+                actor, target: order.target, index: order.hand_index, card: hand[order.hand_index].clone(),
+            }));
         }
         let fallback = if matches!(actor, Selected::Enemy(_)) {
             auto_order(&cast.deck, living_party, |slot| Selected::Party(slot as u8), actor)
@@ -1490,7 +1522,7 @@ impl EventState {
         }))
     }
 
-    fn beast_round_actions(&mut self, actor: Selected) -> Result<Vec<QueuedAction>, String> {
+    fn beast_round_actions(&mut self, actor: Selected, plans: &mut SelectionPlans) -> Result<Vec<QueuedAction>, String> {
         let status = self.card_status(actor)?.clone();
         let beasts = self.beasts_mut(actor)?.clone();
         let mut actions = Vec::new();
@@ -1498,7 +1530,10 @@ impl EventState {
             if !beast.beast_invokes(&status) {
                 continue;
             }
-            if let Some(target) = self.auto_card_target(actor, &beast.selection)? {
+            let target = if self.wsn_files.is_some() && crate::reboot_auto_selection() {
+                self.experimental_beast_target(actor, &beast.selection, plans)?
+            } else { self.auto_card_target(actor, &beast.selection)? };
+            if let Some(target) = target {
                 actions.push(QueuedAction {
                     actor,
                     target,
@@ -1554,6 +1589,7 @@ impl EventState {
             .collect();
         let mut actions = Vec::new();
         let mut initiatives = HashMap::new();
+        let mut plans = SelectionPlans::default();
         for &slot in &living_party {
             let actor = Selected::Party(slot as u8);
             let initiative = self.fighter_profile(actor).initiative();
@@ -1574,6 +1610,9 @@ impl EventState {
                 ));
             }
         }
+        if self.wsn_files.is_some() && crate::reboot_auto_selection() {
+            for (_, action) in &actions { self.register_experimental_action(action, &mut plans)?; }
+        }
         let companions = self.battle_round.companions.clone();
         let cast_members = enemies
             .iter()
@@ -1583,7 +1622,7 @@ impl EventState {
         for actor in cast_members {
             let initiative = self.fighter_profile(actor).initiative();
             initiatives.insert(actor, initiative);
-            if let Some(action) = self.cast_round_action(actor, &living_party, &enemies)? {
+            if let Some(action) = self.cast_round_action(actor, &living_party, &enemies, &mut plans)? {
                 actions.push((initiative, action));
             }
         }
@@ -1598,9 +1637,19 @@ impl EventState {
                 }
             }
         }
-        for (actor, initiative) in initiatives {
+        let mut fighters: Vec<_> = initiatives.into_iter().collect();
+        if self.wsn_files.is_some() && crate::reboot_auto_selection() {
+            // Keep selection deterministic in party/enemy/companion order,
+            // independently of the later initiative sort.
+            fighters.sort_by_key(|(actor, _)| match actor {
+                Selected::Party(slot) => (0, usize::from(*slot)),
+                Selected::Enemy(index) => (1, *index),
+                Selected::Companion(id) => (2, companions.iter().position(|member| member == id).unwrap_or(usize::MAX)),
+            });
+        }
+        for (actor, initiative) in fighters {
             actions.extend(
-                self.beast_round_actions(actor)?
+                self.beast_round_actions(actor, &mut plans)?
                     .into_iter()
                     .map(|action| (initiative, action)),
             );
