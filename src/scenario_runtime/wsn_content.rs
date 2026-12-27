@@ -23,6 +23,17 @@ pub(super) fn read_area_events(files: &Files, id: i32) -> Result<Vec<TriggeredEv
     events(wsn::parse(&xml, &name)?.root_element())
 }
 
+pub(super) fn read_field_menu_events(files: &Files, id: i32) -> Result<Vec<FieldMenuEvents>, String> {
+    let (name, xml) = load(files, "Area", id)?;
+    let doc = wsn::parse(&xml, &name)?;
+    elements(child(doc.root_element(), "MenuCards"))
+        .filter(|card| !files.is_skin() || !card.attribute("debugOnly").is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"))
+        .map(|card| {
+            let props = child(card, "Property").ok_or("missing menu card properties")?;
+            Ok(FieldMenuEvents { flag: text(props, "Flag").to_owned(), events: events(card)? })
+        }).collect()
+}
+
 fn events(root: Xml<'_, '_>) -> Result<Vec<TriggeredEvent>, String> {
     event_list(child(root, "Events"))
 }

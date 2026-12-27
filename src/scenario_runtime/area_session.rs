@@ -10,6 +10,20 @@ pub(crate) struct AreaState {
     pub(crate) selected: Option<Selected>,
 }
 
+impl Area {
+    // The regular area runner already reads the visible cards. Parse their
+    // keycode event trees only when a field card actually targets one.
+    pub(super) fn field_menu_events(&self, state: &EventState) -> Result<&[FieldMenuEvents], String> {
+        self.field_menu_events.get_or_init(|| {
+            if let Some(files) = &state.wsn_files {
+                wsn_content::read_field_menu_events(files, self.id as i32)
+            } else if state.classic {
+                classic_binary::read_field_menu_events(&self.path)
+            } else { Ok(Vec::new()) }
+        }).as_deref().map_err(Clone::clone)
+    }
+}
+
 impl Session {
     pub(crate) fn area_event_effect(
         &mut self,
@@ -91,6 +105,7 @@ impl Session {
             id: scene.area_id as u32,
             path: path.to_owned(),
             cards: Ok(Vec::new()),
+            field_menu_events: Default::default(),
             auto_arrange: true,
             backgrounds: Vec::new(),
             events,

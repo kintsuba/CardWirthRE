@@ -942,6 +942,8 @@ fn area_card_action(
     action: PocketAction,
     item: bool,
     target: Option<scenario_runtime::Selected>,
+    menu_target: Option<usize>,
+    spend_noeffect: bool,
 ) -> Result<Value, String> {
     if session.battle.is_some()
         || session.terminal
@@ -963,9 +965,9 @@ fn area_card_action(
         session.status.clone(),
     )?;
     let result = if item {
-        zone.item_action(slot, index, action, target)?
+        zone.item_action(slot, index, action, target, menu_target, spend_noeffect)?
     } else {
-        zone.skill_action(slot, index, action, target)?
+        zone.skill_action(slot, index, action, target, menu_target, spend_noeffect)?
     };
     finish_area_action(session, zone, result, true)
 }
@@ -2248,17 +2250,29 @@ fn dispatch(
                         .map_err(|_| "invalid target_member_slot")?,
                 ))
             };
+            let menu_target = if req["target_menu_id"].is_null() { None } else {
+                if action != PocketAction::Use || target.is_some() {
+                    return Err("invalid card target".into());
+                }
+                Some(index("target_menu_id")?)
+            };
+            let spend_noeffect = match req.get("spend_noeffect_card") {
+                None => true,
+                Some(value) if action == PocketAction::Use => value.as_bool().ok_or("invalid spend_noeffect_card")?,
+                Some(_) => return Err("only card use can set spend_noeffect_card".into()),
+            };
             let index = index(key)?;
             match session.as_mut().ok_or("no active session")? {
                 Session::Area(session) if item || action == PocketAction::Use => {
-                    area_card_action(session, slot, index, action, item, target)
+                    area_card_action(session, slot, index, action, item, target, menu_target, spend_noeffect)
                 }
                 Session::Area(session) => area_skill_action(session, slot, index, action),
                 Session::Next { title, session } => {
+                    if menu_target.is_some() { return Err("menu card targets are not supported for NEXT".into()); }
                     let result = if item {
-                        session.item_action(slot, index, action, target)?
+                        session.item_action(slot, index, action, target, None, true)?
                     } else {
-                        session.skill_action(slot, index, action, target)?
+                        session.skill_action(slot, index, action, target, None, true)?
                     };
                     Ok(next_view(title, result, session))
                 }

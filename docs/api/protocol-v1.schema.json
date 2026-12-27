@@ -4262,7 +4262,14 @@
         "progress_events": {
           "type": "boolean"
         },
+        "spend_noeffect_card": {
+          "type": "boolean"
+        },
         "target_member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target_menu_id": {
           "type": "integer",
           "minimum": 0
         }
@@ -4317,7 +4324,14 @@
           "type": "integer",
           "minimum": 0
         },
+        "spend_noeffect_card": {
+          "type": "boolean"
+        },
         "target_member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target_menu_id": {
           "type": "integer",
           "minimum": 0
         }

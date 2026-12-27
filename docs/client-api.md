@@ -79,10 +79,10 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
-応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
+応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
 
 IWAはhelloに対応していない旧REとの接続を拒否します。通信バージョンがv1で一致しているだけでは互換性があるとは判断しません。新しいREでも既存のv1コマンドは引き続き使えます。任意のコマンドが使えない場合、IWAは対応する操作を無効にします。進行に必要なコマンドが使えない場合は開始できません。
 
@@ -1319,6 +1319,21 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 ```
 
 `inn_get` または `inn_inventory` の `revision` を渡します。両方の残高は0以上かつ `max_money`（現在9,999,999）以下です。パーティがいない場合、現在の残高や上限で設定できない金額、古いリビジョン、冒険中の同じ宿、および中断データのある宿では更新しません。成功時は更新後の `inn_get` と同じ形式です。
+
+### 探索中のカード使用と無効果時の消費
+
+Classic・WSNの探索画面で、敵側または敵味方両方を対象とする技能カード・アイテムカードを、表示中のメニューカード1枚に使用できます。対応機能は `hello` の `field_card_menu_target` です。カードに `menu_target: true` があれば対象の種類に対応しています。実際に使えるかどうかは現在の状態によります。NEXTの探索画面には適用しません。
+
+`target_menu_id` には画面の `cards[].id`（メニューカードID）を指定します。`target_member_slot` との併用、非表示・存在しないカード、使用対象外のカードはエラーです。全体対象のカードでもメニューカードは1枚ずつ指定します。通常のクリックイベントは実行せず、使用札のキーコード・カード名に合うイベントを起動します。
+
+```json
+{"version":1,"command":"use_item","member_slot":0,"item_index":0,"target_menu_id":0,"spend_noeffect_card":false}
+{"version":1,"command":"use_skill","member_slot":0,"skill_index":0,"target_menu_id":0,"spend_noeffect_card":false}
+```
+
+`spend_noeffect_card`（真偽値、初期値は `true`）は、対応機能 `spend_noeffect_card` を選択したクライアントがカード使用の要求に指定するオプションです。Classic・WSNの探索中のみ、`false` のとき、キーコード不一致や開始・分岐・待機だけで終わるイベントなど、消費の対象となる処理がなければ使用回数を減らしません。カード自体・エリア・メニューカードのイベントで消費の対象となる処理を実行した場合（会話、フラグ操作など）、対象なしのカード、キャラクターへの効果（回復済み、回避・抵抗を含む）、発動失敗、戦闘中の使用は消費します。ただし消費しない効果中断など既存の例外は維持します。NEXTでは従来の消費規則を維持します。
+
+この設定は使用開始時に確定するため、途中の会話の選択や中断・再開で再送する必要はありません。新しい対象や設定のある使用途中の中断データはエリアチェックポイント版8です。旧版REは読めません。メニューカードへの結果は `item_used` / `skill_used` の `targets[].target` に `{"side":"menu","id":0}` として返し、キーコードが一致したかを `outcome`（`applied` / `no_effect`）で示します。メニューカードそのものへのHP効果や専用の演出通知はありません。通常のカード使用結果は変わりません。
 
 ## その他のコマンドの最小要求例
 

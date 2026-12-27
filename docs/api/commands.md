@@ -1163,8 +1163,12 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 冒険中にアイテムカードを使用できるとき
 - データへの影響: カードの効果を適用し、イベントを進めます。
 - 必須: `member_slot`, `item_index`
-- 任意（条件によって必要）: `enemy_id`, `target_member_slot`
-- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
+- 任意（条件によって必要）: `enemy_id`, `target_member_slot`, `target_menu_id`, `spend_noeffect_card`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#探索中のカード使用と無効果時の消費)
+
+```json
+{"version":1,"command":"use_item","member_slot":0,"item_index":0,"target_menu_id":0,"spend_noeffect_card":false}
+```
 
 ```json
 {"version":1,"command":"use_item","member_slot":0,"item_index":0}
@@ -1177,8 +1181,12 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 冒険中に技能カードを使用できるとき
 - データへの影響: カードの効果を適用し、イベントを進めます。
 - 必須: `member_slot`, `skill_index`
-- 任意（条件によって必要）: `enemy_id`, `target_member_slot`
-- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
+- 任意（条件によって必要）: `enemy_id`, `target_member_slot`, `target_menu_id`, `spend_noeffect_card`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#探索中のカード使用と無効果時の消費)
+
+```json
+{"version":1,"command":"use_skill","member_slot":0,"skill_index":0,"target_menu_id":0,"spend_noeffect_card":false}
+```
 
 ```json
 {"version":1,"command":"use_skill","member_slot":0,"skill_index":0}

@@ -2692,6 +2692,7 @@ mod tests {
             id: 1,
             path: PathBuf::new(),
             cards: Ok(Vec::new()),
+            field_menu_events: Default::default(),
             auto_arrange: true,
             backgrounds: Vec::new(),
             events: Vec::new(),

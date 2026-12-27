@@ -335,6 +335,7 @@ pub(super) enum FrameSource {
     Area(usize),
     EmptyAreaEntry(u32),
     Menu(usize),
+    FieldMenu(usize, usize),
     Battle(u32, usize),
     Enemy(u32, usize, usize),
     Package(u32),
@@ -373,6 +374,12 @@ impl FrameSource {
                 return Some(Self::Menu(index));
             }
         }
+        if let Some(Ok(cards)) = area.field_menu_events.get() {
+            if let Some(source) = cards.iter().enumerate().find_map(|(id, card)| {
+                card.events.iter().position(|event| Rc::ptr_eq(&event.roots, &frame.roots))
+                    .map(|index| Self::FieldMenu(id, index))
+            }) { return Some(source); }
+        }
         if state
             .card_activation
             .as_ref()
@@ -404,6 +411,8 @@ impl FrameSource {
             Self::EmptyAreaEntry(id) if area.id == id && numeric_event(&area.events, 1).is_none_or(|roots| roots.is_empty()) => Some(Roots::default()),
             Self::EmptyAreaEntry(_) => return Err("invalid empty area entry source".into()),
             Self::Menu(index) => area.cards()?.get(index).map(|card| card.click.clone()),
+            Self::FieldMenu(id, index) => area.field_menu_events(state)?
+                .get(id).and_then(|card| card.events.get(index)).map(|event| event.roots.clone()),
             Self::Battle(id, index) => {
                 let battle = matching_battle(state, id)?;
                 battle.events.get(index).map(|event| event.roots.clone())
@@ -1488,6 +1497,9 @@ impl Session {
 }
 
 impl AreaBattlePause {
+    pub(crate) fn has_field_policy(&self) -> bool {
+        self.activation.as_ref().is_some_and(card_play::SavedActivation::has_field_policy)
+    }
     pub(crate) fn has_runtime_charge(&self) -> bool {
         self.activation.as_ref().is_some_and(card_play::SavedActivation::has_runtime_charge)
     }
@@ -1581,6 +1593,7 @@ impl AreaBattlePause {
             _ => return Err("invalid battle selection in checkpoint".into()),
         };
         state.scenario_ignition = self.scenario_ignition;
+        if let Some(card) = &self.activation { card.validate_field_menu(&session.area, state)?; }
         state.card_activation = self
             .activation
             .map(|card| card.restore(state))

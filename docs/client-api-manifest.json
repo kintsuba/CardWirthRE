@@ -1182,7 +1182,9 @@
       ],
       "optional": [
         "enemy_id",
-        "target_member_slot"
+        "target_member_slot",
+        "target_menu_id",
+        "spend_noeffect_card"
       ],
       "group": "シナリオ・冒険",
       "state": "冒険中にアイテムカードを使用できるとき",
@@ -1198,7 +1200,9 @@
       ],
       "optional": [
         "enemy_id",
-        "target_member_slot"
+        "target_member_slot",
+        "target_menu_id",
+        "spend_noeffect_card"
       ],
       "group": "シナリオ・冒険",
       "state": "冒険中に技能カードを使用できるとき",

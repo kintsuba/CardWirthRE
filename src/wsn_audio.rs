@@ -106,6 +106,7 @@ pub(crate) struct Audio {
 }
 
 impl Audio {
+    pub(crate) fn is_bgm(&self) -> bool { matches!(self.kind, Kind::Bgm) }
     pub(crate) fn bgm(playback: Playback) -> Self {
         Self {
             kind: Kind::Bgm,

@@ -808,7 +808,14 @@ impl Session {
                         state.leave_card_event(false)?;
                     } else {
                         if let Some(roots) = state.resume_card(&area)? {
-                            frames = vec![Frame::entry(roots)];
+                            // Keycode events belong to the current scenario, not
+                            // the retained material set of the owned card.
+                            let scenario_ignition = state.classic && state.battle.is_none()
+                                && (area.events.iter().any(|event| Rc::ptr_eq(&event.roots, &roots))
+                                    || area.field_menu_events.get().and_then(|cards| cards.as_ref().ok())
+                                        .is_some_and(|cards| cards.iter().any(|card| card.events.iter()
+                                            .any(|event| Rc::ptr_eq(&event.roots, &roots)))));
+                            frames = vec![Frame { scenario_ignition, ..Frame::entry(roots) }];
                             continue;
                         }
                         if let Some(roots) = state.enemy_death_event(false)? {

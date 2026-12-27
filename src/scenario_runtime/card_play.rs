@@ -270,6 +270,10 @@ pub(super) struct CardActivation {
     field: Option<(&'static str, usize, usize)>,
     pub(super) interrupted: bool,
     skip_party_charge: bool,
+    menu_target: Option<usize>,
+    menu_checked: bool,
+    // Some(false): Reboot's opt-out is active, no qualifying action yet.
+    noeffect_changed: Option<bool>,
     misfire: bool,
     skill: bool,
     global_checked: bool,
@@ -404,6 +408,12 @@ pub(super) struct SavedActivation {
     interrupted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     skip_party_charge: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    menu_target: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    menu_checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    noeffect_changed: Option<bool>,
     misfire: bool,
     skill: bool,
     global_checked: bool,
@@ -424,6 +434,18 @@ pub(super) struct SavedActivation {
 }
 
 impl SavedActivation {
+    pub(super) fn has_field_policy(&self) -> bool {
+        self.menu_target.is_some() || self.noeffect_changed.is_some()
+    }
+    pub(super) fn validate_field_menu(&self, area: &Area, state: &EventState) -> Result<(), String> {
+        if let Some(id) = self.menu_target {
+            if area.field_menu_events(state)?.get(id).is_none() {
+                return Err("invalid checkpoint menu card target".into());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn has_runtime_charge(&self) -> bool {
         self.runtime_charge.is_some()
     }
@@ -486,6 +508,9 @@ impl SavedActivation {
             field,
             interrupted: card.interrupted,
             skip_party_charge: card.skip_party_charge,
+            menu_target: card.menu_target,
+            menu_checked: card.menu_checked,
+            noeffect_changed: card.noeffect_changed,
             misfire: card.misfire,
             skill: card.skill,
             global_checked: card.global_checked,
@@ -503,6 +528,11 @@ impl SavedActivation {
     }
 
     pub(super) fn restore(self, state: &mut EventState) -> Result<CardActivation, String> {
+        if self.has_field_policy() && (self.field.is_none() || state.battle.is_some())
+            || self.menu_checked && self.menu_target.is_none()
+            || self.menu_checked && !self.global_checked {
+            return Err("invalid field card checkpoint policy".into());
+        }
         if !matches!(self.actor, Selected::Enemy(_))
             && self.in_use_card.as_ref().is_some_and(|card| matches!(card.source, Some(BattleCard::Action(7))))
         {
@@ -635,6 +665,9 @@ impl SavedActivation {
             (None, None) if self.wsn_beast_slot.is_none() => {}
             _ => return Err("invalid active WSN card local variables".into()),
         }
+        if self.menu_target.is_some() && !matches!(effect.target, 3 | 4) {
+            return Err("invalid checkpoint menu card effect target".into());
+        }
         Ok(CardActivation {
             in_use_card: self.in_use_card,
             materials: self.materials.or_else(|| scope.as_ref().and_then(|scope| scope.materials.clone())),
@@ -648,6 +681,9 @@ impl SavedActivation {
             }),
             interrupted: self.interrupted,
             skip_party_charge: self.skip_party_charge,
+            menu_target: self.menu_target,
+            menu_checked: self.menu_checked,
+            noeffect_changed: self.noeffect_changed,
             misfire: self.misfire,
             skill: self.skill,
             global_checked: self.global_checked,
@@ -667,6 +703,9 @@ impl SavedActivation {
 }
 
 impl CardActivation {
+    pub(super) fn mark_change(&mut self) {
+        if let Some(changed) = &mut self.noeffect_changed { *changed = true; }
+    }
     fn finish_target(&mut self, target: Selected) {
         self.targets.pending.retain(|&pending| pending != target);
         self.target_checked = None;
@@ -753,6 +792,8 @@ impl Session {
         index: usize,
         item: bool,
         target: Option<Selected>,
+        menu_target: Option<usize>,
+        spend_noeffect: bool,
     ) -> Result<Value, String> {
         let actor = Selected::Party(slot as u8);
         if !state.status[slot].matches_life_status(LifeStatus::Active)
@@ -765,7 +806,13 @@ impl Session {
         } else {
             state.skill_card(slot, index)?
         };
-        let targets = state.card_targets(actor, &card.effect, target)?;
+        let targets = if let Some(id) = menu_target {
+            if !state.classic || card.effect.check_supported().is_err() || !matches!(card.effect.target, 3 | 4)
+                || !state.field_menu_visible(&self.area, id)? {
+                return Err("invalid or hidden menu card target".into());
+            }
+            Vec::new()
+        } else { state.card_targets(actor, &card.effect, target)? };
         let field = if item { "item_used" } else { "skill_used" };
         let roots = state.begin_card(
             actor,
@@ -775,11 +822,10 @@ impl Session {
             Some((field, slot, index)),
             None,
         )?;
-        state
-            .card_activation
-            .as_mut()
-            .unwrap()
-            .charge_to(slot, index, item);
+        let activation = state.card_activation.as_mut().unwrap();
+        activation.charge_to(slot, index, item);
+        activation.menu_target = menu_target;
+        if state.classic && !spend_noeffect { activation.noeffect_changed = Some(activation.misfire); }
         self.advance(state, vec![Frame::entry(roots)])
     }
 }
@@ -866,6 +912,11 @@ impl EventState {
             *uses = uses.saturating_sub(1);
         }
         Ok(())
+    }
+
+    fn field_menu_visible(&mut self, area: &Area, id: usize) -> Result<bool, String> {
+        let menu = area.field_menu_events(self)?.get(id).ok_or("unknown menu card target")?;
+        Ok(menu.flag.is_empty() || self.variables()?.flags.get(&menu.flag).is_none_or(|flag| flag.value))
     }
 
     pub(super) fn card_targets(
@@ -1063,6 +1114,9 @@ impl EventState {
             field,
             interrupted: false,
             skip_party_charge: false,
+            menu_target: None,
+            menu_checked: false,
+            noeffect_changed: None,
             misfire,
             skill: card.skill,
             global_checked: false,
@@ -1192,6 +1246,9 @@ impl EventState {
                     }
                 }
             }
+            if card.effect.target == 0 || card.menu_target.is_none() && card.targets.pending.is_empty() && !card.targets.applying {
+                card.mark_change();
+            }
             let actor = self.card_status(card.actor)?;
             let level = i32::from(actor.level);
             let action_bonus = if card.skill {
@@ -1217,6 +1274,10 @@ impl EventState {
                 .filter(|target| card.targets.pending.contains(target))
                 .or_else(|| card.targets.pending.front().copied())
             {
+                // Reboot rebuilds WSN targets in party / menu / companion order.
+                if card.menu_target.is_some() && !card.menu_checked && matches!(target, Selected::Companion(_)) {
+                    break;
+                }
                 card.targets.event_target = Some(target);
                 if self.fighter_vanished(target) || self.fighter_reversed(target) {
                     card.finish_target(target);
@@ -1261,6 +1322,10 @@ impl EventState {
                 let visible = self.card_cue_visible(target);
                 let cue_before = if visible { self.cue_status(target) } else { None };
                 let status = self.card_status(target)?;
+                if !status.matches_life_status(LifeStatus::Unconscious) || card.effect.motions.as_deref().is_some_and(|motions|
+                    motions.iter().any(|motion| event_effect::can_apply_motion(&motion.motion, status))) {
+                    card.mark_change();
+                }
                 let hp = status.hp();
                 let was_alive = status.matches_life_status(LifeStatus::Alive);
                 let result = self.apply_target_effect(
@@ -1367,6 +1432,26 @@ impl EventState {
                         self.card_activation = Some(card);
                         return Ok(Some(roots));
                     }
+                }
+            }
+            if let Some(id) = card.menu_target.filter(|_| !card.menu_checked) {
+                card.menu_checked = true;
+                card.targets.event_target = None;
+                if self.field_menu_visible(area, id)? {
+                    let roots = keycode_event(&area.field_menu_events(self)?[id].events, &card.keycodes, false);
+                    card.outcomes.push(json!({"target":{"side":"menu","id":id},"hp_recovered":0,
+                        "damage":0,"outcome":if roots.is_some() {"applied"} else {"no_effect"}}));
+                    if let Some(roots) = roots {
+                        self.selected = Some(card.actor);
+                        self.card_activation = Some(card);
+                        return Ok(Some(roots));
+                    }
+                } else if card.targets.pending.is_empty() && card.outcomes.is_empty() {
+                    card.mark_change();
+                }
+                if !card.targets.pending.is_empty() {
+                    self.card_activation = Some(card);
+                    return Ok(Some(Roots::default()));
                 }
             }
         }
@@ -1504,7 +1589,7 @@ impl EventState {
 
     fn charge_card(&mut self, card: &CardActivation, spend_skill: bool) -> Result<(), String> {
         self.settle_runtime_charge(card, spend_skill)?;
-        if card.skip_party_charge {
+        if card.skip_party_charge || card.noeffect_changed == Some(false) {
             // A skill draw was removed at the beginning of a battle action.
             // Py returns the unspent draw to the bottom of the talon.
             if self.battle.is_some() {
@@ -1768,6 +1853,10 @@ pub(crate) fn skill_status_view(
                     view["skills"][index]["numeric_details"] = skill.effect.numeric_view();
                 }
             }
+            if (card.wsn.is_some() || card.wid.first() == Some(&5))
+                && definition.as_ref().is_ok_and(|skill| matches!(skill.effect.target, 3 | 4) && skill.effect.check_supported().is_ok()) {
+                view["skills"][index]["menu_target"] = json!(true);
+            }
             let target = definition.and_then(|skill| skill.effect.target(false));
             if !matches!(target, Ok("none")) {
                 view["skills"][index]["target"] = json!(target.ok());
@@ -1792,6 +1881,9 @@ pub(crate) fn classic_item_view(item: &BackpackItem) -> Value {
     let mut view = json!({"id": item.id, "name": item.name, "quantity": item.quantity});
     if let Ok(definition) = ItemUse::read_stored(item) {
         view["kind"] = json!("item");
+        if definition.effect.check_supported().is_ok() && matches!(definition.effect.target, 3 | 4) {
+            view["menu_target"] = json!(true);
+        }
         write_item_use_view(&mut view, definition, item.remaining_uses);
     }
     view
@@ -1890,12 +1982,14 @@ impl Session {
         index: usize,
         action: PocketAction,
         target: Option<Selected>,
+        menu_target: Option<usize>,
+        spend_noeffect: bool,
     ) -> Result<Value, String> {
         let mut state = self.pocket_action_state(slot)?;
         state.restrictions.check_pocket_action(action)?;
         state.party_environment.check_pocket_action(action)?;
         if action == PocketAction::Use {
-            return self.play_field_card(state, slot, index, false, target);
+            return self.play_field_card(state, slot, index, false, target, menu_target, spend_noeffect);
         }
         if action == PocketAction::Equip {
             state.register_members();
@@ -1921,6 +2015,8 @@ impl Session {
         index: usize,
         action: PocketAction,
         target: Option<Selected>,
+        menu_target: Option<usize>,
+        spend_noeffect: bool,
     ) -> Result<Value, String> {
         let mut state = self.pocket_action_state(slot)?;
         state.restrictions.check_pocket_action(action)?;
@@ -1944,7 +2040,7 @@ impl Session {
                 }
                 None
             }
-            PocketAction::Use => return self.play_field_card(state, slot, index, true, target),
+            PocketAction::Use => return self.play_field_card(state, slot, index, true, target, menu_target, spend_noeffect),
         };
         let _: Option<u32> = healed;
         self.advance(state, Vec::new())

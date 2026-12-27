@@ -109,7 +109,7 @@ fn classify(message: &str) -> (&'static str, Value) {
         "unsupported WSN checkpoint version" | "unsupported NEXT checkpoint version" | "unsupported area checkpoint version" => "adventure.save_version",
         "no active adventure session" | "no active classic session" | "no active NEXT session" | "no adventure session" | "scenario already finished" => "adventure.inactive",
         "not in area" => "adventure.not_in_area",
-        "invalid card target" => "battle.target",
+        "invalid card target" | "invalid or hidden menu card target" | "unknown menu card target" | "menu card targets are not supported for NEXT" => "battle.target",
         _ if message.starts_with("invalid area checkpoint:") || message.starts_with("invalid NEXT checkpoint:") => "adventure.save_invalid",
         _ if ["invalid inn save:", "invalid inn party:", "invalid inn storage:"]
             .iter().any(|part| message.contains(part)) => "inn.invalid",

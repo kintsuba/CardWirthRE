@@ -502,6 +502,7 @@ struct Area {
     id: u32,
     path: PathBuf,
     cards: Result<Vec<MenuCard>, String>,
+    field_menu_events: std::cell::OnceCell<Result<Vec<FieldMenuEvents>, String>>,
     auto_arrange: bool,
     backgrounds: Vec<Rc<BackgroundCell>>,
     events: Vec<TriggeredEvent>,
@@ -695,6 +696,11 @@ pub(crate) enum Selected {
     Companion(u32),
 }
 
+struct FieldMenuEvents {
+    flag: String,
+    events: Vec<TriggeredEvent>,
+}
+
 struct MenuCard {
     name: String,
     description: String,
@@ -879,6 +885,7 @@ mod tests {
                 id: 1,
                 path: PathBuf::from("Area1.wid"),
                 cards: Ok(Vec::new()),
+                field_menu_events: Default::default(),
                 auto_arrange: true,
                 backgrounds: Vec::new(),
                 events: Vec::new(),

@@ -12,6 +12,32 @@ pub(super) fn read_area_events(path: &Path) -> Result<Vec<TriggeredEvent>, Strin
     read_events(&mut input)
 }
 
+pub(super) fn read_field_menu_events(path: &Path) -> Result<Vec<FieldMenuEvents>, String> {
+    let bytes = fs::read(path).map_err(|error| at(path, error))?;
+    let mut input = bytes.as_slice();
+    take(&mut input, 5, "classic area header")?;
+    read_field(&mut input, "classic area name")?;
+    unsigned(&mut input, "classic area ID")?;
+    read_events(&mut input)?;
+    byte(&mut input, "menu card spread")?;
+    let count = unsigned(&mut input, "menu card count")?;
+    let mut cards = Vec::new();
+    for _ in 0..count {
+        byte(&mut input, "menu card header")?;
+        let size = unsigned(&mut input, "menu card image length")?;
+        take(&mut input, size as usize, "menu card image")?;
+        read_field(&mut input, "menu card name")?;
+        take(&mut input, 4, "menu card reserved field")?;
+        read_field(&mut input, "menu card description")?;
+        let events = read_events(&mut input)?;
+        let flag = classic_text(&mut input, "menu card flag")?;
+        take(&mut input, 12, "menu card placement")?;
+        read_field(&mut input, "menu card image path")?;
+        cards.push(FieldMenuEvents { flag, events });
+    }
+    Ok(cards)
+}
+
 pub(super) fn read_battle(directory: &Path, id: u32) -> Result<Battle, String> {
     let wid = find_wid(directory, id, 1)?;
     read_battle_record(directory, id, &wid).map_err(|error| at(&wid.path, error))

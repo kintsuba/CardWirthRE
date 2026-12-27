@@ -264,6 +264,33 @@ impl EventState {
                 "classic event exceeds supported action count"
             })?;
             frame.next = Some(Continuation::Children(node.clone()));
+            if let Some(card) = self.card_activation.as_mut() {
+                use Action::*;
+                let changes = match &node.action {
+                    End { .. } | BadEnd | BreakEffect { .. } | Message { .. } | Dialogue { .. }
+                    | Music(_) | ElapseTime | CharacterEffect { .. } | EventEffect(_)
+                    | ChangeArea(_) | ChangeClassicArea(_) | WsnChangeEnvironment(_)
+                    | StartBattle(_) | WsnMoveCard(_) | WsnJoinCast(..) | ChangeCast { .. }
+                    | ChangeClassicCoupon { .. } | ChangeEffectTargets { .. } | ChangeBackground(_) | ChangeClassicBackground(_)
+                    | ChangeWsnBackground(_) | MoveWsnBackground(_) | ReplaceWsnBackground { .. }
+                    | ChangeWsnCouponHolders { .. } | SetWsnVariable(_) | ChangeClassicFlag(..)
+                    | RedisplayClassic | MoveBackground { .. } | RemoveBackground(_)
+                    | ReplaceBackground(..) | MoveMenuCards { .. } | RestrictOperations(_)
+                    | PartyVisibility(_) | PartySize(_) | GiveCoupon { .. } | RemoveCoupon { .. }
+                    | GiveSkill { .. } | GiveItem { .. } | GiveClassicItem { .. }
+                    | ChangeWsnExpandedCoupon(_) | LoseWsnSelectedCard(_) | RemoveItem { .. }
+                    | GiveInfo(_) | RemoveInfo(_) | RemoveSkill { .. } | ChangeMoney(_)
+                    | ChangeClassicStep(..) | WsnSubstituteStep(..) | SubstituteClassicStep(..)
+                    | SetStep(..) | StepUp(_) | StepDown(_) | SubstituteStep { .. }
+                    | SubstituteFlag { .. } | WsnSubstituteFlag(..) | SetFlag(..) | ToggleFlag(_)
+                    | Redisplay => true,
+                    WsnAudio(audio) => audio.is_bgm(),
+                    InnRecord(InnRecordCommand::Change { .. }) => true,
+                    BeastCard { operation, .. } => !matches!(operation, CardOperation::Branch),
+                    _ => false,
+                };
+                if changes { card.mark_change(); }
+            }
             match &node.action {
                 Action::Start => {}
                 Action::End { complete } => {
