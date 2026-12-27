@@ -2674,7 +2674,7 @@ node clients/jsonl-client.mjs --demo .\target\debug\cardwirth-engine.exe
 node clients/jsonl-client.mjs --play .\target\debug\cardwirth-engine.exe ".\Inns\test.json" ".\Scenario"
 ```
 
-デモは一時宿と付属の検証用シナリオを使い、既存の宿を変更しません。対話モードは冒険中・編集中でない互換性のある宿を対象とし、会話・探索の選択肢だけを扱います。戦闘や演出など未対応の状態では停止します。通信異常時に更新要求を自動再送しません。サンプルでは応答1行の上限を64 MiBに設定しています。
+デモは一時宿と付属の検証用シナリオを使い、既存の宿を変更しません。対話モードは冒険中・編集中でない互換性のある宿を対象とし、会話・探索の選択肢だけを扱います。戦闘や演出など未対応の状態では停止します。全滅やゲームオーバーを通常の帰宿と区別し、敗北を確定せず終了します。宿への保存が確認できた場合のみ帰宿成功とします。通信異常時に更新要求を自動再送しません。サンプルでは応答1行の上限を64 MiBに設定しています。
 
 ---
 Source: https://kintsuba.github.io/CardWirthRE/client-api-compatibility.md

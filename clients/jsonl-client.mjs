@@ -176,7 +176,7 @@ function paths(scenario) {
   return fields;
 }
 
-async function play(engine, inn, scenario, select) {
+export async function play(engine, inn, scenario, select) {
   await preflight(engine, inn);
   const image = await engine.request("scenario_image", paths(scenario));
   if (!Array.isArray(image.image)) throw new Error("Invalid scenario image response");
@@ -190,7 +190,13 @@ async function play(engine, inn, scenario, select) {
     if (!available.some(item => item.id === id)) throw new Error("Unknown choice ID");
     scene = await engine.request(scene.phase === "message" ? "choose" : "click", {id}, 90000);
   }
-  if (scene.finished !== true) throw new Error("Invalid scenario end");
+  // A terminal response is not necessarily a successful return to the inn.
+  // Defeat requires explicit player confirmation in full clients; this sample
+  // never sends accept_defeat or claims that an uncommitted result was saved.
+  if (scene.phase === "game_over" || scene.phase === "battle_defeat")
+    throw new Error("ゲームオーバー：敗北を確定せず、宿に保存しないで終了します。");
+  if ((scene.phase !== undefined && scene.phase !== "finished") || scene.inn_saved !== true)
+    throw new Error("宿への保存を確認できないため終了します。");
   return scene;
 }
 

@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url";
 import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {JsonlEngine,EngineError} from "../clients/jsonl-client.mjs";
+import {JsonlEngine,EngineError,play} from "../clients/jsonl-client.mjs";
 const fixture=fileURLToPath(new URL("./fixtures/jsonl-fake.mjs", import.meta.url));
 const peer=(mode,extra={})=>new JsonlEngine(process.execPath,{args:[fixture,mode],stderr:"ignore",timeout:5000,...extra});
 
@@ -53,3 +53,31 @@ for(const mode of ["timeout","eof","invalid-utf8","bad-envelope","bad-phase"]){
     }finally{await engine.close();await rm(scratch,{recursive:true,force:true});}
   });
 }
+
+test("only a normal saved terminal response is a successful return",async()=>{
+  const normal= {finished:true,inn_saved:true};
+  for(const [result,pattern] of [
+    [normal,null],
+    [{...normal,phase:"finished"},null],
+    [{finished:true,phase:"game_over"},/ゲームオーバー/],
+    [{finished:true,phase:"battle_defeat",can_accept_defeat:true},/ゲームオーバー/],
+    [{finished:true},/宿への保存を確認/],
+    [{finished:true,phase:"suspended",inn_saved:true},/宿への保存を確認/]
+  ]){
+    const calls=[];
+    const engine={async request(command){
+      calls.push(command);
+      switch(command){
+        case "inn_preflight":return {compatible:true,revision:"test",editing:false,checkpoint:null};
+        case "scenario_image":return {image:[]};
+        case "start":return {phase:"message",finished:false,message:"検証",choices:[{id:3,label:"進む"}]};
+        case "choose":return result;
+        default:throw new Error("Unexpected command: "+command);
+      }
+    }};
+    const pending=play(engine,"test.json",{path:"test"},async()=>3);
+    if(pattern)await assert.rejects(pending,pattern);
+    else assert.equal(await pending,result);
+    assert.deepEqual(calls,["inn_preflight","scenario_image","start","choose"]);
+  }
+});
