@@ -948,7 +948,7 @@ pub(crate) struct Background {
     content: CellContent,
     bounds: (i32, i32, u32, i32),
     mask: bool,
-    foreground: bool,
+    layer: i32,
     text_update: Option<WsnText>,
 }
 
@@ -1025,9 +1025,7 @@ impl Background {
                 coord(size, "height")?,
             ),
             mask,
-            foreground: text(cell, "Layer")
-                .parse::<i32>()
-                .is_ok_and(|layer| layer > 200),
+            layer: text(cell, "Layer").trim().parse::<i32>().unwrap_or(0),
             text_update: match (cell.tag_name().name(), text(cell, "UpdateType")) {
                 ("TextCell", "" | "Variables") => Some(WsnText::new(false)),
                 ("TextCell", "All") => Some(WsnText::new(true)),
@@ -1065,7 +1063,7 @@ impl Background {
             content,
             self.bounds,
             self.mask,
-            self.foreground,
+            self.layer,
             self.text_update.clone(),
         )))
     }

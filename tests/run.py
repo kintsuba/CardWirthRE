@@ -63,6 +63,7 @@ SUITES = (
     "scene_framing",
     "owned_materials",
     "wsn_image_layers",
+    "wsn_background_layers",
     "wsn_talk_layers",
     "effect_booster",
     "effect_booster_jptx",

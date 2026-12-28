@@ -10,6 +10,10 @@ struct BackgroundLayer {
     height: i32,
     mask: bool,
     foreground: bool,
+    // WSN cells use numeric layers shared with menu and character cards.
+    // Older checkpoints and Classic/NEXT keep their original two-plane flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layer: Option<i32>,
     content: BackgroundContent,
 }
 
@@ -48,7 +52,7 @@ pub(crate) enum BackgroundContent {
 
 impl BackgroundLayer {
     fn covers_area(&self) -> bool {
-        !self.foreground && !self.mask && self.has_full_area_size()
+        !self.foreground && self.layer.unwrap_or(0) == 0 && !self.mask && self.has_full_area_size()
     }
 
     fn has_full_area_size(&self) -> bool {
@@ -66,6 +70,7 @@ impl BackgroundLayer {
         let mut view = self.bounds_view();
         view["mask"] = json!(self.mask);
         view["foreground"] = json!(self.foreground);
+        if let Some(layer) = self.layer { view["layer"] = json!(layer); }
         match &self.content {
             BackgroundContent::Image(path) => view["image_path"] = json!(path),
             BackgroundContent::EmbeddedImage { data, path, variants } => {
@@ -192,7 +197,7 @@ impl BackgroundCell {
         content: BackgroundContent,
         bounds: (i32, i32, u32, i32),
         mask: bool,
-        foreground: bool,
+        layer: i32,
         wsn_text: Option<WsnText>,
     ) -> Self {
         let (x, y, width, height) = bounds;
@@ -205,7 +210,8 @@ impl BackgroundCell {
                 width,
                 height,
                 mask,
-                foreground,
+                foreground: layer > 200,
+                layer: Some(layer),
                 content,
             }),
             classic_visible: None,
@@ -308,6 +314,7 @@ pub(crate) fn compose_background(
             && first.layer.as_ref().is_some_and(|layer| {
                 // NEXT treats the first full backdrop as opaque even if it has a mask.
                 layer.has_full_area_size()
+                    && layer.layer.unwrap_or(0) == 0
                     && is_reset_image(layer)
                     && if next { !layer.foreground } else { !layer.mask }
             })
@@ -736,6 +743,7 @@ pub(crate) fn read_classic_backgrounds(
             height,
             mask,
             foreground,
+            layer: None,
             content,
         });
         cells.push(Rc::new(BackgroundCell {
@@ -853,6 +861,7 @@ pub(super) fn read_backgrounds(input: &mut &[u8]) -> Result<Vec<Rc<BackgroundCel
                 height,
                 mask,
                 foreground,
+                layer: None,
                 content,
             });
         cells.push(Rc::new(BackgroundCell {

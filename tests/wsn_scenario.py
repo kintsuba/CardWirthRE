@@ -245,11 +245,11 @@ def check(root):
         assert layers[1]["image_bytes"] == list(INNER_ART)
         assert layers[2] == dict(kind="color", blend=0, gradient=2, rgba=[20, 40, 60, 128],
                                   end_rgba=[80, 100, 120, 255], x=4, y=5, width=32, height=64,
-                                  mask=False, foreground=True)
+                                  mask=False, foreground=True, layer=201)
         assert layers[3] == dict(kind="text", text="一閃\n続き", font="游明朝 Demibold",
                                  font_size=999, style=0x35, rgba=[255, 240, 220, 200], antialias=True,
                                  border=dict(kind=0, width=2, rgba=[12, 34, 56, 128]),
-                                 x=55, y=-417, width=890, height=813, mask=False, foreground=True), layers[3]
+                                 x=55, y=-417, width=890, height=813, mask=False, foreground=True, layer=201), layers[3]
         assert guard["result"]["portrait_image"] == list(INNER_ART)
         assert passage["result"]["message"] == "通れます。"
         assert end["result"]["inn_saved"] and end["result"]["money"] == 40
