@@ -1,7 +1,7 @@
 """Uniform full-stage effects keep the real game layout; exact raster is still available."""
 import tempfile,json
 from pathlib import Path
-from PIL import Image
+from dialogue_large_glyphs import bmp
 from eb_motion import setup, waveform, data_cue
 from eb_blend import capture_request,stage
 from eb_timeline import ack
@@ -46,7 +46,14 @@ animeposition=0,0
 wait=-1
 '''
     if kind=='pattern':
-        im=Image.new('RGB',(632,420),(255,255,255));im.putpixel((30,20),(30,90,170));im.save(folder/'pattern.bmp');src=src.replace('width=632\nheight=420\ncolor=#ffffff','filename=pattern.bmp')
+        width, height = 632, 420
+        image = bytearray(bmp(width, height, (255, 255, 255)))
+        # Bottom-up 24-bit BMP with a 54-byte header and BGR pixels.
+        stride = (width * 3 + 3) & ~3
+        offset = 54 + (height - 1 - 20) * stride + 30 * 3
+        image[offset:offset + 3] = bytes((170, 90, 30))
+        (folder / 'pattern.bmp').write_bytes(image)
+        src=src.replace('width=632\nheight=420\ncolor=#ffffff','filename=pattern.bmp')
     (folder/'effect.jpy1').write_text(src,encoding='ascii');return summary
 
 
