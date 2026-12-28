@@ -337,6 +337,7 @@ fn write_area_framing(session: &AreaSession, result: &mut Value) {
 
 fn view(session: &AreaSession) -> Result<Value, String> {
     let mut result = area_view(session)?;
+    result["party_name"] = json!(session.inn_state.party.display_name(session.inn_state.party.member_name(0)));
     if session.is_skin_system() {
         result["skin_system"] = json!(true);
         result["system_area_id"] = json!(session.scene.area_id);
@@ -1288,6 +1289,7 @@ fn expand_selected_member<'a>(text: &'a str, name: &str) -> std::borrow::Cow<'a,
 }
 fn next_view(title: &str, mut result: Value, session: &scenario_runtime::Session) -> Value {
     result["title"] = json!(title);
+    result["party_name"] = json!(session.dialogue_party_name());
     session.write_party_card_statuses(&mut result);
     // Recompute from the current area on resume, including checkpoints created
     // before framing metadata was added.
@@ -1522,7 +1524,7 @@ fn dispatch(
         "scenario_material" | "effect_booster_image" | "numeric_snapshot" | "inspect_member" |
         "set_battle_action" | "start_battle_round" | "escape_battle" | "equip_skill" | "unequip_skill" |
         "use_skill" | "equip_item" | "unequip_item" | "use_item" | "open_camp" | "close_camp" |
-        "adventure_inventory" | "finish_skill_moves" | "ack_effect_booster_frame" | "ack_capture" |
+        "adventure_inventory" | "adventure_rename_party" | "finish_skill_moves" | "ack_effect_booster_frame" | "ack_capture" |
         "ack_wait" | "choose" | "click" | "save_adventure" | "suspend" | "accept_defeat" | "skin_background" | "skin_system_close"));
     let (active_skin, expected_revision) = if uses_active_skin {
         match session.as_ref() {
@@ -2285,6 +2287,37 @@ fn dispatch(
             };
             let result = session.set_camp(command == "open_camp")?;
             Ok(next_view(title, result, session))
+        }
+        Some("adventure_rename_party") => {
+            let name = req["name"].as_str().ok_or("invalid party name")?;
+            match session.as_mut().ok_or("no active adventure session")? {
+                Session::Area(active) => {
+                    if active.is_skin_system() || active.battle.is_some() || active.terminal {
+                        return Err("not in area".into());
+                    }
+                    let prior = area_view(active)?;
+                    if prior["phase"] != "area" || prior["finished"] == true {
+                        return Err("not in area".into());
+                    }
+                    // Validate and redisplay on a clone: failed requests do not
+                    // change the active save or its background variables.
+                    let mut changed = active.clone();
+                    changed.inn_state.party.rename(name)?;
+                    changed.scene.redisplay(&changed.inn_state, &changed.status, changed.conversation.selected_slot());
+                    let mut result = view(&changed)?;
+                    result["camp_open"] = json!(true);
+                    // A rename is not event progression or audio/animation playback.
+                    for key in ["bgm", "sounds", "audio", "embedded_sounds", "visual_events", "waits_ms"] {
+                        result.as_object_mut().unwrap().remove(key);
+                    }
+                    *active = changed;
+                    Ok(result)
+                }
+                Session::Next { title, session } => {
+                    let result = session.rename_party(name)?;
+                    Ok(next_view(title, result, session))
+                }
+            }
         }
         Some("adventure_inventory") => {
             let party = match session.as_ref().ok_or("no active session")? {

@@ -3258,11 +3258,24 @@ pub(crate) fn has_party_coupon(members: &[Member], slot: u8, coupon: &str) -> bo
 impl Party {
     pub(crate) fn display_name(&self, leader: Option<&str>) -> Option<std::borrow::Cow<'_, str>> {
         use std::borrow::Cow;
-        if let Some(name) = self.name.as_deref().filter(|name| !name.is_empty()) {
+        if let Some(name) = self.name.as_deref() {
             return Some(Cow::Borrowed(name));
         }
         let leader = leader.filter(|name| !name.is_empty())?;
         Some(Cow::Owned(format!("{leader}一行")))
+    }
+
+    // Match the Py party editor (18 UTF-16 code units on Windows). An empty
+    // name is a valid explicit name, distinct from an unassigned default.
+    pub(crate) fn rename(&mut self, name: &str) -> Result<(), String> {
+        if name.encode_utf16().count() > 18 || name.chars().any(char::is_control) {
+            return Err("invalid party name".into());
+        }
+        if self.members.as_ref().is_none_or(Vec::is_empty) {
+            return Err("party is empty".into());
+        }
+        self.name = Some(name.to_owned());
+        Ok(())
     }
 
     pub(crate) fn member_name(&self, slot: u8) -> Option<&str> {

@@ -65,6 +65,18 @@
       "side_effect": "読み取り専用"
     },
     {
+      "command": "adventure_rename_party",
+      "stability": "optional",
+      "summary": "冒険中のパーティ名を変更します。",
+      "required": [
+        "name"
+      ],
+      "optional": [],
+      "group": "シナリオ・冒険",
+      "state": "Classic・WSNは操作待ちのエリア、NEXTはキャンプ中",
+      "side_effect": "現在の冒険セッションに名前を反映します。通常の保存・中断・帰宿で宿に保存されます。"
+    },
+    {
       "command": "choose",
       "stability": "core",
       "summary": "直前に表示された選択肢から一つを選びます。",

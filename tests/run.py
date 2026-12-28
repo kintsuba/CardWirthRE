@@ -22,6 +22,7 @@ SUITES = (
     "coupon_roundtrip",
     "gossip_roundtrip",
     "inn_management",
+    "party_rename",
     "inn_import",
     "py_managed_portraits",
     "classic_inn_import",

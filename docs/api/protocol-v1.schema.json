@@ -231,6 +231,47 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_adventure_rename_party": {
+      "type": "object",
+      "description": "冒険中のパーティ名を変更します。",
+      "required": [
+        "version",
+        "command",
+        "name"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "adventure_rename_party"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_adventure_rename_party": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request_choose": {
       "type": "object",
       "description": "直前に表示された選択肢から一つを選びます。",
@@ -4358,6 +4399,9 @@
         },
         {
           "$ref": "#/$defs/request_adventure_inventory"
+        },
+        {
+          "$ref": "#/$defs/request_adventure_rename_party"
         },
         {
           "$ref": "#/$defs/request_choose"

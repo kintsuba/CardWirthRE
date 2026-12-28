@@ -222,6 +222,19 @@ impl Session {
         Ok(&self.state.inn_state.party)
     }
 
+    pub(crate) fn rename_party(&mut self, name: &str) -> Result<Value, String> {
+        if !self.camp_open || self.pending.is_some() || self.finished || self.state.battle.is_some() || self.state.restrictions.camp() {
+            return Err("not in area".into());
+        }
+        let mut state = self.state.clone();
+        state.inn_state.party.rename(name)?;
+        let mut result = self.advance(state, Vec::new())?;
+        for key in ["bgm", "sounds", "audio", "embedded_sounds", "visual_events", "waits_ms"] {
+            result.as_object_mut().unwrap().remove(key);
+        }
+        Ok(result)
+    }
+
     pub(crate) fn set_camp(&mut self, open: bool) -> Result<Value, String> {
         if self.pending.is_some() || self.finished || self.state.battle.is_some() {
             return Err("not in area".into());

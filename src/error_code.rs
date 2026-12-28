@@ -99,6 +99,7 @@ fn classify(message: &str) -> (&'static str, Value) {
         "party is empty" | "card transfer requires a party" | "money redistribution requires a party" => "party.empty",
         "unknown adventurer" | "unknown party member" | "member_slot is outside the party" | "adventurer is not waiting at the inn" => "party.member",
         "party money is outside the available balance range" => "party.money",
+        "invalid party name" => "party.name",
         "技能の持ち札がいっぱいです。" | "the member's skill pocket is full" => "inventory.skill_full",
         "アイテムの持ち札がいっぱいです。" | "member's item pocket is full" => "inventory.item_full",
         "召喚獣の持ち札がいっぱいです。" => "inventory.beast_full",

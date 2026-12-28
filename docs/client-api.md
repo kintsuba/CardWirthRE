@@ -12,7 +12,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | シナリオ | [`start`](#start) | シナリオのプレイを開始する |
 | シナリオ | [`choose`](#choose) | 直前の応答の選択肢を選ぶ |
 | シナリオ | [`click`](#click) | エリア上のカードをクリックする |
-| シナリオ | [キャンプ](#冒険中のキャンプ) | キャンプとテーブルを切り替え、冒険中の荷物袋を確認する |
+| シナリオ | [キャンプ](#冒険中のキャンプ) | キャンプの切り替え・荷物袋の確認・パーティ名の変更 |
 | シナリオ | [戦闘](#戦闘) | 手札と対象を選び、ラウンド開始や逃走を指示する |
 | シナリオ | [冒険の保存・再開](#冒険の保存再開) | NEXTの冒険を保存し、後から再開する |
 | 宿 | [`skin_list`](#skin_list) | Pyスキンの定義を一覧表示する |
@@ -63,7 +63,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | scenario | `scenario.invalid_archive`、`scenario.invalid_cab`、`scenario.invalid_lzh`、`scenario.invalid_7z`、`scenario.unsupported_compression`、`scenario.unsupported_input`、`scenario.archive_limit`、`scenario.expanded_limit`、`scenario.entry_limit`、`scenario.archive_contents`、`scenario.unsafe_entry`、`scenario.long_path`、`scenario.empty`、`scenario.source_changed`、`scenario.destination_changed`、`scenario.destination_missing`、`scenario.nested_destination`、`scenario.duplicates`、`scenario.missing_resource`、`scenario.unsupported_content`、`scenario.invalid` |
 | inn | `inn.exists`、`inn.missing`、`inn.conflict`、`inn.committed_conflict`、`inn.invalid`、`inn.unsupported`、`inn.edit_missing`、`inn.edit_exists` |
 | snapshot | `snapshot.conflict`、`snapshot.name`、`snapshot.missing`、`snapshot.suspended` |
-| party | `party.full`、`party.empty`、`party.member`、`party.money` |
+| party | `party.full`、`party.empty`、`party.member`、`party.money`、`party.name` |
 | inventory | `inventory.skill_full`、`inventory.item_full`、`inventory.beast_full`、`inventory.bound`、`inventory.learned`、`inventory.missing` |
 | adventure | `adventure.no_save`、`adventure.save_version`、`adventure.save_invalid`、`adventure.inactive`、`adventure.not_in_area` |
 | battle | `battle.target` |
@@ -79,7 +79,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -626,6 +626,19 @@ REは背景を使う演出全体について、通常合成で、実際の描画
 ```
 
 `adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
+
+
+### adventure_rename_party
+
+冒険中のパーティ名を変更します。Classic・WSNは操作待ちのエリア、NEXTはキャンプ中のみ利用できます。パーティ名を変更した後のエリア応答が返り、`party_name` に新しい名前、`camp_open` に `true` が入ります。台詞の `#T` やWSNの `PARTYNAME()` は変更後の名前を参照します。`name` はUTF-16で18コード単位まで（空文字も指定可能）、制御文字は不可です。不正な名前は `party.name` を返し、状態を変更しません。
+
+この操作自体では宿ファイルに書き込みません。通常の帰宿、冒険保存、中断の処理で保存されます。`party_name` は対応エンジンの冒険応答にも含まれ、旧エンジンでは省略されます。`hello` の `commands` に `adventure_rename_party` がある場合だけ変更を提供してください。
+
+```json
+{"version":1,"command":"adventure_rename_party","name":"リューンの風"}
+{"version":1,"result":{"phase":"area","finished":false,"party_name":"リューンの風","camp_open":true,"cards":[]}}
+```
+
 
 ### 冒険の保存・再開
 
