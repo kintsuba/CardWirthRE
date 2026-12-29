@@ -99,6 +99,7 @@ RESULTS = {
     "scenario_scan_cancel":{"required":["scan_id","cancelled"],"properties":{"scan_id":UINT,"cancelled":BOOL}},
     "scenario_documents":{"required":["documents"],"properties":{"documents":{"type":"array","items":STR}}},
     "scenario_document":{"required":["text"],"properties":{"text":STR}},
+    "scenario_search_terms":{"required":["fields","partial"],"properties":{"fields":{"type":"object","additionalProperties":STR},"partial":{"type":"boolean"}}},
     "scenario_image":{"required":["image"],"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}}}},
     "scenario_material":{"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}},"data_base64":STR,"file_path":STR,"extension":STR}},
     "inn_get":{"required":["name","members","revision","has_checkpoint"],"properties":{"name":STR,"members":ARRAY,"revision":STR,"has_checkpoint":BOOL}},

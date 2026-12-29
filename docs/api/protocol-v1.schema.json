@@ -3602,6 +3602,68 @@
         }
       }
     },
+    "request_scenario_search_terms": {
+      "type": "object",
+      "description": "作品内の検索用テキストを取得します。",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_search_terms"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "archive_member": {
+          "type": "string"
+        },
+        "archive_revision": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_search_terms": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "fields",
+        "partial"
+      ],
+      "properties": {
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      }
+    },
     "request_scenario_image": {
       "type": "object",
       "description": "シナリオの貼紙に使われる挿絵を取得します。",
@@ -4588,6 +4650,9 @@
         },
         {
           "$ref": "#/$defs/request_scenario_documents"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_search_terms"
         },
         {
           "$ref": "#/$defs/request_scenario_image"

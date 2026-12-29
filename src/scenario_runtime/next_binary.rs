@@ -216,7 +216,7 @@ impl Header {
         }
     }
 
-    fn identity(self, input: &mut &[u8]) -> Result<(String, u32), String> {
+    pub(super) fn identity(self, input: &mut &[u8]) -> Result<(String, u32), String> {
         if matches!(
             self,
             Self::Cast | Self::Skill | Self::Item | Self::Beast | Self::Info
@@ -385,7 +385,7 @@ pub(super) fn find_wid_optional(
 }
 
 // CWXEditor core/cwx/cwl.d readEventTree and readCEventTree.
-fn read_area_events(input: &mut &[u8]) -> Result<Vec<TriggeredEvent>, String> {
+pub(super) fn read_area_events(input: &mut &[u8]) -> Result<Vec<TriggeredEvent>, String> {
     (0..number(input, "area event count")?)
         .map(|_| read_event(input))
         .collect()
@@ -437,7 +437,7 @@ pub(super) fn package(wid: &Wid) -> Result<Roots, String> {
     tree(&mut input)
 }
 
-fn tree(input: &mut &[u8]) -> Result<Roots, String> {
+pub(super) fn tree(input: &mut &[u8]) -> Result<Roots, String> {
     tree_at_depth(input, 0)
 }
 
@@ -1069,7 +1069,7 @@ fn read_action(
     Ok(action)
 }
 
-fn menu_cards(input: &mut &[u8]) -> Result<Vec<MenuCard>, String> {
+pub(super) fn menu_cards(input: &mut &[u8]) -> Result<Vec<MenuCard>, String> {
     byte(input, "NEXT card arrangement")?;
     let count = number(input, "NEXT menu card count")?;
     (0..count).map(|_| menu_card(input)).collect()

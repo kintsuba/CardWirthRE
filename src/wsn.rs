@@ -213,7 +213,7 @@ impl Files {
         Ok(value)
     }
 
-    fn xml(&self, name: &str) -> Result<String, String> {
+    pub(crate) fn xml(&self, name: &str) -> Result<String, String> {
         let bytes = self
             .read(name, MAX_XML_BYTES)?
             .ok_or_else(|| format!("missing WSN resource {name}"))?;
@@ -290,7 +290,7 @@ impl Files {
         }
     }
 
-    fn resources(&self, kind: &str) -> Result<Vec<String>, String> {
+    pub(crate) fn resources(&self, kind: &str) -> Result<Vec<String>, String> {
         if let Some(roots) = &self.skin_roots {
             let kinds: &[&str] = match kind {
                 "Area" => &["Yado", "Area"],

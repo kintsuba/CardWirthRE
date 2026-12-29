@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 83 commands.
+プロトコル v1 / 84 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -974,6 +974,20 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 
 ```json
 {"version":1,"command":"scenario_documents","path":"C:/Scenario/collection.zip","archive_member":"Quest/Summary.xml","archive_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+## scenario_search_terms
+
+作品内の検索用テキストを取得します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: 出発前
+- データへの影響: 読み取り専用
+- 必須: `path`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_search_terms)
+
+```json
+{"version":1,"command":"scenario_search_terms","path":"C:/Scenario/Quest.wsn"}
 ```
 
 ## scenario_image

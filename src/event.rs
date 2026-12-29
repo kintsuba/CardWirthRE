@@ -3992,7 +3992,7 @@ pub(crate) fn read_battle_events(
         .collect()
 }
 
-fn read_simple_event(input: &mut &[u8]) -> Result<Conversation, String> {
+pub(crate) fn read_simple_event(input: &mut &[u8]) -> Result<Conversation, String> {
     read_card_event(input, &mut ClassicBudget::new(input), 0)
 }
 

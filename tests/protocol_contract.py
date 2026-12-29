@@ -1,11 +1,13 @@
 """Public v1 wire contract; synthetic fixtures, no external assets or saves."""
+import hashlib
 import json
+import zipfile
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
 from engine_test_client import ENGINE
-from skill_roundtrip import create_classic_use_fixture, create_use_fixture
+from skill_roundtrip import create_classic_use_fixture, create_use_fixture, skill_wid, NAME
 
 
 def envelope(reply):
@@ -97,6 +99,8 @@ def run(root):
         catalog = ok(p, "list", directory=str(root), inn_path=str(inn))["scenarios"]
         assert {row["format"] for row in catalog} == {"Classic","NEXT"}
         for summary in (classic, nxt):
+            terms = ok(p, "scenario_search_terms", path=str(summary))
+            assert not terms["partial"] and "軽傷を負った" in terms["fields"]["dialogue"], terms
             image = ok(p, "scenario_image", path=str(summary))
             assert isinstance(image["image"], list)
             scene = ok(p, "start", inn_path=str(inn), path=str(summary))
@@ -122,6 +126,29 @@ def run(root):
             done = ok(p, "click", id=1)
             assert done["finished"] is True, done
             assert ok(p, "inn_get", inn_path=str(inn))["members"][0]["name"] == "冒険者"
+        nxt.with_name("Skill1.wid").write_bytes(skill_wid("検証", "治療"))
+        terms = ok(p, "scenario_search_terms", path=str(nxt))
+        assert terms["fields"]["skill"] == NAME and terms["fields"]["keycode"] == "治療", terms
+        assert "error" in request(p, "scenario_search_terms", path=str(inn))
+        archive = root / "検索.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            for member in ("A", "B"):
+                z.writestr(member + "/Summary.xml", '<Summary dataVersion="4"><Property><Name>検索</Name>'
+                           '<StartAreaId>1</StartAreaId></Property></Summary>')
+                z.writestr(member + "/SkillCard/01.xml", f"<SkillCard><Property><Name>技能{member}</Name>"
+                           "<KeyCodes>治療</KeyCodes></Property></SkillCard>")
+                z.writestr(member + "/Area/01.xml", '<Area><Events><Event><Contents><Talk type="Message">'
+                           '<Text>出発</Text><Contents><Get type="Coupon" coupon="仲間" name="はい"/>'
+                           '</Contents></Talk></Contents></Event></Events></Area>')
+            z.writestr("B/ItemCard/02.xml", "<broken>")
+        ref = dict(path=str(archive), archive_revision=hashlib.sha256(archive.read_bytes()).hexdigest())
+        for member in ("A", "B"):
+            terms = ok(p, "scenario_search_terms", **ref, archive_member=member+"/Summary.xml")
+            assert terms["partial"] == (member == "B"), terms
+            assert set(terms["fields"].pop("dialogue").splitlines()) == {"出発", "はい"}, terms
+            assert terms["fields"] == dict(skill="技能"+member, keycode="治療", coupon="仲間"), terms
+        archive.write_bytes(b"changed")
+        assert "error" in request(p, "scenario_search_terms", **ref, archive_member="A/Summary.xml")
         p.stdin.close()
         assert p.wait(timeout=5)==0 and p.stdout.read()==""
     finally:

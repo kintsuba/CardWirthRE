@@ -1730,6 +1730,11 @@ fn dispatch(
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             scenario_archive::documents(path, &req, req["command"] == "scenario_document")
         }
+        Some("scenario_search_terms") => {
+            let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            let archive = scenario_archive::request(path, &req)?;
+            scenario_runtime::search::terms(archive.as_ref().map_or(path, |work| work.path()))
+        }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             if let Some(result) = scenario_archive::zip_detail(path, &req, true, false)? { return Ok(result); }

@@ -19,6 +19,10 @@ pub(super) fn read_field_menu_events(path: &Path) -> Result<Vec<FieldMenuEvents>
     read_field(&mut input, "classic area name")?;
     unsigned(&mut input, "classic area ID")?;
     read_events(&mut input)?;
+    field_menu_events(input)
+}
+
+pub(super) fn field_menu_events(mut input: &[u8]) -> Result<Vec<FieldMenuEvents>, String> {
     byte(&mut input, "menu card spread")?;
     let count = unsigned(&mut input, "menu card count")?;
     let mut cards = Vec::new();
@@ -714,7 +718,7 @@ pub(super) fn read_card_with_budget(
     })
 }
 
-fn read_events(input: &mut &[u8]) -> Result<Vec<TriggeredEvent>, String> {
+pub(super) fn read_events(input: &mut &[u8]) -> Result<Vec<TriggeredEvent>, String> {
     Ok(event::read_battle_events(input)?
         .into_iter()
         .map(|(event, triggers, keycodes)| {
