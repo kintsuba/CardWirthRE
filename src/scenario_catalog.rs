@@ -817,6 +817,25 @@ pub(crate) fn informant_stamp(path: &Path, req: &Value) -> Result<String, String
     Ok(format!("informant-2:{:x}",hash.finalize()))
 }
 
+// Keep one connection per engine thread during the sequential informant scan.
+// Unchanged entries still validate the source stamp, but do not reopen the
+// database or parse the source for each card or work. A different configured
+// cache path gets its own connection; a failed open is retried next request.
+thread_local! {
+    static INFORMANT_STORE: RefCell<Option<(PathBuf, Store)>> = const { RefCell::new(None) };
+}
+
+fn with_informant_store<T>(f: impl FnOnce(Option<&Store>) -> T) -> T {
+    INFORMANT_STORE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let path = cache_path();
+        if slot.as_ref().map(|(p, _)| p) != path.as_ref() {
+            *slot = path.and_then(|p| Store::open().map(|store| (p, store)));
+        }
+        f(slot.as_ref().map(|(_,store)| store))
+    })
+}
+
 pub(crate) fn informant_cached(path: &Path, req: &Value, command: &str,
     parse: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
     use rusqlite::OptionalExtension;
@@ -827,26 +846,28 @@ pub(crate) fn informant_cached(path: &Path, req: &Value, command: &str,
         Err(_) => return parse(),
     };
     let key = serde_json::to_string(&(command, path.to_string_lossy(),req["archive_member"].as_str())).map_err(|e| e.to_string())?;
-    let store = Store::open();
-    if let Some(store) = &store {
-        let row: Option<String> = store.0.query_row("SELECT result FROM informant WHERE key=?1 AND stamp=?2",
-            params![key, stamp], |r| r.get(0)).optional().ok().flatten();
-        if let Some(row) = row {
-            if let Ok(mut value) = serde_json::from_str::<Value>(&row) {
-                if value.is_object() { value["cached"] = json!(true); return Ok(value); }
-            }
-        }
+    let cached = with_informant_store(|store| {
+        let store = store?;
+        let row: String = store.0.query_row("SELECT result FROM informant WHERE key=?1 AND stamp=?2",
+            params![key, stamp], |r| r.get(0)).optional().ok().flatten()?;
+        serde_json::from_str::<Value>(&row).ok().filter(Value::is_object)
+    });
+    if let Some(mut value) = cached {
+        value["cached"] = json!(true);
+        return Ok(value);
     }
     let mut value = parse()?;
     if informant_stamp(path, req).ok().as_ref() != Some(&stamp) {
         return Err("scenario changed during indexing".into());
     }
-    if let Some(store) = &store {
-        if value["partial"] == false {
-            if let Ok(text) = serde_json::to_string(&value) {
-                let _ = store.0.execute("INSERT INTO informant(key,stamp,result) VALUES(?1,?2,?3)
-                    ON CONFLICT(key) DO UPDATE SET stamp=excluded.stamp,result=excluded.result",params![key,stamp,text]);
-            }
+    if value["partial"] == false {
+        if let Ok(text) = serde_json::to_string(&value) {
+            with_informant_store(|store| {
+                if let Some(store) = store {
+                    let _ = store.0.execute("INSERT INTO informant(key,stamp,result) VALUES(?1,?2,?3)
+                        ON CONFLICT(key) DO UPDATE SET stamp=excluded.stamp,result=excluded.result",params![key,stamp,text]);
+                }
+            });
         }
     }
     value["cached"] = json!(false);
