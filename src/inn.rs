@@ -644,6 +644,10 @@ impl From<&crate::event::MemberAptitudes> for AlbumAptitudes {
 }
 
 impl InnState {
+    pub(crate) fn informant_backpacks(&self) -> impl Iterator<Item=&BackpackCard> {
+        self.party.backpack.iter().chain(self.storage.iter())
+    }
+
     pub(crate) fn pin_skin_revision(&mut self) -> Result<(), String> {
         let revision = crate::material::skin_definition_revision();
         if self.skin.is_some() != revision.is_some()

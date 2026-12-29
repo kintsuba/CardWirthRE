@@ -174,7 +174,8 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA trusted_schema=OFF;
             CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY, stamp TEXT NOT NULL, works TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS root_members (root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(root,path));
-            CREATE INDEX IF NOT EXISTS root_members_path ON root_members(path);")?;
+            CREATE INDEX IF NOT EXISTS root_members_path ON root_members(path);
+            CREATE TABLE IF NOT EXISTS informant (key TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);")?;
         let page_size: u64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
         db.pragma_update(
             None,
@@ -769,4 +770,85 @@ pub(crate) fn cancel(req: &Value) -> Result<Value, String> {
         }
     });
     Ok(json!({"scan_id":id,"cancelled":true}))
+}
+
+// The informant cache is separate from poster metadata and stores no
+// inn-specific values or images. It can always be recreated from sources.
+pub(crate) fn informant_stamp(path: &Path, req: &Value) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    if scenario_archive::is_path(path) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {
+        let revision = scenario_archive::revision(path)?;
+        if scenario_archive::is_path(path) && req["archive_revision"].as_str() != Some(&revision) {
+            return Err("scenario archive changed; rescan before search".into());
+        }
+        return Ok(format!("informant-2:{revision}"));
+    }
+    let mut files = vec![path.to_owned()];
+    let root = path.parent().ok_or("missing scenario directory")?;
+    if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Summary.xml")) {
+        for kind in ["SkillCard","ItemCard","BeastCard","CastCard","Area","Package","Battle"] {
+            let directory = root.join(kind);
+            match fs::symlink_metadata(&directory) {
+                Ok(meta) if meta.is_dir() && !reparse(&meta) => (),
+                Ok(_) => return Err("unexpected scenario resource directory".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+            for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+                let file = entry.map_err(|e| e.to_string())?.path();
+                if file.extension().is_some_and(|ex| ex.eq_ignore_ascii_case("xml")) { files.push(file); }
+                if files.len() > 10_001 { return Err("scenario resource limit".into()); }
+            }
+        }
+    } else if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Summary.wsm")) {
+        for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+            let file = entry.map_err(|e| e.to_string())?.path();
+            if file.extension().is_some_and(|ex| ex.eq_ignore_ascii_case("wid")) { files.push(file); }
+            if files.len() > 10_001 { return Err("scenario resource limit".into()); }
+        }
+    } else { return Err("expected scenario summary".into()); }
+    files.sort();
+    let mut hash = Sha256::new();
+    for file in files {
+        let name = file.strip_prefix(root).map_err(|_| "invalid scenario resource")?.to_string_lossy();
+        hash.update(name.as_bytes()); hash.update([0]);
+        hash.update(stamp(&file)?.as_bytes()); hash.update([0]);
+    }
+    Ok(format!("informant-2:{:x}",hash.finalize()))
+}
+
+pub(crate) fn informant_cached(path: &Path, req: &Value, command: &str,
+    parse: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
+    use rusqlite::OptionalExtension;
+    // For malformed or inaccessible loose resources, let the ordinary parser
+    // return its partial result, but do not persist that result.
+    let stamp = match informant_stamp(path, req) {
+        Ok(value) => value,
+        Err(_) => return parse(),
+    };
+    let key = serde_json::to_string(&(command, path.to_string_lossy(),req["archive_member"].as_str())).map_err(|e| e.to_string())?;
+    let store = Store::open();
+    if let Some(store) = &store {
+        let row: Option<String> = store.0.query_row("SELECT result FROM informant WHERE key=?1 AND stamp=?2",
+            params![key, stamp], |r| r.get(0)).optional().ok().flatten();
+        if let Some(row) = row {
+            if let Ok(mut value) = serde_json::from_str::<Value>(&row) {
+                if value.is_object() { value["cached"] = json!(true); return Ok(value); }
+            }
+        }
+    }
+    let mut value = parse()?;
+    if informant_stamp(path, req).ok().as_ref() != Some(&stamp) {
+        return Err("scenario changed during indexing".into());
+    }
+    if let Some(store) = &store {
+        if value["partial"] == false {
+            if let Ok(text) = serde_json::to_string(&value) {
+                let _ = store.0.execute("INSERT INTO informant(key,stamp,result) VALUES(?1,?2,?3)
+                    ON CONFLICT(key) DO UPDATE SET stamp=excluded.stamp,result=excluded.result",params![key,stamp,text]);
+            }
+        }
+    }
+    value["cached"] = json!(false);
+    Ok(value)
 }

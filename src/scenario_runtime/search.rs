@@ -16,7 +16,9 @@ pub(crate) fn terms(path: &Path) -> Result<Value, String> {
     let mut index = Index::default();
     if wsn::is_path(path) {
         let files = wsn::Files::open(path)?;
-        index.codes("coupon", wsn::inspect_files(&files)?.required_coupons);
+        let required = wsn::inspect_files(&files)?.required_coupons;
+        index.codes("coupon", required.clone());
+        index.codes("required_coupon", required);
         index.xml_files(&files);
     } else {
         if !path
@@ -26,7 +28,8 @@ pub(crate) fn terms(path: &Path) -> Result<Value, String> {
             return Err("expected a scenario summary".into());
         }
         let summary = scenario::inspect(path)?;
-        index.codes("coupon", summary.required_coupons);
+        index.codes("coupon", summary.required_coupons.clone());
+        index.codes("required_coupon", summary.required_coupons);
         let dir = path.parent().ok_or("missing scenario directory")?;
         for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
             let Ok(entry) = entry else {
@@ -52,7 +55,11 @@ pub(crate) fn terms(path: &Path) -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({"fields":index.fields,"partial":index.partial}))
+    let mut relations = BTreeMap::new();
+    for key in ["required_coupon", "acquired_coupon", "judged_coupon", "possessed_coupon", "react_keycode", "card_keycode", "join_cast_id"] {
+        if let Some(value) = index.fields.remove(key) { relations.insert(key, value); }
+    }
+    Ok(json!({"fields":index.fields,"relations":relations,"partial":index.partial}))
 }
 
 impl Index {
@@ -143,8 +150,17 @@ impl Index {
         for node in root.descendants().filter(|n| n.is_element()) {
             let text = || wsn::display_text(node.text().unwrap_or_default());
             match node.tag_name().name() {
-                "KeyCodes" => self.add("keycode", &text()),
-                "Coupon" | "RequiredCoupons" => self.add("coupon", &text()),
+                "KeyCodes" => {
+                    self.add("keycode", &text());
+                    if node.parent().is_some_and(|p| p.has_tag_name("Ignitions")) { self.add("react_keycode", &text()); }
+                    else if node.parent().is_some_and(|p| p.has_tag_name("Property")) && !field.is_empty() { self.add("card_keycode", &text()); }
+                },
+                "Coupon" | "RequiredCoupons" => {
+                    self.add("coupon", &text());
+                    if root.has_tag_name("CastCard") && node.parent().is_some_and(|p| p.has_tag_name("Coupons")) {
+                        self.add("possessed_coupon", &text());
+                    }
+                },
                 "Text"
                     if node
                         .parent()
@@ -161,11 +177,21 @@ impl Index {
                 }
                 _ => (),
             }
+            if node.has_tag_name("Get") && node.attribute("type") == Some("Cast") {
+                if let Some(id) = node.attribute("id").and_then(|id| id.parse::<u32>().ok()) { self.add("join_cast_id", &id.to_string()); }
+            }
             if let Some(c) = node.attribute("coupon") {
-                self.add("coupon", c)
+                self.add("coupon", c);
+                if node.attribute("type") == Some("Coupon") {
+                    if node.has_tag_name("Get") { self.add("acquired_coupon", c); }
+                    if node.has_tag_name("Branch") || node.has_tag_name("Check") { self.add("judged_coupon", c); }
+                }
             }
             if let Some(k) = node.attribute("keyCode") {
-                self.add("keycode", k)
+                self.add("keycode", k);
+                if node.attribute("type").is_some_and(|t| t.eq_ignore_ascii_case("KeyCode")) && (node.has_tag_name("Branch") || node.has_tag_name("Check")) {
+                    self.add("react_keycode", k);
+                }
             }
         }
         Ok(())
@@ -245,10 +271,15 @@ impl Index {
             let (name, _) = header.identity(&mut &bytes[3..])?;
             self.add(card_field(kind), &name);
             match kind {
-                3 => self.codes("keycode", next_binary::read_item(bytes)?.2),
+                3 => {
+                    let codes = next_binary::read_item(bytes)?.2;
+                    self.codes("keycode", codes.clone());
+                    self.codes("card_keycode", codes);
+                },
                 5 => {
                     let skill = next_binary::read_skill(bytes)?;
-                    self.codes("keycode", skill.keycodes);
+                    self.codes("keycode", skill.keycodes.clone());
+                    self.codes("card_keycode", skill.keycodes);
                     for roots in skill.events {
                         self.nodes(roots)
                     }
@@ -273,7 +304,8 @@ impl Index {
     }
 
     fn selection(&mut self, card: CardSelection) {
-        self.codes("keycode", card.effect.keycodes);
+        self.codes("keycode", card.effect.keycodes.clone());
+        self.codes("card_keycode", card.effect.keycodes);
         for roots in card.events {
             self.nodes(roots)
         }
@@ -281,7 +313,8 @@ impl Index {
 
     fn events(&mut self, events: Vec<TriggeredEvent>) {
         for event in events {
-            self.codes("keycode", event.keycodes);
+            self.codes("keycode", event.keycodes.clone());
+            self.codes("react_keycode", event.keycodes);
             self.nodes(event.roots);
         }
     }
@@ -295,16 +328,20 @@ impl Index {
                     for line in lines {
                         self.add("dialogue", &line.text);
                         for c in &line.coupons {
-                            self.add("coupon", c)
+                            self.add("coupon", c); self.add("judged_coupon", c)
                         }
                     }
                 }
-                Action::Coupon { name, .. }
-                | Action::GiveCoupon { name, .. }
-                | Action::RemoveCoupon { name, .. }
-                | Action::BranchClassicCoupon { name, .. }
-                | Action::ChangeClassicCoupon { name, .. } => self.add("coupon", name),
-                Action::BranchKeycode { keycode, .. } => self.add("keycode", keycode),
+                Action::Coupon { name, .. } | Action::BranchClassicCoupon { name, .. } => {
+                    self.add("coupon", name); self.add("judged_coupon", name);
+                }
+                Action::GiveCoupon { name, .. } | Action::ChangeClassicCoupon { name, value: Some(_), .. } => {
+                    self.add("coupon", name); self.add("acquired_coupon", name);
+                }
+                Action::RemoveCoupon { name, .. } | Action::ChangeClassicCoupon { name, .. } => self.add("coupon", name),
+                Action::BranchKeycode { keycode, .. } => { self.add("keycode", keycode); self.add("react_keycode", keycode); }
+                Action::WsnJoinCast(id, _) | Action::ChangeCast { id: Some(id), join: true } => self.add("join_cast_id",&id.to_string()),
+
                 _ => (),
             }
             if matches!(
@@ -325,5 +362,226 @@ fn card_field(kind: u8) -> &'static str {
         5 => "skill",
         6 => "beast",
         _ => unreachable!(),
+    }
+}
+
+
+// Definition-level index. Each record is identified by its authored resource
+// path and digest; never combine fields from distinct cards.
+pub(crate) fn definitions(path: &Path, detail: Option<&str>) -> Result<Value, String> {
+    use sha2::{Digest, Sha256};
+    let selected_resource = detail.map(|id| id.rsplit_once(':').ok_or("invalid definition ID"))
+        .transpose()?.map(|(name, _)| name);
+    let mut rows = Vec::new();
+    let mut partial = false;
+    let mut total = 0usize;
+    let mut count = 0usize;
+    let mut response_size = 0usize;
+    let mut emit = |name: &str, kind: &str, bytes: &[u8], decode: &mut dyn FnMut(bool) -> Result<Value, String>| {
+        count += 1;
+        total = total.saturating_add(bytes.len());
+        if count > 10_000 || total > 128 * 1024 * 1024 { return false; }
+        let id = format!("{}:{:x}", name, Sha256::digest(bytes));
+        if detail.is_some_and(|wanted| wanted != id) { return true; }
+        match decode(detail.is_some()) {
+            Ok(mut row) => {
+                row["id"] = json!(id);
+                row["kind"] = json!(kind);
+                if detail.is_none() {
+                    response_size += row.to_string().len();
+                    if response_size > 8 * 1024 * 1024 { return false; }
+                }
+                rows.push(row);
+            }
+            Err(_) => partial = true,
+        }
+        true
+    };
+    let mut resource_error = false;
+    if wsn::is_path(path) {
+        let files = wsn::Files::open(path)?;
+        wsn::inspect_files(&files)?;
+        'kinds: for (folder, kind) in [("SkillCard", "skill"), ("ItemCard", "item"), ("BeastCard", "beast"), ("CastCard", "person")] {
+            let mut names = files.resources(folder)?;
+            names.sort();
+            for name in names {
+                if selected_resource.is_some_and(|wanted| wanted != name) { continue; }
+                let Ok(xml) = files.xml(&name) else { resource_error = true; continue };
+                let mut decode = |image: bool| {
+                    let doc = wsn::parse(&xml, &name)?;
+                    let root = doc.root_element();
+                    if root.tag_name().name() != folder { return Err("unexpected definition kind".into()); }
+                    let props = wsn::child(root, "Property").ok_or("missing property")?;
+                    if kind == "person" {
+                        let coupons = wsn::child(props, "Coupons").into_iter().flat_map(|n| n.children())
+                            .filter(|n| n.has_tag_name("Coupon")).filter_map(|n| n.text()).collect::<Vec<_>>();
+                        let level = wsn::text(props, "Level").parse::<i32>().unwrap_or(1);
+                        let mut row = person_row(wsn::text(props, "Name"), &wsn::display_text(wsn::text(props, "Description")), level, coupons, wsn::text(props,"Id").parse::<i32>().ok());
+                        if image { row["image"] = json!(wsn::image(&files, &wsn::image_path(props)).unwrap_or_default()); }
+                        return Ok(row);
+                    }
+                    let card = wsn_content::read_card(root, Some(&files), 1, 0)?;
+                    let mut row = definition_row(&card.selection.name, &card.description, card.selection.level,
+                        &card.selection.effect, if kind == "skill" { None } else { card.limit });
+                    if image {
+                        row["image"] = json!(wsn::image(&files, &wsn::image_path(props)).unwrap_or_default());
+                    }
+                    Ok(row)
+                };
+                if !emit(&name, kind, xml.as_bytes(), &mut decode) { resource_error = true; break 'kinds; }
+            }
+        }
+    } else {
+        if !path.file_name().is_some_and(|s| s.eq_ignore_ascii_case("Summary.wsm")) {
+            return Err("expected a scenario summary".into());
+        }
+        let summary = scenario::inspect(path)?;
+        let dir = path.parent().ok_or("missing scenario directory")?;
+        let mut entries = fs::read_dir(dir).map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let file = entry.path();
+            if selected_resource.is_some_and(|wanted| entry.file_name().to_string_lossy() != wanted) { continue; }
+            if !file.extension().is_some_and(|s| s.eq_ignore_ascii_case("wid")) { continue; }
+            if !entry.file_type().is_ok_and(|t| t.is_file()) { resource_error = true; continue; }
+            let mut bytes = Vec::new();
+            if fs::File::open(&file).and_then(|f| f.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)).is_err() || bytes.len() > 16 * 1024 * 1024 {
+                resource_error = true;
+                continue;
+            }
+            let next = summary.format == scenario::Format::Next;
+            if next {
+                match next_binary::unpack_wid(bytes) { Ok(data) => bytes = data, Err(_) => { resource_error = true; continue; } }
+            }
+            let kind = if next { bytes.get(..3).and_then(|m| (m[0..2] == [0x80, 7]).then_some(m[2])) } else { bytes.first().copied() };
+            let Some(kind @ (2 | 3 | 5 | 6)) = kind else { continue };
+            if file.file_stem().is_some_and(|s| s.to_string_lossy().to_ascii_lowercase().starts_with("info")) { continue; }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let mut decode = |image: bool| {
+                let mut head = &bytes[if next { 3 } else { 1 }..];
+                let art = read_field(&mut head, "definition image")?;
+                if kind == 2 {
+                    let (name, level, description, coupons, cast_id) = if next {
+                        let name = next_binary::text(&mut head, "cast name")?;
+                        let cast_id = i32::try_from(next_binary::number(&mut head, "cast ID")?).ok();
+                        let mut description_head = head;
+                        take(&mut description_head, 2, "cast traits")?;
+                        let level = next_binary::number(&mut description_head, "cast level")? as i32;
+                        let description = next_binary::text(&mut description_head, "cast description")?;
+                        let (_, cast) = next_binary::read_next_cast_state(head)?;
+                        (name, level, description, cast.coupons.keys().cloned().collect::<Vec<_>>(), cast_id)
+                    } else {
+                        let name = decode(read_field(&mut head, "cast name")?)?;
+                        let cast_id = read_i32(&mut head, "cast ID")?.checked_sub(40000);
+                        let mut description_head = head;
+                        take(&mut description_head, 10, "cast traits")?;
+                        let level = read_i32(&mut description_head, "cast level")?;
+                        read_i32(&mut description_head, "cast money")?;
+                        let description = decode(read_field(&mut description_head, "cast description")?)?;
+                        let (_, cast) = classic_binary::read_cast(&mut head)?;
+                        (name, level, description, cast.coupons.keys().cloned().collect::<Vec<_>>(), cast_id)
+                    };
+                    let mut row = person_row(&name, &description, level, coupons.iter().map(String::as_str).collect(), cast_id);
+                    if image {
+                        let image = background::embedded_image_parts(art).0;
+                        if image.len() > scenario::MAX_IMAGE_BYTES { return Err("cast image too large".into()); }
+                        row["image"] = json!(image);
+                    }
+                    return Ok(row);
+                }
+                let mut row = if next && kind == 5 {
+                    let card = next_binary::read_skill(&bytes)?;
+                    definition_row(&card.name, &card.description, card.level, &card.effect, None)
+                } else if next && kind == 3 {
+                    let card = next_binary::read_next_cast_card(&mut bytes.as_slice(), kind, 1)?;
+                    definition_row(&card.selection.name, &card.description, 0, &card.selection.effect, card.limit)
+                } else {
+                    let card = if next { read_beast_record(&mut bytes.as_slice(), 0)?.1 }
+                        else { classic_binary::read_card(&mut bytes.as_slice(), kind, 1)? };
+                    definition_row(&card.selection.name, &card.description, card.selection.level, &card.selection.effect,
+                        if kind == 5 { None } else { card.limit })
+                };
+                if image {
+                    if art.len() > scenario::MAX_IMAGE_BYTES { return Err("card image too large".into()); }
+                    row["image"] = json!(background::embedded_image_parts(art).0);
+                }
+                Ok(row)
+            };
+            if !emit(&name, if kind == 2 { "person" } else { card_field(kind) }, &bytes, &mut decode) { resource_error = true; break; }
+        }
+    }
+    if detail.is_some() && rows.is_empty() { return Err("card definition changed or unavailable".into()); }
+    let (people, cards): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row["kind"] == "person");
+    Ok(json!({"cards":cards,"people":people,"partial":partial || resource_error}))
+}
+
+fn definition_row(name: &str, description: &str, level: i32, effect: &CardEffect, max_uses: Option<u32>) -> Value {
+    json!({"name":name,"description":description,"level":level,"keycodes":effect.keycodes,
+        "effect":effect.numeric_view(),"max_uses":max_uses})
+}
+
+fn person_row(name: &str, description: &str, level: i32, coupons: Vec<&str>, cast_id: Option<i32>) -> Value {
+    json!({"name":name,"description":description.replace("\r\n","\n"),"level":level,"coupons":coupons,"cast_id":cast_id})
+}
+
+pub(crate) fn compare_members(value: &mut Value, members: Option<&[Member]>) {
+    let Some(members) = members else { return; };
+    if let Some(rows) = value["cards"].as_array_mut() {
+        for row in rows {
+            let physical = row["effect"]["physical"].as_i64().unwrap_or(-1) as i32;
+            let mental = row["effect"]["mental"].as_i64().unwrap_or(0) as i32;
+            let level = row["level"].as_i64().unwrap_or(0) as i32;
+            let skill = row["kind"] == "skill";
+            row["members"] = json!(members.iter().map(|member| {
+                let aptitude = (member.aptitudes.is_some() && (0..=5).contains(&physical) && (-5..=5).contains(&mental))
+                    .then(|| BattleProfile::for_member(Some(member)).aptitude(physical, mental));
+                json!({"aptitude":aptitude,"max_uses":skill.then(|| skill_use_limit(member.level,level))})
+            }).collect::<Vec<_>>());
+        }
+    }
+}
+
+// Positive ownership evidence only: source and definition bytes must both
+// agree. Imported cards, rewritten XML, and anonymous binary attachments are
+// deliberately unknown rather than guessed from the display name.
+pub(crate) fn mark_owned(value: &mut Value, path: &Path, state: &InnState) {
+    use sha2::{Digest,Sha256};
+    if crate::scenario_archive::is_path(path) { return; }
+    let Ok(source) = path.canonicalize() else { return; };
+    let mut known = std::collections::HashSet::new();
+    let mut add = |kind: &str, origin: &Path, bytes: &[u8]| {
+        if bytes.is_empty() { return; }
+        let Ok(origin) = origin.canonicalize() else { return; };
+        if origin == source || origin.is_dir() && source.parent() == Some(origin.as_path()) {
+            known.insert((kind.to_owned(),format!("{:x}",Sha256::digest(bytes))));
+        }
+    };
+    for card in state.informant_backpacks() {
+        match card {
+            event::BackpackCard::ClassicItem(c) | event::BackpackCard::ClassicBeast(c) => {
+                let kind = if matches!(card,event::BackpackCard::ClassicItem(_)) {"item"} else {"beast"};
+                add(kind,&c.origin,c.wsn.as_ref().map(|w| w.xml.as_bytes()).unwrap_or(&c.classic_wid));
+            }
+            event::BackpackCard::NextSkill(c) => add("skill",&c.origin,c.wsn.as_ref().map(|w| w.xml.as_bytes()).unwrap_or(&c.wid)),
+            event::BackpackCard::NextItem(c) | event::BackpackCard::NextBeast(c) =>
+                add(if matches!(card,event::BackpackCard::NextItem(_)) {"item"} else {"beast"},&c.origin,&c.next_wid),
+        }
+    }
+    for member in state.party.members.iter().flatten() {
+        for c in &member.skills { add("skill",&c.origin,c.wsn.as_ref().map(|w| w.xml.as_bytes()).unwrap_or(&c.wid)); }
+        for card in &member.items {
+            match card {
+                EquippedItem::Next(c) => add("item",&c.origin,&c.next_wid),
+                EquippedItem::Classic(c) => add("item",&c.origin,c.wsn.as_ref().map(|w| w.xml.as_bytes()).unwrap_or(&c.classic_wid)),
+            }
+        }
+        for c in &member.wsn_attachments { add("beast",&c.origin,c.wsn.as_ref().map(|w| w.xml.as_bytes()).unwrap_or(&c.classic_wid)); }
+    }
+    if let Some(rows) = value["cards"].as_array_mut() {
+        for row in rows {
+            let digest = row["id"].as_str().and_then(|id| id.rsplit_once(':')).map(|(_,hash)| hash).unwrap_or_default();
+            let kind = row["kind"].as_str().unwrap_or_default();
+            row["owned"] = if known.contains(&(kind.to_owned(),digest.to_owned())) { json!(true) } else { Value::Null };
+        }
     }
 }

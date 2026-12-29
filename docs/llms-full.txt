@@ -19,7 +19,7 @@ Base URL: https://kintsuba.github.io/CardWirthRE/
 
 ## API資料
 
-- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全84コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
+- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全85コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
 - [クライアントAPIの詳しい仕様](https://kintsuba.github.io/CardWirthRE/client-api.md): 通信手順、ゲームの進行、応答例、エラー、宿の保存・移行処理。
 - [コマンド一覧 JSON](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json): コマンド名、区分、必須・任意項目と利用条件をプログラムから参照するための一覧。
 - [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json): 要求と応答の基本構造を検証するためのDraft 2020-12スキーマ。
@@ -40,7 +40,7 @@ Source: https://kintsuba.github.io/CardWirthRE/api/commands.md
 
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 84 commands.
+プロトコル v1 / 85 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](https://kintsuba.github.io/CardWirthRE/client-api.md) と [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -1016,6 +1016,20 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 {"version":1,"command":"scenario_documents","path":"C:/Scenario/collection.zip","archive_member":"Quest/Summary.xml","archive_revision":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 ```
 
+## scenario_card_definitions
+
+作品に収録されたカードの定義を取得します。
+- 区分: 試験的 / シナリオ・冒険
+- 利用条件: 出発前
+- データへの影響: 読み取り専用
+- 必須: `path`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `definition_id`, `inn_path`, `edit_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_card_definitions)
+
+```json
+{"version":1,"command":"scenario_card_definitions","path":"C:/Scenario/Quest.wsn"}
+```
+
 ## scenario_search_terms
 
 作品内の検索用テキストを取得します。
@@ -1344,7 +1358,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_search_terms","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_card_definitions","scenario_search_terms","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -1408,6 +1422,15 @@ IWAはhelloに対応していない旧REとの接続を拒否します。通信�
 {"version":1,"result":{"scan_id":1,"cancelled":true}}
 ```
 
+### scenario_card_definitions
+
+試験的機能。作品内の技能・アイテム・召喚獣を `cards`、人物定義を `people` に定義単位で返します。人物には名前、解説、レベル、所持称号を含みますが、加入できることは保証しません。検索結果は収録の証拠であり、入手できることを保証しません。書庫では一覧から得た版と収録パスを指定します。`definition_id` を指定すると、その定義のみの画像（バイト配列）を追加して返します。定義の内容が変わった場合はエラーです。画像が欠けていれば空配列です。宿を `inn_path`（任意で `edit_id`）で指定すると、各定義に編成順の `members` が付き、現在の能力に基づく `aptitude` と技能の習得時最大回数 `max_uses` を返します。算出不能・対象外は null です。所持カードと出典・定義データの両方が一致した場合のみ `owned` は true になります。照合不能な場合は null です。一部の解析が失敗した場合は `partial` が true になります。
+
+```json
+{"version":1,"command":"scenario_card_definitions","path":"C:/Scenario/Quest.wsn"}
+{"version":1,"result":{"cards":[],"people":[],"partial":false}}
+```
+
 ### scenario_search_terms
 
 任意機能。作品を実行せず、作品単位の部分一致検索に使う文字列を返します。書庫内の作品には一覧の `archive_member` と `archive_revision` も指定します。カードは定義の有無を示し、入手可能性やイベントの到達可能性を保証しません。展開前の会話や称号にはネタバレが含まれます。
@@ -1417,7 +1440,7 @@ IWAはhelloに対応していない旧REとの接続を拒否します。通信�
 {"version":1,"result":{"fields":{"skill":"癒身の法","keycode":"回復","coupon":"救護者","dialogue":"お帰りなさい。"},"partial":false}}
 ```
 
-`fields` は `skill`、`item`、`beast`（カード名）、`keycode`、`coupon`（必要称号を含む）、`dialogue`（メッセージ・台詞・選択肢）を改行区切りで返し、空の項目は省略します。パスの欠落・不正、書庫の変更、概要の読み取り失敗はエラーです。個別リソースの解析失敗や上限超過（1作品につき対象ファイル1万件、WIDは各16 MiB、リソース読み込み合計128 MiB、検索文字列2 MiB）では取得できた範囲と `partial: true` を返します。動的な文字列や埋め込みカードなど、全ての記述の抽出は保証しません。
+`fields` は `skill`、`item`、`beast`（カード名）、`keycode`、`coupon`（必要称号を含む）、`dialogue`（メッセージ・台詞・選択肢）を改行区切りで返し、空の項目は省略します。パスの欠落・不正、書庫の変更、概要の読み取り失敗はエラーです。個別リソースの解析失敗や上限超過（1作品につき対象ファイル1万件、WIDは各16 MiB、リソース読み込み合計128 MiB、検索文字列2 MiB）では取得できた範囲と `partial: true` を返します。動的な文字列や埋め込みカードなど、全ての記述の抽出は保証しません。対応するエンジンでは `relations` に判別可能な記述を `required_coupon`、`acquired_coupon`、`judged_coupon`、`possessed_coupon`、`card_keycode`、`react_keycode`、`join_cast_id`（加入命令が参照する人物ID）の分類別に追加します。種類が確定しない記述は従来の `fields` を参照します。定義と作品内の文字列は再生成可能な索引に保存され、`cached` が true の応答は変更のない索引を再利用しています。宿ごとの比較値と画像は索引に保存しません。
 
 ### scenario_image
 

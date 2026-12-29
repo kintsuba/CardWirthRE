@@ -3602,6 +3602,80 @@
         }
       }
     },
+    "request_scenario_card_definitions": {
+      "type": "object",
+      "description": "作品に収録されたカードの定義を取得します。",
+      "required": [
+        "version",
+        "command",
+        "path"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "scenario_card_definitions"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "archive_member": {
+          "type": "string"
+        },
+        "archive_revision": {
+          "type": "string"
+        },
+        "definition_id": {
+          "type": "string"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_scenario_card_definitions": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "cards",
+        "partial"
+      ],
+      "properties": {
+        "cards": {
+          "type": "array"
+        },
+        "people": {
+          "type": "array"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "cached": {
+          "type": "boolean"
+        }
+      }
+    },
     "request_scenario_search_terms": {
       "type": "object",
       "description": "作品内の検索用テキストを取得します。",
@@ -3659,7 +3733,16 @@
             "type": "string"
           }
         },
+        "relations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "partial": {
+          "type": "boolean"
+        },
+        "cached": {
           "type": "boolean"
         }
       }
@@ -4650,6 +4733,9 @@
         },
         {
           "$ref": "#/$defs/request_scenario_documents"
+        },
+        {
+          "$ref": "#/$defs/request_scenario_card_definitions"
         },
         {
           "$ref": "#/$defs/request_scenario_search_terms"

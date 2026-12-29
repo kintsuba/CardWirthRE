@@ -1515,7 +1515,7 @@ fn dispatch(
             });
         }
         if departure.is_none() && req.get("edit_id").is_some() {
-            req["inn_path"] = json!(inn::edit::route(if matches!(command, "list" | "scenario_scan_begin") { "inn_get" } else { command }, &req)?);
+            req["inn_path"] = json!(inn::edit::route(if matches!(command, "list" | "scenario_scan_begin" | "scenario_card_definitions") { "inn_get" } else { command }, &req)?);
         }
     }
     // Only active adventure requests inherit that adventure's root. An
@@ -1730,10 +1730,32 @@ fn dispatch(
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             scenario_archive::documents(path, &req, req["command"] == "scenario_document")
         }
+        Some("scenario_card_definitions") => {
+            let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            let inn = req.get("inn_path").map(|value| {
+                let path = value.as_str().ok_or("invalid inn_path")?;
+                let (inn, state) = inn::Inn::open(Path::new(path), None)?;
+                if !inn.exists() { return Err("inn does not exist".to_owned()); }
+                Ok(state)
+            }).transpose()?;
+            let definition = req.get("definition_id").map(|value| value.as_str().ok_or("invalid definition_id")).transpose()?;
+            let parse = || {
+                let archive = scenario_archive::request(path, &req)?;
+                scenario_runtime::search::definitions(archive.as_ref().map_or(path, |work| work.path()), definition)
+            };
+            let mut value = if definition.is_some() { parse()? } else {
+                scenario_catalog::informant_cached(path, &req, "definitions", parse)?
+            };
+            scenario_runtime::search::compare_members(&mut value, inn.as_ref().and_then(|state| state.party.members.as_deref()));
+            if let Some(state) = &inn { scenario_runtime::search::mark_owned(&mut value, path, state); }
+            Ok(value)
+        }
         Some("scenario_search_terms") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
-            let archive = scenario_archive::request(path, &req)?;
-            scenario_runtime::search::terms(archive.as_ref().map_or(path, |work| work.path()))
+            scenario_catalog::informant_cached(path, &req, "terms", || {
+                let archive = scenario_archive::request(path, &req)?;
+                scenario_runtime::search::terms(archive.as_ref().map_or(path, |work| work.path()))
+            })
         }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);

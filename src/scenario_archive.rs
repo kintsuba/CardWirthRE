@@ -120,7 +120,7 @@ fn is_work(path: &str) -> bool {
     p.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Summary.wsm") || name.eq_ignore_ascii_case("Summary.xml")) || p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn"))
 }
 
-fn revision(path: &Path) -> Result<String, String> {
+pub(crate) fn revision(path: &Path) -> Result<String, String> {
     if fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) { return Err("scenario archive is missing".into()); }
     let mut file = imports::file_at(path)?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();

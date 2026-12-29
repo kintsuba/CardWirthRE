@@ -1,5 +1,6 @@
 """Public v1 wire contract; synthetic fixtures, no external assets or saves."""
 import hashlib
+import os
 import json
 import zipfile
 from pathlib import Path
@@ -8,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from engine_test_client import ENGINE
 from skill_roundtrip import create_classic_use_fixture, create_use_fixture, skill_wid, NAME
+from next_combat_cards import write_classic_skill_fixture
 
 
 def envelope(reply):
@@ -38,6 +40,7 @@ def ok(process, command, **args):
 
 
 def run(root):
+    os.environ["CARDWIRTHRE_CATALOG_CACHE"] = str(root / "cache.sqlite3")
     # A malformed line and unsupported versions each yield precisely one error;
     # the stream remains usable afterwards.
     valid = dict(version=1, command="list", directory=str(root))
@@ -129,6 +132,42 @@ def run(root):
         nxt.with_name("Skill1.wid").write_bytes(skill_wid("検証", "治療"))
         terms = ok(p, "scenario_search_terms", path=str(nxt))
         assert terms["fields"]["skill"] == NAME and terms["fields"]["keycode"] == "治療", terms
+        classic_cards = write_classic_skill_fixture(root / "classic_cards")
+        extracted = ok(p, "scenario_card_definitions", path=str(classic_cards))
+        assert not extracted["partial"] and {c["name"] for c in extracted["cards"]} == {NAME, "薬草の知識"}, extracted
+        artwork = ok(p, "scenario_card_definitions", path=str(classic_cards), definition_id=extracted["cards"][0]["id"])
+        assert len(artwork["cards"][0]["image"]) > 0
+        definitions = ok(p, "scenario_card_definitions", path=str(nxt))
+        assert not definitions["partial"] and len(definitions["cards"]) == 1, definitions
+        assert definitions.get("cached") is False
+        assert ok(p, "scenario_card_definitions", path=str(nxt)).get("cached") is True
+        card = definitions["cards"][0]
+        assert card["name"] == NAME and card["kind"] == "skill" and card["level"] == 1
+        assert card["keycodes"] == ["治療"] and "image" not in card
+        before_comparison = inn.read_bytes()
+        compared = ok(p, "scenario_card_definitions", path=str(nxt), inn_path=str(inn))
+        assert inn.read_bytes() == before_comparison
+        assert len(compared["cards"][0]["members"]) == 1
+        assert compared["cards"][0]["members"][0]["max_uses"] is not None
+        assert compared["cards"][0]["owned"] is None
+        owned_inn=root/"owned.json"
+        owned_state=json.loads(before_comparison)
+        owned_state["party"]["backpack"]=[dict(kind="next_skill", id=1, name=NAME,
+            origin=str(nxt.parent.resolve()), next_wid=list(nxt.with_name("Skill1.wid").read_bytes()))]
+        owned_inn.write_text(json.dumps(owned_state),encoding="utf8")
+        before_owned=owned_inn.read_bytes()
+        owned=ok(p,"scenario_card_definitions",path=str(nxt),inn_path=str(owned_inn))
+        assert owned["cards"][0]["owned"] is True and owned_inn.read_bytes()==before_owned
+        owned_state["party"]["backpack"][0]["origin"]=str(classic_cards.parent.resolve())
+        owned_inn.write_text(json.dumps(owned_state),encoding="utf8")
+        assert ok(p,"scenario_card_definitions",path=str(nxt),inn_path=str(owned_inn))["cards"][0]["owned"] is None
+        detail = ok(p, "scenario_card_definitions", path=str(nxt), definition_id=card["id"])
+        assert detail["cards"][0]["image"] == []
+        assert "error" in request(p, "scenario_card_definitions", path=str(nxt), definition_id="missing:0")
+        nxt.with_name("Skill1.wid").write_bytes(skill_wid("検証", "別のキー"))
+        assert "error" in request(p, "scenario_card_definitions", path=str(nxt), definition_id=card["id"])
+        changed = ok(p, "scenario_card_definitions", path=str(nxt))
+        assert changed.get("cached") is False and changed["cards"][0]["keycodes"] == ["別のキー"]
         assert "error" in request(p, "scenario_search_terms", path=str(inn))
         archive = root / "検索.zip"
         with zipfile.ZipFile(archive, "w") as z:
@@ -137,6 +176,8 @@ def run(root):
                            '<StartAreaId>1</StartAreaId></Property></Summary>')
                 z.writestr(member + "/SkillCard/01.xml", f"<SkillCard><Property><Name>技能{member}</Name>"
                            "<KeyCodes>治療</KeyCodes></Property></SkillCard>")
+                z.writestr(member + "/CastCard/01.xml", '<CastCard><Property><Id>1</Id><Name>旅人</Name><Level>2</Level>'
+                           f'<Description>人物{member}</Description><Coupons><Coupon>商人{member}</Coupon></Coupons></Property></CastCard>')
                 z.writestr(member + "/Area/01.xml", '<Area><Events><Event><Contents><Talk type="Message">'
                            '<Text>出発</Text><Contents><Get type="Coupon" coupon="仲間" name="はい"/>'
                            '</Contents></Talk></Contents></Event></Events></Area>')
@@ -146,7 +187,16 @@ def run(root):
             terms = ok(p, "scenario_search_terms", **ref, archive_member=member+"/Summary.xml")
             assert terms["partial"] == (member == "B"), terms
             assert set(terms["fields"].pop("dialogue").splitlines()) == {"出発", "はい"}, terms
-            assert terms["fields"] == dict(skill="技能"+member, keycode="治療", coupon="仲間"), terms
+            assert set(terms["fields"].pop("coupon").splitlines()) == {"仲間", "商人"+member}
+            assert terms["fields"] == dict(skill="技能"+member, keycode="治療"), terms
+            assert terms["relations"]["acquired_coupon"] == "仲間"
+            assert terms["relations"]["possessed_coupon"] == "商人"+member
+            definitions = ok(p, "scenario_card_definitions", **ref, archive_member=member+"/Summary.xml")
+            assert definitions["partial"] == (member == "B")
+            assert len(definitions["cards"]) == 1 and definitions["cards"][0]["name"] == "技能"+member
+            assert definitions["cards"][0]["keycodes"] == ["治療"]
+            assert definitions["people"][0]["name"] == "旅人" and definitions["people"][0]["coupons"] == ["商人"+member]
+            if member == "A": assert ok(p, "scenario_card_definitions", **ref, archive_member=member+"/Summary.xml")["cached"]
         archive.write_bytes(b"changed")
         assert "error" in request(p, "scenario_search_terms", **ref, archive_member="A/Summary.xml")
         p.stdin.close()

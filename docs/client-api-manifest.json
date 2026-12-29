@@ -1003,6 +1003,16 @@
       "side_effect": "読み取り専用"
     },
     {
+      "command": "scenario_card_definitions",
+      "stability": "experimental",
+      "summary": "作品に収録されたカードの定義を取得します。",
+      "required": ["path"],
+      "optional": ["archive_member", "archive_revision", "definition_id", "inn_path", "edit_id"],
+      "group": "シナリオ・冒険",
+      "state": "出発前",
+      "side_effect": "読み取り専用"
+    },
+    {
       "command": "scenario_search_terms",
       "stability": "optional",
       "summary": "作品内の検索用テキストを取得します。",
