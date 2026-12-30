@@ -1233,6 +1233,7 @@ def verify_classic_vanish_target(folder):
     assert [member.get("name") for member in removed["skill_members"]] == ["隊長", None, "三人目"], removed
     assert removed["skill_members"][1]["vanished"] and removed["members"][1] == {"vanished": True, "card_status": {"vanished": True}}
     assert returned["inn_saved"]
+    assert [(r["id"],r["final_slot"]) for r in returned["return_members"]] == [(0,0),(2,1)], returned
     def saved_members():
         return [member["name"] for member in json.loads(save.read_text(encoding="utf-8"))["party"]["members"]]
     assert saved_members() == ["隊長", "三人目"]
@@ -1255,6 +1256,7 @@ def verify_classic_vanish_target(folder):
     )
     _, _, returned = engine_requests(saved_start, dict(click, id=2), choose_second)
     assert returned["inn_saved"] and saved_members() == names
+    assert [r["id"] for r in returned["return_members"]] == [0,1,2], returned
     assert not engine_requests(dict(command="inn_album", inn_path=str(save)))[0]["entries"]
     _, _, _, returned = engine_requests(saved_start, click, choose_second, end_click)
     assert returned["inn_saved"] and saved_members() == ["隊長", "三人目"]

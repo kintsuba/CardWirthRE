@@ -105,6 +105,36 @@ def check(root):
         assert row2["ep_gain"] == 0 and row2["level_after"] == after
     print("Legacy abilities, caps, negative points, adjusted/suspended levels and old-origin protection passed.")
 
+    # Direct battle-event termination exercises the Classic/WSN bridge:
+    # damage, a consumed skill, ordinary title award and the final event.
+    combat = root / "combat-return.wsn"
+    summary = '<Summary dataVersion="4"><Property><Name>帰宿戦闘</Name><StartAreaId>1</StartAreaId></Property></Summary>'
+    area = '<Area><Property><Id>1</Id><Name>入口</Name></Property><Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine><Get type="Skill" id="1" targets="Party"/><Start type="Battle" id="1"/></ContentsLine></Contents></Event></Events></Area>'
+    battle = '<Battle><Property><Id>1</Id><Name>戦闘</Name></Property><EnemyCards><EnemyCard><Property><Id>1</Id></Property></EnemyCard></EnemyCards><Events><Event><Ignitions><Number>5</Number></Ignitions><Contents><ContentsLine><Effect targetm="Party" level="0" effecttype="Physic" resisttype="Unfail" successrate="5"><Motions><Motion type="Damage" element="All" damagetype="Fixed" value="2"/><Motion type="LoseSkillPower" element="All" damagetype="Normal"/></Motions></Effect><Get type="Coupon" targets="Party" coupon="戦闘達成" value="2"/><End complete="True"/></ContentsLine></Contents></Event></Events></Battle>'
+    enemy = '<CastCard><Property><Id>1</Id><Name>番兵</Name><Level>1</Level><Life max="20">20</Life></Property></CastCard>'
+    skill = '<SkillCard><Property><Id>1</Id><Name>技</Name><Level>1</Level><Target>None</Target><ResistType>Unfail</ResistType></Property><Motions/></SkillCard>'
+    with ZipFile(combat,"w") as archive:
+        for filename,text in [("Summary.xml",summary),("Area/01.xml",area),("Battle/01.xml",battle),("CastCard/01.xml",enemy),("SkillCard/01.xml",skill)]:
+            archive.writestr(filename,text)
+    write_inn(inn,0)
+    result=finish(inn,combat)
+    assert result["finished"] and result["inn_saved"],result
+    row,=result["return_members"]
+    assert (row["origin_after"],row["level_after"],row["ep_gain"])==(2,2,10),row
+    assert row["card_status"]["hp"]==row["card_status"]["max_hp"],row
+    saved=read_first(inn)
+    # Equipped skill charges are transient by design; the inn inventory and
+    # the next adventure reconstruct full charges from the persisted level.
+    assert saved["skills"][0]["name"] == "技",saved
+    owned,=req(inn,"inn_inventory")["pockets"][0]
+    assert owned["remaining_uses"]==owned["max_uses"]==7,owned
+    next_path=root/"next-adventure.wsn"
+    fixture(next_path, '<Start/>')
+    entered=req(inn,"start",path=str(next_path),numeric_display="numeric")
+    assert entered["skill_members"][0]["skills"][0]["remaining_uses"]==7,entered
+    assert saved["coupons"]["＠ＥＰ"] == 10,saved
+    print("Battle-event termination, damage and depleted skill recovery at grown level passed.")
+
     # Partial growth never leaks through a failed transaction.
     write_inn(inn,2,other=[dict(name="同名",level=1,coupons={"経験":2,"＠ＥＰ":2**31-1})])
     original=inn.read_bytes()
