@@ -3087,8 +3087,27 @@
             "enum": [
               "poster",
               "definitions",
-              "terms"
+              "terms",
+              "list_rows"
             ]
+          }
+        },
+        "candidate_works": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "archive_member": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "changed_paths": {
@@ -3108,6 +3127,9 @@
         },
         "inn_path": {
           "type": "string"
+        },
+        "list_first": {
+          "type": "boolean"
         },
         "numeric_display": {
           "enum": [
@@ -3191,6 +3213,48 @@
         },
         "persistent": {
           "type": "boolean"
+        },
+        "list_done": {
+          "type": "boolean"
+        },
+        "list_complete": {
+          "type": "boolean"
+        },
+        "list_missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_works": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_cards": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_people": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_reads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_migrated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_parsed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "detail_reads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "detail_parsed": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -3313,6 +3377,48 @@
         },
         "persistent": {
           "type": "boolean"
+        },
+        "list_done": {
+          "type": "boolean"
+        },
+        "list_complete": {
+          "type": "boolean"
+        },
+        "list_missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_works": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_cards": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_people": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_reads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_migrated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "list_parsed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "detail_reads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "detail_parsed": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },

@@ -349,6 +349,25 @@ pub(super) fn skin_action_selection(id:i8, level:u8)->Result<Option<CardSelectio
     Ok(Some(card))
 }
 
+fn card_level(props: Xml<'_, '_>) -> Result<i32, String> {
+    integer(Some(text(props, "Level")), 0, "card level")
+}
+
+// A plain WSN definition needs no description/effect allocation. When its XML
+// contains typed effect properties, local variables, motions or events, retain
+// the common decoder's validation semantics rather than accepting a definition
+// which the ordinary index would reject.
+pub(super) fn list_card(root: Xml<'_, '_>, files: Option<&Files>) -> Result<(String, i32), String> {
+    let props = property(root, root.tag_name().name())?;
+    if root.children().filter(|node|node.is_element()).all(|node|node.has_tag_name("Property")) &&
+        props.children().filter(|node|node.is_element()).all(|node|matches!(node.tag_name().name(),
+            "Id"|"Name"|"Description"|"Level"|"KeyCodes"|"ImagePath"|"ImagePaths"|"Author"|"Scenario"|"Premium"|"Hold"|"VisualEffect"|"SoundPath"|"SoundPath2"|"ResistType")) {
+        return Ok((text(props,"Name").to_owned(),card_level(props)?));
+    }
+    let card=read_card(root,files,1,0)?;
+    Ok((card.selection.name,card.selection.level))
+}
+
 pub(super) fn read_card(
     root: Xml<'_, '_>,
     files: Option<&Files>,
@@ -386,7 +405,7 @@ pub(super) fn read_card(
         .map(str::to_owned)
         .collect();
     let recyclable = keycodes.iter().any(|code| code == RECYCLE_KEYCODE);
-    let level = integer(Some(text(props, "Level")), 0, "card level")?;
+    let level = card_level(props)?;
     let use_limit = child(props, "UseLimit");
     let uses = integer(use_limit.and_then(|node| node.text()), 0, "card uses")?.max(0) as u32;
     let mut attached = false;

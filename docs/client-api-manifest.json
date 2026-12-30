@@ -877,7 +877,9 @@
         "force",
         "changed_paths",
         "cache_kinds",
-        "priority_kind"
+        "priority_kind",
+        "list_first",
+        "candidate_works"
       ],
       "group": "シナリオ・冒険",
       "state": "貼紙を開く時または再検査時",

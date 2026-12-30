@@ -43,6 +43,7 @@ SUITES = (
     "scenario_catalog",
     "scenario_catalog_scan",
     "scenario_cache_pages",
+    "scenario_list_rows",
     "archive_runtime",
     "catalogue_archives",
     "wsn_scenario",

@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 const PAGE_BYTES: usize = 1024 * 1024;
 const FRAGMENT_BYTES: usize = 256 * 1024;
 const MAX_RECORDS: usize = 32;
-const INDEX_KINDS: [&str; 2] = ["definitions", "terms"];
+const INDEX_KINDS: [&str; 3] = ["definitions", "terms", "list_rows"];
+const MAX_LIGHT_RECORDS: usize = 256;
 
 thread_local! { static ACTIVE_PAGES: RefCell<Option<PageScan>> = const { RefCell::new(None) }; }
 
@@ -23,6 +24,15 @@ struct Progress {
     reused: usize,
     counts: Counts,
     persistent: bool,
+    list_missing: usize,
+    list_works: usize,
+    list_cards: usize,
+    list_people: usize,
+    list_reads: usize,
+    list_migrated: usize,
+    list_parsed: usize,
+    detail_reads: usize,
+    detail_parsed: usize,
 }
 
 #[derive(Default)]
@@ -45,6 +55,8 @@ struct PageScan {
     cancel: Arc<AtomicBool>,
     receiver: mpsc::Receiver<Page>,
     progress: Progress,
+    list_first: bool,
+    root_complete: bool,
 }
 impl Drop for PageScan {
     fn drop(&mut self) { self.cancel.store(true, Ordering::Release); }
@@ -68,6 +80,19 @@ impl PageScan {
             "unconfirmed":p.counts.unconfirmed,"persistent":p.persistent
         });
         if let Some(cursor) = self.cursor { value["cursor"] = json!(cursor); }
+        if self.list_first {
+            value["list_done"] = json!(self.snapshot_done);
+            value["list_complete"] = json!(self.snapshot_done && self.root_complete && p.list_missing == 0);
+            value["list_missing"] = json!(p.list_missing);
+            value["list_works"] = json!(p.list_works);
+            value["list_cards"] = json!(p.list_cards);
+            value["list_people"] = json!(p.list_people);
+            value["list_reads"] = json!(p.list_reads);
+            value["list_migrated"] = json!(p.list_migrated);
+            value["list_parsed"] = json!(p.list_parsed);
+            value["detail_reads"] = json!(p.detail_reads);
+            value["detail_parsed"] = json!(p.detail_parsed);
+        }
         value
     }
     fn next(&mut self, wait_ms: u64) -> Result<Value,String> {
@@ -116,11 +141,16 @@ struct IndexValue {
 }
 
 fn key(kind: &str, path: &str, member: Option<&str>) -> String {
-    serde_json::to_string(&(kind, path, member)).expect("index key")
+    let storage_kind = if kind == "list_rows" { "list_rows-v1" } else { kind };
+    serde_json::to_string(&(storage_kind, path, member)).expect("index key")
 }
 fn valid_index(kind: &str, value: &Value) -> bool {
     value["partial"] == false && match kind {
         "definitions" => value["cards"].is_array() && value["people"].is_array(),
+        "list_rows" => ["cards","people"].iter().all(|&name| value[name].as_array().is_some_and(|rows| rows.iter().all(|r|
+            r["id"].is_string() && r["name"].is_string() && r["level"].is_i64() &&
+                if name=="people" { r["kind"]=="person" && (r["cast_id"].is_i64() || r["cast_id"].is_null()) }
+                else { matches!(r["kind"].as_str(),Some("skill"|"item"|"beast")) }))),
         "terms" => value["fields"].is_object() && value["relations"].is_object(),
         _ => false,
     }
@@ -174,11 +204,16 @@ pub(super) struct Pages {
     warm: HashMap<(String,Option<String>), Snapshot>,
     pub(super) counts: Counts,
     persistent: bool,
+    list_first: bool,
+    candidates: Option<HashSet<(String, Option<String>)>>,
 }
 
 impl Pages {
     pub(super) fn storage_failed(&mut self) { self.persistent=false; }
     fn live(&self) -> bool { !self.cancel.load(Ordering::Acquire) }
+    fn selected(&self, path: &str, member: Option<&str>) -> bool {
+        self.candidates.as_ref().is_none_or(|works|works.contains(&(path.to_owned(),member.map(str::to_owned))))
+    }
     fn flush(&mut self, snapshot_done: bool, complete: bool) -> bool {
         self.page.snapshot_done = snapshot_done;
         self.page.complete = complete;
@@ -213,7 +248,7 @@ impl Pages {
             }
             return true;
         }
-        if self.page.records.len() >= MAX_RECORDS || self.bytes + serialized.len() >= PAGE_BYTES - 4096 {
+        if self.page.records.len() >= (if self.list_first { MAX_LIGHT_RECORDS } else { MAX_RECORDS }) || self.bytes + serialized.len() >= PAGE_BYTES - 4096 {
             if !self.flush(false, false) { return false; }
         }
         self.bytes += serialized.len() + 1;
@@ -250,9 +285,24 @@ impl Pages {
         for (path, file) in sources {
             for work in &file.works {
                 if !self.live() { return false; }
+                if !self.selected(path, work.member.as_deref()) { continue; }
+                let eligible = Self::allowed(work,party);
                 let mut indexes = Vec::new();
-                for kind in self.kinds.iter().filter(|_|Self::allowed(work,party)) {
-                    if let Some(saved) = store.and_then(|s| read_index(s, kind, path, work.member.as_deref(), None, Some(&file.stamp))) {
+                for kind in self.kinds.iter().filter(|_|eligible) {
+                    let mut saved = store.and_then(|s| read_index(s, kind, path, work.member.as_deref(), None, Some(&file.stamp)));
+                    if saved.is_some() {
+                        if kind=="list_rows" { self.page.progress.list_reads+=1; }
+                        else { self.page.progress.detail_reads+=1; }
+                    } else if kind=="list_rows" {
+                        // Old complete definitions can be projected in one migration.
+                        // Validation persists the new light index; future snapshots never
+                        // touch the heavier definition JSON for ordinary listing.
+                        if let Some(old)=store.and_then(|s| read_index(s,"definitions",path,work.member.as_deref(),None,Some(&file.stamp))) {
+                            self.page.progress.detail_reads+=1;
+                            saved=Some(IndexValue{stamp:old.stamp,value:search::project_list_rows(&old.value)});
+                        }
+                    }
+                    if let Some(saved) = saved {
                         // An archive can be replaced without altering its length or mtime.
                         // Never attach an older internal revision to a newer poster.
                         if file.source_revision.as_ref().or(work.revision.as_ref())
@@ -270,6 +320,16 @@ impl Pages {
                     record[&kind] = self.index_response(&kind, Path::new(path), saved.value, true);
                     kinds.insert(kind);
                 }
+                if self.list_first {
+                    if eligible { self.page.progress.list_works += 1; }
+                    if work.poster.is_err() || eligible && self.kinds.iter().any(|k| k == "list_rows") && !kinds.contains("list_rows") {
+                        self.page.progress.list_missing += 1;
+                    }
+                    if let Some(rows) = record.get("list_rows") {
+                        self.page.progress.list_cards += rows["cards"].as_array().map_or(0,Vec::len);
+                        self.page.progress.list_people += rows["people"].as_array().map_or(0,Vec::len);
+                    }
+                }
                 self.warm.insert((path.clone(),work.member.clone()), Snapshot {
                     version, poster_version: poster_version(file), kinds,
                 });
@@ -282,7 +342,7 @@ impl Pages {
     pub(super) fn indexes(&mut self, store: Option<&Store>, path: &str, file: &CachedFile, party: Option<&Party>, force: bool, poster_changed: bool) {
         // The source stamp for expanded resources is shared across both kinds.
         let target = Path::new(path);
-        let first = file.works.iter().find(|w| Self::allowed(w,party));
+        let first = file.works.iter().find(|w| self.selected(path,w.member.as_deref()) && Self::allowed(w,party));
         let first_req = first.map(|w| row(path,w,party)).unwrap_or_default();
         let stamp = if self.kinds.is_empty() || first.is_none() { None }
                     else if let Some(revision) = &file.source_revision { Some(Ok(format!("informant-2:{revision}"))) }
@@ -295,6 +355,7 @@ impl Pages {
         const SOURCE_INDEX_BYTES: usize = 64*1024*1024;
         for work in &file.works {
             if !self.live() { return; }
+            if !self.selected(path,work.member.as_deref()) { continue; }
             let old = self.warm.remove(&(path.to_owned(),work.member.clone()));
             let poster_version = poster_version(file);
             let mut version = poster_version.clone();
@@ -314,6 +375,13 @@ impl Pages {
                     for kind in &self.kinds {
                         if !self.live() { return; }
                         let k = key(kind,path,work.member.as_deref());
+                        // The snapshot already validated shape and eligibility. For an
+                        // unchanged persisted light row only compare the edition and
+                        // presence of its lightweight index; do not read JSON again.
+                        if kind == "list_rows" && !force && old.as_ref().is_some_and(|o|o.version==*s && o.kinds.contains(kind))
+                            && store.is_some_and(|db| db.0.query_row("SELECT 1 FROM informant i JOIN informant_links l ON l.key=i.key AND l.stamp=i.stamp WHERE i.key=?1 AND i.stamp=?2 AND l.source_stamp=?3",params![k,s,file.stamp],|r|r.get::<_,u8>(0)).optional().ok().flatten()==Some(1)) {
+                            desired.insert(kind.clone()); reused=true; continue;
+                        }
                         if buffered_bytes >= SOURCE_INDEX_BYTES {
                             invalid.push(k);
                             errors.push(format!("{kind}: source index size limit"));
@@ -322,16 +390,39 @@ impl Pages {
                         }
                         let cached = (!force).then(|| store.and_then(|db| read_index(db,kind,path,work.member.as_deref(),Some(s),None))).flatten();
                         let (value, was_cached) = if let Some(value) = cached {
+                            if kind=="list_rows" { self.page.progress.list_reads+=1; }
+                            else { self.page.progress.detail_reads+=1; }
                             reused = true;
                             (Ok(value.value), true)
                         } else {
-                            parsed = true;
-                            let archive = mounted.get_or_insert_with(|| scenario_archive::request(target, &req));
-                            let parsed = archive.as_ref().map_err(Clone::clone).and_then(|archive|
-                                if kind == "definitions" {
-                                    search::definitions(archive.as_ref().map_or(target, |w| w.path()), None)
-                                } else { search::terms(archive.as_ref().map_or(target, |w| w.path())) });
-                            (parsed, false)
+                            if kind == "list_rows" && !force {
+                                if let Some(previous)=store.and_then(|db| read_index(db,"definitions",path,work.member.as_deref(),Some(s),None)) {
+                                    // Reuse complete old data with the actual current edition.
+                                    // Mark as new storage but not parsed, so this is a migration.
+                                    reused=true;
+                                    self.page.progress.detail_reads+=1;
+                                    self.page.progress.list_migrated+=1;
+                                    let compact=search::project_list_rows(&previous.value);
+                                    (Ok(compact), false)
+                                } else {
+                                    parsed = true;
+                                    self.page.progress.list_parsed+=1;
+                                    let archive = mounted.get_or_insert_with(|| scenario_archive::request(target, &req));
+                                    (archive.as_ref().map_err(Clone::clone).and_then(|archive| search::list_rows(archive.as_ref().map_or(target,|w|w.path()))),false)
+                                }
+                            } else {
+                                parsed = true;
+                                if kind=="list_rows" { self.page.progress.list_parsed+=1; }
+                                else { self.page.progress.detail_parsed+=1; }
+                                let archive = mounted.get_or_insert_with(|| scenario_archive::request(target, &req));
+                                let parsed = archive.as_ref().map_err(Clone::clone).and_then(|archive|
+                                    match kind.as_str() {
+                                        "definitions" => search::definitions(archive.as_ref().map_or(target, |w|w.path()), None),
+                                        "list_rows" => search::list_rows(archive.as_ref().map_or(target, |w|w.path())),
+                                        _ => search::terms(archive.as_ref().map_or(target, |w|w.path())),
+                                    });
+                                (parsed, false)
+                            }
                         };
                         match value {
                             Ok(value) => {
@@ -398,6 +489,7 @@ impl Pages {
             results.clear();
             writes.clear();
             for work in &file.works {
+                if !self.selected(path,work.member.as_deref()) { continue; }
                 let mut record = Self::record_base(path,work,file,party,&poster_version(file));
                 record["invalidated"] = json!(self.kinds);
                 record["errors"] = json!(["scenario changed during indexing; retry"]);
@@ -420,6 +512,7 @@ impl Pages {
     }
     pub(super) fn source_failed(&mut self, path: &str, file: &CachedFile, party: Option<&Party>, error: &str) {
         for work in &file.works {
+            if !self.selected(path,work.member.as_deref()) { continue; }
             self.warm.remove(&(path.to_owned(),work.member.clone()));
             self.counts.unconfirmed += 1;
             let mut record = Self::record_base(path,work,file,party,&poster_version(file));
@@ -434,6 +527,7 @@ impl Pages {
         self.page.progress.parsed = delta.parsed;
         self.page.progress.reused = delta.reused;
         for row in delta.remove.drain(..) {
+            if !self.selected(row["path"].as_str().unwrap_or_default(), row["archive_member"].as_str()) { continue; }
             let size = row.to_string().len()+1;
             if self.bytes+size >= PAGE_BYTES-4096 || self.page.remove.len() >= MAX_RECORDS {
                 if !self.flush(false,false) { return false; }
@@ -460,11 +554,27 @@ pub(super) fn begin(req: &Value, id: u64, store: Option<Store>, root: Option<Str
         if priority != "poster" && !INDEX_KINDS.contains(&priority) { return Err("invalid priority_kind".into()); }
         kinds.sort_by_key(|k| k != priority);
     }
+    let list_first = req["list_first"] == true || kinds.iter().any(|k|k=="list_rows");
+    let root_complete = list_first && store.as_ref().is_some_and(|db| db.snapshot_complete(root.as_deref(),&additional,&warm));
+    let candidates = if let Some(raw) = req.get("candidate_works") {
+        if root.is_some() { return Err("candidate_works requires additional_paths only".into()); }
+        let rows = raw.as_array().ok_or("invalid candidate_works")?;
+        if rows.len() > MAX_POSTERS { return Err("too many candidate_works".into()); }
+        let paths:HashSet<_> = additional.iter().collect();
+        let mut selected = HashSet::new();
+        for row in rows {
+            let path = absolute(row["path"].as_str().ok_or("invalid candidate work path")?)?;
+            if !paths.contains(&path) { return Err("candidate work outside additional_paths".into()); }
+            let member = row.get("archive_member").map(|v|v.as_str().map(str::to_owned).ok_or("invalid candidate work member")).transpose()?;
+            selected.insert((path,member));
+        }
+        Some(selected)
+    } else { None };
     let (tx, rx) = mpsc::sync_channel(4);
     let cancel = Arc::new(AtomicBool::new(false));
     let persistent = store.is_some();
     let pages = Pages { kinds, inn: inn.map(search::SearchParty::new), tx, cancel: cancel.clone(), page: Page::default(), bytes:0,
-        next_fragment:0,warm:HashMap::new(),counts:Counts::default(),persistent };
+        next_fragment:0,warm:HashMap::new(),counts:Counts::default(),persistent,list_first,candidates };
     // The legacy fields remain unchanged; expanded output goes only to the bounded page channel.
     let (legacy_tx, _) = mpsc::channel();
     let worker = Walker { cancel:cancel.clone(),tx:legacy_tx,store,party:inn.map(Party::from),
@@ -473,7 +583,7 @@ pub(super) fn begin(req: &Value, id: u64, store: Option<Store>, root: Option<Str
     std::thread::Builder::new().name("scenario-cache-pages".into()).stack_size(4*1024*1024)
         .spawn(move || worker.run(root,additional)).map_err(|e|e.to_string())?;
     let mut scan = PageScan{id,sequence:0,cursor:None,snapshot_done:false,complete:false,cancel,receiver:rx,
-        progress:Progress{persistent,..Progress::default()}};
+        progress:Progress{persistent,..Progress::default()},list_first,root_complete};
     let first = scan.next(200)?;
     ACTIVE_PAGES.with_borrow_mut(|a| *a=Some(scan));
     Ok(first)

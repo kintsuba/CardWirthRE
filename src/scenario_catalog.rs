@@ -184,6 +184,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY, stamp TEXT NOT NULL, works TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS root_members (root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(root,path));
             CREATE INDEX IF NOT EXISTS root_members_path ON root_members(path);
+            CREATE TABLE IF NOT EXISTS root_scans (root TEXT PRIMARY KEY, source_count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS informant (key TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS informant_links (key TEXT PRIMARY KEY, source_path TEXT NOT NULL, source_stamp TEXT NOT NULL, stamp TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS informant_links_source ON informant_links(source_path);")?;
@@ -267,6 +268,21 @@ impl Store {
         }
         result
     }
+    fn snapshot_complete(&self, root: Option<&str>, additional: &[String], cached: &HashMap<String, CachedFile>) -> bool {
+        if let Some(root) = root {
+            let Ok(Some(expected)) = self.0.query_row("SELECT source_count FROM root_scans WHERE root=?1", [root], |r| r.get::<_,usize>(0)).optional() else { return false; };
+            let Ok(mut stmt) = self.0.prepare("SELECT path FROM root_members WHERE root=?1") else { return false; };
+            let Ok(rows) = stmt.query_map([root], |r| r.get::<_,String>(0)) else { return false; };
+            let mut count = 0;
+            for entry in rows {
+                let Ok(path) = entry else { return false; };
+                if !cached.contains_key(&path) { return false; }
+                count += 1;
+            }
+            if count != expected { return false; }
+        }
+        additional.iter().all(|path| cached.contains_key(path))
+    }
     fn invalidate(&self, path: &str) {
         let _ = self.0.execute("DELETE FROM sources WHERE path=?1", [path]);
     }
@@ -278,7 +294,7 @@ impl Store {
                 // associated internal rows atomically with the new poster.
                 let tx = self.0.unchecked_transaction()?;
                 for work in old.works.iter().chain(file.works.iter()) {
-                    for kind in ["definitions","terms"] {
+                    for kind in ["definitions","terms","list_rows-v1"] {
                         let key = serde_json::to_string(&(kind,path,work.member.as_deref())).expect("index key");
                         tx.execute("DELETE FROM informant_links WHERE key=?1",[&key])?;
                         tx.execute("DELETE FROM informant WHERE key=?1",[&key])?;
@@ -301,7 +317,8 @@ impl Store {
         let run = || -> rusqlite::Result<()> {
             let tx = self.0.unchecked_transaction()?;
             tx.execute("DELETE FROM informant WHERE key IN (SELECT l.key FROM informant_links l WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.path=l.source_path AND s.stamp=l.source_stamp))",[])?;
-            tx.execute("DELETE FROM informant WHERE rowid IN (SELECT rowid FROM informant ORDER BY rowid LIMIT 64)",[])?;
+            let reclaimed = tx.execute("DELETE FROM informant WHERE rowid IN (SELECT rowid FROM informant WHERE key NOT LIKE '[\"list_rows-v1\",%' ORDER BY rowid LIMIT 64)",[])?;
+            if reclaimed == 0 { tx.execute("DELETE FROM informant WHERE rowid IN (SELECT rowid FROM informant ORDER BY rowid LIMIT 64)",[])?; }
             tx.execute("DELETE FROM informant_links WHERE NOT EXISTS(SELECT 1 FROM informant i WHERE i.key=informant_links.key AND i.stamp=informant_links.stamp)",[])?;
             tx.commit()
         };
@@ -324,6 +341,7 @@ impl Store {
                 stmt.execute(params![root, path])?;
             }
         }
+        tx.execute("INSERT INTO root_scans(root,source_count) VALUES(?1,?2) ON CONFLICT(root) DO UPDATE SET source_count=excluded.source_count",params![root,paths.len()])?;
         // Reclaim sources no longer referenced by a successfully scanned root or
         // the current extra bookmarks. Do not prune on a failed/cancelled scan.
         tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS current_extras(path TEXT PRIMARY KEY); DELETE FROM current_extras;")?;

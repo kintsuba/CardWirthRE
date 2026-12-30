@@ -73,7 +73,7 @@ class Engine:
         snapshot_pages=0
         while True:
             if not page["snapshot_done"]:snapshot_pages+=1
-            assert len(page["records"])<=32 and len(json.dumps(page,ensure_ascii=False).encode())<1_100_000
+            assert len(page["records"])<=(256 if "list_done" in page else 32) and len(json.dumps(page,ensure_ascii=False).encode())<1_100_000
             records=list(page["records"])
             for part in page["fragments"]:
                 parts=fragments.setdefault(part["id"],[])

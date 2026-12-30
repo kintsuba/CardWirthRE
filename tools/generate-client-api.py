@@ -75,12 +75,13 @@ SLOT = {"type":"integer","minimum":1,"maximum":100}
 PROPS = {
     **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id scenario_version priority_kind".split()},
     **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money".split()},
-    **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card".split()},
+    **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card list_first".split()},
     "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
     "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},
     "order":{"type":"array","items":UINT},"member_levels":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255}},
-    "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},"changed_paths":{"type":"array","items":STR},"cache_kinds":{"type":"array","items":{"enum":["poster","definitions","terms"]}},
+    "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},"changed_paths":{"type":"array","items":STR},"cache_kinds":{"type":"array","items":{"enum":["poster","definitions","terms","list_rows"]}},
+    "candidate_works":{"type":"array","items":{"type":"object","required":["path"],"properties":{"path":STR,"archive_member":STR},"additionalProperties":False}},
     "supported_versions":{"type":"array","items":UINT},"client_capabilities":{"type":"array","items":STR},
     "directory":STR,"classic_party_profiles_path":STR,
     "numeric_display":{"enum":["standard","numeric","debug"]},"progress_events":BOOL,
@@ -88,7 +89,7 @@ PROPS = {
 # A common response envelope is enforced for every command; selected concrete
 # response types are added as reusable schema definitions, not a claim to encode
 # every conditional game state or all experimental extensions.
-CACHE_PAGE = {"generation":UINT,"sequence":UINT,"cursor":UINT,"snapshot_done":BOOL,"records":ARRAY,"fragments":ARRAY,"indexed":UINT,"index_reused":UINT,"unconfirmed":UINT,"persistent":BOOL}
+CACHE_PAGE = {"generation":UINT,"sequence":UINT,"cursor":UINT,"snapshot_done":BOOL,"records":ARRAY,"fragments":ARRAY,"indexed":UINT,"index_reused":UINT,"unconfirmed":UINT,"persistent":BOOL,"list_done":BOOL,"list_complete":BOOL,"list_missing":UINT,"list_works":UINT,"list_cards":UINT,"list_people":UINT,"list_reads":UINT,"list_migrated":UINT,"list_parsed":UINT,"detail_reads":UINT,"detail_parsed":UINT}
 RESULTS = {
     "hello":{"required":["protocol_versions","selected_version","engine_version","commands","scenario_formats","capabilities","selected_capabilities"],
              "properties":{"protocol_versions":{"type":"array","items":INT},"selected_version":{"const":1},"engine_version":STR,**{k:{"type":"array","items":STR} for k in "commands scenario_formats capabilities selected_capabilities".split()}}},

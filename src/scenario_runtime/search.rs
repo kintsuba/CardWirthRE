@@ -369,6 +369,30 @@ fn card_field(kind: u8) -> &'static str {
 // Definition-level index. Each record is identified by its authored resource
 // path and digest; never combine fields from distinct cards.
 pub(crate) fn definitions(path: &Path, detail: Option<&str>) -> Result<Value, String> {
+    read_definitions(path, detail, false)
+}
+
+// Reuse the authoritative resource enumerator, definition IDs and decoder. A
+// lightweight row is projected before the response-size budget is applied, so
+// descriptions, image bytes, numeric effects and search text are not retained.
+pub(crate) fn list_rows(path: &Path) -> Result<Value, String> {
+    read_definitions(path, None, true)
+}
+
+fn light_row(row: &Value) -> Value {
+    let mut out = json!({"id":row["id"],"kind":row["kind"],"name":row["name"],"level":row["level"]});
+    if row["kind"] == "person" { out["cast_id"] = row["cast_id"].clone(); }
+    out
+}
+
+// A complete old index is sufficient to migrate without touching the source.
+pub(crate) fn project_list_rows(definitions: &Value) -> Value {
+    json!({"cards":definitions["cards"].as_array().into_iter().flatten().map(light_row).collect::<Vec<_>>(),
+        "people":definitions["people"].as_array().into_iter().flatten().map(light_row).collect::<Vec<_>>(),
+        "partial":definitions["partial"]})
+}
+
+fn read_definitions(path: &Path, detail: Option<&str>, light: bool) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     let selected_resource = detail.map(|id| id.rsplit_once(':').ok_or("invalid definition ID"))
         .transpose()?.map(|(name, _)| name);
@@ -387,6 +411,7 @@ pub(crate) fn definitions(path: &Path, detail: Option<&str>) -> Result<Value, St
             Ok(mut row) => {
                 row["id"] = json!(id);
                 row["kind"] = json!(kind);
+                if light { row = light_row(&row); }
                 if detail.is_none() {
                     response_size += row.to_string().len();
                     if response_size > 8 * 1024 * 1024 { return false; }
@@ -413,12 +438,19 @@ pub(crate) fn definitions(path: &Path, detail: Option<&str>) -> Result<Value, St
                     if root.tag_name().name() != folder { return Err("unexpected definition kind".into()); }
                     let props = wsn::child(root, "Property").ok_or("missing property")?;
                     if kind == "person" {
+                        if light {
+                            return Ok(json!({"name":wsn::text(props,"Name"),"level":wsn::text(props,"Level").parse::<i32>().unwrap_or(1),"cast_id":wsn::text(props,"Id").parse::<i32>().ok()}));
+                        }
                         let coupons = wsn::child(props, "Coupons").into_iter().flat_map(|n| n.children())
                             .filter(|n| n.has_tag_name("Coupon")).filter_map(|n| n.text()).collect::<Vec<_>>();
                         let level = wsn::text(props, "Level").parse::<i32>().unwrap_or(1);
                         let mut row = person_row(wsn::text(props, "Name"), &wsn::display_text(wsn::text(props, "Description")), level, coupons, wsn::text(props,"Id").parse::<i32>().ok());
                         if image { row["image"] = json!(wsn::image(&files, &wsn::image_path(props)).unwrap_or_default()); }
                         return Ok(row);
+                    }
+                    if light {
+                        let (name,level)=wsn_content::list_card(root,Some(&files))?;
+                        return Ok(json!({"name":name,"level":level}));
                     }
                     let card = wsn_content::read_card(root, Some(&files), 1, 0)?;
                     let mut row = definition_row(&card.selection.name, &card.description, card.selection.level,
@@ -481,6 +513,7 @@ pub(crate) fn definitions(path: &Path, detail: Option<&str>) -> Result<Value, St
                         let (_, cast) = classic_binary::read_cast(&mut head)?;
                         (name, level, description, cast.coupons.keys().cloned().collect::<Vec<_>>(), cast_id)
                     };
+                    if light { return Ok(json!({"name":name,"level":level,"cast_id":cast_id})); }
                     let mut row = person_row(&name, &description, level, coupons.iter().map(String::as_str).collect(), cast_id);
                     if image {
                         let image = background::embedded_image_parts(art).0;
@@ -491,13 +524,16 @@ pub(crate) fn definitions(path: &Path, detail: Option<&str>) -> Result<Value, St
                 }
                 let mut row = if next && kind == 5 {
                     let card = next_binary::read_skill(&bytes)?;
+                    if light { return Ok(json!({"name":card.name,"level":card.level})); }
                     definition_row(&card.name, &card.description, card.level, &card.effect, None)
                 } else if next && kind == 3 {
                     let card = next_binary::read_next_cast_card(&mut bytes.as_slice(), kind, 1)?;
+                    if light { return Ok(json!({"name":card.selection.name,"level":0})); }
                     definition_row(&card.selection.name, &card.description, 0, &card.selection.effect, card.limit)
                 } else {
                     let card = if next { read_beast_record(&mut bytes.as_slice(), 0)?.1 }
                         else { classic_binary::read_card(&mut bytes.as_slice(), kind, 1)? };
+                    if light { return Ok(json!({"name":card.selection.name,"level":card.selection.level})); }
                     definition_row(&card.selection.name, &card.description, card.selection.level, &card.selection.effect,
                         if kind == 5 { None } else { card.limit })
                 };

@@ -852,7 +852,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 貼紙を開く時または再検査時
 - データへの影響: 再生成可能なキャッシュの更新
 - 必須: なし
-- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `force`, `changed_paths`, `cache_kinds`, `priority_kind`
+- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `force`, `changed_paths`, `cache_kinds`, `priority_kind`, `list_first`, `candidate_works`
 - いずれかの組み合わせが必要: `directory` / `additional_paths`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_scan_begin)
 

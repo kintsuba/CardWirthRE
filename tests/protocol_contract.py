@@ -63,6 +63,11 @@ def run(root):
     assert set(hello["scenario_formats"]) == {"Classic","NEXT","WSN"}
     assert set(hello["commands"]) == {r["command"] for r in manifest["commands"]}
     assert hello["selected_capabilities"] == ["visual_playback"], hello
+    new_handshake=dict(handshake,client_capabilities=["scenario_cache_pages","scenario_list_rows"])
+    check=subprocess.run([ENGINE],input=json.dumps(new_handshake)+"\n",text=True,
+                         encoding="utf8",capture_output=True,check=True,timeout=15)
+    selected=envelope(json.loads(check.stdout))["result"]["selected_capabilities"]
+    assert set(selected)=={"scenario_cache_pages","scenario_list_rows"},selected
     classic, nxt = create_classic_use_fixture(root), create_use_fixture(root)
     inn = root / "契約テスト.json"
     p = subprocess.Popen([ENGINE], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
