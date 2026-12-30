@@ -9,6 +9,10 @@ pub(crate) fn attach(response: &mut Value, message: &str) {
 }
 
 fn classify(message: &str) -> (&'static str, Value) {
+    if message.starts_with("inn card disposal write failed: ") { return ("inventory.disposal_write", json!({})); }
+    if let Some(reason) = message.strip_prefix("inn card disposal blocked: ") {
+        return ("inventory.disposal_blocked", json!({"reason": reason}));
+    }
     if let Some(reason) = message.strip_prefix("NEXT transfer blocked: ") {
         return ("inn.next_transfer_blocked", json!({"name": reason}));
     }
@@ -88,6 +92,9 @@ fn classify(message: &str) -> (&'static str, Value) {
         "inn already exists" | "destination already exists" => "inn.exists",
         "inn does not exist" => "inn.missing",
         "inn was changed by another session" => "inn.conflict",
+        "invalid inn card disposal request" => "inventory.disposal_invalid",
+        "inn card disposal quote changed" => "inventory.disposal_quote_changed",
+        "cannot dispose inn cards during an active adventure" => "inventory.disposal_active",
         "committed inn was changed by another session" => "inn.committed_conflict",
         "inn has invalid party members" | "inn has invalid party money" => "inn.invalid",
         "unsupported inn save format or version" => "inn.unsupported",

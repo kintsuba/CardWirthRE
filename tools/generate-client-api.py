@@ -73,9 +73,10 @@ OBJ = {"type":"object"}
 ARRAY = {"type":"array"}
 SLOT = {"type":"integer","minimum":1,"maximum":100}
 PROPS = {
-    **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id scenario_version priority_kind".split()},
-    **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money".split()},
+    **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id scenario_version priority_kind expected_account".split()},
+    **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money expected_amount".split()},
     **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card list_first".split()},
+    "action":{"enum":["sell","discard"]},
     "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
     "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},
@@ -106,6 +107,7 @@ RESULTS = {
     "scenario_image":{"required":["image"],"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}}}},
     "scenario_material":{"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}},"data_base64":STR,"file_path":STR,"extension":STR}},
     "inn_get":{"required":["name","members","revision","has_checkpoint"],"properties":{"name":STR,"members":ARRAY,"revision":STR,"has_checkpoint":BOOL}},
+    "inn_dispose_card":{"required":["revision","has_checkpoint","backpack","storage","pockets","money","shared_money","max_money","has_party"],"properties":{"revision":STR,"has_checkpoint":BOOL,"backpack":ARRAY,"storage":ARRAY,"pockets":ARRAY,"money":UINT,"shared_money":UINT,"max_money":UINT,"has_party":BOOL}},
     "inn_create":{"required":["name","members","revision","has_checkpoint"],"properties":{"name":STR,"members":ARRAY,"revision":STR,"has_checkpoint":BOOL}},
 }
 

@@ -8,6 +8,17 @@ from coupon_roundtrip import CHOOSE, next_message, next_node, write_next_area, w
 from engine_test_client import engine_requests
 
 
+def card_rows(rows):
+    return [{k:v for k,v in row.items() if k!="disposal"} for row in rows]
+
+
+def storage_after_dissolve(actual, expected):
+    # Quotes depend on the receiving account; all authored/display fields must
+    # continue to match, and every quoted sale now targets shared funds.
+    assert card_rows(actual)==card_rows(expected)
+    assert all(r["disposal"]["sell"].get("account","shared_money")=="shared_money" for r in actual)
+
+
 def inn_requests(path):
     def request(command, **fields):
         reply, = engine_requests(dict(command=command, inn_path=str(path), **fields))
@@ -427,7 +438,8 @@ def check_inventory(directory):
     assert [adventurer["name"] for adventurer in result["adventurers"]] == ["ロアン", "リサ"]
     assert request("inn_get")["result"] == result
     after = request("inn_inventory")["result"]
-    assert not after["backpack"] and after["storage"] == before["storage"] + [dict(c, index=i) for i, c in enumerate(before["backpack"], len(before["storage"]))]
+    assert not after["backpack"]
+    storage_after_dissolve(after["storage"], before["storage"] + [dict(c, index=i) for i, c in enumerate(before["backpack"], len(before["storage"]))])
     assert not after["has_party"] and not after["pockets"]
     saved_dissolved = json.loads(path.read_bytes())
     assert "members" not in saved_dissolved["party"] or saved_dissolved["party"]["members"] is None
@@ -436,7 +448,7 @@ def check_inventory(directory):
     reformed = request("inn_enlist_adventurer", adventurer_id=2,
                        revision=result["revision"])["result"]
     assert reformed["money"] == 4000
-    assert request("inn_inventory")["result"]["pockets"] == [before["pockets"][0]]
+    assert card_rows(request("inn_inventory")["result"]["pockets"][0]) == card_rows(before["pockets"][0])
 
 
 
@@ -491,7 +503,7 @@ def check_storage(path, view, directory):
     other = request("inn_switch_party", party_index=0, revision=first["revision"])["result"]
     assert request("inn_inventory")["result"]["backpack"] == taken["backpack"]
     dissolved = request("inn_dissolve_party", revision=other["revision"])["result"]
-    assert request("inn_inventory")["result"]["storage"] == taken["storage"] + [dict(taken["backpack"][0], index=len(taken["storage"]))]
+    storage_after_dissolve(request("inn_inventory")["result"]["storage"], taken["storage"] + [dict(taken["backpack"][0], index=len(taken["storage"]))])
     again = request("inn_switch_party", party_index=0, revision=dissolved["revision"])["result"]
     assert again["members"] == first["members"] and not again["waiting_parties"]
     path.write_bytes(json.dumps(stored).encode())
@@ -538,7 +550,8 @@ def check_storage(path, view, directory):
     for _ in range(2):
         state = request("inn_dismiss_adventurer", revision=state["revision"], member_slot=0)["result"]
     no_party = request("inn_inventory")["result"]
-    assert no_party["has_party"] is False and no_party["storage"] == moved["storage"] + [dict(c, index=i) for i, c in enumerate(moved["backpack"], len(moved["storage"]))]
+    assert no_party["has_party"] is False
+    storage_after_dissolve(no_party["storage"], moved["storage"] + [dict(c, index=i) for i, c in enumerate(moved["backpack"], len(moved["storage"]))])
     before = path.read_bytes()
     assert "requires a party" in move(no_party, "storage", (0, "item", 1))["error"]
     assert "requires a party" in request("inn_set_party_money", money=0,

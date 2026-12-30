@@ -1799,6 +1799,7 @@ fn dispatch(
             | "inn_snapshot_status"
             | "inn_save_snapshot"
             | "inn_restore_snapshot"
+            | "inn_dispose_card"
             | "inn_move_card"
             | "inn_move_cards"
             | "inn_move_storage_cards"
@@ -1820,7 +1821,8 @@ fn dispatch(
         ) => {
             if matches!(
                 command,
-                "inn_move_card"
+                "inn_dispose_card"
+                    | "inn_move_card"
                     | "inn_move_cards"
                     | "inn_move_storage_cards"
                     | "inn_set_party_money"
@@ -1835,6 +1837,7 @@ fn dispatch(
                 if let Some(path) = req["inn_path"].as_str().map(Path::new) {
                     if adventuring_inn(session.as_ref(), path) {
                         return Err(match command {
+                            "inn_dispose_card" => "cannot dispose inn cards during an active adventure",
                             "inn_set_party_money" => {
                                 "cannot redistribute inn money during an active adventure"
                             }

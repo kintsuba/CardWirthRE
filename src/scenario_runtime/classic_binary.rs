@@ -644,7 +644,7 @@ pub(super) fn read_card_with_budget(
             }
             let uses =
                 (uses != 0 || keycodes.iter().any(|code| code == RECYCLE_KEYCODE)).then_some(uses);
-            (uses, uses.map(|_| max_uses))
+            (uses, (uses.is_some() || max_uses != 0).then_some(max_uses))
         }
         5 => {
             level = read_i32(input, "classic skill level")?;

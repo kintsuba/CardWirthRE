@@ -1,5 +1,7 @@
 use super::*;
 
+pub(crate) mod disposal;
+
 #[derive(Default)]
 struct Metadata {
     uses: Option<u32>,

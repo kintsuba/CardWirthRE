@@ -366,6 +366,28 @@
       "side_effect": "冒険者を待機リストへ移します。"
     },
     {
+      "command": "inn_dispose_card",
+      "stability": "optional",
+      "summary": "宿で所有カード・荷物袋・カード置場のカードを1枚売却または破棄する。",
+      "required": [
+        "inn_path",
+        "revision",
+        "source",
+        "kind",
+        "card_index",
+        "action"
+      ],
+      "optional": [
+        "edit_id",
+        "member_slot",
+        "expected_amount",
+        "expected_account"
+      ],
+      "group": "宿",
+      "state": "宿で操作可能な状態。現在のリビジョンとカード位置を指定。",
+      "side_effect": "売却時は1枚分の価格を指定残高に加算しカードと共に保存。破棄は残高不変。"
+    },
+    {
       "command": "inn_dissolve_party",
       "stability": "optional",
       "summary": "パーティを解散して冒険者全員を待機リストに戻します。",

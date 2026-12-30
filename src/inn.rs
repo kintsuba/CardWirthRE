@@ -165,6 +165,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         return Ok(management_view(&state, original, has_checkpoint));
     }
     if let Some(checkpoint) = inn.checkpoint() {
+        if command == "inn_dispose_card" { return Err("inn card disposal blocked: suspended".into()); }
         let format = crate::wsn_checkpoint::format(checkpoint).label();
         return Err(format!(
             "this inn has a saved {format} adventure; use resume or discard_adventure"
@@ -220,6 +221,17 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         state.shared_money = (total - u64::from(money)) as u32;
         let bytes = inn.write(&state, None)?;
         return Ok(management_view(&state, &bytes, false));
+    }
+    if command == "inn_dispose_card" {
+        let has_party = state.has_party();
+        crate::scenario_runtime::inventory::disposal::dispose(
+            &mut state.party, &mut state.storage, &mut state.shared_money, has_party, request)?;
+        validate_party(&state.party)?;
+        validate_inventory(&state.storage)?;
+        let bytes = inn.write(&state, None).map_err(|error| {
+            if error.ends_with("inn was changed by another session") { error } else { format!("inn card disposal write failed: {error}") }
+        })?;
+        return Ok(inventory_view(&state, &bytes, false));
     }
     if matches!(command, "inn_move_card" | "inn_move_cards") {
         if command == "inn_move_cards" {
@@ -469,6 +481,8 @@ fn inventory_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Value
     view["max_money"] = json!(MAX_PARTY_MONEY);
     view["has_party"] = json!(state.has_party());
     view["supports_shared_storage"] = json!(true);
+    crate::scenario_runtime::inventory::disposal::add_view(
+        &mut view, &state.party, &state.storage, state.shared_money, state.has_party(), has_checkpoint);
     view
 }
 
