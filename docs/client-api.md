@@ -35,6 +35,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と所有カードの間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_set_description`](#inn_set_description) | 冒険者の解説を変更する |
+| 宿 | [`inn_coupon_list`](#inn_coupon_list) / [`inn_edit_coupon`](#inn_edit_coupon) | ユーティリティモードで冒険者の称号を編集する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
 | 宿 | [`inn_dismiss_adventurer`](#inn_dismiss_adventurer) | 隊列の冒険者を宿の待機リストへ戻す |
@@ -84,7 +85,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_card_definitions","scenario_search_terms","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog`、保存済み一覧・定義・検索語のページ取得は `scenario_cache_pages` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -1013,6 +1014,29 @@ IWAの起動中はエンジンを差し替えません。帰宿するか冒険�
 
 応答は `inn_get` と同じです。対応する宿管理応答は `supports_set_description: true` を返します。解説は `members` と `adventurers` の `description` および人物詳細の `details.description` で取得できます。手動編集中は `edit_id` を指定します。対象の不一致、不正な型、古い revision、冒険中・中断中はエラーです。
 
+### inn_coupon_list
+
+ユーティリティまたはデバッグモード中のクライアントから、編集用の称号一覧を要求します。`utility_mode: true`、`revision` が必要です。宿の待機中の冒険者は `adventurer_id`、現在のパーティは 0 始まりの `member_slot` のいずれか一つを指定します。手動編集中は `edit_id` を指定します。冒険中・中断中、対象不一致、古い revision、モード指定なしはエラーです。通常の人物詳細にはこの一覧を返しません。
+
+```json
+{"version":1,"command":"inn_coupon_list","inn_path":"inn.json","member_slot":0,"revision":"bcd16cd087d9775d","utility_mode":true}
+{"version":1,"result":{"name":"冒険者","revision":"bcd16cd087d9775d","coupons":[{"name":"街道の案内人","value":3,"hidden":false,"count":1},{"name":"＿口調：丁寧","value":0,"hidden":true,"count":1}]}}
+```
+
+応答の `coupons` は編集可能な称号を保存順で返します。隠し称号にも普通のシナリオ用のものが含まれます。同名の重複はエンジンの既存保存形式で得点を共有するため一項目にまとめて `count` に件数を返します。システム称号（全角/半角＠）、時限称号（全角/半角：・；）、隊列番号、死亡・消滅予約、性別・年代・素質・特性、スキンの登録定義とシステム称号は編集一覧から除きます。
+
+### inn_edit_coupon
+
+`inn_coupon_list` と同じ対象、revision、`utility_mode: true` が必要です。`coupon_action` は `add`、`set`、`delete`。`coupon_name` に名称を指定し、追加・得点変更には整数 `coupon_value`（-9999〜9999）を指定します。新規追加は同名が未登録の場合のみ、得点変更・削除は同名が登録されている場合のみです。空白だけ、制御文字、256 UTF-8 バイト超の名前、保護称号は認めません。追加は末尾、得点変更は元の順序を保持し、削除は同名の全件を削除します。レベル、EP、能力値、所持カードはこの操作では変更しません。次回の通常成長計算は更新された称号得点を使用します。
+
+```json
+{"version":1,"command":"inn_edit_coupon","inn_path":"inn.json","member_slot":0,"revision":"bcd16cd087d9775d","utility_mode":true,"coupon_action":"add","coupon_name":"街道の案内人","coupon_value":3}
+{"version":1,"command":"inn_edit_coupon","inn_path":"inn.json","adventurer_id":1,"revision":"bcd16cd087d9775d","utility_mode":true,"coupon_action":"set","coupon_name":"街道の案内人","coupon_value":2}
+{"version":1,"command":"inn_edit_coupon","inn_path":"inn.json","adventurer_id":1,"revision":"bcd16cd087d9775d","utility_mode":true,"coupon_action":"delete","coupon_name":"街道の案内人"}
+```
+
+応答は `inn_get` と同じです。対応する宿管理応答は `supports_coupon_editor: true` を返します。クライアントはモードと確認時の対象・revision を再検証して変更を実行してください。通常の数値表示では許可されません。失敗時は宿データを変更しません。
+
 ### inn_enlist_adventurer
 
 `adventurers` の対象の `id` を `adventurer_id` に指定し、`revision` を添えて渡します。冒険者は待機リストから隊列の末尾に移ります。隊列が6人の場合や対象が待機していない場合はエラーです。
@@ -1535,6 +1559,8 @@ python -c "import sys; from pathlib import Path; sys.path.insert(0, 'tests'); fr
 現在の冒険セッションで本人の所持札も見る場合は、`{"version":1,"command":"inspect_member","member_slot":0}` を送ります。宿では `{"version":1,"command":"inn_inspect_member","inn_path":"inn.json","member_slot":0}` か、登録済み冒険者の `adventurer_id` を指定します。指定できるのは本人のパーティ枠または宿に登録された冒険者だけです。敵や同行キャストは取得できません。これらの操作では宿・シナリオを書き換えません。
 
 応答は `{"details":{"name":"...","level":2,"titles":[]},"cards":[]}` です。`details` の `ep`、`sex`、`age`、`aptitude`、`portrait`、`conditions` は判明している場合のみ返します。既存のセーブに記録されていない自己紹介は補いません。称号の内部値や非表示クーポン、標準表示の詳細には状態異常の残りターン数・強度を含めません。カードは `inn_inventory.pockets` と同じ形で、元の札の記録にある場合のみ `scenario` と `author` を返します。端末上の素材・シナリオのパスは出典にしません。
+
+デバッグ表示に限り、可視の冒険者の `details.debug_details.titles` に非システム称号（隠蔽称号・時限称号を含む）を保存順で返します。通常の `details.titles` は公開称号のみであり、数値表示と標準表示の応答からデバッグ用フィールドは除きます。
 
 ### 数値表示（任意のクライアント表示設定）
 

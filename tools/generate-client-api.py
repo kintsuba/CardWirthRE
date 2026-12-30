@@ -77,6 +77,7 @@ PROPS = {
     **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money expected_amount shared_money".split()},
     **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card list_first suspended allow_premium_discard utility_mode present".split()},
     "action":{"enum":["sell","discard"]},
+    "utility_mode":{"const":True},"coupon_name":STR,"coupon_value":{"type":"integer","minimum":-9999,"maximum":9999},"coupon_action":{"enum":["add","set","delete"]},
     "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
     "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},

@@ -5,15 +5,20 @@ use serde::{Deserialize, Serialize};
 use crate::event::{Member, MemberAptitudes};
 use serde_json::{json, Value};
 
-/// Player-facing profile. Never return scenario flags, coupon scores or aptitudes.
+/// Player-facing profile. Debug-only titles are separate from the normal list.
 pub(crate) fn details(member: &Member, status: Option<&crate::skill::MemberStatus>) -> Value {
     let mut details = json!({
         "name": member.name,
         "level": status.map_or(member.level, |status| status.level),
         "titles": member.coupons.keys().filter(|name| {
-            !name.trim().is_empty() && !name.starts_with(['＿', '＠', '：', '_', '@', ':'])
+            !name.trim().is_empty() && !name.starts_with(['＿', '＠', '：', '；', '_', '@', ':', ';'])
         }).collect::<Vec<_>>(),
     });
+    if crate::numeric_debug() {
+        details["debug_details"] = json!({"titles": member.ordered_coupon_names().into_iter()
+            .filter(|name| !name.trim().is_empty() && !name.starts_with(['＠', '@']))
+            .collect::<Vec<_>>()});
+    }
     if let Some(source) = &member.source_profile {
         details["description"] = json!(source.description);
     } else if let Some(profile) = member.registration.as_ref().and_then(|r| r.profile.as_ref()) {
@@ -71,6 +76,19 @@ pub(crate) fn details(member: &Member, status: Option<&crate::skill::MemberStatu
         }
     }
     details
+}
+
+// The editor cannot change registration attributes independently of profile or
+// statistics (Reboot cw/debug/edit.py CouponEditDialog.syscoupons).
+pub(super) fn protected_profile_coupon(member: &Member, name: &str) -> bool {
+    let Some(label) = name.strip_prefix(['＿', '_']) else { return false; };
+    if matches!(label, "♂" | "♀" | "死亡" | "消滅予約" | "凡庸型" | "英明型" | "無双型" | "天才型" | "英雄型" | "神仙型") ||
+        SEXES.iter().chain(&AGES).chain(&APTITUDES).chain(&TRAITS).any(|entry| entry.0 == label) {
+        return true;
+    }
+    member.registration.as_ref().and_then(|r| r.profile.as_ref()).is_some_and(|profile|
+        label == profile.sex || label == profile.age || label == profile.aptitude ||
+        profile.traits.iter().any(|trait_name| label == trait_name))
 }
 
 #[derive(Clone, Deserialize, Serialize)]

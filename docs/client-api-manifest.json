@@ -711,6 +711,61 @@
       "side_effect": "指定枠に現在の宿を保存します。"
     },
     {
+      "command": "inn_coupon_list",
+      "stability": "optional",
+      "summary": "編集可能な称号を取得します。",
+      "required": [
+        "inn_path",
+        "revision",
+        "utility_mode"
+      ],
+      "optional": [
+        "adventurer_id",
+        "member_slot",
+        "edit_id"
+      ],
+      "group": "宿・編成",
+      "state": "冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定",
+      "side_effect": "読み取り専用",
+      "alternatives": [
+        [
+          "adventurer_id"
+        ],
+        [
+          "member_slot"
+        ]
+      ]
+    },
+    {
+      "command": "inn_edit_coupon",
+      "stability": "optional",
+      "summary": "ユーティリティモードの称号を追加・編集・削除します。",
+      "required": [
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "coupon_action",
+        "coupon_name"
+      ],
+      "optional": [
+        "adventurer_id",
+        "member_slot",
+        "coupon_value",
+        "edit_id"
+      ],
+      "group": "宿・編成",
+      "state": "冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定",
+      "side_effect": "指定した冒険者の称号を変更します。",
+      "alternatives": [
+        [
+          "adventurer_id"
+        ],
+        [
+          "member_slot"
+        ]
+      ]
+    },
+    {
       "command": "inn_set_description",
       "stability": "optional",
       "summary": "冒険者の解説を変更します。",

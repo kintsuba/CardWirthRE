@@ -2586,6 +2586,167 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_inn_coupon_list": {
+      "type": "object",
+      "description": "編集可能な称号を取得します。",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "utility_mode"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_coupon_list"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "adventurer_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "utility_mode": {
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "anyOf": [
+        {
+          "required": [
+            "adventurer_id"
+          ]
+        },
+        {
+          "required": [
+            "member_slot"
+          ]
+        }
+      ]
+    },
+    "result_inn_coupon_list": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_edit_coupon": {
+      "type": "object",
+      "description": "ユーティリティモードの称号を追加・編集・削除します。",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "coupon_action",
+        "coupon_name"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_edit_coupon"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "adventurer_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "coupon_action": {
+          "enum": [
+            "add",
+            "set",
+            "delete"
+          ]
+        },
+        "coupon_name": {
+          "type": "string"
+        },
+        "coupon_value": {
+          "type": "integer",
+          "minimum": -9999,
+          "maximum": 9999
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "utility_mode": {
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "anyOf": [
+        {
+          "required": [
+            "adventurer_id"
+          ]
+        },
+        {
+          "required": [
+            "member_slot"
+          ]
+        }
+      ]
+    },
+    "result_inn_edit_coupon": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request_inn_set_description": {
       "type": "object",
       "description": "冒険者の解説を変更します。",
@@ -2996,7 +3157,7 @@
           "minimum": 0
         },
         "utility_mode": {
-          "type": "boolean"
+          "const": true
         }
       },
       "additionalProperties": true
@@ -3056,7 +3217,7 @@
           "type": "string"
         },
         "utility_mode": {
-          "type": "boolean"
+          "const": true
         }
       },
       "additionalProperties": true
@@ -3112,7 +3273,7 @@
           "type": "string"
         },
         "utility_mode": {
-          "type": "boolean"
+          "const": true
         }
       },
       "additionalProperties": true
@@ -5326,6 +5487,12 @@
         },
         {
           "$ref": "#/$defs/request_inn_save_snapshot"
+        },
+        {
+          "$ref": "#/$defs/request_inn_coupon_list"
+        },
+        {
+          "$ref": "#/$defs/request_inn_edit_coupon"
         },
         {
           "$ref": "#/$defs/request_inn_set_description"

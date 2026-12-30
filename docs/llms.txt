@@ -15,7 +15,7 @@ Base URL: https://kintsuba.github.io/CardWirthRE/
 
 ## API資料
 
-- [コマンド早見表](api/commands.md): 全91コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
+- [コマンド早見表](api/commands.md): 全93コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
 - [クライアントAPIの詳しい仕様](client-api.md): 通信手順、ゲームの進行、応答例、エラー、宿の保存・移行処理。
 - [コマンド一覧 JSON](client-api-manifest.json): コマンド名、区分、必須・任意項目と利用条件をプログラムから参照するための一覧。
 - [JSON Schema](api/protocol-v1.schema.json): 要求と応答の基本構造を検証するためのDraft 2020-12スキーマ。

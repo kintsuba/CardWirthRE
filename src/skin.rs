@@ -322,6 +322,15 @@ fn system_coupons(skin: roxmltree::Node<'_, '_>) -> Result<Vec<SystemCoupon>, St
 }
 
 impl Definition {
+    // Both conditional and unconditional system names remain unavailable to a
+    // user-facing coupon editor, unlike scenario checks which use the modes separately.
+    pub(crate) fn protects_coupon_editor(&self, name: &str) -> bool {
+        self.system_coupons.iter().any(|coupon| match &coupon.compiled {
+            Some(regex) => regex.is_match(name),
+            None => coupon.pattern == name,
+        })
+    }
+
     pub fn matches_system_coupon(&self, name: &str) -> bool {
         let coupons = &self.system_coupons;
         if coupons.iter().all(|c| c.pattern.starts_with('＠')) && !name.starts_with('＠') {

@@ -1,5 +1,6 @@
 mod adventurer;
 mod aging;
+mod coupons;
 mod genealogy;
 pub(crate) mod edit;
 pub(crate) mod migration;
@@ -175,6 +176,14 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
     }
     if utility_records::is_command(command) {
         return utility_records::manage(command, request, &inn, &mut state, original);
+    }
+    if command == "inn_coupon_list" {
+        return coupons::list(&state, request, original);
+    }
+    if command == "inn_edit_coupon" {
+        if !coupons::edit(&mut state, request)? { return Ok(management_view(&state, original, false)); }
+        let bytes = inn.write(&state, None)?;
+        return Ok(management_view(&state, &bytes, false));
     }
     if command == "inn_set_skin" {
         let id = request["skin_id"].as_str().ok_or("missing skin_id")?;
@@ -445,6 +454,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "members": member_views(state.party.members.as_deref().unwrap_or_default()),
         "adventurers": member_views(&state.adventurers),
         "supports_set_description": true,
+        "supports_coupon_editor": true,
         "supports_levelup_suspend": true,
         "supports_utility_records": true,
         "levelup_suspended": state.party.levelup_suspended,

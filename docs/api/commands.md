@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 91 commands.
+プロトコル v1 / 93 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -692,6 +692,44 @@ REの宿をPy形式で書き出します。
 
 ```json
 {"version":1,"command":"inn_save_snapshot","inn_path":"inn.json","revision":"0123456789abcdef","slot":2,"snapshot_revision":null}
+```
+
+## inn_coupon_list
+
+編集可能な称号を取得します。
+- 区分: 任意 / 宿・編成
+- 利用条件: 冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定
+- データへの影響: 読み取り専用
+- 必須: `inn_path`, `revision`, `utility_mode`
+- 任意（条件によって必要）: `adventurer_id`, `member_slot`, `edit_id`
+- いずれかの組み合わせが必要: `adventurer_id` / `member_slot`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_coupon_list)
+
+```json
+{"version":1,"command":"inn_coupon_list","inn_path":"inn.json","member_slot":0,"revision":"bcd16cd087d9775d","utility_mode":true}
+```
+
+## inn_edit_coupon
+
+ユーティリティモードの称号を追加・編集・削除します。
+- 区分: 任意 / 宿・編成
+- 利用条件: 冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定
+- データへの影響: 指定した冒険者の称号を変更します。
+- 必須: `inn_path`, `revision`, `utility_mode`, `coupon_action`, `coupon_name`
+- 任意（条件によって必要）: `adventurer_id`, `member_slot`, `coupon_value`, `edit_id`
+- いずれかの組み合わせが必要: `adventurer_id` / `member_slot`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_edit_coupon)
+
+```json
+{"version":1,"command":"inn_edit_coupon","inn_path":"inn.json","member_slot":0,"revision":"bcd16cd087d9775d","utility_mode":true,"coupon_action":"add","coupon_name":"街道の案内人","coupon_value":3}
+```
+
+```json
+{"version":1,"command":"inn_edit_coupon","inn_path":"inn.json","adventurer_id":1,"revision":"bcd16cd087d9775d","utility_mode":true,"coupon_action":"set","coupon_name":"街道の案内人","coupon_value":2}
+```
+
+```json
+{"version":1,"command":"inn_edit_coupon","inn_path":"inn.json","adventurer_id":1,"revision":"bcd16cd087d9775d","utility_mode":true,"coupon_action":"delete","coupon_name":"街道の案内人"}
 ```
 
 ## inn_set_description

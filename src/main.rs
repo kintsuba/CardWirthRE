@@ -1804,6 +1804,8 @@ fn dispatch(
             | "inn_reorder"
             | "inn_duplicate"
             | "inn_delete"
+            | "inn_coupon_list"
+            | "inn_edit_coupon"
             | "inn_set_description"
             | "inn_grow_adventurer"
             | "inn_register_adventurer"
@@ -1829,6 +1831,8 @@ fn dispatch(
                     | "inn_park_party"
                     | "inn_save_snapshot"
                     | "inn_set_skin"
+                    | "inn_coupon_list"
+                    | "inn_edit_coupon"
                     | "inn_set_description"
                     | "inn_grow_adventurer"
             ) {
@@ -1847,6 +1851,7 @@ fn dispatch(
                                 "cannot save an inn snapshot during an active adventure"
                             }
                             "inn_set_description" => "cannot edit a description during an active adventure",
+                            "inn_coupon_list" | "inn_edit_coupon" => "cannot use the coupon editor during an active adventure",
                             "inn_grow_adventurer" => "cannot age an adventurer during an active adventure",
                             "inn_set_skin" => "cannot change skin during an active adventure",
                             "inn_switch_party" | "inn_park_party" => {
