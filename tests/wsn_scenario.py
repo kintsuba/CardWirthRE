@@ -255,7 +255,7 @@ def check(root):
         assert end["result"]["inn_saved"] and end["result"]["money"] == 40
         saved = json.loads(explore_save.read_bytes())
         assert saved["completion_stamps"] == ["風待ちの塔"]
-        assert saved["party"]["members"][0]["coupons"] == {"塔の探索者": 5, "塔の発見者": 1}
+        assert saved["party"]["members"][0]["coupons"] == {"塔の探索者": 5, "塔の発見者": 1, "＠レベル原点":3, "＠ＥＰ":10, "＠レベル上限":10}
 
         refused_save = root / f"{source.stem}-refused.json"
         *_, refused = engine_requests(start | dict(inn_path=str(refused_save), member_levels=[1]), *approach)

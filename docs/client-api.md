@@ -851,7 +851,7 @@ WSNのSummary.xml に Type / skinname が指定されていれば、`list` で `
 実際の応答例
 
 ```json
-{"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":13,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
+{"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":14,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
 ```
 
 成功時の `result` には `compatible:true`、`inn_format`、`save_version`（宿の版）、`max_read_version`、`revision`、`checkpoint`（なしならnull、あればformat/version）、`editing`、slot指定時は `snapshot`（slot/save_version）が含まれます。未知の宿形式や中断データのバージョン、破損データ、存在しない宿・編集中の宿・保存枠、revisionの不一致にはerrorを返します。保存、スキンの読み込み、シナリオの開始や移行は行いません。保存データの構造とバージョンを読み取れるかどうかを確認するものであり、シナリオ変更後の冒険の再開、別の旧エンジンでの書き込み互換性、競合が起きないことまでは保証しません。
