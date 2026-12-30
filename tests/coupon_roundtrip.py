@@ -129,7 +129,7 @@ def check_roundtrip(directory):
     seeded = engine_requests(dict(next_start, **initial_members), CHOOSE, CHOOSE)
     assert seeded[-1]["result"]["inn_saved"]
     assert without_details(seeded[-1]["result"]["members"]) == [
-        {"name": "テスト", "coupons": {}}, {"name": "テスト", "coupons": {REWARD: 3}},
+        {"name": "テスト", "coupons": {}}, {"name": "テスト", "coupons": {REWARD: 3, "＠レベル原点":2, "＠ＥＰ":10, "＠レベル上限":10}},
     ]
     before_classic = save.read_bytes()
 
@@ -182,8 +182,8 @@ def check_party_grant(directory):
     ]
     assert returned["inn_saved"]
     assert without_details(returned["members"]) == [
-        {"name": "一人目", "coupons": {REWARD: 3}},
-        {"name": "二人目", "coupons": {REWARD: 3, "案内役": -1}},
+        {"name": "一人目", "coupons": {REWARD: 3, "＠レベル原点":2, "＠ＥＰ":10, "＠レベル上限":10}},
+        {"name": "二人目", "coupons": {REWARD: 3, "案内役": -1, "＠レベル原点":2, "＠ＥＰ":10, "＠レベル上限":10}},
     ]
     classic = directory / "クラシック称号分岐" / "Summary.wsm"
     _, checked = engine_requests(dict(start, path=str(classic)), CHOOSE)

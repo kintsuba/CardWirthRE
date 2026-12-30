@@ -29,6 +29,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_move_storage_cards`](#inn_move_storage_cards) | 荷物袋とカード置場の間で札を移す |
 | 宿 | [`inn_dispose_card`](#inn_dispose_card) | カードを1枚売却または破棄する |
 | 宿 | [`inn_set_party_money`](#inn_set_party_money) | 共有資金とパーティ所持金を振り分ける |
+| 宿 | [`inn_set_levelup_suspended`](#inn_set_levelup_suspended) | パーティのレベルアップ停止を設定 |
 | 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と所有カードの間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
 | 宿 | [`inn_set_description`](#inn_set_description) | 冒険者の解説を変更する |
@@ -81,7 +82,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_card_definitions","scenario_search_terms","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_card_definitions","scenario_search_terms","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog`、保存済み一覧・定義・検索語のページ取得は `scenario_cache_pages` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -1412,6 +1413,14 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 
 `revision` と宿の内容は保存時に排他照合し、カードと残高を一度に更新します。保護等は `inventory.disposal_blocked`（`error_args.reason`）、確認額/入金先の不一致は `inventory.disposal_quote_changed`、不正な要求は `inventory.disposal_invalid`、同じ接続での冒険中操作は `inventory.disposal_active`、書込失敗は `inventory.disposal_write`、リビジョン競合は `inn.conflict`。編集セッションには既存の `edit_id` を付け、確定/取消まで確定済み宿を変更しません。応答が途絶した場合は自動再送せず、一覧を取得し直してください。
 
+### inn_set_levelup_suspended
+
+パーティのレベルアップ停止設定を変更します。宿にパーティが存在し、冒険・中断中でない場合のみ使用できます。編集用の宿では edit_id を付け、他の宿更新と同様に revision を照合します。応答は inn_get と同じ形です。`supports_levelup_suspend: true` が対応宣言、`levelup_suspended` が現在値で、未対応の旧エンジンでは省略されます。停止中も原点・EP は成長し、実際のレベルだけ維持されます。Py の SuspendLevelUp と往復でき、true のある宿保存は旧エンジンによる設定消失を防ぐため版14にします。
+
+```json
+{"version":1,"command":"inn_set_levelup_suspended","inn_path":"inn.json","revision":"0123456789abcdef","suspended":true}
+```
+
 ### inn_set_party_money
 
 最初の1人を `inn_add_member` または `inn_enlist_adventurer` で編成すると、宿の共有資金から最大4000 SPをパーティへ移します。共有資金が少ない場合や、既存のパーティ所持金により上限の空きが少ない場合はその範囲内です。最後の1人を `inn_dismiss_adventurer` で外す際は、所持金を宿へ戻し、共有資金上限の超過分だけを切り捨てます。途中の編入や離脱では資金を移しません。
@@ -1540,3 +1549,16 @@ node clients/jsonl-client.mjs --play .\target\debug\cardwirth-engine.exe ".\Inns
 ```
 
 デモは一時宿と付属の検証用シナリオを使い、既存の宿を変更しません。対話モードは冒険中・編集中でない互換性のある宿を対象とし、会話・探索の選択肢だけを扱います。戦闘や演出など未対応の状態では停止します。全滅やゲームオーバーを通常の帰宿と区別し、敗北を確定せず終了します。宿への保存が確認できた場合のみ帰宿成功とします。通信異常時に更新要求を自動再送しません。サンプルでは応答1行の上限を64 MiBに設定しています。
+
+
+## 通常帰宿時の回復とレベルアップ
+
+Classic、NEXT、WSN の通常終了が宿へ保存できた場合（済印の有無を問わず）に `return_members` が返ります。選択・戦闘・開始直後・再開後も一度だけ同じ帰宿処理を通ります。中断・破棄・敗北・保存失敗は対象外です。旧エンジンの配列省略時は従来の帰宿処理を続け、保存済み応答を再送しないでください。
+
+```json
+{"finished":true,"inn_saved":true,"return_members":[{"id":0,"final_slot":0,"name":"冒険者","level_before":1,"origin_before":1,"origin_after":3,"level_after":3,"ep_gain":20,"card_status":{"hp_segments":5,"injury":"healthy","status_effects":[]}}]}
+```
+
+配列は帰宿する隊列順です。id は冒険中のパーティの0始まりの元の枠（skill_members / members の添字）、final_slot は永久離脱者を除いた帰宿後の添字です。同名人物や欠員を名前で照合してはいけません。成長しない人も含まれます。card_status は最終レベルでの完全回復後の表示情報で、数値表示時には hp と max_hp も含みます。最終的な人物詳細・技能残数は帰宿後の宿から取得します。
+
+経験点に消費はなく、空名と「＠」「：」「；」で始まる称号を除き負点も足します。レベル L の次の成長閾値は trunc(L×(L+1)×係数)、上限は＠レベル上限、＠本来の上限、10の順。標準は係数1・EP10、種族の明示係数は項目ごとに保存値より優先します。現在Lvより低い原点や原点欠落は二重EP防止のため現在Lvを下限とし、原点を更新した成長差分だけEPを加算します。調節中と停止中は成長原点とEPだけを反映して、実際のレベルは戻す（途中のレベルでカードを移動しない）ため、origin_after と level_after が異なる場合があります。負点によるレベル低下は行いません。能力値を持たない旧宿は既存の標準生命力式で回復・計算します。状態異常は冒険内の状態に限られ、付帯召喚獣だけを保存する既存処理を利用します。すべての変更と保存が成功してから応答するため、成功演出はクライアント専用で追加要求を送らないでください。

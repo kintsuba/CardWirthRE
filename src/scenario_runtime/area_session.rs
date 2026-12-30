@@ -126,17 +126,16 @@ impl Session {
     pub(crate) fn into_finished_area_party(
         mut self,
         committed: bool,
-    ) -> (InnState, Vec<MemberStatus>) {
+    ) -> Result<(InnState, Vec<MemberStatus>, Vec<Value>), String> {
         debug_assert!(self.finished);
-        if committed {
-            self.state
-                .inn_state
-                .record_permanent_losses(&self.state.status);
-        }
-        let party = &mut self.state.inn_state.party;
-        save_party_beasts(party, &self.state.party_beasts);
-        party.remove_vanished_members(&self.state.status);
-        (self.state.inn_state, self.state.status)
+        let rows = if committed {
+            self.state.inn_state.finish_party_return(&mut self.state.status, &self.state.party_beasts)?
+        } else {
+            save_party_beasts(&mut self.state.inn_state.party, &self.state.party_beasts);
+            self.state.inn_state.party.remove_vanished_members(&self.state.status);
+            Vec::new()
+        };
+        Ok((self.state.inn_state, self.state.status, rows))
     }
 
     pub(crate) fn into_area_state(self) -> AreaState {

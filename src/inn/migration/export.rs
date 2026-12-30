@@ -460,7 +460,7 @@ impl Output {
                 continue;
             }
             let path = format!("Party/P{i:06}/");
-            let mut xml=format!("<Party><Property><Name>{}</Name><Money>{}</Money><SuspendLevelUp>False</SuspendLevelUp><Members>",esc(p.name.as_deref().unwrap_or("パーティ")),p.money);
+            let mut xml=format!("<Party><Property><Name>{}</Name><Money>{}</Money><SuspendLevelUp>{}</SuspendLevelUp><Members>",esc(p.name.as_deref().unwrap_or("パーティ")),p.money,if p.levelup_suspended {"True"} else {"False"});
             for m in p.members.as_ref().ok_or("メンバーがいません。")? {
                 write!(xml, "<Member>{}</Member>", out.person(m)?).unwrap();
             }

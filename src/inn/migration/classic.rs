@@ -434,6 +434,7 @@ pub(super) fn read(
                 let party = Party {
                     money: p.money,
                     name: Some(p.name),
+                    levelup_suspended: false,
                     members: Some(p.members),
                     backpack,
                 };

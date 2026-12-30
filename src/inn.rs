@@ -24,7 +24,8 @@ use adventurer::{make_adventurer, Profile};
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
 const STORAGE_WRITE_VERSION: u32 = 8;
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
+const SKIN_WRITE_VERSION: u32 = 13;
 const ARCHIVE_WRITE_VERSION: u32 = 12;
 const FORMATION_ALLOWANCE: u32 = 4000;
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -202,6 +203,16 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         validate_inventory(&state.storage)?;
         let bytes = inn.write(&state, None)?;
         return Ok(inventory_view(&state, &bytes, false));
+    }
+    if command == "inn_set_levelup_suspended" {
+        if !state.has_party() { return Err("party is empty".into()); }
+        let suspended = request["suspended"].as_bool().ok_or("suspended must be a boolean")?;
+        if state.party.levelup_suspended == suspended {
+            return Ok(management_view(&state, original, false));
+        }
+        state.party.levelup_suspended = suspended;
+        let bytes = inn.write(&state, None)?;
+        return Ok(management_view(&state, &bytes, false));
     }
     if command == "inn_set_party_money" {
         if !state.has_party() {
@@ -430,11 +441,14 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "members": member_views(state.party.members.as_deref().unwrap_or_default()),
         "adventurers": member_views(&state.adventurers),
         "supports_set_description": true,
+        "supports_levelup_suspend": true,
+        "levelup_suspended": state.party.levelup_suspended,
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,
         "waiting_parties": state.waiting_parties.iter().map(|party| json!({
             "name": party.name,
             "money": party.money,
+            "levelup_suspended": party.levelup_suspended,
             "members": party.members.iter().flatten().map(|m| &m.name).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "supports_inn_snapshots": true,
@@ -724,23 +738,40 @@ impl InnState {
         }
         Ok(())
     }
-    /// Reboot adjusts levels at normal scenario exit (never lowers them on
-    /// that path). The implicit legacy RE inn keeps its existing behavior;
-    /// Py skin inns and imported nonstandard coefficients use this path.
-    pub(crate) fn apply_skin_growth_on_exit(&mut self) -> Result<Option<Vec<crate::skill::MemberStatus>>, String> {
-        let explicit_skin = self.skin.is_some();
+    /// Return to the inn once, after the scenario's final event. Original
+    /// slots are captured before permanent losses compact the roster.
+    pub(crate) fn finish_party_return(&mut self, status: &mut Vec<crate::skill::MemberStatus>,
+        beasts: &crate::scenario_runtime::PartyBeasts) -> Result<Vec<Value>, String> {
+        for member in status.iter_mut() { member.cancel_pending_vanish(); }
+        self.record_permanent_losses(status);
+        crate::scenario_runtime::save_party_beasts(&mut self.party, beasts);
+        let slots: Vec<_> = self.party.members.iter().flatten().enumerate()
+            .filter(|(slot,_)| !status.get(*slot).is_some_and(|s| s.vanished))
+            .map(|(slot,_)| slot).collect();
+        self.party.remove_vanished_members(status);
+        self.party.remove_timed_coupons();
+        crate::wsn_variables::reset_party_cards(&mut self.party)?;
+        let (statuses, rows) = self.apply_return_growth(&slots)?;
+        *status = statuses;
+        Ok(rows)
+    }
+
+    fn apply_return_growth(&mut self, slots: &[usize]) -> Result<(Vec<crate::skill::MemberStatus>, Vec<Value>), String> {
         let races = self.skin_definition()?.map(|d| d.registration.races.clone()).unwrap_or_default();
-        let mut changed = false;
-        for member in self.party.members.iter_mut().flatten() {
-            let Some(stats) = &mut member.aptitudes else { continue; };
-            if !explicit_skin && stats.growth.is_default() { continue; }
+        let suspended = self.party.levelup_suspended;
+        let mut statuses = Vec::new();
+        let mut rows = Vec::new();
+        for (final_slot, member) in self.party.members.iter_mut().flatten().enumerate() {
+            let growth = member.aptitudes.as_ref().map_or_else(crate::event::GrowthCoefficients::default, |a| a.growth);
+            let mut growth = growth;
             if let Some(race) = races.iter().find(|r| r.coefficient_defined && member.coupons.contains_key(&format!("＠Ｒ{}", r.name))) {
-                stats.growth = crate::event::GrowthCoefficients { level: race.level_coefficient, ep: race.ep_coefficient };
+                if race.level_coefficient_defined { growth.level = race.level_coefficient; }
+                if race.ep_coefficient_defined { growth.ep = race.ep_coefficient; }
             }
-            stats.growth.validate()?;
-            let growth = stats.growth;
+            growth.validate()?;
+            if let Some(stats) = &mut member.aptitudes { stats.growth = growth; }
             let current = i32::from(member.level);
-            let origin = member.coupons.get("＠レベル原点").copied().unwrap_or(current).clamp(1, 255);
+            let origin = member.coupons.get("＠レベル原点").copied().unwrap_or(current).clamp(1, 255).max(current);
             let limit = member.coupons.get("＠レベル上限").or_else(|| member.coupons.get("＠本来の上限")).copied().unwrap_or(10).clamp(1, 255);
             let score = member.coupons.iter().filter(|(name,_)| !name.is_empty() && !name.starts_with(['＠','：','；'])).map(|(_,v)| i64::from(*v)).sum::<i64>();
             let mut target = 1;
@@ -748,14 +779,8 @@ impl InnState {
                 if (f64::from(lv * (lv + 1)) * growth.level).trunc() <= score as f64 { target = lv + 1; }
                 else { break; }
             }
-            // Scenario return never decreases an adventurer's level.
-            if target <= origin.max(current) { continue; }
-            let ep = member.coupons.get("＠ＥＰ").copied().unwrap_or(0);
-            let gain = (target - origin.max(current)).checked_mul(growth.ep).ok_or("EP growth overflow")?;
-            let next_ep = ep.checked_add(gain).ok_or("EP growth overflow")?;
-            member.level = target as u8;
-            // Internal growth writes preserve coupon order and do not use
-            // the scenario-authored title clamp (EP may legitimately exceed it).
+            let after = target.max(origin);
+            let gain = (after - origin).checked_mul(growth.ep).ok_or("EP growth overflow")?;
             let set_system = |member: &mut Member, name: &str, value: i32| {
                 if !member.coupons.contains_key(name) {
                     member.coupon_order = member.ordered_coupon_names().into_iter().map(str::to_owned).collect();
@@ -763,14 +788,27 @@ impl InnState {
                 }
                 member.coupons.insert(name.to_owned(), value);
             };
-            set_system(member, "＠レベル原点", target);
-            set_system(member, "＠ＥＰ", next_ep);
-            if !member.coupons.contains_key("＠レベル上限") { set_system(member, "＠レベル上限", limit); }
-            changed = true;
+            if after > origin {
+                let ep = member.coupons.get("＠ＥＰ").copied().unwrap_or(0);
+                let next_ep = ep.checked_add(gain).ok_or("EP growth overflow")?;
+                set_system(member, "＠レベル原点", after);
+                set_system(member, "＠ＥＰ", next_ep);
+                if !member.coupons.contains_key("＠レベル上限") { set_system(member, "＠レベル上限", limit); }
+                // Do not actually apply any intermediate presentation level:
+                // adjusted and stopped players keep their current pocket sizes.
+                if current == origin && !suspended { member.level = after as u8; }
+            }
+            let recovered = crate::skill::MemberStatus::for_member(member)?;
+            rows.push(json!({
+                "id": slots[final_slot], "final_slot": final_slot,
+                "level_before":current, "origin_before":origin, "origin_after":after,
+                "level_after":member.level, "ep_gain":gain,
+                "card_status":recovered.card_status(false),
+                "name":member.name
+            }));
+            statuses.push(recovered);
         }
-        if changed {
-            Ok(Some(self.party.members.iter_mut().flatten().map(crate::skill::MemberStatus::for_member).collect::<Result<Vec<_>,_>>()?))
-        } else { Ok(None) }
+        Ok((statuses,rows))
     }
     pub(crate) fn skin_type(&self) -> &str {
         self.skin
@@ -903,6 +941,7 @@ impl InnState {
             (true, false) => {
                 self.storage.append(&mut self.party.backpack);
                 self.party.name = None;
+                self.party.levelup_suspended = false;
                 self.shared_money = self
                     .shared_money
                     .saturating_add(std::mem::take(&mut self.party.money))
@@ -1037,6 +1076,7 @@ impl From<LegacyParty> for Party {
         Self {
             money: party.money,
             name: None,
+            levelup_suspended: false,
             backpack: party
                 .backpack
                 .into_iter()
@@ -1211,13 +1251,15 @@ impl Inn {
             // Older engines ignore the new growth field when opening v11/12
             // saves. Require v13 for every nonstandard coefficient, even in
             // a Py inn without an explicit skin (all three roster locations).
-            version: if state.skin.is_some() || state.skin_variables_xml.is_some()
+            version: if state.party.levelup_suspended || state.waiting_parties.iter().any(|p| p.levelup_suspended) {
+                VERSION
+            } else if state.skin.is_some() || state.skin_variables_xml.is_some()
                 || state.adventurers.iter()
                     .chain(state.party.members.iter().flatten())
                     .chain(state.waiting_parties.iter().flat_map(|p| p.members.iter().flatten()))
                     .any(|m| m.aptitudes.as_ref().is_some_and(|a| !a.growth.is_default()))
             {
-                VERSION
+                SKIN_WRITE_VERSION
             } else if !state.import_archive.is_empty() {
                 ARCHIVE_WRITE_VERSION
             } else if state

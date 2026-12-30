@@ -728,6 +728,16 @@
       "side_effect": "指定した冒険者の解説を更新します。"
     },
     {
+      "command": "inn_set_levelup_suspended",
+      "stability": "optional",
+      "summary": "現在のパーティのレベルアップ停止を設定します。",
+      "required": ["inn_path", "revision", "suspended"],
+      "optional": ["edit_id"],
+      "group": "宿・編成",
+      "state": "編成済みで冒険中・中断中ではない宿",
+      "side_effect": "現在のパーティの成長後の表示レベルを維持する設定だけを更新します。"
+    },
+    {
       "command": "inn_set_party_money",
       "stability": "optional",
       "summary": "宿の共有資金とパーティ所持金を振り分けます。",

@@ -567,11 +567,15 @@ impl Scene {
 
 pub const MAX_PARTY_MONEY: u32 = 9_999_999;
 
+fn is_false(value: &bool) -> bool { !*value }
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Party {
     pub money: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) levelup_suspended: bool,
     pub backpack: Vec<BackpackCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<Member>>,
@@ -3304,6 +3308,7 @@ impl Party {
         Self {
             money,
             name: None,
+            levelup_suspended: false,
             backpack: Vec::new(),
             members: None,
         }
@@ -3315,6 +3320,7 @@ impl Party {
             members.retain(|_| !statuses.next().is_some_and(|status| status.vanished));
             if members.is_empty() {
                 self.members = None;
+                self.levelup_suspended = false;
             }
         }
     }

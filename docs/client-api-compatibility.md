@@ -28,7 +28,7 @@ IWAでは、未対応時に安全に操作を無効化できないコマンド�
 | 必須 | start, choose, click, scenario_material | 同じプロセス内で冒険を進めたり、素材を取得したりする。帰宿時に保存する場合がある |
 | 必須 | set_battle_action, start_battle_round, escape_battle, accept_defeat | 冒険中の戦闘・敗北処理 |
 | 任意 | inn_set_description | 冒険者の解説の更新 |
-| 任意 | inn_inventory, inn_inspect_member, inn_album, inn_move_card, inn_move_cards, inn_move_storage_cards, inn_set_party_money | 所有カード・金額の参照/更新 |
+| 任意 | inn_inventory, inn_inspect_member, inn_album, inn_move_card, inn_move_cards, inn_move_storage_cards, inn_set_party_money, inn_set_levelup_suspended | 所有カード・金額・成長停止設定の参照/更新 |
 | 任意 | inn_dissolve_party, inn_switch_party, inn_park_party, inn_duplicate, inn_delete | 隊列・宿管理、複製・削除は不可逆操作に注意 |
 | 任意 | inn_snapshot_list, inn_snapshot_status, inn_save_snapshot, inn_restore_snapshot | 保存点管理、復元は別の宿 |
 | 任意 | inn_edit_begin, inn_edit_status, inn_edit_commit, inn_edit_discard | 編集作業用コピーの開始、状態、確定、破棄。edit_id と revision |

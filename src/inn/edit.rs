@@ -74,6 +74,7 @@ pub(crate) fn route(command: &str, request: &Value) -> Result<PathBuf, String> {
             | "inn_move_cards"
             | "inn_move_storage_cards"
             | "inn_set_party_money"
+            | "inn_set_levelup_suspended"
             | "inn_set_skin"
             | "inn_add_member"
             | "inn_reorder"

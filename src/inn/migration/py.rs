@@ -539,14 +539,10 @@ pub(super) fn read(files: &Files, report: &mut Report, root: &Path) -> Result<In
             }
             ["Party", folder, "Party.xml"] if n.has_tag_name("Party") => {
                 let p = required(n, "Property")?;
-                if flag(
-                    child(p, "SuspendLevelUp")
-                        .and_then(|v| v.text())
-                        .unwrap_or("False"),
-                )? {
-                    report.warn(key, "レベルアップの停止設定は移行できません。", raw(p));
-                }
                 let mut party = Party::new(number(text(p, "Money"), "所持金")?);
+                party.levelup_suspended = flag(
+                    child(p, "SuspendLevelUp").and_then(|v| v.text()).unwrap_or("False"),
+                )?;
                 party.name = Some(name(p)?);
                 let mut members = Vec::new();
                 for member in elements(child(p, "Members")) {

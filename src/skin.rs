@@ -77,6 +77,10 @@ pub(crate) struct Race {
     pub level_coefficient: f64,
     pub ep_coefficient: i32,
     pub coefficient_defined: bool,
+    #[serde(skip)]
+    pub level_coefficient_defined: bool,
+    #[serde(skip)]
+    pub ep_coefficient_defined: bool,
 }
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct SystemCoupon {
@@ -235,6 +239,8 @@ fn race(node: roxmltree::Node<'_, '_>) -> Result<Race, String> {
         level_coefficient,
         ep_coefficient: number(coefficient.and_then(|n| n.attribute("ep")), 10)?,
         coefficient_defined: coefficient.is_some(),
+        level_coefficient_defined: coefficient.and_then(|n| n.attribute("level")).is_some(),
+        ep_coefficient_defined: coefficient.and_then(|n| n.attribute("ep")).is_some(),
     })
 }
 fn unique<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), String> {

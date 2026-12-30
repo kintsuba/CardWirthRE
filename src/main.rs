@@ -629,6 +629,7 @@ fn advance_area_inner(
         }
         return Ok(result);
     }
+    let mut return_members = None;
     if session.conversation.ends_scenario() {
         if session.is_skin_system() { return Err("scenario end cannot run in a skin system area".into()); }
         session.scene.companions.register_at_inn(
@@ -637,21 +638,8 @@ fn advance_area_inner(
             session.scene.wsn_files.as_deref(),
             true,
         )?;
-        for status in &mut session.status {
-            status.cancel_pending_vanish();
-        }
-        session.inn_state.record_permanent_losses(&session.status);
-        scenario_runtime::save_party_beasts(
-            &mut session.inn_state.party,
-            &session.scene.party_beasts,
-        );
-        session
-            .inn_state
-            .party
-            .remove_vanished_members(&session.status);
-        session.inn_state.party.remove_timed_coupons();
-        wsn_variables::reset_party_cards(&mut session.inn_state.party)?;
-        if let Some(status) = session.inn_state.apply_skin_growth_on_exit()? { session.status = status; }
+        let rows = session.inn_state.finish_party_return(&mut session.status, &session.scene.party_beasts)?;
+        return_members = Some(rows);
         if let (Some(path), Some(identity)) =
             (&session.scene.wsn_files, &session.scene.wsn_identity)
         {
@@ -723,6 +711,7 @@ fn advance_area_inner(
         if let Some(inn) = &session.inn {
             inn.save(&session.inn_state)?;
             result["inn_saved"] = json!(true);
+            if let Some(rows) = return_members { result["return_members"] = json!(rows); }
         }
     }
     if let Some(track) = session.conversation.bgm.last() {
@@ -778,19 +767,20 @@ fn finish_area_action_inner(
                 result["can_accept_defeat"] = json!(true);
             }
         }
-        let (mut inn_state, mut status) = battle.into_finished_area_party(!matches!(
+        let (inn_state, status, rows) = battle.into_finished_area_party(!matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
-        ));
+        ))?;
         if !matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
         ) {
-            wsn_variables::reset_party_cards(&mut inn_state.party)?;
-            if let Some(updated) = inn_state.apply_skin_growth_on_exit()? { status = updated; }
+            inn_state.party.write_view(&mut result);
+            inn_state.party.write_inspector_conditions(&mut result, &status);
             if let Some(inn) = &session.inn {
                 inn.save(&inn_state)?;
                 result["inn_saved"] = json!(true);
+                result["return_members"] = json!(rows);
             }
         }
         session.inn_state = inn_state;
@@ -1804,6 +1794,7 @@ fn dispatch(
             | "inn_move_cards"
             | "inn_move_storage_cards"
             | "inn_set_party_money"
+            | "inn_set_levelup_suspended"
             | "inn_create"
             | "inn_set_skin"
             | "inn_add_member"
@@ -1826,6 +1817,7 @@ fn dispatch(
                     | "inn_move_cards"
                     | "inn_move_storage_cards"
                     | "inn_set_party_money"
+                    | "inn_set_levelup_suspended"
                     | "inn_dissolve_party"
                     | "inn_switch_party"
                     | "inn_park_party"
@@ -1838,6 +1830,7 @@ fn dispatch(
                     if adventuring_inn(session.as_ref(), path) {
                         return Err(match command {
                             "inn_dispose_card" => "cannot dispose inn cards during an active adventure",
+                            "inn_set_levelup_suspended" => "cannot change level-up suspension during an active adventure",
                             "inn_set_party_money" => {
                                 "cannot redistribute inn money during an active adventure"
                             }

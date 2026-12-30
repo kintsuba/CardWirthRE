@@ -1024,6 +1024,7 @@ impl Session {
             .backpack
             .iter()
             .any(|card| matches!(card, BackpackCard::NextSkill(_)));
+        let mut return_members = None;
         if finished {
             if !matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over")) {
                 state.classic_companions.register_at_inn(&mut state.inn_state, &state.directory, state.wsn_files.as_deref(), state.classic)?;
@@ -1031,15 +1032,12 @@ impl Session {
             if self.inn.is_some() && has_backpack_skill {
                 state.register_members();
             }
-            state.inn_state.party.remove_timed_coupons();
-            if !state.classic
+            if (!state.classic || self.inn.is_some())
                 && !matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over"))
             {
-                save_party_beasts(&mut state.inn_state.party, &state.party_beasts);
-                crate::wsn_variables::reset_party_cards(&mut state.inn_state.party)?;
-                state.inn_state.record_permanent_losses(&state.status);
-                state.inn_state.party.remove_vanished_members(&state.status);
-                if let Some(status) = state.inn_state.apply_skin_growth_on_exit()? { state.status = status; }
+                return_members = Some(state.inn_state.finish_party_return(&mut state.status, &state.party_beasts)?);
+            } else if matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over")) {
+                state.inn_state.party.remove_timed_coupons();
             }
         }
         let show_inventory = [&self.state, &state].into_iter().any(|state| {
@@ -1055,7 +1053,7 @@ impl Session {
             if state.classic {
                 let mut party = state.inn_state.party.clone();
                 if finished {
-                    party.remove_vanished_members(&state.status);
+                    if return_members.is_none() { party.remove_vanished_members(&state.status); }
                     party.write_view(&mut view);
                 } else {
                     party.write_classic_view(&mut view, &state.status);
@@ -1120,6 +1118,7 @@ impl Session {
         ) {
             inn.save(&state.inn_state)?;
             view["inn_saved"] = json!(true);
+            if let Some(rows) = return_members { view["return_members"] = json!(rows); }
         }
         // A failed action leaves the previous interaction available for retry.
         // Audio effects in the response have already been delivered to the client.
