@@ -1354,6 +1354,9 @@
             "discard"
           ]
         },
+        "allow_premium_discard": {
+          "type": "boolean"
+        },
         "card_index": {
           "type": "integer",
           "minimum": 0

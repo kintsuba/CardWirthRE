@@ -381,7 +381,8 @@
         "edit_id",
         "member_slot",
         "expected_amount",
-        "expected_account"
+        "expected_account",
+        "allow_premium_discard"
       ],
       "group": "宿",
       "state": "宿で操作可能な状態。現在のリビジョンとカード位置を指定。",

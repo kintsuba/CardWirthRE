@@ -1246,7 +1246,7 @@ Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ�
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_dismiss_adventurer">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="inn_dispose_card" data-stability="optional">
 <h2><code>inn_dispose_card</code> <span class="badge optional">任意</span></h2>
 <p>宿で所有カード・荷物袋・カード置場のカードを1枚売却または破棄する。</p><p class="quiet">分類：宿<br>利用条件：宿で操作可能な状態。現在のリビジョンとカード位置を指定。<br>データへの影響：売却時は1枚分の価格を指定残高に加算しカードと共に保存。破棄は残高不変。</p>
-<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>inn_dispose_card</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>action</code></td><td>sell / discard</td><td>必須</td></tr><tr><td><code>card_index</code></td><td>integer</td><td>必須</td></tr><tr><td><code>edit_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>expected_account</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>expected_amount</code></td><td>integer</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>inn_path</code></td><td>string</td><td>必須</td></tr><tr><td><code>kind</code></td><td>string</td><td>必須</td></tr><tr><td><code>member_slot</code></td><td>integer</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>revision</code></td><td>string</td><td>必須</td></tr><tr><td><code>source</code></td><td>string</td><td>必須</td></tr></tbody></table>
+<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>inn_dispose_card</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>action</code></td><td>sell / discard</td><td>必須</td></tr><tr><td><code>allow_premium_discard</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>card_index</code></td><td>integer</td><td>必須</td></tr><tr><td><code>edit_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>expected_account</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>expected_amount</code></td><td>integer</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>inn_path</code></td><td>string</td><td>必須</td></tr><tr><td><code>kind</code></td><td>string</td><td>必須</td></tr><tr><td><code>member_slot</code></td><td>integer</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>revision</code></td><td>string</td><td>必須</td></tr><tr><td><code>source</code></td><td>string</td><td>必須</td></tr></tbody></table>
 
 <div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
@@ -1259,6 +1259,16 @@ Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ�
   &quot;action&quot;: &quot;sell&quot;,
   &quot;expected_amount&quot;: 50,
   &quot;expected_account&quot;: &quot;money&quot;
+}</pre></div><div class="sample"><button type="button" class="copy">コピー</button><pre>{
+  &quot;version&quot;: 1,
+  &quot;command&quot;: &quot;inn_dispose_card&quot;,
+  &quot;inn_path&quot;: &quot;inn.json&quot;,
+  &quot;revision&quot;: &quot;0123456789abcdef&quot;,
+  &quot;source&quot;: &quot;backpack&quot;,
+  &quot;kind&quot;: &quot;item&quot;,
+  &quot;card_index&quot;: 0,
+  &quot;action&quot;: &quot;discard&quot;,
+  &quot;allow_premium_discard&quot;: true
 }</pre></div><h3>応答</h3><div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
   &quot;result&quot;: {
@@ -1308,11 +1318,18 @@ Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ�
 
 `action:&quot;sell&quot;` は一覧の `sell.allowed:true` のときに示された金額 `expected_amount` と入金先 `expected_account` を確認値として指定します。金額はサーバー側で再計算し、一致しない場合は変更しません。編成済みパーティがいれば `money`（パーティ所持金）、いなければカード置場から `shared_money`（共有資金）を用います。残高が上限を超える場合は売却できません。0 SP の売却は許可されます。`action:&quot;discard&quot;` では金額・入金先を指定しません。両残高が変わりません。成功時は更新後の `inn_inventory` 形式です。
 
+ユーティリティモードまたはデバッグモードで、通常は破棄できないプレミアカードを破棄する場合、一覧の `disposal.utility_discard:true` を確認し、確認後に `action:&quot;discard&quot;` と `allow_premium_discard:true` を指定します。この項目はクライアント側でのモード確認を明示する操作指定であり、表示設定 `numeric_display` とは独立です。未指定または false なら通常の判定です。bool 以外の値、売却と同時の指定は不正な要求です。サーバー側はプレミア以外の保護条件（スター、習得技能、定義不明、中断中、対象不正等）を再確認します。売却は両モードでも不可です。旧エンジン・対象外カードは `utility_discard` を返さないので、通常の破棄判定を維持してください。モード解除・変更や対象更新後は古い確認を無効にし、自動再送しないでください。
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;inn_dispose_card&quot;,&quot;inn_path&quot;:&quot;inn.json&quot;,&quot;revision&quot;:&quot;0123456789abcdef&quot;,&quot;source&quot;:&quot;backpack&quot;,&quot;kind&quot;:&quot;item&quot;,&quot;card_index&quot;:0,&quot;action&quot;:&quot;discard&quot;,&quot;allow_premium_discard&quot;:true}
+```
+
 不可の場合の `allowed:false` と `reason` は次のとおり。売却額がわかっていて残高の条件を満たさない場合は金額と入金先も返します。
 
 | 理由 | 売却 | 破棄 |
 |---|---|---|
-| premium（プレミア）・starred（保存XMLに保護スターが明示） | 不可 | 不可 |
+| premium（プレミア） | 不可 | 通常時は不可。上記の明示指定と他の保護条件がない場合のみ可 |
+| starred（保存XMLに保護スターが明示） | 不可 | 不可 |
 | learned（NEXTの本人に固定された習得技能） | 不可 | 不可 |
 | temporary_beast（一時召喚獣） | 不可 | 可（保護条件なしの場合） |
 | unknown_metadata（定義または希少度を確認できない） | 不可 | 不可 |

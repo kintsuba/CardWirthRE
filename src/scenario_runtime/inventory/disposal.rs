@@ -233,7 +233,16 @@ fn decision(info: Result<CardInfo, ()>, ctx: Context, source: &str) -> Value {
         }
     };
     if let Some(reason) = protection {
-        return json!({"sell":denied(reason),"discard":denied(reason)});
+        let mut value = json!({"sell":denied(reason),"discard":denied(reason)});
+        // Utility mode can waive only the premium rarity restriction. Keep
+        // the normal offer unchanged and advertise the exceptional discard
+        // separately so even an older client cannot enable it accidentally.
+        if reason == PREMIUM
+            && matches!(&info, Ok(info) if !info.starred && !info.learned)
+        {
+            value["utility_discard"] = json!(true);
+        }
+        return value;
     }
     let info = info.unwrap_or_default();
     let sell = if info.temporary {
@@ -312,6 +321,11 @@ pub(crate) fn dispose(
         .as_str()
         .filter(|s| matches!(*s, "sell" | "discard"))
         .ok_or(INVALID)?;
+    let allow_premium_discard = match request.get("allow_premium_discard") {
+        None => false,
+        Some(value) if action == "discard" => value.as_bool().ok_or(INVALID)?,
+        Some(_) => return Err(INVALID.into()),
+    };
     let index = request["card_index"]
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
@@ -370,9 +384,10 @@ pub(crate) fn dispose(
         }
         stock_info(card)
     };
-    let result = decision(info, ctx, source);
-    let result = &result[action];
-    if result["allowed"] != true {
+    let offers = decision(info, ctx, source);
+    let result = &offers[action];
+    let utility_allowed = allow_premium_discard && offers["utility_discard"] == true;
+    if result["allowed"] != true && !utility_allowed {
         return Err(reject(result["reason"].as_str().unwrap_or(UNKNOWN)));
     }
     let amount = if action == "sell" {

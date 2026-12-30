@@ -442,11 +442,15 @@ REの宿をPy形式で書き出します。
 - 利用条件: 宿で操作可能な状態。現在のリビジョンとカード位置を指定。
 - データへの影響: 売却時は1枚分の価格を指定残高に加算しカードと共に保存。破棄は残高不変。
 - 必須: `inn_path`, `revision`, `source`, `kind`, `card_index`, `action`
-- 任意（条件によって必要）: `edit_id`, `member_slot`, `expected_amount`, `expected_account`
+- 任意（条件によって必要）: `edit_id`, `member_slot`, `expected_amount`, `expected_account`, `allow_premium_discard`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_dispose_card)
 
 ```json
 {"version":1,"command":"inn_dispose_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","kind":"item","card_index":0,"action":"sell","expected_amount":50,"expected_account":"money"}
+```
+
+```json
+{"version":1,"command":"inn_dispose_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","kind":"item","card_index":0,"action":"discard","allow_premium_discard":true}
 ```
 
 ## inn_dissolve_party
@@ -2722,11 +2726,18 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 
 `action:"sell"` は一覧の `sell.allowed:true` のときに示された金額 `expected_amount` と入金先 `expected_account` を確認値として指定します。金額はサーバー側で再計算し、一致しない場合は変更しません。編成済みパーティがいれば `money`（パーティ所持金）、いなければカード置場から `shared_money`（共有資金）を用います。残高が上限を超える場合は売却できません。0 SP の売却は許可されます。`action:"discard"` では金額・入金先を指定しません。両残高が変わりません。成功時は更新後の `inn_inventory` 形式です。
 
+ユーティリティモードまたはデバッグモードで、通常は破棄できないプレミアカードを破棄する場合、一覧の `disposal.utility_discard:true` を確認し、確認後に `action:"discard"` と `allow_premium_discard:true` を指定します。この項目はクライアント側でのモード確認を明示する操作指定であり、表示設定 `numeric_display` とは独立です。未指定または false なら通常の判定です。bool 以外の値、売却と同時の指定は不正な要求です。サーバー側はプレミア以外の保護条件（スター、習得技能、定義不明、中断中、対象不正等）を再確認します。売却は両モードでも不可です。旧エンジン・対象外カードは `utility_discard` を返さないので、通常の破棄判定を維持してください。モード解除・変更や対象更新後は古い確認を無効にし、自動再送しないでください。
+
+```json
+{"version":1,"command":"inn_dispose_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","kind":"item","card_index":0,"action":"discard","allow_premium_discard":true}
+```
+
 不可の場合の `allowed:false` と `reason` は次のとおり。売却額がわかっていて残高の条件を満たさない場合は金額と入金先も返します。
 
 | 理由 | 売却 | 破棄 |
 |---|---|---|
-| premium（プレミア）・starred（保存XMLに保護スターが明示） | 不可 | 不可 |
+| premium（プレミア） | 不可 | 通常時は不可。上記の明示指定と他の保護条件がない場合のみ可 |
+| starred（保存XMLに保護スターが明示） | 不可 | 不可 |
 | learned（NEXTの本人に固定された習得技能） | 不可 | 不可 |
 | temporary_beast（一時召喚獣） | 不可 | 可（保護条件なしの場合） |
 | unknown_metadata（定義または希少度を確認できない） | 不可 | 不可 |

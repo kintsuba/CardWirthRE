@@ -75,7 +75,7 @@ SLOT = {"type":"integer","minimum":1,"maximum":100}
 PROPS = {
     **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id scenario_version priority_kind expected_account".split()},
     **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money expected_amount".split()},
-    **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card list_first suspended".split()},
+    **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card list_first suspended allow_premium_discard".split()},
     "action":{"enum":["sell","discard"]},
     "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,

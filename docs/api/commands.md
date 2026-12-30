@@ -402,11 +402,15 @@ REの宿をPy形式で書き出します。
 - 利用条件: 宿で操作可能な状態。現在のリビジョンとカード位置を指定。
 - データへの影響: 売却時は1枚分の価格を指定残高に加算しカードと共に保存。破棄は残高不変。
 - 必須: `inn_path`, `revision`, `source`, `kind`, `card_index`, `action`
-- 任意（条件によって必要）: `edit_id`, `member_slot`, `expected_amount`, `expected_account`
+- 任意（条件によって必要）: `edit_id`, `member_slot`, `expected_amount`, `expected_account`, `allow_premium_discard`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_dispose_card)
 
 ```json
 {"version":1,"command":"inn_dispose_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","kind":"item","card_index":0,"action":"sell","expected_amount":50,"expected_account":"money"}
+```
+
+```json
+{"version":1,"command":"inn_dispose_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","kind":"item","card_index":0,"action":"discard","allow_premium_discard":true}
 ```
 
 ## inn_dissolve_party
