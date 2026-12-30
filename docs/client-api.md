@@ -30,6 +30,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 | 宿 | [`inn_set_party_money`](#inn_set_party_money) | 共有資金とパーティ所持金を振り分ける |
 | 宿 | [`inn_move_card`](#inn_move_card) / [`inn_move_cards`](#inn_move_cards) | カードを共有荷物袋と所有カードの間で移す |
 | 宿 | [`inn_add_member`](#inn_add_member) | 名前付きの冒険者を隊列に直接追加する |
+| 宿 | [`inn_set_description`](#inn_set_description) | 冒険者の解説を変更する |
 | 宿 | [`inn_register_adventurer`](#inn_register_adventurer) | 冒険者を宿帳に登録する |
 | 宿 | [`inn_enlist_adventurer`](#inn_enlist_adventurer) | 待機中の冒険者を隊列に編入する |
 | 宿 | [`inn_dismiss_adventurer`](#inn_dismiss_adventurer) | 隊列の冒険者を宿の待機リストへ戻す |
@@ -79,7 +80,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_card_definitions","scenario_search_terms","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_album","inn_create","inn_delete","inn_dismiss_adventurer","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","scenario_scan_begin","scenario_scan_poll","scenario_scan_cancel","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_document","scenario_documents","scenario_card_definitions","scenario_search_terms","scenario_image","scenario_material","set_battle_action","skin_list","skin_background","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -938,7 +939,7 @@ IWAの起動中はエンジンを差し替えません。帰宿するか冒険�
 | 高慢／謙虚 | 武骨／繊細 | お人好し／ひねくれ者 |
 | 上品／粗野 | 硬派／軟派 | 名誉こそ命／愛に生きる |
 
-名前が空白だけの場合、プロフィールに不明な値、同じ対の重複、空白だけの画像参照がある場合はエラーです。登録時に選択内容から能力値と称号を設定します。初期レベルは子供と若者が1、大人と老人が2です。
+名前が空白だけの場合、プロフィールに不明な値、同じ対の重複、空白だけの画像参照がある場合はエラーです。登録時に選択内容から能力値と称号を設定します。確定した素質と特性（3列）から初期解説を生成します。解説のない旧登録データにも同じ形式で初期値を表示します。移行済みや編集済みの解説は空文字でも優先します。初期レベルは子供と若者が1、大人と老人が2です。
 
 以下の例は、後述の `inn_reorder` の実行後に続けて送信できます。
 
@@ -959,6 +960,7 @@ IWAの起動中はエンジンを差し替えません。帰宿するか冒険�
         "id": 1,
         "name": "レン",
         "level": 1,
+        "description": "　　　　　　　　勇将型\n\n秀麗　　　　　都会育ち",
         "profile": {"sex":"男性","age":"若者","aptitude":"勇将型","traits":["秀麗","都会育ち"],"portrait":null}
       }
     ],
@@ -971,6 +973,16 @@ IWAの起動中はエンジンを差し替えません。帰宿するか冒険�
   }
 }
 ```
+
+### inn_set_description
+
+宿の待機中の冒険者は `adventurer_id`、現在のパーティのメンバーは0始まりの `member_slot` で指定します。どちらか一方が必要です。`description` は改行を含められる文字列で、空文字で消去できます。改行は LF に統一します。称号や能力値は変更しません。
+
+```json
+{"version":1,"command":"inn_set_description","inn_path":"inn.json","adventurer_id":1,"description":"北の街の出身。\n旅の剣士。","revision":"bcd16cd087d9775d"}
+```
+
+応答は `inn_get` と同じです。対応する宿管理応答は `supports_set_description: true` を返します。解説は `members` と `adventurers` の `description` および人物詳細の `details.description` で取得できます。手動編集中は `edit_id` を指定します。対象の不一致、不正な型、古い revision、冒険中・中断中はエラーです。
 
 ### inn_enlist_adventurer
 

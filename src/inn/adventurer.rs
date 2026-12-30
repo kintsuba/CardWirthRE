@@ -14,6 +14,12 @@ pub(crate) fn details(member: &Member, status: Option<&crate::skill::MemberStatu
             !name.trim().is_empty() && !name.starts_with(['＿', '＠', '：', '_', '@', ':'])
         }).collect::<Vec<_>>(),
     });
+    if let Some(source) = &member.source_profile {
+        details["description"] = json!(source.description);
+    } else if let Some(profile) = member.registration.as_ref().and_then(|r| r.profile.as_ref()) {
+        // Older RE registrations have no stored text. An explicit empty profile stays empty.
+        details["description"] = json!(profile.initial_description());
+    }
     if let Some(ep) = member.coupons.get("＠ＥＰ") {
         details["ep"] = json!(ep);
     }
@@ -92,6 +98,30 @@ pub(crate) struct Profile {
 type Modifier = (&'static str, [i32; 6], [i32; 5]);
 
 impl Profile {
+    fn initial_description(&self) -> String {
+        // Classic/Py use full-width spaces, three columns and a blank line after the aptitude.
+        let mut text = format!("{}{}", "　".repeat(8), self.aptitude);
+        for (index, name) in self.traits.iter().enumerate() {
+            if index == 0 {
+                text.push_str("\n\n");
+            } else if index % 3 == 0 {
+                text.push('\n');
+            } else {
+                let width = self.traits[index - 1].chars().count();
+                text.push_str(&"　".repeat(7usize.saturating_sub(width).max(1)));
+            }
+            text.push_str(name);
+        }
+        text
+    }
+
+    fn initial_source(&self) -> std::sync::Arc<crate::event::SourceProfile> {
+        std::sync::Arc::new(crate::event::SourceProfile {
+            description: self.initial_description(),
+            ..Default::default()
+        })
+    }
+
     fn modifiers(&self) -> Result<Vec<&'static Modifier>, String> {
         if self
             .portrait
@@ -188,7 +218,7 @@ pub(super) fn make_adventurer(name: String, id: u64, profile: Profile) -> Result
         name: Some(name),
         level,
         coupons,
-        source_profile: None,
+        source_profile: Some(profile.initial_source()),
         coupon_order,
         classic_slot_coupons: Default::default(),
         auto_hold_pockets: Default::default(),
@@ -284,7 +314,7 @@ pub(super) fn make_variant_adventurer(name:String,id:u64,mut profile:Profile,ski
     let mut stats=MemberAptitudes{physical:base,mental:mental.map(|v|v.clamp(-4.0,4.0) as i32),life:None,innate,growth:crate::event::GrowthCoefficients{level:coefficient,ep:race.map_or(10,|r|r.ep_coefficient)}};
     stats.import_life(level, initial_life as u32, None);
     let coupon_order=ordered.iter().map(|(n,_)|n.clone()).collect();
-    Ok(Member { name:Some(name),level,coupons:ordered.into_iter().collect(),source_profile:None,coupon_order,
+    Ok(Member { name:Some(name),level,coupons:ordered.into_iter().collect(),source_profile:Some(profile.initial_source()),coupon_order,
         classic_slot_coupons:Default::default(),auto_hold_pockets:Default::default(),first_slot_coupon:None,aptitudes:Some(stats),
         registration:Some(Registration{id,profile:Some(profile)}),binary_attachment_materials:Default::default(),
         classic_attachments:vec![],next_attachments:vec![],wsn_attachments:vec![],skills:vec![],items:vec![]})

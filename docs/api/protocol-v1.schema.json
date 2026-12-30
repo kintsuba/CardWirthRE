@@ -2461,6 +2461,66 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_inn_set_description": {
+      "type": "object",
+      "description": "冒険者の解説を変更します。",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "description"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_set_description"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "adventurer_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "description": {
+          "type": "string"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_set_description": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request_inn_set_party_money": {
       "type": "object",
       "description": "宿の共有資金とパーティ所持金を振り分けます。",
@@ -4670,6 +4730,9 @@
         },
         {
           "$ref": "#/$defs/request_inn_save_snapshot"
+        },
+        {
+          "$ref": "#/$defs/request_inn_set_description"
         },
         {
           "$ref": "#/$defs/request_inn_set_party_money"

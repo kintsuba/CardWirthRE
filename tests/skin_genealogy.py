@@ -29,6 +29,7 @@ def run(root):
     assert 'error' in req('inn_register_adventurer',name='Bad',profile=profile,father=ref(3),mother=ref(2),revision=state['revision']) and before==inn.read_bytes()
     assert 'error' in req('inn_register_adventurer',name='Bad',profile={**profile,'aptitude':'Legend'},father=ref(1),mother=ref(2),revision=state['revision']) and before==inn.read_bytes()
     reply=req('inn_register_adventurer',name='Legend',profile=profile,father=ref(1),mother=ref(2),revision=state['revision']);assert 'result' in reply,reply
+    assert reply['result']['adventurers'][-1]['description'].strip().startswith('Legend')
     saved=read();father,mother,_,child=saved['adventurers']
     assert child['coupons']['＠レベル上限']==15 and '＿Legend' in child['coupons'] and child['registration']['profile']['aptitude']=='Legend',child
     assert child['aptitudes']['physical'][3]==10 and child['coupons']['＠Ｇ0000000000']==0 and 'F:First' in child['coupons'] and 'M:Second' in child['coupons'],child

@@ -23,7 +23,7 @@ def check_management(directory):
     assert "error" in request("inn_create", name=" \t ") and not path.exists()
     empty = request("inn_create", name=" 風待ち亭 ")["result"]
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
-                         supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True, supports_snapshot_delete=True,
+                         supports_set_description=True, supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True, supports_snapshot_delete=True,
                          supports_inn_edit_sessions=True, supports_revisioned_discard=True, supports_inn_album=True, waiting_parties=[],
                          supports_shared_storage=True, max_money=9_999_999,
                          revision=empty["revision"])
@@ -168,6 +168,46 @@ def check_existing_inn(directory):
     assert path.read_bytes() == before
 
 
+def check_descriptions(directory):
+    path = directory / "解説.json"
+    request = inn_requests(path)
+    empty = request("inn_create", name="解説")["result"]
+    profile = dict(sex="女性", age="若者", aptitude="標準型",
+                   traits=["秀麗", "高貴の出", "都会育ち", "裕福"], portrait=None)
+    ready = request("inn_register_adventurer", name="旅人", profile=profile,
+                    revision=empty["revision"])["result"]
+    initial = "　" * 8 + "標準型\n\n秀麗" + "　" * 5 + "高貴の出" + "　" * 3 + "都会育ち\n裕福"
+    assert ready["supports_set_description"]
+    assert ready["adventurers"][0]["details"]["description"] == initial
+    original = json.loads(path.read_bytes())
+    # Old registrations lack a source profile, while migrated characters can have a blank one.
+    source = original["adventurers"][0].pop("source_profile")
+    path.write_text(json.dumps(original), encoding="utf8")
+    assert request("inn_get")["result"]["adventurers"][0]["details"]["description"] == initial
+    source.update(description="移行元", portraits=[[1, 2]], original_coupons=[["称号", 1]])
+    original["adventurers"][0]["source_profile"] = source
+    path.write_text(json.dumps(original), encoding="utf8")
+    state = request("inn_get")["result"]
+    assert state["adventurers"][0]["description"] == "移行元"
+    before = path.read_bytes()
+    for args in ({}, dict(adventurer_id=2), dict(member_slot=0), dict(adventurer_id=1, member_slot=0)):
+        assert "error" in request("inn_set_description", **args, revision=state["revision"], description="")
+    assert "error" in request("inn_set_description", adventurer_id=1, revision=empty["revision"], description="")
+    assert path.read_bytes() == before
+    edit = "d" * 32
+    request("inn_edit_begin", revision=state["revision"], edit_id=edit)["result"]
+    edited = request("inn_set_description", adventurer_id=1, edit_id=edit, revision=state["revision"],
+                     description="　北の街\r\n出身。\r旅人")["result"]
+    assert path.read_bytes() == before
+    request("inn_edit_commit", edit_id=edit, revision=edited["revision"])["result"]
+    saved = json.loads(path.read_bytes())["adventurers"][0]["source_profile"]
+    assert saved == dict(source, description="　北の街\n出身。\n旅人")
+    party = request("inn_enlist_adventurer", adventurer_id=1, revision=edited["revision"])["result"]
+    assert party["members"][0]["details"]["description"] == saved["description"]
+    request("inn_set_description", member_slot=0, revision=party["revision"], description="")["result"]
+    assert request("inn_get")["result"]["members"][0]["details"]["description"] == ""
+
+
 def check_adventurer_registration(directory):
     path = directory / "冒険者の宿.json"
     request = inn_requests(path)
@@ -187,7 +227,7 @@ def check_adventurer_registration(directory):
     registered = request("inn_register_adventurer", name=" ニナ ", profile=profile,
                          revision=empty["revision"])["result"]
     adventurer, = registered["adventurers"]
-    assert {k: v for k, v in adventurer.items() if k != "details"} == dict(id=1, name="ニナ", level=2, profile=profile)
+    assert {k: v for k, v in adventurer.items() if k != "details"} == dict(id=1, name="ニナ", level=2, profile=profile, description="　" * 8 + "知将型\n\n秀麗" + "　" * 5 + "都会育ち")
     assert registered["members"] == []
     assert request("inn_get")["result"] == registered
     assert "changed by another session" in request("inn_enlist_adventurer", adventurer_id=1,
@@ -196,7 +236,7 @@ def check_adventurer_registration(directory):
     other_profile = dict(sex="男性", age="若者", aptitude="標準型", traits=[], portrait=None)
     populated = request("inn_register_adventurer", name="ニナ", profile=other_profile,
                         revision=registered["revision"])["result"]
-    assert {k: v for k, v in populated["adventurers"][1].items() if k != "details"} == dict(id=2, name="ニナ", level=1, profile=other_profile)
+    assert {k: v for k, v in populated["adventurers"][1].items() if k != "details"} == dict(id=2, name="ニナ", level=1, profile=other_profile, description="　" * 8 + "標準型")
     enlisted = request("inn_enlist_adventurer", adventurer_id=1,
                        revision=populated["revision"])["result"]
     assert enlisted["members"] == [adventurer]
@@ -1003,6 +1043,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         check_management(Path(folder))
         check_existing_inn(Path(folder))
+        check_descriptions(Path(folder))
         check_adventurer_registration(Path(folder))
         check_inventory(Path(folder))
         check_formation_funds(Path(folder))

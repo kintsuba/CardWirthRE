@@ -619,7 +619,7 @@ pub struct Member {
 
 pub(crate) fn no_pocket_holds(holds: &[bool; 2]) -> bool { !holds.iter().any(|&hold| hold) }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub(crate) struct SourceProfile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) portraits: Vec<Vec<u8>>,

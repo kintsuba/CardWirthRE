@@ -307,6 +307,25 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             state.adventurers.push(member);
             state.last_adventurer_id = id;
         }
+        "inn_set_description" => {
+            let text = request["description"].as_str().ok_or("missing or invalid description")?;
+            let member = match (request.get("adventurer_id"), request.get("member_slot")) {
+                (Some(id), None) => {
+                    let id = id.as_u64().filter(|id| *id > 0).ok_or("invalid adventurer_id")?;
+                    state.adventurers.iter_mut().find(|m| {
+                        m.registration.as_ref().is_some_and(|r| r.id == id)
+                    }).ok_or("adventurer is not waiting")?
+                }
+                (None, Some(slot)) => {
+                    let slot = slot.as_u64().and_then(|s| usize::try_from(s).ok()).ok_or("invalid member_slot")?;
+                    state.party.members.as_mut().and_then(|members| members.get_mut(slot))
+                        .ok_or("unknown member_slot")?
+                }
+                _ => return Err("specify either adventurer_id or member_slot".into()),
+            };
+            let source = member.source_profile.get_or_insert_with(Default::default);
+            std::sync::Arc::make_mut(source).description = text.replace("\r\n", "\n").replace('\r', "\n");
+        }
         "inn_grow_adventurer" => aging::grow(&mut state, request, path)?,
         "inn_enlist_adventurer" => {
             let id = request["adventurer_id"]
@@ -398,6 +417,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "shared_money": state.shared_money,
         "members": member_views(state.party.members.as_deref().unwrap_or_default()),
         "adventurers": member_views(&state.adventurers),
+        "supports_set_description": true,
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,
         "waiting_parties": state.waiting_parties.iter().map(|party| json!({

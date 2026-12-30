@@ -688,6 +688,24 @@
       "side_effect": "指定枠に現在の宿を保存します。"
     },
     {
+      "command": "inn_set_description",
+      "stability": "optional",
+      "summary": "冒険者の解説を変更します。",
+      "required": [
+        "inn_path",
+        "revision",
+        "description"
+      ],
+      "optional": [
+        "adventurer_id",
+        "member_slot",
+        "edit_id"
+      ],
+      "group": "宿・編成",
+      "state": "冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定",
+      "side_effect": "指定した冒険者の解説を更新します。"
+    },
+    {
       "command": "inn_set_party_money",
       "stability": "optional",
       "summary": "宿の共有資金とパーティ所持金を振り分けます。",

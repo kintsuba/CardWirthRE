@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 85 commands.
+プロトコル v1 / 86 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -674,6 +674,20 @@ REの宿をPy形式で書き出します。
 
 ```json
 {"version":1,"command":"inn_save_snapshot","inn_path":"inn.json","revision":"0123456789abcdef","slot":2,"snapshot_revision":null}
+```
+
+## inn_set_description
+
+冒険者の解説を変更します。
+- 区分: 任意 / 宿・編成
+- 利用条件: 冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定
+- データへの影響: 指定した冒険者の解説を更新します。
+- 必須: `inn_path`, `revision`, `description`
+- 任意（条件によって必要）: `adventurer_id`, `member_slot`, `edit_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_set_description)
+
+```json
+{"version":1,"command":"inn_set_description","inn_path":"inn.json","adventurer_id":1,"description":"北の街の出身。\n旅の剣士。","revision":"bcd16cd087d9775d"}
 ```
 
 ## inn_set_party_money
