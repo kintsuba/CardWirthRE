@@ -12,6 +12,9 @@ use std::sync::{
 };
 use std::time::{Duration, UNIX_EPOCH};
 
+#[path = "scenario_catalog_pages.rs"]
+mod pages;
+
 // Bump whenever Summary catalogue parsing or the cached fields change.
 const PARSER: u32 = 2;
 const MAX_SOURCES: usize = 20_000;
@@ -63,6 +66,8 @@ struct CachedFile {
     stamp: String,
     works: Vec<Work>,
     dependencies: Vec<(PathBuf, Option<String>)>,
+    #[serde(default)]
+    source_revision: Option<String>,
 }
 #[derive(Clone)]
 struct Party {
@@ -167,15 +172,21 @@ fn cache_path() -> Option<PathBuf> {
     }
 }
 struct Store(Connection);
+fn is_full(error: &rusqlite::Error) -> bool {
+    matches!(error,rusqlite::Error::SqliteFailure(code,_) if code.code == rusqlite::ErrorCode::DiskFull)
+}
 impl Store {
     fn open_path(path: &Path) -> rusqlite::Result<Self> {
         let db = Connection::open(path)?;
         db.busy_timeout(Duration::from_millis(100))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA trusted_schema=OFF;
+            PRAGMA wal_autocheckpoint=256; PRAGMA journal_size_limit=8388608;
             CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY, stamp TEXT NOT NULL, works TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS root_members (root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(root,path));
             CREATE INDEX IF NOT EXISTS root_members_path ON root_members(path);
-            CREATE TABLE IF NOT EXISTS informant (key TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);")?;
+            CREATE TABLE IF NOT EXISTS informant (key TEXT PRIMARY KEY, stamp TEXT NOT NULL, result TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS informant_links (key TEXT PRIMARY KEY, source_path TEXT NOT NULL, source_stamp TEXT NOT NULL, stamp TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS informant_links_source ON informant_links(source_path);")?;
         let page_size: u64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
         db.pragma_update(
             None,
@@ -236,6 +247,7 @@ impl Store {
             if let Ok(mut stmt)=self.0.prepare("SELECT s.path,s.stamp,s.works FROM root_members r JOIN sources s ON r.path=s.path WHERE r.root=?1 LIMIT ?2"){
                 if let Ok(rows)=stmt.query_map(params![root,MAX_SOURCES as i64],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))){
                     for (path,stamp,works) in rows.flatten(){
+                        if !Path::new(&path).starts_with(root) || Path::new(&path).components().any(|c|matches!(c,std::path::Component::ParentDir)) { continue; }
                         if !stamp.starts_with(&format!("{PARSER}:")){continue;}
                         if let Ok(file)=serde_json::from_str::<CachedFile>(&works){if file.stamp != stamp {continue;} total+=file.works.len(); if total>MAX_POSTERS {break;} result.insert(path,file); }
                     }
@@ -258,10 +270,45 @@ impl Store {
     fn invalidate(&self, path: &str) {
         let _ = self.0.execute("DELETE FROM sources WHERE path=?1", [path]);
     }
-    fn save(&self, path: &str, file: &CachedFile) {
-        if let Ok(works) = serde_json::to_string(file) {
-            let _=self.0.execute("INSERT INTO sources(path,stamp,works) VALUES(?1,?2,?3) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,works=excluded.works",params![path,file.stamp,works]);
-        }
+    fn save(&self, path: &str, file: &CachedFile) -> bool {
+        let Ok(works) = serde_json::to_string(file) else { return false; };
+        let save = || -> rusqlite::Result<usize> {
+            if let Some(old) = self.get(path).filter(|old|old.stamp==file.stamp && old.works!=file.works) {
+                // A forced replacement may preserve metadata. Invalidate the older
+                // associated internal rows atomically with the new poster.
+                let tx = self.0.unchecked_transaction()?;
+                for work in old.works.iter().chain(file.works.iter()) {
+                    for kind in ["definitions","terms"] {
+                        let key = serde_json::to_string(&(kind,path,work.member.as_deref())).expect("index key");
+                        tx.execute("DELETE FROM informant_links WHERE key=?1",[&key])?;
+                        tx.execute("DELETE FROM informant WHERE key=?1",[&key])?;
+                    }
+                }
+                let count = tx.execute("INSERT INTO sources(path,stamp,works) VALUES(?1,?2,?3) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,works=excluded.works",params![path,file.stamp,works])?;
+                tx.commit()?;
+                Ok(count)
+            } else {
+                self.0.execute("INSERT INTO sources(path,stamp,works) VALUES(?1,?2,?3) ON CONFLICT(path) DO UPDATE SET stamp=excluded.stamp,works=excluded.works",params![path,file.stamp,works])
+            }
+        };
+        let result = save();
+        if result.as_ref().is_err_and(|e|is_full(e)) && self.reclaim_search() { save().is_ok() }
+        else { result.is_ok() }
+    }
+    // Under space pressure reclaim obsolete links, then older search rows.
+    // Poster rows are never evicted to make room for internal search data.
+    fn reclaim_search(&self) -> bool {
+        let run = || -> rusqlite::Result<()> {
+            let tx = self.0.unchecked_transaction()?;
+            tx.execute("DELETE FROM informant WHERE key IN (SELECT l.key FROM informant_links l WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.path=l.source_path AND s.stamp=l.source_stamp))",[])?;
+            tx.execute("DELETE FROM informant WHERE rowid IN (SELECT rowid FROM informant ORDER BY rowid LIMIT 64)",[])?;
+            tx.execute("DELETE FROM informant_links WHERE NOT EXISTS(SELECT 1 FROM informant i WHERE i.key=informant_links.key AND i.stamp=informant_links.stamp)",[])?;
+            tx.commit()
+        };
+        run().is_ok()
+    }
+    fn associate(&self, root: &str, path: &str) -> bool {
+        self.0.execute("INSERT OR IGNORE INTO root_members(root,path) VALUES(?1,?2)",params![root,path]).is_ok()
     }
     fn finish(
         &mut self,
@@ -287,6 +334,8 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM sources WHERE NOT EXISTS(SELECT 1 FROM root_members WHERE root_members.path=sources.path) AND NOT EXISTS(SELECT 1 FROM current_extras WHERE current_extras.path=sources.path)",[])?;
+        tx.execute("DELETE FROM informant WHERE key IN (SELECT l.key FROM informant_links l WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.path=l.source_path AND s.stamp=l.source_stamp))",[])?;
+        tx.execute("DELETE FROM informant_links WHERE NOT EXISTS(SELECT 1 FROM sources s WHERE s.path=informant_links.source_path AND s.stamp=informant_links.source_stamp)",[])?;
         tx.commit()
     }
 }
@@ -354,6 +403,15 @@ fn dependencies(path: &Path) -> Vec<(PathBuf, Option<String>)> {
 }
 fn stamp_path(path: &Path) -> Option<String> {
     stamp(path).ok()
+}
+fn packed(path: &Path) -> bool {
+    scenario_archive::is_path(path) || path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("wsn"))
+}
+fn poster_version(file: &CachedFile) -> String {
+    use sha2::{Digest,Sha256};
+    if let Some(revision) = &file.source_revision { return format!("poster:packed:{revision}"); }
+    let data = serde_json::to_vec(&(&file.stamp,&file.dependencies)).expect("poster version");
+    format!("poster:{:x}",Sha256::digest(data))
 }
 fn parse(path: &Path) -> Vec<Work> {
     if scenario_archive::is_path(path) {
@@ -434,6 +492,8 @@ struct Walker {
     poster_total: usize,
     limit_reached: bool,
     batch: Delta,
+    pages: Option<pages::Pages>,
+    root_key: Option<String>,
 }
 impl Walker {
     fn stopped(&self) -> bool {
@@ -441,6 +501,9 @@ impl Walker {
     }
     fn publish(&mut self, complete: bool) -> bool {
         self.batch.complete = complete;
+        if let Some(pages) = self.pages.as_mut() {
+            return pages.publish(&mut self.batch, complete);
+        }
         let next = Delta {
             processed: self.batch.processed,
             parsed: self.batch.parsed,
@@ -477,7 +540,12 @@ impl Walker {
                 let missing = fs::symlink_metadata(&path)
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
                 if root || !missing {
-                    self.error(&path, e);
+                    self.error(&path, &e);
+                }
+                if !missing {
+                    if let (Some(pages),Some(file)) = (self.pages.as_mut(),old.as_ref()) {
+                        pages.source_failed(&key,file,self.party.as_ref(),&e);
+                    }
                 }
                 if missing {
                     if let Some(s) = &self.store {
@@ -492,16 +560,38 @@ impl Walker {
                 return;
             }
         };
+        let packed_revision = if self.pages.is_some() && packed(&path) {
+            match scenario_archive::revision(&path) {
+                Ok(revision) => Some(revision),
+                Err(error) => {
+                    self.error(&path, &error);
+                    if let (Some(pages),Some(file)) = (self.pages.as_mut(),old.as_ref()) {
+                        pages.source_failed(&key,file,self.party.as_ref(),&error);
+                    }
+                    return;
+                }
+            }
+        } else { None };
         let existing = if self.force || self.changed_paths.contains(&key) {
             None
         } else {
             old.clone()
                 .or_else(|| self.store.as_ref().and_then(|s| s.get(&key)))
         };
-        let file = if let Some(f) = existing.filter(|f| {
+        let file = if let Some(mut f) = existing.filter(|f| {
             f.stamp == stamp && f.dependencies.iter().all(|(p, old)| stamp_path(p) == *old)
+                && packed_revision.as_ref().is_none_or(|r| f.source_revision.as_ref()
+                   .or_else(||f.works.iter().find_map(|w|w.revision.as_ref())) == Some(r))
         }) {
             self.batch.reused += 1;
+            if packed_revision.is_some() && f.source_revision.is_none() {
+                f.source_revision = packed_revision.clone();
+                if let Some(store) = &self.store {
+                    if !store.save(&key,&f) {
+                        if let Some(pages) = self.pages.as_mut() { pages.storage_failed(); }
+                    }
+                }
+            }
             f
         } else {
             let works = parse(&path);
@@ -514,19 +604,36 @@ impl Walker {
                 }
             {
                 self.error(&path, "scenario changed during scan; retry");
+                if let (Some(pages),Some(file)) = (self.pages.as_mut(),old.as_ref()) {
+                    pages.source_failed(&key,file,self.party.as_ref(),"scenario changed during scan; retry");
+                }
                 return;
             }
+            let source_revision = if let Some(revision) = packed_revision.as_ref() {
+                if scenario_archive::revision(&path).ok().as_ref() != Some(revision) ||
+                    works.iter().any(|w|w.revision.as_ref().is_some_and(|v|v!=revision)) {
+                    self.error(&path, "scenario changed during scan; retry");
+                    if let (Some(pages),Some(file)) = (self.pages.as_mut(),old.as_ref()) {
+                        pages.source_failed(&key,file,self.party.as_ref(),"scenario changed during scan; retry");
+                    }
+                    return;
+                }
+                Some(revision.clone())
+            } else { works.iter().find_map(|w|w.revision.clone()) };
             let f = CachedFile {
                 stamp,
                 works,
                 dependencies: dependencies(&path),
+                source_revision,
             };
             if let Some(s) = &self.store {
                 if f.works
                     .iter()
                     .all(|w| w.poster.is_ok() || w.revision.is_some())
                 {
-                    s.save(&key, &f);
+                    if !s.save(&key, &f) {
+                        if let Some(pages) = self.pages.as_mut() { pages.storage_failed(); }
+                    }
                 } else {
                     s.invalidate(&key);
                 }
@@ -546,10 +653,19 @@ impl Walker {
                 }
             }
         }
-        if old.as_ref() != Some(&file) {
-            self.batch
-                .upsert
-                .extend(file.works.iter().map(|w| row(&key, w, self.party.as_ref())));
+        let poster_changed = old.as_ref() != Some(&file);
+        if let Some(pages) = self.pages.as_mut() {
+            let force_index = self.force || self.changed_paths.contains(&key);
+            pages.indexes(self.store.as_ref(), &key, &file, self.party.as_ref(), force_index, poster_changed);
+        } else if poster_changed {
+            self.batch.upsert.extend(file.works.iter().map(|w| row(&key, w, self.party.as_ref())));
+        }
+        if root {
+            if let (Some(store), Some(root)) = (self.store.as_ref(), self.root_key.as_deref()) {
+                if !store.associate(root, &key) {
+                    if let Some(pages) = self.pages.as_mut() { pages.storage_failed(); }
+                }
+            }
         }
         self.batch.processed += 1;
         if self.batch.processed % BATCH == 0 {
@@ -557,6 +673,18 @@ impl Walker {
         }
     }
     fn run(mut self, root: Option<String>, additional: Vec<String>) {
+        self.root_key = root.clone();
+        if let Some(pages) = self.pages.as_mut() {
+            if !pages.snapshot(self.store.as_ref(), &self.warm, self.party.as_ref()) { return; }
+            if let Some(store) = &self.store { let _ = store.0.execute_batch("COMMIT"); }
+            // Deterministic development gate for testing cached operation before verification.
+            let delay = std::env::var("CARDWIRTHRE_CACHE_VALIDATE_DELAY_MS").ok()
+                .and_then(|s|s.parse::<u64>().ok()).unwrap_or(0).min(30_000);
+            for _ in 0..delay.div_ceil(25) {
+                if self.stopped() { return; }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
         let mut successful = true;
         let mut directories = 0usize;
         // Traverse and parse incrementally: a cold scan can publish before the
@@ -662,6 +790,9 @@ impl Walker {
                 }
             }
         }
+        if !successful {
+            if let Some(pages) = self.pages.as_mut() { pages.counts.unconfirmed += self.warm.values().map(|f|f.works.len()).sum::<usize>(); }
+        }
         self.publish(true);
     }
 }
@@ -709,14 +840,22 @@ pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, S
         .map(|p| absolute(p))
         .collect::<Result<HashSet<_>, _>>()?;
     ACTIVE.with_borrow_mut(|active| *active = None);
+    pages::clear();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let force = req["force"] == true;
     let store = Store::open();
+    let extended = req.get("cache_kinds").is_some();
+    if extended {
+        if let Some(store) = &store { let _ = store.0.execute_batch("BEGIN"); }
+    }
     let party = inn.map(Party::from);
     let warm = store
         .as_ref()
         .map(|s| s.snapshot(root.as_deref(), &additional))
         .unwrap_or_default();
+    if extended {
+        return pages::begin(req,id,store,root,additional,changed_paths,warm,inn);
+    }
     let scenarios = warm
         .iter()
         .flat_map(|(path, f)| f.works.iter().map(|w| row(path, w, party.as_ref())))
@@ -736,6 +875,8 @@ pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, S
         poster_total: 0,
         limit_reached: false,
         batch: Delta::default(),
+        pages: None,
+        root_key: None,
     };
     std::thread::Builder::new()
         .name("scenario-catalogue".into())
@@ -753,6 +894,7 @@ pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, S
     Ok(json!({"scan_id":id,"scenarios":scenarios,"complete":false}))
 }
 pub(crate) fn poll(req: &Value) -> Result<Value, String> {
+    if let Some(result) = pages::poll(req) { return result; }
     let id = get_id(req)?;
     ACTIVE.with_borrow_mut(|active|{
     let scan=active.as_mut().filter(|s|s.id==id).ok_or("unknown scenario scan")?;
@@ -764,6 +906,7 @@ pub(crate) fn poll(req: &Value) -> Result<Value, String> {
 }
 pub(crate) fn cancel(req: &Value) -> Result<Value, String> {
     let id = get_id(req)?;
+    pages::cancel(id);
     ACTIVE.with_borrow_mut(|a| {
         if a.as_ref().is_some_and(|s| s.id == id) {
             *a = None;
@@ -774,6 +917,37 @@ pub(crate) fn cancel(req: &Value) -> Result<Value, String> {
 
 // The informant cache is separate from poster metadata and stores no
 // inn-specific values or images. It can always be recreated from sources.
+pub(crate) fn validate_index_access(path: &Path, req: &Value, inn: Option<&inn::InnState>) -> Result<(),String> {
+    if req.get("scenario_version").is_none() { return Ok(()); } // Legacy request.
+    let archive = scenario_archive::request(path,req)?;
+    let summary = scenario::inspect(archive.as_ref().map_or(path,|w|w.path()))?;
+    if let Some(inn) = inn {
+        if !summary.skin_matches(inn.skin.as_ref()) { return Err("scenario skin type does not match the selected inn".into()); }
+        if !summary.requirements_met(inn.party.members.iter().flatten().flat_map(|m|m.coupons.keys()).map(String::as_str)) {
+            return Err("scenario required coupons are not met".into());
+        }
+    } else if summary.required_coupon_count > 0 && !summary.required_coupons.is_empty() {
+        return Err("scenario required coupons are not met".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_version(path: &Path, req: &Value) -> Result<(), String> {
+    let Some(expected) = req.get("scenario_version") else { return Ok(()); };
+    let expected = expected.as_str().ok_or("invalid scenario_version")?;
+    let actual = if expected.starts_with("poster:packed:") {
+        scenario_archive::revision(path).map(|r|format!("poster:packed:{r}"))
+    } else if expected.starts_with("poster:") {
+        stamp(path).map(|s| poster_version(&CachedFile {
+            stamp:s, works: vec![], dependencies:dependencies(path), source_revision:None
+        }))
+    } else if expected.starts_with("informant-2:") {
+        informant_stamp(path, req)
+    } else { return Err("invalid scenario_version".into()); };
+    if actual.ok().as_deref() == Some(expected) { Ok(()) }
+    else { Err("scenario source changed after inspection; inspect it again".into()) }
+}
+
 pub(crate) fn informant_stamp(path: &Path, req: &Value) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     if scenario_archive::is_path(path) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wsn")) {

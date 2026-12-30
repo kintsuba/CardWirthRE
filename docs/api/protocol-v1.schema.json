@@ -3081,6 +3081,16 @@
             "type": "string"
           }
         },
+        "cache_kinds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "poster",
+              "definitions",
+              "terms"
+            ]
+          }
+        },
         "changed_paths": {
           "type": "array",
           "items": {
@@ -3105,6 +3115,9 @@
             "numeric",
             "debug"
           ]
+        },
+        "priority_kind": {
+          "type": "string"
         },
         "progress_events": {
           "type": "boolean"
@@ -3142,6 +3155,42 @@
         },
         "complete": {
           "type": "boolean"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "snapshot_done": {
+          "type": "boolean"
+        },
+        "records": {
+          "type": "array"
+        },
+        "fragments": {
+          "type": "array"
+        },
+        "indexed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "index_reused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unconfirmed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "persistent": {
+          "type": "boolean"
         }
       }
     },
@@ -3165,6 +3214,10 @@
             "legacy",
             "reboot"
           ]
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
         },
         "numeric_display": {
           "enum": [
@@ -3223,6 +3276,42 @@
           "type": "array"
         },
         "complete": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "snapshot_done": {
+          "type": "boolean"
+        },
+        "records": {
+          "type": "array"
+        },
+        "fragments": {
+          "type": "array"
+        },
+        "indexed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "index_reused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unconfirmed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "persistent": {
           "type": "boolean"
         }
       }
@@ -3430,6 +3519,9 @@
         "progress_events": {
           "type": "boolean"
         },
+        "scenario_version": {
+          "type": "string"
+        },
         "visual_playback": {
           "type": "boolean"
         },
@@ -3588,6 +3680,9 @@
         },
         "progress_events": {
           "type": "boolean"
+        },
+        "scenario_version": {
+          "type": "string"
         }
       },
       "additionalProperties": true
@@ -3643,6 +3738,9 @@
         },
         "progress_events": {
           "type": "boolean"
+        },
+        "scenario_version": {
+          "type": "string"
         }
       },
       "additionalProperties": true
@@ -3710,6 +3808,9 @@
         },
         "progress_events": {
           "type": "boolean"
+        },
+        "scenario_version": {
+          "type": "string"
         }
       },
       "additionalProperties": true
@@ -3763,6 +3864,12 @@
         "archive_revision": {
           "type": "string"
         },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
         "numeric_display": {
           "enum": [
             "standard",
@@ -3775,6 +3882,9 @@
         },
         "progress_events": {
           "type": "boolean"
+        },
+        "scenario_version": {
+          "type": "string"
         }
       },
       "additionalProperties": true
@@ -3846,6 +3956,9 @@
         },
         "progress_events": {
           "type": "boolean"
+        },
+        "scenario_version": {
+          "type": "string"
         }
       },
       "additionalProperties": true
@@ -4287,6 +4400,9 @@
         },
         "progress_events": {
           "type": "boolean"
+        },
+        "scenario_version": {
+          "type": "string"
         },
         "visual_playback": {
           "type": "boolean"

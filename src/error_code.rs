@@ -55,6 +55,8 @@ fn classify(message: &str) -> (&'static str, Value) {
         "scenario archive is missing" | "archive member no longer exists" => "scenario.archive_missing",
         "scenario archive changed after inspection; select the scenario again" | "scenario archive changed while opening" | "scenario archive changed while reading" | "archive source changed after inspection" => "scenario.source_changed",
         "invalid archive scenario reference in checkpoint" | "invalid archive scenario reference" | "archive_member and archive_revision are required together" => "scenario.archive_reference",
+        "invalid scenario scan cursor" => "scenario.scan_cursor",
+        "unknown scenario scan" => "scenario.scan_unknown",
         "unknown command" => "engine.unknown_command",
         "unsupported protocol version" => "engine.version",
         "input is not a supported ZIP or WSN archive" => "scenario.invalid_archive",

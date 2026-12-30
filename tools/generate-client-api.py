@@ -73,14 +73,14 @@ OBJ = {"type":"object"}
 ARRAY = {"type":"array"}
 SLOT = {"type":"integer","minimum":1,"maximum":100}
 PROPS = {
-    **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id".split()},
-    **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money".split()},
+    **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id scenario_version priority_kind".split()},
+    **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money".split()},
     **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card".split()},
     "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
     "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},
     "order":{"type":"array","items":UINT},"member_levels":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255}},
-    "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},"changed_paths":{"type":"array","items":STR},
+    "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},"changed_paths":{"type":"array","items":STR},"cache_kinds":{"type":"array","items":{"enum":["poster","definitions","terms"]}},
     "supported_versions":{"type":"array","items":UINT},"client_capabilities":{"type":"array","items":STR},
     "directory":STR,"classic_party_profiles_path":STR,
     "numeric_display":{"enum":["standard","numeric","debug"]},"progress_events":BOOL,
@@ -88,14 +88,15 @@ PROPS = {
 # A common response envelope is enforced for every command; selected concrete
 # response types are added as reusable schema definitions, not a claim to encode
 # every conditional game state or all experimental extensions.
+CACHE_PAGE = {"generation":UINT,"sequence":UINT,"cursor":UINT,"snapshot_done":BOOL,"records":ARRAY,"fragments":ARRAY,"indexed":UINT,"index_reused":UINT,"unconfirmed":UINT,"persistent":BOOL}
 RESULTS = {
     "hello":{"required":["protocol_versions","selected_version","engine_version","commands","scenario_formats","capabilities","selected_capabilities"],
              "properties":{"protocol_versions":{"type":"array","items":INT},"selected_version":{"const":1},"engine_version":STR,**{k:{"type":"array","items":STR} for k in "commands scenario_formats capabilities selected_capabilities".split()}}},
     "inn_preflight":{"required":["compatible","inn_format","save_version","max_read_version","revision","checkpoint","editing"],
                      "properties":{"compatible":{"const":True},"inn_format":STR,"save_version":UINT,"max_read_version":UINT,"revision":STR,"checkpoint":{"type":["object","null"]},"editing":BOOL,"snapshot":OBJ}},
     "list":{"required":["scenarios"],"properties":{"scenarios":{"type":"array","items":OBJ}}},
-    "scenario_scan_begin":{"required":["scan_id","scenarios","complete"],"properties":{"scan_id":UINT,"scenarios":ARRAY,"complete":BOOL}},
-    "scenario_scan_poll":{"required":["scan_id","upsert","remove","processed","parsed","reused","errors","complete"],"properties":{"scan_id":UINT,"upsert":ARRAY,"remove":ARRAY,"processed":UINT,"parsed":UINT,"reused":UINT,"errors":ARRAY,"complete":BOOL}},
+    "scenario_scan_begin":{"required":["scan_id","scenarios","complete"],"properties":{"scan_id":UINT,"scenarios":ARRAY,"complete":BOOL,**CACHE_PAGE}},
+    "scenario_scan_poll":{"required":["scan_id","upsert","remove","processed","parsed","reused","errors","complete"],"properties":{"scan_id":UINT,"upsert":ARRAY,"remove":ARRAY,"processed":UINT,"parsed":UINT,"reused":UINT,"errors":ARRAY,"complete":BOOL,**CACHE_PAGE}},
     "scenario_scan_cancel":{"required":["scan_id","cancelled"],"properties":{"scan_id":UINT,"cancelled":BOOL}},
     "scenario_documents":{"required":["documents"],"properties":{"documents":{"type":"array","items":STR}}},
     "scenario_document":{"required":["text"],"properties":{"text":STR}},

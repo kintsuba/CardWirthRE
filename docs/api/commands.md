@@ -852,12 +852,16 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 貼紙を開く時または再検査時
 - データへの影響: 再生成可能なキャッシュの更新
 - 必須: なし
-- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `force`, `changed_paths`
+- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `force`, `changed_paths`, `cache_kinds`, `priority_kind`
 - いずれかの組み合わせが必要: `directory` / `additional_paths`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_scan_begin)
 
 ```json
 {"version":1,"command":"scenario_scan_begin","directory":"C:/Scenario","inn_path":"C:/Inns/inn.json","force":false}
+```
+
+```json
+{"version":1,"command":"scenario_scan_begin","directory":"C:/Scenario","inn_path":"C:/Inns/inn.json","cache_kinds":["poster","definitions","terms"],"priority_kind":"definitions"}
 ```
 
 ## scenario_scan_poll
@@ -867,7 +871,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 走査中
 - データへの影響: 読み取り専用
 - 必須: `scan_id`
-- 任意（条件によって必要）: なし
+- 任意（条件によって必要）: `cursor`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_scan_poll)
 
 ```json
@@ -923,7 +927,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 宿を指定しない検証用の開始
 - データへの影響: 冒険の状態をプロセス内に作ります。宿には保存しません。
 - 必須: `path`
-- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`
+- 任意（条件によって必要）: `party_size`, `member_names`, `member_levels`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`, `scenario_version`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
 
 ```json
@@ -965,7 +969,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 出発前
 - データへの影響: 読み取り専用
 - 必須: `path`, `document`
-- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `scenario_version`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_documents--scenario_document)
 
 ```json
@@ -979,7 +983,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 出発前
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `scenario_version`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_documents--scenario_document)
 
 ```json
@@ -997,7 +1001,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 出発前
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: `archive_member`, `archive_revision`, `definition_id`, `inn_path`, `edit_id`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `definition_id`, `inn_path`, `edit_id`, `scenario_version`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_card_definitions)
 
 ```json
@@ -1011,7 +1015,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 出発前
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `scenario_version`, `inn_path`, `edit_id`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_search_terms)
 
 ```json
@@ -1025,7 +1029,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 通常は list の has_image が true の作品
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: `archive_member`, `archive_revision`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `scenario_version`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_image)
 
 ```json
@@ -1141,7 +1145,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: シナリオを開始できるとき
 - データへの影響: 冒険を開始します。帰宿時には宿を保存する場合があります。
 - 必須: `path`
-- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`
+- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`, `scenario_version`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#start)
 
 ```json

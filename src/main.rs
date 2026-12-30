@@ -1515,7 +1515,7 @@ fn dispatch(
             });
         }
         if departure.is_none() && req.get("edit_id").is_some() {
-            req["inn_path"] = json!(inn::edit::route(if matches!(command, "list" | "scenario_scan_begin" | "scenario_card_definitions") { "inn_get" } else { command }, &req)?);
+            req["inn_path"] = json!(inn::edit::route(if matches!(command, "list" | "scenario_scan_begin" | "scenario_card_definitions" | "scenario_search_terms") { "inn_get" } else { command }, &req)?);
         }
     }
     // Only active adventure requests inherit that adventure's root. An
@@ -1728,16 +1728,19 @@ fn dispatch(
         }
         Some("scenario_documents" | "scenario_document") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            scenario_catalog::validate_version(path, &req)?;
             scenario_archive::documents(path, &req, req["command"] == "scenario_document")
         }
         Some("scenario_card_definitions") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            scenario_catalog::validate_version(path, &req)?;
             let inn = req.get("inn_path").map(|value| {
                 let path = value.as_str().ok_or("invalid inn_path")?;
                 let (inn, state) = inn::Inn::open(Path::new(path), None)?;
                 if !inn.exists() { return Err("inn does not exist".to_owned()); }
                 Ok(state)
             }).transpose()?;
+            scenario_catalog::validate_index_access(path, &req, inn.as_ref())?;
             let definition = req.get("definition_id").map(|value| value.as_str().ok_or("invalid definition_id")).transpose()?;
             let parse = || {
                 let archive = scenario_archive::request(path, &req)?;
@@ -1752,6 +1755,16 @@ fn dispatch(
         }
         Some("scenario_search_terms") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            scenario_catalog::validate_version(path, &req)?;
+            if req.get("scenario_version").is_some() {
+                let inn = req.get("inn_path").map(|value| {
+                    let path = value.as_str().ok_or("invalid inn_path")?;
+                    let (inn,state) = inn::Inn::open(Path::new(path),None)?;
+                    if !inn.exists() { return Err("inn does not exist".to_owned()); }
+                    Ok(state)
+                }).transpose()?;
+                scenario_catalog::validate_index_access(path, &req, inn.as_ref())?;
+            }
             scenario_catalog::informant_cached(path, &req, "terms", || {
                 let archive = scenario_archive::request(path, &req)?;
                 scenario_runtime::search::terms(archive.as_ref().map_or(path, |work| work.path()))
@@ -1759,6 +1772,7 @@ fn dispatch(
         }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
+            scenario_catalog::validate_version(path, &req)?;
             if let Some(result) = scenario_archive::zip_detail(path, &req, true, false)? { return Ok(result); }
             let archive = scenario_archive::request(path, &req)?;
             let path = archive.as_ref().map_or(path, |work| work.path());
@@ -1972,6 +1986,7 @@ fn dispatch(
         }
         Some(command @ ("start" | "preview")) => {
             let path = Path::new(req["path"].as_str().ok_or("missing summary path")?);
+            scenario_catalog::validate_version(path, &req)?;
             let archive = scenario_archive::request(path, &req)?;
             let path = archive.as_ref().map_or(path, |work| work.path());
             let wsn_files = wsn::is_path(path)

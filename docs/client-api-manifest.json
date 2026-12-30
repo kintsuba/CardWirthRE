@@ -875,7 +875,9 @@
         "edit_id",
         "additional_paths",
         "force",
-        "changed_paths"
+        "changed_paths",
+        "cache_kinds",
+        "priority_kind"
       ],
       "group": "シナリオ・冒険",
       "state": "貼紙を開く時または再検査時",
@@ -896,7 +898,9 @@
       "required": [
         "scan_id"
       ],
-      "optional": [],
+      "optional": [
+        "cursor"
+      ],
       "group": "シナリオ・冒険",
       "state": "走査中",
       "side_effect": "読み取り専用"
@@ -952,7 +956,8 @@
         "effect_booster_checkpoint",
         "effect_booster_screen_overlay",
         "archive_member",
-        "archive_revision"
+        "archive_revision",
+        "scenario_version"
       ],
       "group": "シナリオ・冒険",
       "state": "宿を指定しない検証用の開始",
@@ -999,7 +1004,8 @@
       ],
       "optional": [
         "archive_member",
-        "archive_revision"
+        "archive_revision",
+        "scenario_version"
       ],
       "group": "シナリオ・冒険",
       "state": "出発前",
@@ -1014,7 +1020,8 @@
       ],
       "optional": [
         "archive_member",
-        "archive_revision"
+        "archive_revision",
+        "scenario_version"
       ],
       "group": "シナリオ・冒険",
       "state": "出発前",
@@ -1024,8 +1031,17 @@
       "command": "scenario_card_definitions",
       "stability": "experimental",
       "summary": "作品に収録されたカードの定義を取得します。",
-      "required": ["path"],
-      "optional": ["archive_member", "archive_revision", "definition_id", "inn_path", "edit_id"],
+      "required": [
+        "path"
+      ],
+      "optional": [
+        "archive_member",
+        "archive_revision",
+        "definition_id",
+        "inn_path",
+        "edit_id",
+        "scenario_version"
+      ],
       "group": "シナリオ・冒険",
       "state": "出発前",
       "side_effect": "読み取り専用"
@@ -1039,7 +1055,10 @@
       ],
       "optional": [
         "archive_member",
-        "archive_revision"
+        "archive_revision",
+        "scenario_version",
+        "inn_path",
+        "edit_id"
       ],
       "group": "シナリオ・冒険",
       "state": "出発前",
@@ -1054,7 +1073,8 @@
       ],
       "optional": [
         "archive_member",
-        "archive_revision"
+        "archive_revision",
+        "scenario_version"
       ],
       "group": "シナリオ・冒険",
       "state": "通常は list の has_image が true の作品",
@@ -1175,7 +1195,8 @@
         "effect_booster_checkpoint",
         "effect_booster_screen_overlay",
         "archive_member",
-        "archive_revision"
+        "archive_revision",
+        "scenario_version"
       ],
       "group": "シナリオ・冒険",
       "state": "シナリオを開始できるとき",

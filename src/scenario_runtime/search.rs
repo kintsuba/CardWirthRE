@@ -524,7 +524,17 @@ fn person_row(name: &str, description: &str, level: i32, coupons: Vec<&str>, cas
     json!({"name":name,"description":description.replace("\r\n","\n"),"level":level,"coupons":coupons,"cast_id":cast_id})
 }
 
+type MemberComparison = (Option<BattleProfile>, u8);
+
+fn comparison_members(members: Option<&[Member]>) -> Option<Vec<MemberComparison>> {
+    members.map(|members| members.iter().map(|m| (m.aptitudes.is_some().then(|| BattleProfile::for_member(Some(m))),m.level)).collect())
+}
+
 pub(crate) fn compare_members(value: &mut Value, members: Option<&[Member]>) {
+    apply_members(value, comparison_members(members).as_deref());
+}
+
+fn apply_members(value: &mut Value, members: Option<&[MemberComparison]>) {
     let Some(members) = members else { return; };
     if let Some(rows) = value["cards"].as_array_mut() {
         for row in rows {
@@ -532,10 +542,10 @@ pub(crate) fn compare_members(value: &mut Value, members: Option<&[Member]>) {
             let mental = row["effect"]["mental"].as_i64().unwrap_or(0) as i32;
             let level = row["level"].as_i64().unwrap_or(0) as i32;
             let skill = row["kind"] == "skill";
-            row["members"] = json!(members.iter().map(|member| {
-                let aptitude = (member.aptitudes.is_some() && (0..=5).contains(&physical) && (-5..=5).contains(&mental))
-                    .then(|| BattleProfile::for_member(Some(member)).aptitude(physical, mental));
-                json!({"aptitude":aptitude,"max_uses":skill.then(|| skill_use_limit(member.level,level))})
+            row["members"] = json!(members.iter().map(|(profile,member_level)| {
+                let aptitude = profile.filter(|_| (0..=5).contains(&physical) && (-5..=5).contains(&mental))
+                    .map(|p| p.aptitude(physical,mental));
+                json!({"aptitude":aptitude,"max_uses":skill.then(|| skill_use_limit(*member_level,level))})
             }).collect::<Vec<_>>());
         }
     }
@@ -544,17 +554,18 @@ pub(crate) fn compare_members(value: &mut Value, members: Option<&[Member]>) {
 // Positive ownership evidence only: source and definition bytes must both
 // agree. Imported cards, rewritten XML, and anonymous binary attachments are
 // deliberately unknown rather than guessed from the display name.
-pub(crate) fn mark_owned(value: &mut Value, path: &Path, state: &InnState) {
+type OwnedIndex = std::collections::HashMap<PathBuf, (bool,std::collections::HashSet<(String,String)>)>;
+
+fn owned_index(state: &InnState) -> OwnedIndex {
     use sha2::{Digest,Sha256};
-    if crate::scenario_archive::is_path(path) { return; }
-    let Ok(source) = path.canonicalize() else { return; };
-    let mut known = std::collections::HashSet::new();
+    let mut known = OwnedIndex::new();
+    let mut origins = std::collections::HashMap::new();
     let mut add = |kind: &str, origin: &Path, bytes: &[u8]| {
         if bytes.is_empty() { return; }
-        let Ok(origin) = origin.canonicalize() else { return; };
-        if origin == source || origin.is_dir() && source.parent() == Some(origin.as_path()) {
-            known.insert((kind.to_owned(),format!("{:x}",Sha256::digest(bytes))));
-        }
+        let origin = origins.entry(origin.to_owned()).or_insert_with(|| origin.canonicalize().ok());
+        let Some(origin) = origin else { return; };
+        let evidence = known.entry(origin.clone()).or_insert_with(|| (origin.is_dir(),std::collections::HashSet::new()));
+        evidence.1.insert((kind.to_owned(),format!("{:x}",Sha256::digest(bytes))));
     };
     for card in state.informant_backpacks() {
         match card {
@@ -577,11 +588,41 @@ pub(crate) fn mark_owned(value: &mut Value, path: &Path, state: &InnState) {
         }
         for c in &member.wsn_attachments { add("beast",&c.origin,c.wsn.as_ref().map(|w| w.xml.as_bytes()).unwrap_or(&c.classic_wid)); }
     }
+    known
+}
+
+fn apply_owned(value: &mut Value, path: &Path, known: &OwnedIndex) {
+    if crate::scenario_archive::is_path(path) { return; }
+    // No source filesystem access is needed when the inn has no ownership evidence.
+    let source = if known.is_empty() { None } else { path.canonicalize().ok() };
+    let exact = source.as_ref().and_then(|p|known.get(p));
+    let directory = source.as_ref().and_then(|p|p.parent()).and_then(|p|known.get(p)).filter(|v|v.0);
     if let Some(rows) = value["cards"].as_array_mut() {
         for row in rows {
             let digest = row["id"].as_str().and_then(|id| id.rsplit_once(':')).map(|(_,hash)| hash).unwrap_or_default();
             let kind = row["kind"].as_str().unwrap_or_default();
-            row["owned"] = if known.contains(&(kind.to_owned(),digest.to_owned())) { json!(true) } else { Value::Null };
+            let key = (kind.to_owned(),digest.to_owned());
+            row["owned"] = if exact.is_some_and(|v| v.1.contains(&key)) || directory.is_some_and(|v|v.1.contains(&key)) { json!(true) } else { Value::Null };
         }
+    }
+}
+
+pub(crate) fn mark_owned(value: &mut Value, path: &Path, state: &InnState) {
+    apply_owned(value,path,&owned_index(state));
+}
+
+/// Session-specific comparison data contains no Rc-backed game state or images.
+/// Ownership hashes and member profiles are computed once on the engine thread.
+pub(crate) struct SearchParty {
+    members: Option<Vec<MemberComparison>>,
+    owned: OwnedIndex,
+}
+impl SearchParty {
+    pub(crate) fn new(state: &InnState) -> Self {
+        Self { members: comparison_members(state.party.members.as_deref()), owned: owned_index(state) }
+    }
+    pub(crate) fn decorate(&self, value: &mut Value, path: &Path) {
+        apply_members(value,self.members.as_deref());
+        apply_owned(value,path,&self.owned);
     }
 }

@@ -42,6 +42,7 @@ SUITES = (
     "next_empty_effect",
     "scenario_catalog",
     "scenario_catalog_scan",
+    "scenario_cache_pages",
     "archive_runtime",
     "catalogue_archives",
     "wsn_scenario",
