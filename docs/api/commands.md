@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 88 commands.
+プロトコル v1 / 91 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -790,6 +790,48 @@ REの宿をPy形式で書き出します。
 
 ```json
 {"version":1,"command":"inn_switch_party","inn_path":"inn.json","revision":"0123456789abcdef","party_index":0}
+```
+
+## inn_utility_funds
+
+ユーティリティモードで共有資金とパーティ所持金を個別に設定します。
+- 区分: 任意 / 宿・編成
+- 利用条件: ユーティリティまたはデバッグが有効で冒険中・中断中ではない宿
+- データへの影響: 共有資金と現パーティ所持金を変更します。
+- 必須: `inn_path`, `revision`, `utility_mode`, `shared_money`, `money`
+- 任意（条件によって必要）: `edit_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_utility_funds)
+
+```json
+{"version":1,"command":"inn_utility_funds","inn_path":"inn.json","revision":"0123456789abcdef","utility_mode":true,"shared_money":1500,"money":2500}
+```
+
+## inn_utility_stamp_set
+
+ユーティリティモードで指定作品名の済印を付与・削除します。
+- 区分: 任意 / 宿・編成
+- 利用条件: ユーティリティまたはデバッグが有効で冒険中・中断中ではない宿
+- データへの影響: 指定した名前の済印だけを変更します。
+- 必須: `inn_path`, `revision`, `utility_mode`, `title`, `present`
+- 任意（条件によって必要）: `edit_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_utility_stamp_set)
+
+```json
+{"version":1,"command":"inn_utility_stamp_set","inn_path":"inn.json","revision":"0123456789abcdef","utility_mode":true,"title":"街道の冒険","present":true}
+```
+
+## inn_utility_stamp_status
+
+指定作品名の済印の有無を確認します。
+- 区分: 任意 / 宿・編成
+- 利用条件: ユーティリティまたはデバッグが有効で冒険中・中断中ではない宿
+- データへの影響: なし。
+- 必須: `inn_path`, `revision`, `utility_mode`, `title`
+- 任意（条件によって必要）: `edit_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_utility_stamp_status)
+
+```json
+{"version":1,"command":"inn_utility_stamp_status","inn_path":"inn.json","revision":"0123456789abcdef","utility_mode":true,"title":"街道の冒険"}
 ```
 
 ## inspect_inn_import

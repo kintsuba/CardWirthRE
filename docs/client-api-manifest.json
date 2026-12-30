@@ -813,6 +813,59 @@
       "side_effect": "活動中のパーティを切り替えます。"
     },
     {
+      "command": "inn_utility_funds",
+      "stability": "optional",
+      "summary": "ユーティリティモードで共有資金とパーティ所持金を個別に設定します。",
+      "required": [
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "shared_money",
+        "money"
+      ],
+      "optional": [
+        "edit_id"
+      ],
+      "group": "宿・編成",
+      "state": "ユーティリティまたはデバッグが有効で冒険中・中断中ではない宿",
+      "side_effect": "共有資金と現パーティ所持金を変更します。"
+    },
+    {
+      "command": "inn_utility_stamp_set",
+      "stability": "optional",
+      "summary": "ユーティリティモードで指定作品名の済印を付与・削除します。",
+      "required": [
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "title",
+        "present"
+      ],
+      "optional": [
+        "edit_id"
+      ],
+      "group": "宿・編成",
+      "state": "ユーティリティまたはデバッグが有効で冒険中・中断中ではない宿",
+      "side_effect": "指定した名前の済印だけを変更します。"
+    },
+    {
+      "command": "inn_utility_stamp_status",
+      "stability": "optional",
+      "summary": "指定作品名の済印の有無を確認します。",
+      "required": [
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "title"
+      ],
+      "optional": [
+        "edit_id"
+      ],
+      "group": "宿・編成",
+      "state": "ユーティリティまたはデバッグが有効で冒険中・中断中ではない宿",
+      "side_effect": "なし。"
+    },
+    {
       "command": "inspect_inn_import",
       "stability": "optional",
       "summary": "Py・Classic・NEXT形式の宿を取り込めるか確認します。",

@@ -1794,6 +1794,9 @@ fn dispatch(
             | "inn_move_cards"
             | "inn_move_storage_cards"
             | "inn_set_party_money"
+            | "inn_utility_funds"
+            | "inn_utility_stamp_status"
+            | "inn_utility_stamp_set"
             | "inn_set_levelup_suspended"
             | "inn_create"
             | "inn_set_skin"
@@ -1817,6 +1820,9 @@ fn dispatch(
                     | "inn_move_cards"
                     | "inn_move_storage_cards"
                     | "inn_set_party_money"
+                    | "inn_utility_funds"
+                    | "inn_utility_stamp_status"
+                    | "inn_utility_stamp_set"
                     | "inn_set_levelup_suspended"
                     | "inn_dissolve_party"
                     | "inn_switch_party"
@@ -1831,6 +1837,9 @@ fn dispatch(
                         return Err(match command {
                             "inn_dispose_card" => "cannot dispose inn cards during an active adventure",
                             "inn_set_levelup_suspended" => "cannot change level-up suspension during an active adventure",
+                            "inn_utility_funds" | "inn_utility_stamp_status" | "inn_utility_stamp_set" => {
+                                "cannot access inn utility records during an active adventure"
+                            }
                             "inn_set_party_money" => {
                                 "cannot redistribute inn money during an active adventure"
                             }

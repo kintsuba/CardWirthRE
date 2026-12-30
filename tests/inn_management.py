@@ -36,7 +36,7 @@ def check_management(directory):
     assert empty == dict(name="風待ち亭", money=0, shared_money=0, members=[], adventurers=[], has_checkpoint=False,
                          supports_set_description=True, supports_dismiss_adventurer=True, supports_dissolve_party=True, supports_inn_snapshots=True, supports_inn_snapshot_slots=True, supports_snapshot_delete=True,
                          supports_inn_edit_sessions=True, supports_revisioned_discard=True, supports_inn_album=True, waiting_parties=[],
-                         supports_shared_storage=True, max_money=9_999_999, supports_levelup_suspend=True, levelup_suspended=False,
+                         supports_shared_storage=True, max_money=9_999_999, supports_levelup_suspend=True, supports_utility_records=True, levelup_suspended=False,
                          revision=empty["revision"])
     original = path.read_bytes()
     assert "party is empty" in request("inn_dissolve_party", revision=empty["revision"])["error"]

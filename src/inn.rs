@@ -4,6 +4,7 @@ mod genealogy;
 pub(crate) mod edit;
 pub(crate) mod migration;
 mod snapshot;
+mod utility_records;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -171,6 +172,9 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
         return Err(format!(
             "this inn has a saved {format} adventure; use resume or discard_adventure"
         ));
+    }
+    if utility_records::is_command(command) {
+        return utility_records::manage(command, request, &inn, &mut state, original);
     }
     if command == "inn_set_skin" {
         let id = request["skin_id"].as_str().ok_or("missing skin_id")?;
@@ -442,6 +446,7 @@ fn management_view(state: &InnState, bytes: &[u8], has_checkpoint: bool) -> Valu
         "adventurers": member_views(&state.adventurers),
         "supports_set_description": true,
         "supports_levelup_suspend": true,
+        "supports_utility_records": true,
         "levelup_suspended": state.party.levelup_suspended,
         "supports_dismiss_adventurer": true,
         "supports_dissolve_party": true,

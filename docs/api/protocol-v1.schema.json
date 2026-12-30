@@ -2943,6 +2943,200 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_inn_utility_funds": {
+      "type": "object",
+      "description": "ユーティリティモードで共有資金とパーティ所持金を個別に設定します。",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "shared_money",
+        "money"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_utility_funds"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "money": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "shared_money": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "utility_mode": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_utility_funds": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_utility_stamp_set": {
+      "type": "object",
+      "description": "ユーティリティモードで指定作品名の済印を付与・削除します。",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "title",
+        "present"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_utility_stamp_set"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "utility_mode": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_utility_stamp_set": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_inn_utility_stamp_status": {
+      "type": "object",
+      "description": "指定作品名の済印の有無を確認します。",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "utility_mode",
+        "title"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_utility_stamp_status"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "utility_mode": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_utility_stamp_status": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "title",
+        "present",
+        "revision"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      }
+    },
     "request_inspect_inn_import": {
       "type": "object",
       "description": "Py・Classic・NEXT形式の宿を取り込めるか確認します。",
@@ -5153,6 +5347,15 @@
         },
         {
           "$ref": "#/$defs/request_inn_switch_party"
+        },
+        {
+          "$ref": "#/$defs/request_inn_utility_funds"
+        },
+        {
+          "$ref": "#/$defs/request_inn_utility_stamp_set"
+        },
+        {
+          "$ref": "#/$defs/request_inn_utility_stamp_status"
         },
         {
           "$ref": "#/$defs/request_inspect_inn_import"
