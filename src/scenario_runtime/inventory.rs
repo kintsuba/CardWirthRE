@@ -9,6 +9,7 @@ struct Metadata {
     level: Option<i32>,
     rarity: Option<u8>,
     numeric: Option<Value>,
+    keycodes: Option<Vec<String>>,
 }
 
 impl Metadata {
@@ -19,6 +20,7 @@ impl Metadata {
                 uses: item.remaining(remaining),
                 rarity: item.rarity,
                 recycle: item.recycle,
+                keycodes: Some(item.effect.keycodes.clone()),
                 numeric: crate::numeric_display().then(|| {
                     let mut view = item.effect.numeric_view();
                     view["owner_enhancements"] = json!(item.owner_enhancements);
@@ -37,6 +39,7 @@ impl Metadata {
             recycle: false,
             level: definition.map(|skill| skill.level),
             rarity: definition.and_then(|skill| skill.rarity),
+            keycodes: definition.map(|skill| skill.effect.keycodes.clone()),
             numeric: if crate::numeric_display() { definition.map(|skill| skill.effect.numeric_view()) } else { None },
         }
     }
@@ -52,6 +55,7 @@ impl Metadata {
             }),
             uses: card.and_then(|beast| beast.uses),
             rarity: card.and_then(|beast| beast.rarity),
+            keycodes: card.map(|beast| beast.selection.effect.keycodes.clone()),
             numeric: if crate::numeric_display() { card.map(CombatCard::numeric_view) } else { None },
             ..Self::default()
         }
@@ -73,6 +77,9 @@ fn card_view(
         "rarity":match metadata.rarity { Some(0) => Some("normal"), Some(1) => Some("rare"), Some(2) => Some("premium"), _ => None }});
     if let Some(numeric) = metadata.numeric {
         view["numeric_details"] = numeric;
+    }
+    if let Some(keycodes) = metadata.keycodes {
+        view["keycodes"] = json!(keycodes);
     }
     if metadata.recycle {
         view["recycle"] = json!(true);

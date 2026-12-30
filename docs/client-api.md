@@ -1331,10 +1331,12 @@ NEXT 1.60-15 で Classic の宿を変換すると、選択中のパーティだ�
 
 ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`、`rare`、`premium` で返します。判明しないときは `null` です。リサイクル可能なアイテムと召喚獣には `recycle: true` が付きます。所有カードのうち技能カードは上限が判明すれば `max_uses` を返します。技能に限り `skill_level` を返し、レベルを読み取れないときは `null` です。古いエンジンはこれらの項目を返さない場合があります。`adventure_inventory` も同じ項目を返します。
 
+共有荷物袋・所有カード・カード置場の各カードには、定義を読み取れたときのみ省略可能な `keycodes` （文字列配列）を返します。カードに設定されたキーコードだけを含み、カード名は含みません。空配列はキーコードが設定されていないことを表し、項目の省略は旧エンジンまたは判明しない定義を表します。クライアントはユーティリティ・デバッグモード中だけ所有カードの検索対象に追加し、標準時はカード名だけで検索します。`adventure_inventory` と移動・処分後の一覧も同じ項目を返します。
+
 カード要素の例です。
 
 ```json
-{"kind":"skill","index":0,"name":"傷の手当て","quantity":1,"description":"自分の体力を回復する技能。","remaining_uses":3,"max_uses":5,"movable":true,"skill_level":1,"rarity":"normal"}
+{"kind":"skill","index":0,"name":"傷の手当て","quantity":1,"description":"自分の体力を回復する技能。","remaining_uses":3,"max_uses":5,"movable":true,"skill_level":1,"rarity":"normal","keycodes":["治療"]}
 ```
 
 ```json
