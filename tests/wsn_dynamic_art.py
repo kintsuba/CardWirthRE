@@ -48,13 +48,16 @@ def check(root):
     start, suspended = engine_requests(dict(command='start',path=str(path),inn_path=str(inn)),dict(command='suspend'))
     assert_art(start['result'], 'Material/??Random')
     assert start['result']['speaker_slot'] == 0
+    assert all(x.get('party_portrait') is True for x in start['result']['portrait_layers'])
     resumed, board, selected = engine_requests(dict(command='resume',inn_path=str(inn)),dict(command='choose',id=0),dict(command='click',id=0))
     assert 'result' in resumed, (suspended,resumed)
     assert resumed['result']['portrait_layers'] == start['result']['portrait_layers']
     assert [bytes(x['image']) for x in board['result']['cards'][1]['image_layers']] == [BASE, SECOND]
+    assert all(x.get('party_portrait') is True for x in board['result']['cards'][1]['image_layers'])
     assert 'portrait_layers' in selected['result'], {k:v for k,v in selected['result'].items() if k in ('phase','portrait','text','speaker_card_name','spans','choices')}
     assert_art(selected['result'], 'Material/??Card')
     assert selected['result']['speaker_card_name'] == 'Layered'
+    assert not any(x.get('party_portrait') for x in selected['result']['portrait_layers'])
 
 
 def check_enemy(root):

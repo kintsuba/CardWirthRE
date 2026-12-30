@@ -163,6 +163,9 @@ pub(crate) fn dynamic_views(spec: &Spec, source: Source, art: PortraitArt,
         let mut view = actual.view_variants(source, layer.image.to_vec(),
             layer.pc_number.and_then(|pc| pc.checked_sub(1)), layer.density, layer.variants);
         view["source_path"] = json!(layer.path);
+        if matches!(source, Source::Character(Selected::Party(_))) {
+            view["party_portrait"] = json!(true);
+        }
         view
     }).collect()
 }
@@ -206,6 +209,7 @@ pub(crate) fn expand_pc_layers(layers: &[crate::wsn_art::Layer], party: &crate::
                 for actual in art.layers {
                     let mut view = json!(actual);
                     view["base_card_type"] = json!("large");
+                    view["party_portrait"] = json!(true);
                     resolved.push(view);
                 }
                 continue;
