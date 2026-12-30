@@ -103,6 +103,8 @@ SUITES = (
     "skin_system",
     "skin_vocation",
     "skin_growth",
+    "return_growth",
+    "inn_disposal_growth_integration",
     "skin_genealogy",
     "skin_import",
     "skin_aging",

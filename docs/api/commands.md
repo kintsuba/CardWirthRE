@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 86 commands.
+プロトコル v1 / 88 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -395,6 +395,20 @@ REの宿をPy形式で書き出します。
 {"version":1,"command":"inn_dismiss_adventurer","inn_path":"inn.json","member_slot":0,"revision":"5c7ff9dfc988b7f7"}
 ```
 
+## inn_dispose_card
+
+宿で所有カード・荷物袋・カード置場のカードを1枚売却または破棄する。
+- 区分: 任意 / 宿
+- 利用条件: 宿で操作可能な状態。現在のリビジョンとカード位置を指定。
+- データへの影響: 売却時は1枚分の価格を指定残高に加算しカードと共に保存。破棄は残高不変。
+- 必須: `inn_path`, `revision`, `source`, `kind`, `card_index`, `action`
+- 任意（条件によって必要）: `edit_id`, `member_slot`, `expected_amount`, `expected_account`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_dispose_card)
+
+```json
+{"version":1,"command":"inn_dispose_card","inn_path":"inn.json","revision":"0123456789abcdef","source":"backpack","kind":"item","card_index":0,"action":"sell","expected_amount":50,"expected_account":"money"}
+```
+
 ## inn_dissolve_party
 
 パーティを解散して冒険者全員を待機リストに戻します。
@@ -688,6 +702,20 @@ REの宿をPy形式で書き出します。
 
 ```json
 {"version":1,"command":"inn_set_description","inn_path":"inn.json","adventurer_id":1,"description":"北の街の出身。\n旅の剣士。","revision":"bcd16cd087d9775d"}
+```
+
+## inn_set_levelup_suspended
+
+現在のパーティのレベルアップ停止を設定します。
+- 区分: 任意 / 宿・編成
+- 利用条件: 編成済みで冒険中・中断中ではない宿
+- データへの影響: 現在のパーティの成長後の表示レベルを維持する設定だけを更新します。
+- 必須: `inn_path`, `revision`, `suspended`
+- 任意（条件によって必要）: `edit_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_set_levelup_suspended)
+
+```json
+{"version":1,"command":"inn_set_levelup_suspended","inn_path":"inn.json","revision":"0123456789abcdef","suspended":true}
 ```
 
 ## inn_set_party_money
