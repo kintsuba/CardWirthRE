@@ -1,4 +1,5 @@
 """Lightweight list contract, including warm delivery before validation and migration."""
+from contextlib import closing
 import pathlib
 import sqlite3
 import tempfile
@@ -59,7 +60,9 @@ def test(base,count=8,loops=1):
         for key,row in cold.items():
             assert row['version']==full[key]['version'] and project(row['list_rows'])==project(full[key]['definitions']),(key,row.get('errors'),full[key].get('errors'))
         print(f'cold detailed baseline {full_ms:.0f}ms, {e.bytes} bytes',flush=True)
-    with sqlite3.connect(old_cache) as db: db.execute('delete from root_scans')
+    # The connection context commits the transaction but leaves the file open on Windows.
+    with closing(sqlite3.connect(old_cache)) as db, db:
+        db.execute('delete from root_scans')
     with Engine(old_cache) as e:
         t=time.perf_counter();migrated,end,_=e.collect(e.req('scenario_scan_begin',**args));migration_ms=(time.perf_counter()-t)*1000
         assert not end['list_complete'] and end['list_migrated']==len(cold) and end['list_parsed']==0,end
