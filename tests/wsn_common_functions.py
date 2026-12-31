@@ -168,7 +168,10 @@ def verify_names(root):
                                  dict(command="choose", id=0), dict(command="click", id=0))
     assert opened.get("message") == "yes" and finished.get("inn_saved"), (opened, finished)
     saved = json.loads(inn.read_text(encoding="utf8"))
-    assert saved["party"]["members"][0]["coupon_order"] == ["個人資産123sp", "A", "New"], saved
+    # A and New give 12 points. Returning at level 4 appends the growth coupons.
+    assert saved["party"]["members"][0]["coupon_order"] == [
+        "個人資産123sp", "A", "New", "＠レベル原点", "＠ＥＰ", "＠レベル上限",
+    ], saved
     assert saved["gossips"] == ["A rumor", "Z rumor", "M rumor"], saved
     fixture(read_path, branch(final))
     first, = result(dict(command="start", path=str(read_path), inn_path=str(inn)))
