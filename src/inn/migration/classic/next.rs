@@ -166,6 +166,7 @@ pub(super) fn member(
         coupon_order: Vec::new(),
         classic_slot_coupons: Default::default(),
         auto_hold_pockets: Default::default(),
+        level_card_memories: Vec::new(),
         first_slot_coupon: None,
     })
 }

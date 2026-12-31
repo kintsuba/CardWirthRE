@@ -2747,6 +2747,68 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_inn_adjust_level": {
+      "type": "object",
+      "description": "冒険者のレベルを調節します。",
+      "required": [
+        "version",
+        "command",
+        "inn_path",
+        "revision",
+        "level"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "inn_adjust_level"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "adventurer_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "inn_path": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        },
+        "member_slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_inn_adjust_level": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request_inn_set_description": {
       "type": "object",
       "description": "冒険者の解説を変更します。",
@@ -5493,6 +5555,9 @@
         },
         {
           "$ref": "#/$defs/request_inn_edit_coupon"
+        },
+        {
+          "$ref": "#/$defs/request_inn_adjust_level"
         },
         {
           "$ref": "#/$defs/request_inn_set_description"

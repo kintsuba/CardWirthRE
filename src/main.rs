@@ -1806,7 +1806,7 @@ fn dispatch(
             | "inn_delete"
             | "inn_coupon_list"
             | "inn_edit_coupon"
-            | "inn_set_description"
+            | "inn_adjust_level" | "inn_set_description"
             | "inn_grow_adventurer"
             | "inn_register_adventurer"
             | "inn_dismiss_adventurer"
@@ -1833,7 +1833,7 @@ fn dispatch(
                     | "inn_set_skin"
                     | "inn_coupon_list"
                     | "inn_edit_coupon"
-                    | "inn_set_description"
+                    | "inn_adjust_level" | "inn_set_description"
                     | "inn_grow_adventurer"
             ) {
                 if let Some(path) = req["inn_path"].as_str().map(Path::new) {
@@ -1850,6 +1850,7 @@ fn dispatch(
                             "inn_save_snapshot" => {
                                 "cannot save an inn snapshot during an active adventure"
                             }
+                            "inn_adjust_level" => "cannot adjust level during an active adventure",
                             "inn_set_description" => "cannot edit a description during an active adventure",
                             "inn_coupon_list" | "inn_edit_coupon" => "cannot use the coupon editor during an active adventure",
                             "inn_grow_adventurer" => "cannot age an adventurer during an active adventure",
@@ -2183,6 +2184,7 @@ fn dispatch(
                                 coupon_order: Vec::new(),
                                 classic_slot_coupons: Default::default(),
                                 auto_hold_pockets: Default::default(),
+                                level_card_memories: Vec::new(),
                                 first_slot_coupon: None,
                                 binary_attachment_materials: Default::default(),
                                 classic_attachments: Vec::new(),

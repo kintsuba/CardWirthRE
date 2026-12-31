@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 93 commands.
+プロトコル v1 / 94 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -730,6 +730,20 @@ REの宿をPy形式で書き出します。
 
 ```json
 {"version":1,"command":"inn_edit_coupon","inn_path":"inn.json","adventurer_id":1,"revision":"bcd16cd087d9775d","utility_mode":true,"coupon_action":"delete","coupon_name":"街道の案内人"}
+```
+
+## inn_adjust_level
+
+冒険者のレベルを調節します。
+- 区分: 任意 / 宿・編成
+- 利用条件: 冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定
+- データへの影響: 現在レベルを変更し、所持枠を超えたカードを荷物袋またはカード置場へ移します。
+- 必須: `inn_path`, `revision`, `level`
+- 任意（条件によって必要）: `adventurer_id`, `member_slot`, `edit_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_adjust_level)
+
+```json
+{"version":1,"command":"inn_adjust_level","inn_path":"inn.json","revision":"0123456789abcdef","member_slot":0,"level":3}
 ```
 
 ## inn_set_description

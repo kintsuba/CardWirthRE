@@ -594,6 +594,9 @@ pub struct Member {
     pub(crate) classic_slot_coupons: [Option<bool>; 6],
     #[serde(default, skip_serializing_if = "no_pocket_holds")]
     pub(crate) auto_hold_pockets: [bool; 2],
+    /// Cards released by manual level regulation, in removal order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) level_card_memories: Vec<(String, [u8; 32])>,
     /// The Py skin can rename only the first temporary party-number title.
     /// Persist the alias in a checkpoint so a resumed event does not change meaning.
     #[serde(default, skip_serializing_if = "Option::is_none")]

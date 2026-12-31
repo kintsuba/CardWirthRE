@@ -373,6 +373,7 @@ fn person(
         classic_slot_coupons: Default::default(),
         auto_hold_pockets: ["SkillCards", "ItemCards"].map(|group| child(n, group)
             .and_then(|pocket| pocket.attribute("hold_all")).is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "1"))),
+        level_card_memories: Vec::new(),
         first_slot_coupon: None,
         binary_attachment_materials: Default::default(),
         classic_attachments: vec![],

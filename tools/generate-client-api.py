@@ -81,6 +81,7 @@ PROPS = {
     "slot":SLOT,"area_id":INT,"party_size":{"type":"integer","minimum":1,"maximum":6},
     "snapshot_revision":{"type":["string","null"]},"snapshot_revisions":OBJ,"profile":OBJ,
     "father":{"type":["object","null"]},"mother":{"type":["object","null"]},"moves":{"type":"array","items":OBJ},
+    "level":{"type":"integer","minimum":1,"maximum":255},
     "order":{"type":"array","items":UINT},"member_levels":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255}},
     "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},"changed_paths":{"type":"array","items":STR},"cache_kinds":{"type":"array","items":{"enum":["poster","definitions","terms","list_rows"]}},
     "candidate_works":{"type":"array","items":{"type":"object","required":["path"],"properties":{"path":STR,"archive_member":STR},"additionalProperties":False}},

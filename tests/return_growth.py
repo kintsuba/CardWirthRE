@@ -59,9 +59,69 @@ def finish(inn, scenario):
     return req(inn, "start", path=str(scenario), numeric_display="numeric")
 
 
+def check_adjusted_pockets(root):
+    from next_combat_cards import classic_combat_card, life_motion
+    inn = root / "pockets.json"
+    write_inn(inn, 6, level=3, origin=3)
+    data = json.loads(inn.read_bytes())
+    item = classic_combat_card(3, "傷薬", 2, life_motion(0, 0, 2), rarity=1, keycode="リサイクル")
+    data["party"]["backpack"] = [dict(kind="classic_item", id=1, name="傷薬",
+        quantity=4, origin=str(root), classic_wid=list(item))]
+    inn.write_text(json.dumps(data), encoding="utf8")
+    for _ in range(4):
+        req(inn, "inn_move_card", revision=req(inn, "inn_get")["revision"], source="backpack",
+            kind="item", member_slot=0, card_index=0)
+    full = json.loads(inn.read_bytes())
+    req(inn, "inn_adjust_level", revision=req(inn, "inn_get")["revision"], member_slot=0, level=1)
+    inventory = req(inn, "inn_inventory")
+    assert len(inventory["pockets"][0]) == 3 and inventory["backpack"][0]["name"] == "傷薬"
+    req(inn, "inn_adjust_level", revision=inventory["revision"], member_slot=0, level=3)
+    assert len(read_first(inn)["items"]) == 4 and not req(inn, "inn_inventory")["backpack"]
+    member = full["party"].pop("members")[0]
+    member["registration"] = dict(id=1, profile=dict(sex="男性", age="若者", aptitude="知将型", traits=[]))
+    full.update(adventurers=[member], last_adventurer_id=1)
+    inn.write_text(json.dumps(full), encoding="utf8")
+    state = req(inn, "inn_get")
+    for target in (dict(adventurer_id=1, member_slot=0), dict(adventurer_id=2), {}):
+        assert "error" in engine_requests(dict(command="inn_adjust_level", inn_path=str(inn),
+            revision=state["revision"], level=1, **target))[0]
+    req(inn, "inn_adjust_level", revision=state["revision"], adventurer_id=1, level=1)
+    saved = json.loads(inn.read_bytes())
+    assert len(saved["adventurers"][0]["items"]) == 3 and saved["storage"][0]["name"] == "傷薬"
+    assert not saved["party"]["backpack"]
+    req(inn, "inn_adjust_level", revision=req(inn, "inn_get")["revision"], adventurer_id=1, level=3)
+    assert len(json.loads(inn.read_bytes())["adventurers"][0]["items"]) == 4
+    print("Overflow to backpack and waiting adventurer storage passed.")
+
+
 def check(root):
+    check_adjusted_pockets(root)
     fixtures = scenario_paths(root)
     inn = root / "inn.json"
+    scenario = next(iter(fixtures.values()))[0]
+    write_inn(inn, 12, level=2, origin=3, ep=20, stopped=True)
+    current = req(inn, "inn_get")
+    assert current["members"][0]["level_limit"] == 3
+    unlocked = req(inn, "inn_set_levelup_suspended", suspended=False, revision=current["revision"])
+    assert unlocked["members"][0]["level"] == 2
+    finish(inn, scenario)
+    member = read_first(inn)
+    assert member["level"] == 2 and member["coupons"]["＠レベル原点"] == 4
+    state = req(inn, "inn_get")
+    for level in (0, 5, 1.5):
+        assert "error" in engine_requests(dict(command="inn_adjust_level", inn_path=str(inn),
+            revision=state["revision"], member_slot=0, level=level))[0]
+    req(inn, "inn_adjust_level", revision=state["revision"], member_slot=0, level=4)
+    assert read_first(inn)["level"] == 4 and read_first(inn)["coupons"] == member["coupons"]
+    assert "error" in engine_requests(dict(command="inn_adjust_level", inn_path=str(inn),
+        revision=state["revision"], member_slot=0, level=1))[0]
+    write_inn(inn, 20, level=4, ep=30)
+    lowered = req(inn, "inn_adjust_level", revision=req(inn, "inn_get")["revision"], member_slot=0, level=1)
+    assert lowered["members"][0]["level_limit"] == 4
+    req(inn, "inn_adjust_level", revision=lowered["revision"], member_slot=0, level=4)
+    finish(inn, scenario)
+    assert read_first(inn)["level"] == 5 and read_first(inn)["coupons"]["＠ＥＰ"] == 40
+    print("Manual regulation, legacy origin, growth resumption and revision checks passed.")
     for complete, paths in fixtures.items():
         for path in paths:
             for points, level, ep in [(1,1,0), (2,2,10), (5,2,10), (6,3,20), (12,4,30)]:

@@ -676,7 +676,7 @@ pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> 
     }
 }
 
-fn give(
+pub(crate) fn give(
     backpack: &mut Vec<BackpackCard>,
     member: &mut Member,
     kind: &str,

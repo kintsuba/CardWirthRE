@@ -766,6 +766,16 @@
       ]
     },
     {
+      "command": "inn_adjust_level",
+      "stability": "optional",
+      "summary": "冒険者のレベルを調節します。",
+      "required": ["inn_path", "revision", "level"],
+      "optional": ["adventurer_id", "member_slot", "edit_id"],
+      "group": "宿・編成",
+      "state": "冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定",
+      "side_effect": "現在レベルを変更し、所持枠を超えたカードを荷物袋またはカード置場へ移します。"
+    },
+    {
       "command": "inn_set_description",
       "stability": "optional",
       "summary": "冒険者の解説を変更します。",

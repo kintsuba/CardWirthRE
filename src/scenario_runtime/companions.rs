@@ -294,6 +294,7 @@ impl Companion {
             coupon_order,
             classic_slot_coupons: Default::default(),
             auto_hold_pockets: self.state.auto_hold_pockets,
+            level_card_memories: Vec::new(),
             first_slot_coupon: None,
             aptitudes: Some(
                 self.profile

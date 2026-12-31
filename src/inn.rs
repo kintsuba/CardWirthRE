@@ -304,6 +304,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
                 coupon_order: Vec::new(),
                 classic_slot_coupons: Default::default(),
                 auto_hold_pockets: Default::default(),
+                level_card_memories: Vec::new(),
                 first_slot_coupon: None,
                 level: crate::event::default_member_level(),
                 registration: None,
@@ -343,6 +344,7 @@ pub(crate) fn manage(command: &str, request: &Value) -> Result<Value, String> {
             state.adventurers.push(member);
             state.last_adventurer_id = id;
         }
+        "inn_adjust_level" => level::adjust(&mut state, request, path)?,
         "inn_set_description" => {
             let text = request["description"].as_str().ok_or("missing or invalid description")?;
             let member = match (request.get("adventurer_id"), request.get("member_slot")) {
@@ -527,6 +529,8 @@ pub(crate) fn inspect_member_view(
     })
 }
 
+mod level;
+
 fn member_views(members: &[Member]) -> Vec<Value> {
     members
         .iter()
@@ -542,6 +546,7 @@ fn member_views(members: &[Member]) -> Vec<Value> {
             } else {
                 json!({"name": member.name, "level": member.level, "details": member_details(member, None)})
             };
+            view["level_limit"] = json!(level::limit(member));
             if let Some(source) = &member.source_profile {
                 if let Some(image) = source.portraits.first() {
                     view["portrait_image"] = json!(image);
