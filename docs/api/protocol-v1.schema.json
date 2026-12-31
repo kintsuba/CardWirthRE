@@ -558,6 +558,9 @@
           "type": "integer",
           "minimum": 0
         },
+        "camp_skill_transfer": {
+          "type": "boolean"
+        },
         "member_slot": {
           "type": "integer",
           "minimum": 0
@@ -5254,6 +5257,9 @@
             "legacy",
             "reboot"
           ]
+        },
+        "camp_skill_transfer": {
+          "type": "boolean"
         },
         "member_slot": {
           "type": "integer",

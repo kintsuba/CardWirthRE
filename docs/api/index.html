@@ -179,13 +179,17 @@ ID は一回限りです。`choose` や `ack_wait` では進みません。最�
 <div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
   &quot;command&quot;: &quot;adventure_inventory&quot;
+}</pre></div><div class="sample"><button type="button" class="copy">コピー</button><pre>{
+  &quot;version&quot;: 1,
+  &quot;command&quot;: &quot;adventure_inventory&quot;
 }</pre></div><h3>応答</h3><div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
   &quot;result&quot;: {
     &quot;backpack&quot;: [],
     &quot;pockets&quot;: [
       []
-    ]
+    ],
+    &quot;supports_skill_moves&quot;: true
   }
 }</pre></div>
 <details><summary>詳しい仕様：冒険中のキャンプ</summary><pre class="detail">操作待ちのエリアで利用できます。NEXTでは同じプロセスに `open_camp` と `close_camp` を送り、応答の `camp_open` に従います。キャンプ中にエリアのメニューカードの `click` を送るとエラーになります。`restrictions.camp` が `true` のときはキャンプを開けません。Classicのキャンプ表示の切り替えはクライアントが管理します。
@@ -193,11 +197,22 @@ ID は一回限りです。`choose` や `ack_wait` では進みません。最�
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;open_camp&quot;}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
-{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]]}}
+{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]],&quot;supports_skill_moves&quot;:true}}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;close_camp&quot;}
 ```
 
-`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。</pre></details>
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
+
+`supports_skill_moves: true` がある場合、キャンプの技能整理には以下の要求を使えます。`index` は直近の一覧にある値で、画面の並び順ではありません。技能だけを対象とし、移動後は必ず一覧を再取得してください。`movable: false` のカードは移動できません。NEXT はキャンプ中に限り、Classic・WSN はクライアントがキャンプを管理します。旧クライアントの互換性のため `camp_skill_transfer` を省略した要求では従来の未使用回数の扱いが残ります。
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:1,&quot;backpack_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;finish_skill_moves&quot;}
+```
+
+整理中に荷物袋へ戻した技能は残り回数が0になります。別の冒険者に渡したり、荷物袋に元からある技能を装備したりしても回数は0のままです。同じ整理中に元の本人に戻したときだけ、退避していた回数を上限以内で復元します。`finish_skill_moves` は整理を閉じるときに送り、NEXT の `close_camp` でも復元情報を消します。途中の詳細表示や所有者の切り替えでは送らないでください。成功時はエリアの状態が返ります。通信に失敗した場合は取り直した一覧から操作し直し、移動要求を自動で再送しないでください。</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="adventure_rename_party" data-stability="optional">
 <h2><code>adventure_rename_party</code> <span class="badge optional">任意</span></h2>
 <p>冒険中のパーティ名を変更します。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：Classic・WSNは操作待ちのエリア、NEXTはキャンプ中<br>データへの影響：現在の冒険セッションに名前を反映します。通常の保存・中断・帰宿で宿に保存されます。</p>
@@ -425,11 +440,22 @@ ID は一回限りです。`choose` や `ack_wait` では進みません。最�
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;open_camp&quot;}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
-{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]]}}
+{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]],&quot;supports_skill_moves&quot;:true}}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;close_camp&quot;}
 ```
 
-`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。</pre></details>
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
+
+`supports_skill_moves: true` がある場合、キャンプの技能整理には以下の要求を使えます。`index` は直近の一覧にある値で、画面の並び順ではありません。技能だけを対象とし、移動後は必ず一覧を再取得してください。`movable: false` のカードは移動できません。NEXT はキャンプ中に限り、Classic・WSN はクライアントがキャンプを管理します。旧クライアントの互換性のため `camp_skill_transfer` を省略した要求では従来の未使用回数の扱いが残ります。
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:1,&quot;backpack_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;finish_skill_moves&quot;}
+```
+
+整理中に荷物袋へ戻した技能は残り回数が0になります。別の冒険者に渡したり、荷物袋に元からある技能を装備したりしても回数は0のままです。同じ整理中に元の本人に戻したときだけ、退避していた回数を上限以内で復元します。`finish_skill_moves` は整理を閉じるときに送り、NEXT の `close_camp` でも復元情報を消します。途中の詳細表示や所有者の切り替えでは送らないでください。成功時はエリアの状態が返ります。通信に失敗した場合は取り直した一覧から操作し直し、移動要求を自動で再送しないでください。</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="discard_adventure" data-stability="optional">
 <h2><code>discard_adventure</code> <span class="badge optional">任意</span></h2>
 <p>宿に保存されている冒険の中断データを削除します。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：宿に冒険の中断データがあるとき<br>データへの影響：中断データを削除し、出発前の宿を保持します。</p>
@@ -529,34 +555,42 @@ JPY1 の実使用範囲（[調査一覧](https://github.com/kintsuba/CardWirthRE
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="equip_skill" data-stability="optional">
 <h2><code>equip_skill</code> <span class="badge optional">任意</span></h2>
 <p>冒険中に荷物袋の技能カードを冒険者に渡します。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：冒険中に所有カードを移動できるとき<br>データへの影響：冒険中の荷物袋と所有カードを更新します。</p>
-<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>equip_skill</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>backpack_index</code></td><td>integer</td><td>必須</td></tr><tr><td><code>member_slot</code></td><td>integer</td><td>必須</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr></tbody></table>
+<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>equip_skill</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>backpack_index</code></td><td>integer</td><td>必須</td></tr><tr><td><code>camp_skill_transfer</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>member_slot</code></td><td>integer</td><td>必須</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr></tbody></table>
 
 <div class="sample"><button type="button" class="copy">コピー</button><pre>{
+  &quot;version&quot;: 1,
+  &quot;command&quot;: &quot;equip_skill&quot;,
+  &quot;member_slot&quot;: 1,
+  &quot;backpack_index&quot;: 0,
+  &quot;camp_skill_transfer&quot;: true
+}</pre></div><div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
   &quot;command&quot;: &quot;equip_skill&quot;,
   &quot;member_slot&quot;: 0,
   &quot;backpack_index&quot;: 0
 }</pre></div><h3>応答</h3><p>応答には version と result、または version と error が含まれます。詳しい応答内容は下の説明を参照してください。</p>
-<details><summary>詳しい仕様：その他のコマンドの最小要求例</summary><pre class="detail">以下は各操作が可能な状態で送る代表的な最小要求です。id・対象・パス・revisionは直前の実際の応答に従います。全例を連続実行するものではありません。各オプションと結果の条件は上の対応する節を参照してください。
+<details><summary>詳しい仕様：冒険中のキャンプ</summary><pre class="detail">操作待ちのエリアで利用できます。NEXTでは同じプロセスに `open_camp` と `close_camp` を送り、応答の `camp_open` に従います。キャンプ中にエリアのメニューカードの `click` を送るとエラーになります。`restrictions.camp` が `true` のときはキャンプを開けません。Classicのキャンプ表示の切り替えはクライアントが管理します。
 
 ```json
-{&quot;version&quot;:1,&quot;command&quot;:&quot;accept_defeat&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_item&quot;,&quot;member_slot&quot;:0,&quot;backpack_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:0,&quot;backpack_index&quot;:0}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;open_camp&quot;}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
+{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]],&quot;supports_skill_moves&quot;:true}}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;close_camp&quot;}
+```
+
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
+
+`supports_skill_moves: true` がある場合、キャンプの技能整理には以下の要求を使えます。`index` は直近の一覧にある値で、画面の並び順ではありません。技能だけを対象とし、移動後は必ず一覧を再取得してください。`movable: false` のカードは移動できません。NEXT はキャンプ中に限り、Classic・WSN はクライアントがキャンプを管理します。旧クライアントの互換性のため `camp_skill_transfer` を省略した要求では従来の未使用回数の扱いが残ります。
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:1,&quot;backpack_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;finish_skill_moves&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;inspect_skin_import&quot;,&quot;path&quot;:&quot;C:/Skins/Example/Skin.xml&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;import_skin&quot;,&quot;path&quot;:&quot;C:/Skins/Example/Skin.xml&quot;,&quot;source_revision&quot;:&quot;&lt;inspection token&gt;&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;inspect_member&quot;,&quot;member_slot&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;preview&quot;,&quot;path&quot;:&quot;Scenario/Example/Summary.wsm&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_open&quot;,&quot;inn_path&quot;:&quot;inn.json&quot;,&quot;area_id&quot;:1}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_close&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_cancel&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_item&quot;,&quot;member_slot&quot;:0,&quot;item_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;use_item&quot;,&quot;member_slot&quot;:0,&quot;item_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;use_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0}
-```</pre></details>
-<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="escape_battle" data-stability="core">
+```
+
+整理中に荷物袋へ戻した技能は残り回数が0になります。別の冒険者に渡したり、荷物袋に元からある技能を装備したりしても回数は0のままです。同じ整理中に元の本人に戻したときだけ、退避していた回数を上限以内で復元します。`finish_skill_moves` は整理を閉じるときに送り、NEXT の `close_camp` でも復元情報を消します。途中の詳細表示や所有者の切り替えでは送らないでください。成功時はエリアの状態が返ります。通信に失敗した場合は取り直した一覧から操作し直し、移動要求を自動で再送しないでください。</pre></details>
+<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="escape_battle" data-stability="core">
 <h2><code>escape_battle</code> <span class="badge core">必須</span></h2>
 <p>戦闘からの逃走を試みます。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：can_escape が true の戦闘画面<br>データへの影響：逃走を試み、結果に応じて冒険を進めます。</p>
 <h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>escape_battle</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr></tbody></table>
@@ -686,7 +720,7 @@ WSN の自動整列戦闘では、敵の表示フラグが変わって表示数�
 
 adventurers は全パーティと待機中の合計、cards は所有カード・荷物袋・カード置場の合計、files は画像を含む出力数です。宿名、資金、済印、ゴシップ、対応する保存変数、アルバム、冒険者、パーティとXML形式のカードが対象です。アルバムの身体・精神・修正能力は元データにある場合だけPyのAbilityに出力し、既に欠落した値は補いません。Pyのアルバムにある小数の精神能力値は丸めずに保持します。手動セーブは含みません。カードの並び順やREIWAの内部IDは保持しません。任意の include_managed_portraits は既定 false。true のとき、IWAが管理フォルダーに取り込んだ、内容のハッシュで識別される顔画像を出力先にコピーします。管理フォルダーはエンジン起動時の環境変数 `CARDWIRTH_MANAGED_PORTRAITS` が絶対パスならその場所、未指定または相対パスなら宿フォルダーの隣の `Portraits` です。外部の任意パスや付属素材の参照は解決しません。冒険中、更新競合、既存の出力先、未対応・欠落した顔画像、取り込み時の保留データ、変換できないカード、カード固有の保存変数、再読込時の警告や不一致などはエラーです。inn.export_portrait、inn.export_card、inn.export_archive、inn.export_destination はそれぞれ顔画像、カード、保留データ、出力先のエラーです。
 
-Classic・NEXTの技能カード、アイテムカード、召喚獣カードも、対応する効果をPyのXMLに変換します。所有カード、荷物袋、カード置場が対象です。アイテムは宿で記録した残り回数を優先し、技能は保存データ内の回数を出力します。Classicの宿から取り込んだ技能は荷物袋にも置けます。シナリオで習得した技能の移動制限は変わりません。
+Classic・NEXTの技能カード、アイテムカード、召喚獣カードも、対応する効果をPyのXMLに変換します。所有カード、荷物袋、カード置場が対象です。アイテムは宿で記録した残り回数を優先し、技能は保存データ内の回数を出力します。Classicの宿から取り込んだ技能は荷物袋にも置けます。通常の習得技能は所有先を変更できます。NEXTのバックパック対応の値が0の技能（定義末尾0）は実機比較が済むまで従来の固定制限を維持します。
 
 絵柄、キーコード、使用時の能力値・対象・効果・持続時間、付帯召喚、召喚するカードを変換します。ファイル名だけの効果音はスキン側での解決に任せ、NEXTに内蔵されたWAV・OggはMaterialに保存します。カード内イベント、フォルダーを含む効果音の参照、未対応の形式や効果を検出すると宿全体の出力を中止します。カード名が判明しているバイナリカードの変換エラーでは、`inn.export_card` の `error_args.name` に名前を返します。</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#export_py_inn">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="finish_skill_moves" data-stability="optional">
@@ -697,27 +731,32 @@ Classic・NEXTの技能カード、アイテムカード、召喚獣カードも
 <div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
   &quot;command&quot;: &quot;finish_skill_moves&quot;
+}</pre></div><div class="sample"><button type="button" class="copy">コピー</button><pre>{
+  &quot;version&quot;: 1,
+  &quot;command&quot;: &quot;finish_skill_moves&quot;
 }</pre></div><h3>応答</h3><p>応答には version と result、または version と error が含まれます。詳しい応答内容は下の説明を参照してください。</p>
-<details><summary>詳しい仕様：その他のコマンドの最小要求例</summary><pre class="detail">以下は各操作が可能な状態で送る代表的な最小要求です。id・対象・パス・revisionは直前の実際の応答に従います。全例を連続実行するものではありません。各オプションと結果の条件は上の対応する節を参照してください。
+<details><summary>詳しい仕様：冒険中のキャンプ</summary><pre class="detail">操作待ちのエリアで利用できます。NEXTでは同じプロセスに `open_camp` と `close_camp` を送り、応答の `camp_open` に従います。キャンプ中にエリアのメニューカードの `click` を送るとエラーになります。`restrictions.camp` が `true` のときはキャンプを開けません。Classicのキャンプ表示の切り替えはクライアントが管理します。
 
 ```json
-{&quot;version&quot;:1,&quot;command&quot;:&quot;accept_defeat&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_item&quot;,&quot;member_slot&quot;:0,&quot;backpack_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:0,&quot;backpack_index&quot;:0}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;open_camp&quot;}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
+{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]],&quot;supports_skill_moves&quot;:true}}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;close_camp&quot;}
+```
+
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
+
+`supports_skill_moves: true` がある場合、キャンプの技能整理には以下の要求を使えます。`index` は直近の一覧にある値で、画面の並び順ではありません。技能だけを対象とし、移動後は必ず一覧を再取得してください。`movable: false` のカードは移動できません。NEXT はキャンプ中に限り、Classic・WSN はクライアントがキャンプを管理します。旧クライアントの互換性のため `camp_skill_transfer` を省略した要求では従来の未使用回数の扱いが残ります。
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:1,&quot;backpack_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;finish_skill_moves&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;inspect_skin_import&quot;,&quot;path&quot;:&quot;C:/Skins/Example/Skin.xml&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;import_skin&quot;,&quot;path&quot;:&quot;C:/Skins/Example/Skin.xml&quot;,&quot;source_revision&quot;:&quot;&lt;inspection token&gt;&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;inspect_member&quot;,&quot;member_slot&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;preview&quot;,&quot;path&quot;:&quot;Scenario/Example/Summary.wsm&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_open&quot;,&quot;inn_path&quot;:&quot;inn.json&quot;,&quot;area_id&quot;:1}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_close&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_cancel&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_item&quot;,&quot;member_slot&quot;:0,&quot;item_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;use_item&quot;,&quot;member_slot&quot;:0,&quot;item_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;use_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0}
-```</pre></details>
-<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="hello" data-stability="core">
+```
+
+整理中に荷物袋へ戻した技能は残り回数が0になります。別の冒険者に渡したり、荷物袋に元からある技能を装備したりしても回数は0のままです。同じ整理中に元の本人に戻したときだけ、退避していた回数を上限以内で復元します。`finish_skill_moves` は整理を閉じるときに送り、NEXT の `close_camp` でも復元情報を消します。途中の詳細表示や所有者の切り替えでは送らないでください。成功時はエリアの状態が返ります。通信に失敗した場合は取り直した一覧から操作し直し、移動要求を自動で再送しないでください。</pre></details>
+<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="hello" data-stability="core">
 <h2><code>hello</code> <span class="badge core">必須</span></h2>
 <p>双方が対応する通信バージョン、コマンド、描画機能を確認します。</p><p class="quiet">分類：接続・互換性<br>利用条件：子プロセスの起動直後、最初の要求として送信<br>データへの影響：宿や冒険の状態は変更しません。</p>
 <h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>hello</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>client_capabilities</code></td><td>array</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>supported_versions</code></td><td>array</td><td>任意（条件は詳細参照）</td></tr></tbody></table>
@@ -1336,7 +1375,7 @@ Classicでは全組の .wpl と .wpt を確認します。冒険中のフラグ�
 |---|---|---|
 | premium（プレミア） | 不可 | 通常時は不可。上記の明示指定と他の保護条件がない場合のみ可 |
 | starred（保存XMLに保護スターが明示） | 不可 | 不可 |
-| learned（NEXTの本人に固定された習得技能） | 不可 | 不可 |
+| learned（移動制限を維持するNEXT技能、旧データの固定プレミア技能） | 不可 | 不可 |
 | temporary_beast（一時召喚獣） | 不可 | 可（保護条件なしの場合） |
 | unknown_metadata（定義または希少度を確認できない） | 不可 | 不可 |
 | unknown_price（価格を確認できない） | 不可 | 可 |
@@ -1787,7 +1826,7 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 {&quot;version&quot;:1,&quot;command&quot;:&quot;inn_move_card&quot;,&quot;inn_path&quot;:&quot;inn.json&quot;,&quot;revision&quot;:&quot;0123456789abcdef&quot;,&quot;source&quot;:&quot;backpack&quot;,&quot;member_slot&quot;:0,&quot;kind&quot;:&quot;item&quot;,&quot;card_index&quot;:0}
 ```
 
-成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。習得した技能は持ち主に固定され、NEXTの一時召喚獣は宿で冒険者に渡せません。</pre></details>
+成功時は `inn_inventory` と同じ形で更新後の一覧とリビジョンを返します。リビジョンの不一致、中断中、空き枠不足、無効な位置や種類、移動できないカードはエラーになり、保存内容は更新されません。旧宿で習得した通常技能も所持枠に数え、荷物袋へ戻せます。通常技能は戻すと旧固定フラグと一時的な使用回数を消し、次の冒険で所持者に応じて回数を計算します。旧固定フラグにより従来の枠を超える宿はそのまま読めますが、空き枠を作るまで追加できません。NEXTでバックパック非対応（定義末尾0）の技能は従来どおり固定し、一時召喚獣も宿で冒険者に渡せません。</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#inn_move_card">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="inn_move_cards" data-stability="optional">
 <h2><code>inn_move_cards</code> <span class="badge optional">任意</span></h2>
 <p>共有荷物袋と所有カードの間で複数のカードをまとめて移します。</p><p class="quiet">分類：宿・編成<br>利用条件：対象の宿でカードを移動できるとき<br>データへの影響：指定したカードの移動をまとめて宿に反映します。</p>
@@ -2827,11 +2866,22 @@ hello で `scenario_cache_pages` を選択したクライアントは `cache_kin
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;open_camp&quot;}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
-{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]]}}
+{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]],&quot;supports_skill_moves&quot;:true}}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;close_camp&quot;}
 ```
 
-`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。</pre></details>
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
+
+`supports_skill_moves: true` がある場合、キャンプの技能整理には以下の要求を使えます。`index` は直近の一覧にある値で、画面の並び順ではありません。技能だけを対象とし、移動後は必ず一覧を再取得してください。`movable: false` のカードは移動できません。NEXT はキャンプ中に限り、Classic・WSN はクライアントがキャンプを管理します。旧クライアントの互換性のため `camp_skill_transfer` を省略した要求では従来の未使用回数の扱いが残ります。
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:1,&quot;backpack_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;finish_skill_moves&quot;}
+```
+
+整理中に荷物袋へ戻した技能は残り回数が0になります。別の冒険者に渡したり、荷物袋に元からある技能を装備したりしても回数は0のままです。同じ整理中に元の本人に戻したときだけ、退避していた回数を上限以内で復元します。`finish_skill_moves` は整理を閉じるときに送り、NEXT の `close_camp` でも復元情報を消します。途中の詳細表示や所有者の切り替えでは送らないでください。成功時はエリアの状態が返ります。通信に失敗した場合は取り直した一覧から操作し直し、移動要求を自動で再送しないでください。</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="preview" data-stability="optional">
 <h2><code>preview</code> <span class="badge optional">任意</span></h2>
 <p>宿を使わず検証用の冒険を開始します。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：宿を指定しない検証用の開始<br>データへの影響：冒険の状態をプロセス内に作ります。宿には保存しません。</p>
@@ -3558,34 +3608,42 @@ WSNの中断・再開では、カードごとのフラグ、ステップ、コ�
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="unequip_skill" data-stability="optional">
 <h2><code>unequip_skill</code> <span class="badge optional">任意</span></h2>
 <p>冒険者の技能カードを冒険中の荷物袋に戻します。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：冒険中に所有カードを移動できるとき<br>データへの影響：冒険中の荷物袋と所有カードを更新します。</p>
-<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>unequip_skill</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>member_slot</code></td><td>integer</td><td>必須</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>skill_index</code></td><td>integer</td><td>必須</td></tr></tbody></table>
+<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>unequip_skill</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>camp_skill_transfer</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>member_slot</code></td><td>integer</td><td>必須</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>skill_index</code></td><td>integer</td><td>必須</td></tr></tbody></table>
 
 <div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
   &quot;command&quot;: &quot;unequip_skill&quot;,
   &quot;member_slot&quot;: 0,
+  &quot;skill_index&quot;: 0,
+  &quot;camp_skill_transfer&quot;: true
+}</pre></div><div class="sample"><button type="button" class="copy">コピー</button><pre>{
+  &quot;version&quot;: 1,
+  &quot;command&quot;: &quot;unequip_skill&quot;,
+  &quot;member_slot&quot;: 0,
   &quot;skill_index&quot;: 0
 }</pre></div><h3>応答</h3><p>応答には version と result、または version と error が含まれます。詳しい応答内容は下の説明を参照してください。</p>
-<details><summary>詳しい仕様：その他のコマンドの最小要求例</summary><pre class="detail">以下は各操作が可能な状態で送る代表的な最小要求です。id・対象・パス・revisionは直前の実際の応答に従います。全例を連続実行するものではありません。各オプションと結果の条件は上の対応する節を参照してください。
+<details><summary>詳しい仕様：冒険中のキャンプ</summary><pre class="detail">操作待ちのエリアで利用できます。NEXTでは同じプロセスに `open_camp` と `close_camp` を送り、応答の `camp_open` に従います。キャンプ中にエリアのメニューカードの `click` を送るとエラーになります。`restrictions.camp` が `true` のときはキャンプを開けません。Classicのキャンプ表示の切り替えはクライアントが管理します。
 
 ```json
-{&quot;version&quot;:1,&quot;command&quot;:&quot;accept_defeat&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_item&quot;,&quot;member_slot&quot;:0,&quot;backpack_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:0,&quot;backpack_index&quot;:0}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;open_camp&quot;}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
+{&quot;version&quot;:1,&quot;result&quot;:{&quot;backpack&quot;:[],&quot;pockets&quot;:[[]],&quot;supports_skill_moves&quot;:true}}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;close_camp&quot;}
+```
+
+`adventure_inventory` は、現在の冒険にあるカードを、[`inn_inventory`](#inn_inventory) と同じ `backpack` と `pockets` の形式で返します。宿のファイルにはアクセスしません。ClassicとWSNでは操作待ちのエリア、NEXTではキャンプを開いているときに利用できます。いずれも `restrictions.backpack` が `true` のときは荷物袋を開くことや所有カードの荷物袋との移動を拒否します。WSNではシナリオの初期設定やイベントによってこの値が変わり、中断・再開後にも保持されます。セッションがない場合や条件を満たさない場合はエラーです。
+
+`supports_skill_moves: true` がある場合、キャンプの技能整理には以下の要求を使えます。`index` は直近の一覧にある値で、画面の並び順ではありません。技能だけを対象とし、移動後は必ず一覧を再取得してください。`movable: false` のカードは移動できません。NEXT はキャンプ中に限り、Classic・WSN はクライアントがキャンプを管理します。旧クライアントの互換性のため `camp_skill_transfer` を省略した要求では従来の未使用回数の扱いが残ります。
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;equip_skill&quot;,&quot;member_slot&quot;:1,&quot;backpack_index&quot;:0,&quot;camp_skill_transfer&quot;:true}
+{&quot;version&quot;:1,&quot;command&quot;:&quot;adventure_inventory&quot;}
 {&quot;version&quot;:1,&quot;command&quot;:&quot;finish_skill_moves&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;inspect_skin_import&quot;,&quot;path&quot;:&quot;C:/Skins/Example/Skin.xml&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;import_skin&quot;,&quot;path&quot;:&quot;C:/Skins/Example/Skin.xml&quot;,&quot;source_revision&quot;:&quot;&lt;inspection token&gt;&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;inspect_member&quot;,&quot;member_slot&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;preview&quot;,&quot;path&quot;:&quot;Scenario/Example/Summary.wsm&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_open&quot;,&quot;inn_path&quot;:&quot;inn.json&quot;,&quot;area_id&quot;:1}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_close&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;skin_system_cancel&quot;}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_item&quot;,&quot;member_slot&quot;:0,&quot;item_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;unequip_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;use_item&quot;,&quot;member_slot&quot;:0,&quot;item_index&quot;:0}
-{&quot;version&quot;:1,&quot;command&quot;:&quot;use_skill&quot;,&quot;member_slot&quot;:0,&quot;skill_index&quot;:0}
-```</pre></details>
-<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="use_item" data-stability="optional">
+```
+
+整理中に荷物袋へ戻した技能は残り回数が0になります。別の冒険者に渡したり、荷物袋に元からある技能を装備したりしても回数は0のままです。同じ整理中に元の本人に戻したときだけ、退避していた回数を上限以内で復元します。`finish_skill_moves` は整理を閉じるときに送り、NEXT の `close_camp` でも復元情報を消します。途中の詳細表示や所有者の切り替えでは送らないでください。成功時はエリアの状態が返ります。通信に失敗した場合は取り直した一覧から操作し直し、移動要求を自動で再送しないでください。</pre></details>
+<p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="use_item" data-stability="optional">
 <h2><code>use_item</code> <span class="badge optional">任意</span></h2>
 <p>冒険中にアイテムカードを使用します。</p><p class="quiet">分類：シナリオ・冒険<br>利用条件：冒険中にアイテムカードを使用できるとき<br>データへの影響：カードの効果を適用し、イベントを進めます。</p>
 <h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>use_item</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>enemy_id</code></td><td>integer</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>item_index</code></td><td>integer</td><td>必須</td></tr><tr><td><code>member_slot</code></td><td>integer</td><td>必須</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>spend_noeffect_card</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>target_member_slot</code></td><td>integer</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>target_menu_id</code></td><td>integer</td><td>任意（条件は詳細参照）</td></tr></tbody></table>

@@ -9,6 +9,7 @@ pub(super) fn card(
     level: u8,
     root: &Path,
     uses: Option<u32>,
+    member_pocket: bool,
 ) -> Result<BackpackCard, String> {
     let start = *input;
     skip_owned_next_card(input, kind, level)?;
@@ -19,7 +20,7 @@ pub(super) fn card(
     let id = number(&mut h, "カードID")?;
     let origin = root.to_owned();
     let card = if kind == 5 {
-        BackpackCard::NextSkill(BackpackSkill {
+        let mut skill = BackpackSkill {
             materials: None,
             id,
             name,
@@ -29,7 +30,9 @@ pub(super) fn card(
             learned: false,
             remaining_uses: None,
             return_uses: None,
-        })
+        };
+        skill.learned = !crate::scenario_runtime::read_owned_skill(&skill)?.backpack_compatible;
+        BackpackCard::NextSkill(skill)
     } else {
         let item = NextCardStack {
             materials: None,
@@ -50,7 +53,10 @@ pub(super) fn card(
             BackpackCard::NextBeast(item)
         }
     };
-    validate_inventory(std::slice::from_ref(&card))?;
+    match &card {
+        BackpackCard::NextSkill(skill) if member_pocket => super::super::super::validate_skill(skill)?,
+        _ => validate_inventory(std::slice::from_ref(&card))?,
+    }
     Ok(card)
 }
 
@@ -111,7 +117,7 @@ pub(super) fn member(
     let mut next_attachments = vec![];
     for kind in [3, 5, 6] {
         for _ in 0..number(d, "所有カード数")? {
-            match card(d, kind, level, root, None)? {
+            match card(d, kind, level, root, None, true)? {
                 BackpackCard::NextItem(i) => items.push(EquippedItem::Next(i)),
                 BackpackCard::NextSkill(s) => skills.push(s),
                 BackpackCard::NextBeast(b) => {
@@ -124,7 +130,7 @@ pub(super) fn member(
     for _ in 0..number(d, "個人用バックパックの枚数")? {
         let kind = take(d, 1, "個人用バックパックのカード種別")?[0];
         personal.push(
-            card(d, kind, level, root, None)
+            card(d, kind, level, root, None, false)
                 .map_err(|e| format!("{name}の個人用バックパックを読み込めません。{e}"))?,
         );
     }

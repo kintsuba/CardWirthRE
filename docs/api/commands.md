@@ -75,6 +75,10 @@ EffectBoosterの一時描画を終え、次の処理へ進みます。
 {"version":1,"command":"adventure_inventory"}
 ```
 
+```json
+{"version":1,"command":"adventure_inventory"}
+```
+
 ## adventure_rename_party
 
 冒険中のパーティ名を変更します。
@@ -188,8 +192,12 @@ EffectBoosterで生成した画像を取得します。
 - 利用条件: 冒険中に所有カードを移動できるとき
 - データへの影響: 冒険中の荷物袋と所有カードを更新します。
 - 必須: `member_slot`, `backpack_index`
-- 任意（条件によって必要）: なし
-- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
+- 任意（条件によって必要）: `camp_skill_transfer`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ)
+
+```json
+{"version":1,"command":"equip_skill","member_slot":1,"backpack_index":0,"camp_skill_transfer":true}
+```
 
 ```json
 {"version":1,"command":"equip_skill","member_slot":0,"backpack_index":0}
@@ -245,7 +253,11 @@ REの宿をPy形式で書き出します。
 - データへの影響: 冒険中のパーティを更新します。宿には保存しません。
 - 必須: なし
 - 任意（条件によって必要）: なし
-- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ)
+
+```json
+{"version":1,"command":"finish_skill_moves"}
+```
 
 ```json
 {"version":1,"command":"finish_skill_moves"}
@@ -1335,8 +1347,12 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 冒険中に所有カードを移動できるとき
 - データへの影響: 冒険中の荷物袋と所有カードを更新します。
 - 必須: `member_slot`, `skill_index`
-- 任意（条件によって必要）: なし
-- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#その他のコマンドの最小要求例)
+- 任意（条件によって必要）: `camp_skill_transfer`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険中のキャンプ)
+
+```json
+{"version":1,"command":"unequip_skill","member_slot":0,"skill_index":0,"camp_skill_transfer":true}
+```
 
 ```json
 {"version":1,"command":"unequip_skill","member_slot":0,"skill_index":0}

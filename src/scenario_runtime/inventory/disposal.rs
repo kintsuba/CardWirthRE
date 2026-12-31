@@ -115,7 +115,7 @@ fn skill_info(skill: &BackpackSkill) -> Result<CardInfo, ()> {
         rarity: def.rarity,
         starred: xml.starred,
         old_price: xml.old_price,
-        learned: skill.learned,
+        learned: !def.backpack_compatible || (skill.learned && def.rarity == Some(2)),
         // Py assigns the fixed skill price, independent of remaining uses.
         price: u64::try_from(400 + i64::from(def.level) * 200).ok(),
         ..Default::default()

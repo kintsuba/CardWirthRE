@@ -236,6 +236,13 @@ impl Session {
         Ok(result)
     }
 
+    pub(crate) fn finish_skill_moves(&mut self) -> Result<Value, String> {
+        self.camp_inventory_party()?;
+        let mut state = self.state.clone();
+        state.inn_state.party.finish_skill_moves();
+        self.advance(state, Vec::new())
+    }
+
     pub(crate) fn set_camp(&mut self, open: bool) -> Result<Value, String> {
         if self.pending.is_some() || self.finished || self.state.battle.is_some() {
             return Err("not in area".into());
@@ -243,7 +250,9 @@ impl Session {
         if open && self.state.restrictions.camp() {
             return Err("the scenario has disabled camp access".into());
         }
-        let mut view = self.advance(self.state.clone(), Vec::new())?;
+        let mut state = self.state.clone();
+        if !open { state.inn_state.party.finish_skill_moves(); }
+        let mut view = self.advance(state, Vec::new())?;
         self.camp_open = open;
         view["camp_open"] = json!(open);
         Ok(view)

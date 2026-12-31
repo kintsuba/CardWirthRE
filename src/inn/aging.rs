@@ -53,7 +53,7 @@ pub(super) fn grow(state: &mut InnState, request: &Value, path: &Path) -> Result
             return Err("retirement requires explicit confirmation".into());
         }
         let member = state.adventurers.remove(index);
-        if member.skills.iter().any(|s| s.learned) {
+        if member.skills.iter().any(|s| crate::scenario_runtime::read_owned_skill(s).is_ok_and(|def| !def.backpack_compatible)) {
             return Err("cannot retire an adventurer with non-transferable learned skills".into());
         }
         if !member.coupons.contains_key("＿消滅予約") {

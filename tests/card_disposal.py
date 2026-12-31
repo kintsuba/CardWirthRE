@@ -40,7 +40,7 @@ def next_item(root, ident, name, *, price=102, uses=2, maximum=3, rarity=1):
 
 def fixture(root, path):
     member=dict(name="旅人",level=6,coupons={},items=[{k:v for k,v in item.items() if k!="kind"} for item in (classic_item(root,7,"所有薬"),wsn_item(root,8,"所有破棄"))],
-                skills=[dict(id=1,name=NAME,origin=str(root),next_wid=list(skill_wid(root.name)),learned=True)])
+                skills=[dict(id=1,name=NAME,origin=str(root),next_wid=list(skill_wid(root.name)[:-1]+b"\0"),learned=True)])
     skill=dict(kind="next_skill",id=1,name=NAME,origin=str(root),next_wid=list(skill_wid(root.name)))
     permanent=dict(kind="next_beast",id=3,name="相棒",quantity=1,origin=str(root),next_wid=list(card(root,6,3,"相棒",1,life_motion(0,5),uses=0)))
     temporary=dict(kind="next_beast",id=4,name="一時召喚",quantity=1,origin=str(root),next_wid=list(card(root,6,4,"一時召喚",1,life_motion(0,5))))
@@ -169,6 +169,7 @@ def main(root):
     path3=root/"nonitems.json";fixture(root,path3)
     data=json.loads(path3.read_bytes());members=data["party"]["members"]
     members[0]["skills"][0]["learned"]=False
+    members[0]["skills"][0]["next_wid"]=list(skill_wid(root.name))
     members[0]["classic_attachments"]=[list(classic_combat_card(6,"古典相棒",1,life_motion(0,0,2)))]
     members[0]["next_attachments"]=[list(card(root,6,5,"NEXT相棒",1,life_motion(0,5),uses=0))]
     members[0]["binary_attachment_materials"]={

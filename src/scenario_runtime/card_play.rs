@@ -1854,6 +1854,9 @@ pub(crate) fn skill_status_view(
     if let Some(member) = member.filter(|_| !status.vanished) {
         for (index, card) in member.skills.iter().enumerate() {
             let definition = read_owned_skill(card);
+            if definition.as_ref().is_ok_and(|def| !def.backpack_compatible) {
+                view["skills"][index]["learned"] = json!(true);
+            }
             if crate::numeric_display() {
                 if let Ok(skill) = &definition {
                     view["skills"][index]["numeric_details"] = skill.effect.numeric_view();
@@ -1991,7 +1994,9 @@ impl Session {
         target: Option<Selected>,
         menu_target: Option<usize>,
         spend_noeffect: bool,
+        camp_transfer: bool,
     ) -> Result<Value, String> {
+        if camp_transfer { self.camp_inventory_party()?; }
         let mut state = self.pocket_action_state(slot)?;
         state.restrictions.check_pocket_action(action)?;
         state.party_environment.check_pocket_action(action)?;
@@ -2006,7 +2011,8 @@ impl Session {
             slot,
             index,
             action,
-            false,
+            self.camp_inventory_party().is_ok(),
+            camp_transfer,
         )?;
         let mut view = self.advance(state, Vec::new())?;
         if let Some(healed) = healed {

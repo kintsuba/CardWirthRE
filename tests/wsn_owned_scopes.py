@@ -43,9 +43,13 @@ def fixture(path, contents, kind="Skill", battle=None):
 def check_skills(root):
     path = root / "skills.wsn"
     cases = [
-        (grant("Skill", "Field", 4) + branch("Skill", "Party", 3, "yes", "no"), "yes"),
-        (grant("Skill", "Field", 4) + branch("Skill", "Backpack", 6, "yes", "no"), "yes"),
-        (grant("Skill", "PartyAndBackpack", 1) + branch("Skill", "PartyAndBackpack", 3, "yes", "no"), "yes"),
+        # Reboot GetContent maps Field and PartyAndBackpack to Backpack for
+        # grants; the possession branch still searches the requested scope.
+        (grant("Skill", "Field", 4) + branch("Skill", "Party", 3, "yes", "no"), "no"),
+        (grant("Skill", "Field", 4) + branch("Skill", "Backpack", 6, "yes", "no"), "no"),
+        (grant("Skill", "Field", 4) + branch("Skill", "Backpack", 4, "yes", "no"), "yes"),
+        (grant("Skill", "PartyAndBackpack", 1) + branch("Skill", "PartyAndBackpack", 3, "yes", "no"), "no"),
+        (grant("Skill", "PartyAndBackpack", 1) + branch("Skill", "PartyAndBackpack", 1, "yes", "no"), "yes"),
         (grant("Skill", "PartyAndBackpack", 1) + branch("Skill", "Field", 2, "yes", "no"), "no"),
         (grant("Skill", "Selected") + branch("Skill", "Random", 1, "yes", "no"), "yes"),
         (grant("Skill", "Backpack") + branch("Skill", "Backpack", 1, "yes", "no"), "yes"),
@@ -58,6 +62,10 @@ def check_skills(root):
         assert reply.get("result", {}).get("message") == expected, (source, reply)
     fixture(path, '<Start type="Battle" id="1"/>',
         battle=grant("Skill", "Field", 1) + branch("Skill", "Enemy", 1, "yes", "no"))
+    result, = engine_requests(dict(command="start", path=str(path), member_levels=[1]))
+    assert result.get("result", {}).get("message") == "no", result
+    fixture(path, '<Start type="Battle" id="1"/>',
+        battle=grant("Skill", "Enemy", 1) + branch("Skill", "Enemy", 1, "yes", "no"))
     result, = engine_requests(dict(command="start", path=str(path), member_levels=[1]))
     assert result.get("result", {}).get("message") == "yes", result
 

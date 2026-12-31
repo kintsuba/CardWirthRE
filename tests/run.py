@@ -33,6 +33,7 @@ SUITES = (
     "enemy_owned_cards",
     "numeric_display",
     "skill_roundtrip",
+    "skill_transfer",
     "next_opening",
     "next_combat_cards",
     "card_battle_compatibility",

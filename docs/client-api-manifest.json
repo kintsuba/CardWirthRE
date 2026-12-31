@@ -160,7 +160,9 @@
         "member_slot",
         "backpack_index"
       ],
-      "optional": [],
+      "optional": [
+        "camp_skill_transfer"
+      ],
       "group": "シナリオ・冒険",
       "state": "冒険中に所有カードを移動できるとき",
       "side_effect": "冒険中の荷物袋と所有カードを更新します。"
@@ -1396,7 +1398,9 @@
         "member_slot",
         "skill_index"
       ],
-      "optional": [],
+      "optional": [
+        "camp_skill_transfer"
+      ],
       "group": "シナリオ・冒険",
       "state": "冒険中に所有カードを移動できるとき",
       "side_effect": "冒険中の荷物袋と所有カードを更新します。"

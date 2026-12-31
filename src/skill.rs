@@ -221,11 +221,12 @@ impl MemberStatus {
         Ok(status)
     }
 
-    fn equip(&self, party: &mut Party, slot: usize, index: usize) -> Result<(), String> {
+    fn equip(&self, party: &mut Party, slot: usize, index: usize, camp_transfer: bool) -> Result<(), String> {
         let Some(BackpackCard::NextSkill(card)) = party.backpack.get(index) else {
             return Err("no NEXT skill at that backpack index".into());
         };
         let skill = read_owned_skill(card)?;
+        if !skill.backpack_compatible { return Err("習得した技能は荷物袋に移せません。".into()); }
         let member = &mut party.members.as_mut().ok_or("no registered party")?[slot];
         if member.equipped_card_count() >= member.pocket_capacity() {
             return Err("the member's skill pocket is full".into());
@@ -233,9 +234,10 @@ impl MemberStatus {
         let limit = skill_use_limit(self.level, skill.level);
         let mut card = card.clone();
         let uses = match card.return_uses {
-            Some((owner, uses)) if owner == slot => uses,
-            _ => card.remaining_uses.unwrap_or(limit),
+            Some((owner, uses)) if owner == slot => { card.return_uses = None; uses },
+            _ => card.remaining_uses.unwrap_or(if camp_transfer { 0 } else { limit }),
         };
+        card.learned = false;
         card.remaining_uses = Some(uses.min(limit));
         member.skills.push(card);
         party.backpack.remove(index);
@@ -249,9 +251,10 @@ impl MemberStatus {
         index: usize,
         action: PocketAction,
         remember_move: bool,
+        camp_transfer: bool,
     ) -> Result<Option<u32>, String> {
         if action == PocketAction::Equip {
-            self.equip(party, slot, index)?;
+            self.equip(party, slot, index, camp_transfer)?;
             return Ok(None);
         }
         let skills = &mut party
@@ -264,10 +267,11 @@ impl MemberStatus {
             .get_mut(index)
             .ok_or("no equipped skill at that index")?;
         if action == PocketAction::Unequip {
-            if card.learned {
+            if !read_owned_skill(card)?.backpack_compatible {
                 return Err("習得した技能は荷物袋に移せません。".into());
             }
             let mut card = skills.remove(index);
+            card.learned = false;
             if remember_move {
                 if let Some(uses) = card.remaining_uses.filter(|uses| *uses > 0) {
                     card.return_uses.get_or_insert((slot, uses));
@@ -645,13 +649,7 @@ impl MemberStatus {
         let skills: Vec<_> = member
             .into_iter()
             .flat_map(|member| &member.skills)
-            .map(|card| {
-                let mut view = json!({"name": card.name, "remaining_uses": card.remaining_uses});
-                if card.learned {
-                    view["learned"] = json!(true);
-                }
-                view
-            })
+            .map(|card| json!({"name": card.name, "remaining_uses": card.remaining_uses}))
             .collect();
         let mut view = json!({
             "name": name,

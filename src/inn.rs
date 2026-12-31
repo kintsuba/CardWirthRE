@@ -1468,7 +1468,10 @@ fn validate_members(members: &[Member]) -> Result<(), String> {
             .is_some_and(|name| name.trim().is_empty())
             || member.coupons.keys().any(String::is_empty)
             || member.level == 0
-            || member.equipped_card_count() > member.pocket_capacity()
+            // Historical learned cards did not count toward the pocket. Keep
+            // overfull legacy owners readable, but all new additions use the
+            // full count and cannot recreate an overflow of ordinary cards.
+            || member.skills.iter().filter(|card| !card.learned).count() > member.pocket_capacity()
             || member.items.len() > member.pocket_capacity()
     }) {
         return Err("inn has invalid party members".into());

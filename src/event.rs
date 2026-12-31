@@ -805,7 +805,7 @@ impl Member {
     }
 
     pub(crate) fn equipped_card_count(&self) -> usize {
-        self.skills.iter().filter(|card| !card.learned).count()
+        self.skills.len()
     }
 
     pub(crate) fn pocket_capacity(&self) -> usize {
@@ -1880,12 +1880,7 @@ impl Conversation {
             return Err("scenario is waiting for acknowledgement".into());
         }
         if let Some(learning) = &mut self.skill_learning {
-            let members = inn_state
-                .party
-                .members
-                .as_mut()
-                .ok_or("no registered party")?;
-            learning.teach(members, status, choice)?;
+            learning.teach(&mut inn_state.party, status, choice)?;
             learning.remaining -= 1;
             if learning.remaining > 0 {
                 self.bgm.clear();

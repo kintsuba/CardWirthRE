@@ -248,7 +248,7 @@ pub(crate) fn stock_view(cards: &[BackpackCard]) -> Vec<Value> {
                     1,
                     &skill.wid,
                     Metadata::skill(definition.as_ref(), None),
-                    true,
+                    definition.as_ref().is_some_and(|def| def.backpack_compatible),
                 );
                 if skill.wsn.is_some() {
                     view["description"] =
@@ -346,7 +346,7 @@ pub(crate) fn member_pocket(member: &event::Member) -> Vec<Value> {
                 definition.as_ref(),
                 skill.remaining_uses.or(limit).map(u32::from),
             ),
-            !skill.learned,
+            definition.as_ref().is_some_and(|def| def.backpack_compatible),
         );
         if let Some(limit) = limit {
             view["max_uses"] = json!(limit);
@@ -594,10 +594,11 @@ pub(crate) fn move_card(party: &mut Party, request: &Value, inn_path: &Path) -> 
                         .skills
                         .get(index)
                         .ok_or("unknown skill at that index")?;
-                    if skill.learned {
+                    if !read_owned_skill(skill)?.backpack_compatible {
                         return Err("習得した技能は荷物袋に移せません。".into());
                     }
                     let mut skill = member.skills.remove(index);
+                    skill.learned = false;
                     skill.remaining_uses = None;
                     skill.return_uses = None;
                     party.backpack.push(BackpackCard::NextSkill(skill));
@@ -690,7 +691,14 @@ pub(crate) fn give(
             if member.equipped_card_count() >= member.pocket_capacity() {
                 return Err("技能カードの所持欄がいっぱいです。".into());
             }
-            member.skills.push(skill.clone());
+            if !read_owned_skill(skill)?.backpack_compatible {
+                return Err("習得した技能は荷物袋に移せません。".into());
+            }
+            let mut skill = skill.clone();
+            skill.learned = false;
+            skill.remaining_uses = None;
+            skill.return_uses = None;
+            member.skills.push(skill);
             0
         }
         ("item", BackpackCard::ClassicItem(item)) => {
@@ -965,20 +973,35 @@ pub(crate) fn item_view(item: &NextCardStack) -> Value {
 }
 
 pub(super) fn teach_skill(
-    member: &mut Member,
+    party: &mut Party,
+    slot: usize,
     owner_level: u8,
     card: &BackpackSkill,
     level: i32,
     quantity: u32,
 ) -> Result<(), String> {
-    let mut card = card.clone();
-    card.remaining_uses = Some(skill_use_limit(owner_level, level));
-    member
-        .skills
-        .try_reserve(quantity as usize)
-        .map_err(|error| error.to_string())?;
-    member
-        .skills
-        .extend(std::iter::repeat_n(card, quantity as usize));
+    let member = party.members.as_mut().and_then(|members| members.get_mut(slot))
+        .ok_or("unknown party member")?;
+    let compatible = read_owned_skill(card)?.backpack_compatible;
+    // NEXT's explicitly incompatible definitions keep the existing learning
+    // route until its native behavior can be verified. Ordinary skills obey
+    // the same pocket limit and overflow-to-backpack as WSN.
+    let equipped = if compatible {
+        quantity.min(member.pocket_capacity().saturating_sub(member.equipped_card_count()) as u32)
+    } else { quantity };
+    let overflow = quantity - equipped;
+    let mut owned = card.clone();
+    owned.learned = !compatible;
+    owned.remaining_uses = Some(skill_use_limit(owner_level, level));
+    member.skills.try_reserve(equipped as usize).map_err(|error| error.to_string())?;
+    party.backpack.try_reserve(overflow as usize).map_err(|error| error.to_string())?;
+    member.skills.extend(std::iter::repeat_n(owned, equipped as usize));
+    if overflow > 0 {
+        let mut stored = card.clone();
+        stored.learned = false;
+        stored.remaining_uses = Some(0);
+        stored.return_uses = None;
+        party.backpack.extend(std::iter::repeat_n(BackpackCard::NextSkill(stored), overflow as usize));
+    }
     Ok(())
 }

@@ -160,7 +160,7 @@ impl<'a> Records<'a> {
                 // A converted inn can still reference a Classic WID (type byte 0).
                 if self.next && !data.starts_with(&[0]) {
                     let mut rest = data;
-                    let card = next::card(&mut rest, kind, 1, self.root, Some(uses))?;
+                    let card = next::card(&mut rest, kind, 1, self.root, Some(uses), false)?;
                     if !rest.is_empty() {
                         return Err("カードに未対応のデータがあります。".into());
                     }

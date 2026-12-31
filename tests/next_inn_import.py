@@ -152,6 +152,19 @@ def run(root):
     assert "result" in result, result
     bag = json.loads(dest.read_bytes())["party"]["backpack"]
     assert len(bag) == 2 and bytes(bag[1]["next_wid"]) == skill
+    # Native member-pocket records may contain either value of the NEXT
+    # backpack-compatibility byte. Preserve both, but do not put the unknown
+    # non-compatible definition into shared stock.
+    locked = bytes(skill[:-1]) + b"\0"
+    assert body.count(item + b"\0") == 1
+    party.write_bytes(body.replace(item + b"\0", item + b"\2" + skill + locked))
+    preview, = engine_requests(inspect)
+    bound = root / "member-skills.json"
+    created, inv = engine_requests(dict(create, inn_path=str(bound), revision=preview["result"]["revision"]),
+                                   dict(command="inn_inventory", inn_path=str(bound)))
+    assert "result" in created, created
+    assert [r["movable"] for r in inv["result"]["pockets"][0] if r["kind"]=="skill"]==[True,False], inv
+    assert json.loads(bound.read_bytes())["party"]["members"][0]["skills"][1]["learned"]
     beast = card(src, 6, 2, "炎", 3, life_motion(1, 4), uses=2, keycodes=["炎", "火&水"])
     summon = bytes([8, 8, 7, 0, 0, 0, 0]) + number(1) + beast
     charm = card(src, 3, 3, "護符", 1, summon)

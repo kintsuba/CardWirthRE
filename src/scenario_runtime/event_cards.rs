@@ -190,16 +190,15 @@ impl SkillLearning {
 
     pub(crate) fn teach(
         &self,
-        members: &mut [Member],
+        party: &mut Party,
         status: &[MemberStatus],
         slot: usize,
     ) -> Result<(), String> {
-        let member = members.get_mut(slot).ok_or("unknown party member")?;
         let status = status
             .get(slot)
             .filter(|status| !status.vanished)
             .ok_or("unknown party member")?;
-        teach_skill(member, status.level, &self.card, self.level, 1)
+        teach_skill(party, slot, status.level, &self.card, self.level, 1)
     }
 }
 
@@ -851,7 +850,7 @@ impl EventState {
             }
         }
         remaining = search_backpack(self, remaining)?;
-        if matches!(kind, EventCardKind::Skill) && matches!(scope, 3 | 6 | 7) {
+        if !self.classic && matches!(kind, EventCardKind::Skill) && matches!(scope, 3 | 6 | 7) {
             // Modern skills belong to their learners, including for legacy backpack searches.
             for slot in self.party_card_candidates() {
                 remaining -= count(self, Selected::Party(slot), remaining)?;
@@ -1802,7 +1801,7 @@ impl EventState {
                 return Ok(true);
             }
         }
-        if search_skills && scope != 3 {
+        if !self.classic && search_skills && scope != 3 {
             // Learned skills can satisfy legacy backpack searches.
             for slot in candidates {
                 if self.party_skill_count(slot, 1, &matches_skill)? != 0 {
@@ -1827,8 +1826,9 @@ impl EventState {
             .filter(|status| !status.vanished)
             .ok_or("unknown party member")?
             .level;
+        self.register_members();
         teach_skill(
-            &mut self.register_members()[slot],
+            &mut self.inn_state.party, slot,
             owner_level,
             card,
             level,
@@ -1888,11 +1888,13 @@ impl EventState {
             origin,
             wid: bytes.into(),
             wsn: None,
-            learned: true,
+            learned: !skill.backpack_compatible,
             remaining_uses: None,
             return_uses: None,
         };
-        // Classic's combined and field scopes are backpack grants, so they use the learning prompt.
+        // Classic/Py combined and field grants go to the backpack. Preserve
+        // NEXT's existing learning prompt until native grant semantics have
+        // been verified, including compatible definitions.
         let mut unassigned = if scope >= 3 { quantity } else { 0 };
         match scope {
             0 => {
@@ -1921,6 +1923,13 @@ impl EventState {
                 }
             }
             _ => {}
+        }
+        if self.classic && skill.backpack_compatible {
+            let mut stored = card;
+            stored.remaining_uses = Some(0);
+            self.inn_state.party.backpack.try_reserve(unassigned as usize).map_err(|err| err.to_string())?;
+            self.inn_state.party.backpack.extend(std::iter::repeat_n(BackpackCard::NextSkill(stored), unassigned as usize));
+            return Ok(None);
         }
         Ok(
             (unassigned > 0 && !self.member_candidates(true).is_empty()).then_some(SkillLearning {
@@ -1953,6 +1962,9 @@ impl EventState {
     }
 
     fn give_wsn_skill(&mut self, id: u32, quantity: u32, scope: u8) -> Result<(), String> {
+        // Reboot GetContent.get_cards treats Field/PartyAndBackpack grants
+        // as backpack grants, unlike the corresponding possession branches.
+        let scope = if matches!(scope, 4 | 5) { 3 } else { scope };
         if quantity == 0 { return Ok(()); }
         if quantity > crate::wsn::MAX_CARD_OPERATION_QUANTITY as u32 {
             return Err("WSN skill grant exceeds supported quantity".into());
@@ -2004,6 +2016,8 @@ impl EventState {
         } else {
             for target in self.wsn_grant_targets(scope)? { grant(self, target, quantity)?; }
         }
+        let mut skill = skill;
+        skill.remaining_uses = Some(0);
         self.inn_state.party.backpack.extend(std::iter::repeat_n(BackpackCard::NextSkill(skill), overflow as usize));
         Ok(())
     }
@@ -2151,6 +2165,7 @@ impl EventState {
             _ => Vec::new(),
         };
         for slot in members {
+            if self.classic && scope == 3 { break; }
             // NEXT applies the all-members skill loss count to each member.
             let per_member = scope == 2 && !self.classic;
             let member_limit = if per_member { limit } else { remaining };

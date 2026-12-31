@@ -97,12 +97,12 @@ fn adjust_member(
         .skills
         .iter()
         .enumerate()
-        .filter(|(_, s)| !s.learned)
-        .skip(capacity)
+        .rev()
+        .filter(|(_, s)| crate::scenario_runtime::read_owned_skill(s).is_ok_and(|def| def.backpack_compatible))
+        .take(member.skills.len().saturating_sub(capacity))
     {
         moves.push(("skill", index));
     }
-    moves.reverse();
     moves.extend((capacity..member.items.len()).rev().map(|i| ("item", i)));
     let classic = member.classic_attachments.len();
     let next = member.next_attachments.len();

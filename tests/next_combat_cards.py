@@ -895,22 +895,18 @@ def verify_classic_skill_fixture(summary):
         save = Path(folder) / "inn.json"
         start = dict(command="start", path=str(summary), member_levels=[2, 2], inn_path=str(save))
         click = lambda id: dict(command="click", id=id)
-        choose_second = dict(command="choose", id=1)
         use = dict(command="use_skill", member_slot=0, skill_index=0)
         leave = click(3)
-        _, _, direct, _, used, first, second, receive, prepared, returned = engine_requests(
-            start, CHOOSE, click(0), CHOOSE, use, click(1), CHOOSE, choose_second, CHOOSE, leave,
+        _, _, direct, _, used, receive, prepared, returned = engine_requests(
+            start, CHOOSE, click(0), CHOOSE, use, click(1), CHOOSE, leave,
         )
         assert direct["message"] == "全員が旅の手当てを覚えました。", direct
         assert used["skill_members"][0]["skills"][0]["remaining_uses"] == 6, used
-        assert first["phase"] == second["phase"] == "skill_learning"
-        assert first["skill"]["name"] == "薬草の知識" and len(first["choices"]) == 2, first
         assert receive["message"] == "薬草の知識が2枚見つかりました。", receive
-        assert not prepared["backpack"] and returned["inn_saved"]
-        assert all(len(member["skills"]) == 2 for member in prepared["skill_members"]), prepared
-        assert "荷物袋に移せません" in engine_replies(
-            start, CHOOSE, dict(command="unequip_skill", member_slot=0, skill_index=0),
-        )[-1]["error"]
+        assert [card["name"] for card in prepared["backpack"]] == ["薬草の知識"] * 2 and returned["inn_saved"]
+        assert all(len(member["skills"]) == 1 for member in prepared["skill_members"]), prepared
+        moved = engine_replies(start, CHOOSE, dict(command="unequip_skill", member_slot=0, skill_index=0))[-1]["result"]
+        assert not moved["skill_members"][0]["skills"] and moved["backpack"][-1]["name"] == "旅の手当て"
         _, reopened, party, shared, area, _ = engine_requests(start, CHOOSE, click(2), CHOOSE, CHOOSE, leave)
         assert reopened["skill_members"][0]["skills"][0]["remaining_uses"] == 7, reopened
         assert party["message"] == "旅の手当ては一部の冒険者に残っています。", party
@@ -937,8 +933,7 @@ def verify_classic_battle_skill_learning(folder):
         + field("") + number(100) + number(250) + number(100) + b"\0" + field("")
     )
     start = dict(command="start", path=str(summary), member_levels=[2, 2])
-    _, _, first, second, checked = engine_requests(start, CHOOSE, dict(command="click", id=0), CHOOSE, CHOOSE)
-    assert first["phase"] == second["phase"] == "skill_learning"
+    _, _, checked = engine_requests(start, CHOOSE, dict(command="click", id=0))
     assert checked["message"] == "戦闘中に技能を覚えました。", checked
 
 

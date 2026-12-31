@@ -885,6 +885,7 @@ fn area_skill_action(
     slot: usize,
     index: usize,
     action: PocketAction,
+    camp_transfer: bool,
 ) -> Result<Value, String> {
     if session.battle.is_some() || session.terminal {
         return Err("not in area".into());
@@ -900,7 +901,7 @@ fn area_skill_action(
         .filter(|status| !status.vanished)
         .ok_or("unknown party member")?;
     let healed =
-        status.apply_skill_action(&mut session.inn_state.party, slot, index, action, true)?;
+        status.apply_skill_action(&mut session.inn_state.party, slot, index, action, true, camp_transfer)?;
     session
         .inn_state
         .party
@@ -958,7 +959,7 @@ fn area_card_action(
     let result = if item {
         zone.item_action(slot, index, action, target, menu_target, spend_noeffect)?
     } else {
-        zone.skill_action(slot, index, action, target, menu_target, spend_noeffect)?
+        zone.skill_action(slot, index, action, target, menu_target, spend_noeffect, false)?
     };
     finish_area_action(session, zone, result, true)
 }
@@ -2322,17 +2323,22 @@ fn dispatch(
                 Some(_) => return Err("only card use can set spend_noeffect_card".into()),
             };
             let index = index(key)?;
+            let camp_transfer = match req.get("camp_skill_transfer") {
+                None => false,
+                Some(value) if !item && action != PocketAction::Use => value.as_bool().ok_or("invalid camp_skill_transfer")?,
+                Some(_) => return Err("only skill moves can set camp_skill_transfer".into()),
+            };
             match session.as_mut().ok_or("no active session")? {
                 Session::Area(session) if item || action == PocketAction::Use => {
                     area_card_action(session, slot, index, action, item, target, menu_target, spend_noeffect)
                 }
-                Session::Area(session) => area_skill_action(session, slot, index, action),
+                Session::Area(session) => area_skill_action(session, slot, index, action, camp_transfer),
                 Session::Next { title, session } => {
                     if menu_target.is_some() { return Err("menu card targets are not supported for NEXT".into()); }
                     let result = if item {
                         session.item_action(slot, index, action, target, None, true)?
                     } else {
-                        session.skill_action(slot, index, action, target, None, true)?
+                        session.skill_action(slot, index, action, target, None, true, camp_transfer)?
                     };
                     Ok(next_view(title, result, session))
                 }
@@ -2389,9 +2395,15 @@ fn dispatch(
                 Session::Area(_) => return Err("not in area".into()),
                 Session::Next { session, .. } => session.camp_inventory_party()?,
             };
-            Ok(scenario_runtime::inventory::view(party))
+            let mut result = scenario_runtime::inventory::view(party);
+            result["supports_skill_moves"] = json!(true);
+            Ok(result)
         }
         Some("finish_skill_moves") => {
+            if let Some(Session::Next { title, session }) = session.as_mut() {
+                let result = session.finish_skill_moves()?;
+                return Ok(next_view(title, result, session));
+            }
             let Some(Session::Area(session)) = session.as_mut() else {
                 return Err("no active classic session".into());
             };
