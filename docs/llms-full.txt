@@ -19,7 +19,7 @@ Base URL: https://kintsuba.github.io/CardWirthRE/
 
 ## API資料
 
-- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全97コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
+- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全99コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
 - [クライアントAPIの詳しい仕様](https://kintsuba.github.io/CardWirthRE/client-api.md): 通信手順、ゲームの進行、応答例、エラー、宿の保存・移行処理。
 - [コマンド一覧 JSON](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json): コマンド名、区分、必須・任意項目と利用条件をプログラムから参照するための一覧。
 - [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json): 要求と応答の基本構造を検証するためのDraft 2020-12スキーマ。
@@ -40,7 +40,7 @@ Source: https://kintsuba.github.io/CardWirthRE/api/commands.md
 
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 97 commands.
+プロトコル v1 / 99 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](https://kintsuba.github.io/CardWirthRE/client-api.md) と [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -181,6 +181,34 @@ EffectBoosterの一時描画を終え、次の処理へ進みます。
 
 ```json
 {"version":1,"command":"close_camp"}
+```
+
+## debug_checkpoint
+
+List, capture, restore, restart or delete a debug checkpoint.
+- 区分: 試験的 / Scenario debug
+- 利用条件: Dedicated debug connection
+- データへの影響: Debug workspace only.
+- 必須: `debug_action`, `environment_id`, `debug_generation`
+- 任意（条件によって必要）: `name`, `checkpoint_id`, `variable_kind`, `value`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_checkpoint)
+
+```json
+{"version":1,"command":"debug_checkpoint","debug_action":"save","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42,"name":"Before the chest"}
+```
+
+## debug_environment
+
+Create, list or open an isolated debug environment.
+- 区分: 試験的 / Scenario debug
+- 利用条件: Dedicated debug connection
+- データへの影響: Debug workspace only.
+- 必須: `debug_action`
+- 任意（条件によって必要）: `source_path`, `name`, `edit_id`, `environment_id`, `point_count`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_environment)
+
+```json
+{"version":1,"command":"debug_environment","debug_action":"create","source_path":"C:/Inns/inn.json","name":"Chest test"}
 ```
 
 ## debug_trace_location
@@ -1571,7 +1599,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace","debug_trace_decisions"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_trace_location","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace","debug_trace_decisions","debug_checkpoints"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_checkpoint","debug_environment","debug_trace_location","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog`、保存済み一覧・定義・検索語のページ取得は `scenario_cache_pages` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -3178,6 +3206,33 @@ hello で任意機能 `debug_trace_decisions` を確認できた場合は、`deb
 {"version":1,"command":"debug_trace_location","generation":1,"seq":5}
 {"version":1,"result":{"available":true,"cwxpath":"area:id:1/event:0/:0/:0"}}
 ```
+
+
+### debug_environment
+
+Experimental capability `debug_checkpoints`. A new protocol connection may list, create or open a private environment rooted at the host-controlled `CARDWIRTH_DEBUG_ROOT` (must be absolute, no links). Creating reads the source inn's baseline only (optionally the existing edit session), including party, items and coupons; its normal suspended adventure is not copied. No writes to the original. The environment is locked exclusively while open. IDs are opaque. Opening returns the prepared inn view, environment ID and generation.
+
+```json
+{"version":1,"command":"debug_environment","debug_action":"create","source_path":"C:/Inns/inn.json","name":"Chest test"}
+{"version":1,"result":{"environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42,"name":"Chest test","created":1800000000,"has_run":false,"active":false,"prepared_inn":{"name":"Inn","members":["Hero"]}}}
+```
+
+`debug_action:list` returns environments; `open` takes environment_id. Dedicated connections reject ordinary inn commands and explicit inn_path/edit_id. All subsequent requests (including start, presentation replies and trace reads) require environment_id/debug_generation. Start takes normal scenario path and playback options but no inn_path. The engine creates a separate disposable working save. A finished trial never updates the normal inn.
+
+### debug_checkpoint
+
+```json
+{"version":1,"command":"debug_checkpoint","debug_action":"save","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42,"name":"Before the chest"}
+{"version":1,"result":{"checkpoint":{"id":"1234567890abcdef1234567890abcdef","name":"Before the chest","created":1800000000,"automatic":false,"phase":"message","intervened":false}}}
+```
+
+Actions: list (checkpoints, can_save, source_verified, debug_environment); save (name, up to 80 characters); restore/delete (checkpoint_id); restart (prepared inn, original source, new random seed; can use changed unpacked definition). Restore verifies the exact source tree/archive and binary, integrity and saved gameplay RNG, resumes in a separate file and increments debug_generation only on success. A failed restore leaves the existing trial and named points intact. Ordinary input with the old generation is rejected. A successful restore returns the regular adventure view plus debug_environment. Checkpoints use the underlying supported suspend boundary but bypass legacy idle resume initial-variable resets. Waits/capture/terminal states are not supported; automatic checkpoints retain at most 20, named points are not automatically removed. 128 MiB per point, 512 MiB aggregate. The engine reports debug_checkpoint_warning on automatic write failure without blocking play. External material/skin/time dependencies are not guaranteed reproducible; exact replay requires unchanged external inputs. Checkpoints are not portable between engine binaries. In debug connections suspend captures a named point instead of writing the source inn.
+
+Errors: debug_checkpoint.stale_generation, debug_checkpoint.source_changed, debug_checkpoint.unavailable, debug_checkpoint.capacity, debug_checkpoint.corrupt, debug_checkpoint.busy, debug_checkpoint.rejected.
+
+Variable intervention: `debug_action: variables` returns scenario flags, steps and common variables at an idle area. `intervene` requires variable_kind (flags/steps/variants), name and value (typed bool/integer or WSN tagged scalar). The previous point is saved before modifying a candidate. Unsupported complex common variables and area/battle/package interventions are rejected; the initial revision does not implement those unsafe transitions.
+
+Environment deletion uses `debug_environment` with `debug_action: delete`, environment_id, name and the point_count returned by list. The engine obtains an exclusive lock and verifies the count, name and private file names before removal.
 
 ---
 Source: https://kintsuba.github.io/CardWirthRE/client-api-compatibility.md

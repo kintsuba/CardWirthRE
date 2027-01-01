@@ -62,6 +62,19 @@ pub(crate) fn recording_decisions()->bool {recording()&&EXECUTION.with(|v|v.get(
 pub(crate) fn recording() -> bool {
     STORE.with_borrow(|s| s.trace.as_ref().is_some_and(|t| t.pending.is_some()))
 }
+pub(crate) fn position() -> Value {
+    STORE.with_borrow(|s| s.trace.as_ref().map_or(Value::Null, |t| json!({"generation":t.generation,"seq":t.seq})))
+}
+pub(crate) fn checkpoint_restored(id:&str, previous:&Value) {
+    begin("debug_checkpoint_restore", &json!({}));
+    STORE.with_borrow_mut(|s| if let Some(t)=s.trace.as_mut(){add(t,json!({"kind":"checkpoint_restore","checkpoint_id":id,"previous":previous}));});
+    finish(true);
+}
+pub(crate) fn intervention(id:&str,kind:&str,name:&str,before:&Value,after:&Value){
+    begin("debug_intervention",&json!({}));
+    STORE.with_borrow_mut(|s| if let Some(t)=s.trace.as_mut(){add(t,json!({"kind":"intervention","checkpoint_id":id,"variable_kind":kind,"name":name,"before":before,"after":after}));});
+    finish(true);
+}
 pub(crate) fn clear() {
     STORE.with_borrow_mut(|s| {
         s.trace = None;

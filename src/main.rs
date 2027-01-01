@@ -1,5 +1,7 @@
 mod debug_location;
 mod debug_trace;
+mod debug_checkpoints;
+mod debug_rng;
 mod protocol;
 mod card_layout;
 mod cards;
@@ -2643,6 +2645,7 @@ fn run_protocol() -> io::Result<()> {
     let mut output = io::stdout().lock();
     let mut session = None;
     let mut archive_audio = material::ArchiveAudioCache::default();
+    let mut debug_environment = None;
     for line in io::stdin().lock().lines() {
         let result = serde_json::from_str::<Value>(&line?)
             .map_err(|e| e.to_string())
@@ -2665,6 +2668,7 @@ fn run_protocol() -> io::Result<()> {
                 let track = req["progress_events"] == true;
                 PROGRESS_EVENTS.with_borrow_mut(|events| *events = track.then(Vec::new));
                 let command = req["command"].as_str().unwrap_or("");
+                if let Some(result) = debug_checkpoints::dispatch(req.clone(), &mut debug_environment, &mut session, &mut archive_audio) { return result; }
                 let trace_command = matches!(command, "start" | "resume" | "click" | "choose" |
                     "ack_wait" | "ack_capture" | "ack_effect_booster_frame" | "start_battle_round" |
                     "escape_battle" | "use_skill" | "use_item" | "accept_defeat" | "open_camp" | "close_camp");

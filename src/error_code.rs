@@ -9,6 +9,17 @@ pub(crate) fn attach(response: &mut Value, message: &str) {
 }
 
 fn classify(message: &str) -> (&'static str, Value) {
+    if let Some(reason)=message.strip_prefix("debug checkpoint: ") {
+        let code=match reason {
+            "stale generation"=>"debug_checkpoint.stale_generation",
+            "source changed"=>"debug_checkpoint.source_changed",
+            "current interaction cannot be saved"=>"debug_checkpoint.unavailable",
+            "capacity exceeded"=>"debug_checkpoint.capacity",
+            "corrupt or incompatible checkpoint"|"corrupt data"|"corrupt preparation"=>"debug_checkpoint.corrupt",
+            "environment already open"=>"debug_checkpoint.busy",
+            _=>"debug_checkpoint.rejected"
+        }; return (code,json!({"reason":reason}));
+    }
     if message.starts_with("inn card disposal write failed: ") { return ("inventory.disposal_write", json!({})); }
     if let Some(reason) = message.strip_prefix("inn card disposal blocked: ") {
         return ("inventory.disposal_blocked", json!({"reason": reason}));

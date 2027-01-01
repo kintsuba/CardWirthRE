@@ -111,6 +111,43 @@
       "side_effect": "キャンプを閉じます。"
     },
     {
+      "command": "debug_checkpoint",
+      "stability": "experimental",
+      "summary": "List, capture, restore, restart or delete a debug checkpoint.",
+      "required": [
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "optional": [
+        "name",
+        "checkpoint_id",
+        "variable_kind",
+        "value"
+      ],
+      "group": "Scenario debug",
+      "state": "Dedicated debug connection",
+      "side_effect": "Debug workspace only."
+    },
+    {
+      "command": "debug_environment",
+      "stability": "experimental",
+      "summary": "Create, list or open an isolated debug environment.",
+      "required": [
+        "debug_action"
+      ],
+      "optional": [
+        "source_path",
+        "name",
+        "edit_id",
+        "environment_id",
+        "point_count"
+      ],
+      "group": "Scenario debug",
+      "state": "Dedicated debug connection",
+      "side_effect": "Debug workspace only."
+    },
+    {
       "command": "debug_trace_location",
       "stability": "optional",
       "summary": "記録された実行位置を現在の定義と照合し、CWXPathを取得します。",

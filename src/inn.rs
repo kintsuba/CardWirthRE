@@ -921,7 +921,7 @@ impl InnState {
             }));
     }
 
-    fn has_party(&self) -> bool {
+    pub(crate) fn has_party(&self) -> bool {
         self.party
             .members
             .as_ref()
@@ -1242,6 +1242,11 @@ impl Inn {
             return Err("no saved adventure".into());
         }
         self.save(&self.baseline)
+    }
+
+    pub(crate) fn debug_baseline(&self, checkpoint: Option<&Value>) -> Result<Vec<u8>, String> {
+        if !self.exists() { return Err("debug checkpoint requires existing inn".into()); }
+        Self::encode(&self.baseline, checkpoint)
     }
 
     pub(crate) fn save_checkpoint(&mut self, checkpoint: serde_json::Value) -> Result<(), String> {

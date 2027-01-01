@@ -4,7 +4,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -735,7 +734,7 @@ pub(crate) fn validate_import_area(
 }
 
 pub(crate) fn random_below(limit: u32) -> u32 {
-    (RandomState::new().hash_one(0u8) % u64::from(limit)) as u32
+    (crate::debug_rng::Dice::new().hash_one(0u8) % u64::from(limit)) as u32
 }
 
 pub(crate) fn random_slot(candidates: &[u8]) -> Option<u8> {

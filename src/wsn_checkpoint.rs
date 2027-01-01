@@ -129,15 +129,16 @@ pub(crate) fn can_save(session: &AreaSession) -> bool {
 }
 
 pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
+    let data = data(session)?;
+    session.inn.as_mut().ok_or("saving an adventure requires inn_path")?.save_checkpoint(data)
+}
+
+pub(crate) fn data(session: &AreaSession) -> Result<Value, String> {
     if !can_save(session) {
         return Err(if session.battle.is_some() {
             "this adventure can only be saved in an idle area or a supported interaction, not during this battle"
         } else { "the adventure cannot be suspended safely in this state" }.into());
     }
-    let inn = session
-        .inn
-        .as_mut()
-        .ok_or("saving an adventure requires inn_path")?;
     let paused_runtime = session.battle.as_ref().map(|battle| battle.area_snapshot());
     let (scene, inn_state, status, selection) = paused_runtime
         .as_ref()
@@ -255,7 +256,7 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
         selected_card: scene.wsn_selected_card.clone(),
         captures,
     };
-    inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
+    serde_json::to_value(checkpoint).map_err(|error| error.to_string())
 }
 
 fn validate_version(value: &Value) -> Result<(), String> {
@@ -397,7 +398,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool, checkpoint_playback
     // Keep REIWA's extended mid-interaction checkpoints exact; apply the
     // deliberate legacy marker only when returning to an idle area.
     let mut legacy_redraw = false;
-    if format == Format::Classic && saved.conversation.is_none() && saved.battle.is_none() {
+    if crate::debug_rng::get().is_none() && format == Format::Classic && saved.conversation.is_none() && saved.battle.is_none() {
         if let Ok(defaults) = &summary.flags {
             legacy_redraw |= crate::scenario::reset_marked_resume_values(
                 &mut saved.flags,

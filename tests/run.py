@@ -18,6 +18,7 @@ SUITES = (
     "protocol_contract",
     "debug_trace",
     "debug_trace_decisions",
+    "debug_checkpoints",
     "dialogue",
     "companion_recruitment",
     "engine_detection",

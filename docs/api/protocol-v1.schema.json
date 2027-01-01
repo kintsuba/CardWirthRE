@@ -393,6 +393,123 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_debug_checkpoint": {
+      "type": "object",
+      "description": "List, capture, restore, restart or delete a debug checkpoint.",
+      "required": [
+        "version",
+        "command",
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_checkpoint"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "checkpoint_id": {
+          "type": "string"
+        },
+        "debug_action": {
+          "type": "string"
+        },
+        "debug_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "value": {},
+        "variable_kind": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_checkpoint": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_debug_environment": {
+      "type": "object",
+      "description": "Create, list or open an isolated debug environment.",
+      "required": [
+        "version",
+        "command",
+        "debug_action"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_environment"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "debug_action": {
+          "type": "string"
+        },
+        "edit_id": {
+          "type": "string"
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "point_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "source_path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_environment": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request_debug_trace_location": {
       "type": "object",
       "description": "記録された実行位置を現在の定義と照合し、CWXPathを取得します。",
@@ -5680,6 +5797,12 @@
         },
         {
           "$ref": "#/$defs/request_close_camp"
+        },
+        {
+          "$ref": "#/$defs/request_debug_checkpoint"
+        },
+        {
+          "$ref": "#/$defs/request_debug_environment"
         },
         {
           "$ref": "#/$defs/request_debug_trace_location"

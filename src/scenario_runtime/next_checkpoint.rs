@@ -1055,6 +1055,16 @@ impl Session {
     }
 
     pub(crate) fn save_adventure(&mut self) -> Result<(), String> {
+        let data = self.debug_checkpoint_data()?;
+        self.inn.as_mut().ok_or("saving an adventure requires inn_path")?.save_checkpoint(data)
+    }
+
+    pub(crate) fn debug_inn_bytes(&self) -> Result<Vec<u8>, String> {
+        let data = self.debug_checkpoint_data()?;
+        self.inn.as_ref().ok_or("debug checkpoint requires existing inn")?.debug_baseline(Some(&data))
+    }
+
+    pub(crate) fn debug_checkpoint_data(&self) -> Result<Value, String> {
         let state = &self.state;
         if state.restrictions.save() {
             return Err("the scenario has disabled saving and suspending".into());
@@ -1073,10 +1083,6 @@ impl Session {
         if self.next_source != Some(source) {
             return Err("NEXT scenario records have changed since the adventure started".into());
         }
-        let inn = self
-            .inn
-            .as_mut()
-            .ok_or("saving an adventure requires inn_path")?;
         let captures = state.captures.checkpoint(&state.summary)?;
         let checkpoint = Checkpoint {
             version: if self.pending.as_ref().is_some_and(|pending| matches!(pending.input, PendingInput::Capture(..))) || captures.as_ref().is_some_and(crate::jpdc::SavedCaptures::has_cell_occurrences) {
@@ -1168,7 +1174,7 @@ impl Session {
             selected_card: state.wsn_selected_card.clone(),
             captures,
         };
-        inn.save_checkpoint(serde_json::to_value(checkpoint).map_err(|error| error.to_string())?)
+        serde_json::to_value(checkpoint).map_err(|error| error.to_string())
     }
 }
 
@@ -1350,7 +1356,7 @@ pub(crate) fn resume_next(
     // Only the idle-area resume corresponds to the legacy suspend semantics.
     // NEXT already evaluates saved background flags dynamically, so restoring
     // their initial values also rebuilds the visible menu/background on advance.
-    if checkpoint.pending.is_none() && state.battle.is_none() && checkpoint.activation.is_none() {
+    if crate::debug_rng::get().is_none() && checkpoint.pending.is_none() && state.battle.is_none() && checkpoint.activation.is_none() {
         if let (Some(saved), Ok(defaults)) = (&mut checkpoint.variables, &summary.next_variables) {
             crate::scenario::reset_marked_resume_values(
                 &mut saved.flags,

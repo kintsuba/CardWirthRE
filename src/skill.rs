@@ -1,4 +1,3 @@
-use std::hash::{BuildHasher, RandomState};
 
 use serde_json::{json, Value};
 
@@ -300,12 +299,12 @@ impl MemberStatus {
     }
 
     pub(crate) fn damage(&mut self, amount: u32) {
-        self.lose_hp(roll_amount(amount, self.hp, &RandomState::new()));
+        self.lose_hp(roll_amount(amount, self.hp, &crate::debug_rng::Dice::new()));
     }
 
     pub(crate) fn damage_with_defense(&mut self, base: u32, defense: f64, resisted: bool) -> u32 {
         let cap = self.hp.saturating_mul(100);
-        let rolled = roll_amount(base, cap, &RandomState::new());
+        let rolled = roll_amount(base, cap, &crate::debug_rng::Dice::new());
         self.damage_fixed_with_defense(rolled, defense, resisted)
     }
 
@@ -411,7 +410,7 @@ impl MemberStatus {
         if self.hp == 0 || (self.poison == 0 && !(1..=20).contains(&self.paralysis)) {
             return;
         }
-        let dice = RandomState::new();
+        let dice = crate::debug_rng::Dice::new();
         let roll_2d6 = |index: u8| {
             2 + (dice.hash_one(index * 2) % 6 + dice.hash_one(index * 2 + 1) % 6) as u32
         };
@@ -435,7 +434,7 @@ impl MemberStatus {
     }
 
     pub(crate) fn heal(&mut self, amount: u32) -> u32 {
-        let healed = roll_amount(amount, self.max_hp - self.hp, &RandomState::new());
+        let healed = roll_amount(amount, self.max_hp - self.hp, &crate::debug_rng::Dice::new());
         self.hp += healed;
         healed
     }
@@ -698,7 +697,7 @@ pub(crate) fn half_aptitude(value: i32) -> i32 {
     (value + if value < 0 { 2 } else { 1 }).div_euclid(2)
 }
 
-fn roll_amount(base: u32, cap: u32, dice: &RandomState) -> u32 {
+fn roll_amount(base: u32, cap: u32, dice: &crate::debug_rng::Dice) -> u32 {
     // Normal magnitude rolls one d10 per five points, then a die for the remainder.
     let mut total = 0;
     for roll in 0..(base / 5) {
