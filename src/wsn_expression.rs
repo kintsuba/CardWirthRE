@@ -289,7 +289,13 @@ impl AssignmentTables<'_> {
                 }
             }
         }
+        let observed=if scope=="scenario" && crate::debug_step::watches("variable") {
+            if let AssignmentValue::Variant(next)=&value{
+                self.variants.get(name).filter(|before|*before!=next && matches!(before,Value::Number(_)|Value::Boolean(_)|Value::Text(_)) && matches!(next,Value::Number(_)|Value::Boolean(_)|Value::Text(_))).map(|before|serde_json::json!({"kind":"variable","variable_kind":"variant","scope":scope,"name":name,"before":before,"after":next}))
+            }else{None}
+        }else{None};
         self.write(name,value);
+        if let Some(v)=observed{crate::debug_step::observe(v);}
     }
     pub(crate) fn write(&mut self, name: &str, value: AssignmentValue) {
         match value {

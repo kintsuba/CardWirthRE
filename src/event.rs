@@ -20,6 +20,7 @@ pub struct Conversation {
     current: Option<usize>,
     returns: Vec<EventReturn>,
     jump_depth: usize,
+    debug_frame: u64,
     message_actions: usize,
     message_last_wait_actions: usize,
     selected: Option<scenario_runtime::Selected>,
@@ -59,6 +60,7 @@ struct EventReturn {
     tree: Arc<EventTree>,
     next: usize,
     depth: usize,
+    debug_frame: u64,
 }
 
 struct EventTree {
@@ -382,7 +384,7 @@ impl ConversationPause {
                 if next >= tree.nodes.len() || depth >= self.jump_depth {
                     return Err("invalid conversation return in checkpoint".into());
                 }
-                Ok(EventReturn { tree, next, depth })
+                Ok(EventReturn { tree, next, depth, debug_frame: crate::debug_step::frame_id() })
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut conversation = conversation_from_tree(tree);
@@ -1997,6 +1999,7 @@ impl Conversation {
                 };
                 self.tree = return_to.tree;
                 self.jump_depth = return_to.depth;
+                self.debug_frame = return_to.debug_frame;
                 next = Some(return_to.next);
                 continue;
             };
@@ -2097,9 +2100,14 @@ impl Conversation {
                 let selected=crate::debug_trace::selected(self.selected,&inn_state.party);
                 crate::debug_trace::observe_selection(selected.clone());
                 let branch = command.starts_with("Branch") || command.starts_with("Compare") || command.starts_with("WsnCompare") || command.starts_with("Select");
-                let seq = crate::debug_trace::node(self.returns.len(), command,
-                    serde_json::json!({"format":if wsn {"WSN"} else {"Classic"},
-                        "area_id":scene.area_id,"source":tree.source,"event_index":tree.event_index,"node_index":id,"path":trace_classic_path(&tree,id),"editor_path":trace_classic_editor_path(&tree,id)}));
+                let location=serde_json::json!({"format":if wsn {"WSN"} else {"Classic"},
+                        "area_id":scene.area_id,"source":tree.source,"event_index":tree.event_index,"node_index":id,"path":trace_classic_path(&tree,id),"editor_path":trace_classic_editor_path(&tree,id)});
+                if crate::debug_step::enabled() {
+                    let mut frames=self.returns.iter().map(|r|(r.debug_frame,serde_json::json!({"source":r.tree.source,"event_index":r.tree.event_index,"return_node":r.next,"path":trace_classic_path(&r.tree,r.next)}))).collect::<Vec<_>>();
+                    frames.push((self.debug_frame,location.clone()));
+                    crate::debug_step::boundary(command,location.clone(),frames)?;
+                }
+                let seq = crate::debug_trace::node(self.returns.len(), command,location);
                 let names = match &node.kind {
                     Kind::ChangeFlag(name, _) | Kind::SubstituteFlag(_, name) | Kind::WsnSubstituteFlag(_, name) => vec![("flag", name.as_str())],
                     Kind::ChangeStep(name, _) | Kind::SubstituteStep(_, name) | Kind::WsnSubstituteStep(_, name) => vec![("step", name.as_str())],
@@ -2114,8 +2122,10 @@ impl Conversation {
                 }).collect::<Vec<_>>();
                 Some((seq, selected, values, branch))
             } else { None };
+            let debug_cards=(crate::debug_step::watches("card_gain")&&matches!(&node.kind,Kind::GetItem{..}|Kind::SkillCard{operation:scenario_runtime::CardOperation::Grant,..}|Kind::BeastCard{operation:scenario_runtime::CardOperation::Grant,..})).then(||crate::debug_step::cards(&inn_state.party));
             macro_rules! trace_finish {
                 ($branch:expr) => {
+                    if let Some(cards)=debug_cards.as_ref(){crate::debug_step::card_changes(cards,&inn_state.party);}
                     if let Some((seq,before,values,is_branch)) = trace.as_ref() {
                         crate::debug_trace::selection(*seq,before.clone(),crate::debug_trace::selected(self.selected,&inn_state.party));
                         for (k,n,old) in values {
@@ -3083,7 +3093,9 @@ impl Conversation {
                 tree: self.tree.clone(),
                 next,
                 depth: self.jump_depth,
+                debug_frame: self.debug_frame,
             });
+            self.debug_frame=crate::debug_step::frame_id();
         }
         self.jump_depth += 1;
         Ok(())
@@ -3950,6 +3962,7 @@ fn conversation_from_tree(tree: Arc<EventTree>) -> Conversation {
         tree,
         returns: Vec::new(),
         jump_depth: 0,
+        debug_frame: crate::debug_step::frame_id(),
         message_actions: 0,
         message_last_wait_actions: 0,
         selected: None,

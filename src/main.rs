@@ -2,6 +2,7 @@ mod debug_location;
 mod debug_trace;
 mod debug_checkpoints;
 mod debug_rng;
+mod debug_step;
 mod protocol;
 mod card_layout;
 mod cards;
@@ -40,7 +41,7 @@ use scenario::Format;
 use serde_json::{json, Value};
 use skill::PocketAction;
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 fn scan(directory: Option<&Path>, mut summaries: Vec<PathBuf>, inn: Option<&inn::InnState>) -> Result<Value, String> {
@@ -2642,12 +2643,15 @@ fn main() -> io::Result<()> {
 }
 
 fn run_protocol() -> io::Result<()> {
-    let mut output = io::stdout().lock();
     let mut session = None;
     let mut archive_audio = material::ArchiveAudioCache::default();
     let mut debug_environment = None;
-    for line in io::stdin().lock().lines() {
-        let result = serde_json::from_str::<Value>(&line?)
+    loop {
+        // Do not keep the stdin lock across an interpreter call: the opt-in
+        // cooperative debugger may read a continuation at a safe boundary.
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line)? == 0 { break; }
+        let result = serde_json::from_str::<Value>(&line)
             .map_err(|e| e.to_string())
             .and_then(|req| {
                 NUMERIC_DISPLAY.set(match req["numeric_display"].as_str() {
@@ -2725,6 +2729,7 @@ fn run_protocol() -> io::Result<()> {
                 failure
             }
         };
+        let mut output = io::stdout().lock();
         writeln!(output, "{reply}")?;
         output.flush()?;
     }

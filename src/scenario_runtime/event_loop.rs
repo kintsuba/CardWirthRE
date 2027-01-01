@@ -46,6 +46,7 @@ pub(super) struct Frame {
     pub(super) roots: Roots,
     pub(super) next: Option<Continuation>,
     pub(super) depth: usize,
+    pub(super) debug_id: u64,
     pub(super) package_path: Option<Rc<Path>>,
     pub(super) scenario_ignition: bool,
     pub(super) checkpoint_source: Option<next_checkpoint::FrameSource>,
@@ -72,6 +73,7 @@ impl Frame {
             next: roots.first().cloned().map(Continuation::Node),
             roots,
             depth: 0,
+            debug_id: crate::debug_step::frame_id(),
             package_path: None,
             scenario_ignition: false,
             checkpoint_source: None,
@@ -438,7 +440,13 @@ impl EventState {
                 let selected=crate::debug_trace::selected(self.selected,&self.inn_state.party);
                 crate::debug_trace::observe_selection(selected.clone());
                 let card = self.card_activation.as_ref().and_then(|c|c.in_use_card.as_ref()).map(|c|c.name.as_str());
-                let seq = crate::debug_trace::node(frame.depth,command,serde_json::json!({"format":if wsn {"WSN"} else if is_next {"NEXT"} else {"Classic"},"area_id":area.id,"source":source,"path":path,"active_card_name":card}));
+                let location=serde_json::json!({"format":if wsn {"WSN"} else if is_next {"NEXT"} else {"Classic"},"area_id":area.id,"source":source,"path":path,"active_card_name":card});
+                if crate::debug_step::enabled() {
+                    let mut stack=callers.iter().map(|f|(f.debug_id,json!({"source":next_checkpoint::FrameSource::trace_source(area,self,f),"return_path":match &f.next {Some(Continuation::Node(n)|Continuation::Children(n))=>trace_path(&f.roots,n),_=>None}}))).collect::<Vec<_>>();
+                    stack.push((frame.debug_id,location.clone()));
+                    crate::debug_step::boundary(command,location.clone(),stack)?;
+                }
+                let seq = crate::debug_trace::node(frame.depth,command,location);
                 let names = match &node.action {
                     Action::ChangeClassicFlag(n,_) | Action::SetFlag(n,_) | Action::ToggleFlag(n) | Action::WsnSubstituteFlag(_,n) | Action::SubstituteFlag{destination:n,..} => vec![("flag",n.clone())],
                     Action::ChangeClassicStep(n,_) | Action::SetStep(n,_) | Action::StepUp(n) | Action::StepDown(n) | Action::WsnSubstituteStep(_,n) | Action::SubstituteClassicStep(_,n) | Action::SubstituteStep{destination:n,..} => vec![("step",n.clone())],
@@ -450,8 +458,10 @@ impl EventState {
                 }).collect::<Vec<_>>();
                 Some((seq,selected,values,node.clone(),frame.depth))
             } else { None };
+            let debug_cards=(crate::debug_step::watches("card_gain")&&matches!(&node.action,Action::GiveItem{..}|Action::GiveClassicItem{..}|Action::GiveSkill{..}|Action::BeastCard{operation:CardOperation::Grant,..})).then(||crate::debug_step::cards(&self.inn_state.party));
             macro_rules! trace_finish {
-                () => { if let Some((seq,before,values,_,_))=trace.as_ref() {
+                () => { if let Some(cards)=debug_cards.as_ref(){crate::debug_step::card_changes(cards,&self.inn_state.party);}
+                    if let Some((seq,before,values,_,_))=trace.as_ref() {
                     crate::debug_trace::selection(*seq,before.clone(),crate::debug_trace::selected(self.selected,&self.inn_state.party));
                     for (k,n,scope,old) in values {
                         let (_,v)=self.trace_variable(k,n);
@@ -1387,6 +1397,7 @@ impl EventState {
                     let target_frame = Frame {
                         next: Some(Continuation::Node(start)),
                         depth: frame.depth + usize::from(returns),
+                        debug_id: if returns {crate::debug_step::frame_id()} else {frame.debug_id},
                         ..frame.clone()
                     };
                     if returns {
@@ -1415,6 +1426,7 @@ impl EventState {
                         let returns = (*call || has_caller) && !node.children.is_empty();
                         let target_frame = Frame {
                             depth: frame.depth + usize::from(returns),
+                            debug_id: if returns {crate::debug_step::frame_id()} else {frame.debug_id},
                             scenario_ignition: wsn || frame.scenario_ignition,
                             checkpoint_source: Some(source),
                             ..Frame::entry(roots)
@@ -1440,6 +1452,7 @@ impl EventState {
                     };
                     let target_frame = Frame {
                         depth: frame.depth + usize::from(*call),
+                        debug_id: if *call {crate::debug_step::frame_id()} else {frame.debug_id},
                         package_path,
                         checkpoint_source: Some(source),
                         ..Frame::entry(roots)

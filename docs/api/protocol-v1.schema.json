@@ -510,6 +510,72 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_debug_step": {
+      "type": "object",
+      "description": "Configure scenario stepping, inspect a paused event, or continue a one-use token.",
+      "required": [
+        "version",
+        "command",
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_step"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "conditions": {
+          "type": "array"
+        },
+        "continuation_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "debug_action": {
+          "type": "string"
+        },
+        "debug_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "pause": {
+          "type": "boolean"
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_step": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request_debug_trace_location": {
       "type": "object",
       "description": "記録された実行位置を現在の定義と照合し、CWXPathを取得します。",
@@ -5803,6 +5869,9 @@
         },
         {
           "$ref": "#/$defs/request_debug_environment"
+        },
+        {
+          "$ref": "#/$defs/request_debug_step"
         },
         {
           "$ref": "#/$defs/request_debug_trace_location"

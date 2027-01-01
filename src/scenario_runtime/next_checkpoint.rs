@@ -784,6 +784,7 @@ impl SavedPending {
                 roots,
                 next,
                 depth: frame.depth,
+                debug_id: crate::debug_step::frame_id(),
                 package_path,
                 scenario_ignition: frame.scenario_ignition,
                 checkpoint_source: Some(frame.source),

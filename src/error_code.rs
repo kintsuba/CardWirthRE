@@ -9,6 +9,10 @@ pub(crate) fn attach(response: &mut Value, message: &str) {
 }
 
 fn classify(message: &str) -> (&'static str, Value) {
+    if let Some(reason)=message.strip_prefix("debug step: ") {
+        let code=match reason {"stale generation"=>"debug_checkpoint.stale_generation","stale continuation"=>"debug_step.stale_continuation",_=>"debug_step.rejected"};
+        return (code,json!({"reason":reason}));
+    }
     if let Some(reason)=message.strip_prefix("debug checkpoint: ") {
         let code=match reason {
             "stale generation"=>"debug_checkpoint.stale_generation",

@@ -133,11 +133,13 @@ pub(crate) fn set(req: &Value, active: bool) -> Result<Value, String> {
 pub(crate) fn source_digest(path:&std::path::Path,key:&str,hash:[u8;32]) {
     STORE.with_borrow_mut(|s| if let Some(editor)=s.trace.as_mut().filter(|t|t.pending.is_some()).and_then(|t|t.editor.as_mut()) {
         editor.loaded_digest(path,key,hash);
+        if editor.invalid(){crate::debug_step::source_changed();}
     });
 }
 pub(crate) fn source_loaded(path:&std::path::Path,key:&str,bytes:&[u8]) {
     STORE.with_borrow_mut(|s| if let Some(editor)=s.trace.as_mut().filter(|t|t.pending.is_some()).and_then(|t|t.editor.as_mut()) {
         editor.loaded(path,key,bytes);
+        if editor.invalid(){crate::debug_step::source_changed();}
     });
 }
 pub(crate) fn location(req:&Value)->Result<Value,String> {
@@ -194,12 +196,13 @@ pub(crate) fn read(req: &Value) -> Result<Value, String> {
         if after > t.seq {
             return Err("invalid debug trace cursor".into());
         }
+        let committed=t.log.rows.back().and_then(|r|r.0["seq"].as_u64()).unwrap_or(0);
         let oldest = t
             .log
             .rows
             .front()
             .and_then(|r| r.0["seq"].as_u64())
-            .unwrap_or(t.seq + 1);
+            .unwrap_or(committed + 1);
         let entries: Vec<_> = t
             .log
             .rows
@@ -210,7 +213,7 @@ pub(crate) fn read(req: &Value) -> Result<Value, String> {
             .collect();
         // Legacy readers omit check-only rows. Advance past hidden trailing
         // rows as well, so an all-hidden page cannot stall pagination.
-        let cursor = if entries.len()<limit as usize {t.seq} else {
+        let cursor = if entries.len()<limit as usize {if t.pending.is_some(){committed}else{t.seq}} else {
             entries.last().and_then(|r|r["seq"].as_u64()).unwrap_or(after)
         };
         let entries: Vec<_> = entries.into_iter().map(|row| {
@@ -220,11 +223,11 @@ pub(crate) fn read(req: &Value) -> Result<Value, String> {
             }
             row
         }).collect();
-        Ok(
-            json!({"enabled":true,"generation":t.generation,"oldest":oldest,"latest":t.seq,
+        let mut result=json!({"enabled":true,"generation":t.generation,"oldest":oldest,"latest":if t.pending.is_some(){committed}else{t.seq},
             "gap":(after.saturating_add(1)<oldest).then(||json!([after+1,oldest-1])),
-            "entries":entries,"cursor":cursor,"has_more":cursor<t.seq}),
-        )
+            "entries":entries,"cursor":cursor,"has_more":cursor<committed});
+        if req["include_pending"]==true {result["pending_entries"]=json!(t.pending.as_ref().map(|p|p.rows.iter().rev().take(limit as usize).rev().map(|(r,_)|r.clone()).collect::<Vec<_>>()));}
+        Ok(result)
     })
 }
 fn add(t: &mut Trace, mut row: Value) -> u64 {
@@ -419,6 +422,7 @@ pub(crate) fn observe_selection(value: Value) {
     STORE.with_borrow_mut(|s| if let Some(t)=s.trace.as_mut().filter(|t|t.pending.is_some()) {
         if let Some(before)=t.last_selection.replace(value.clone()) {
             if !identity_equal(&before,&value) {
+                crate::debug_step::observe(json!({"kind":"selection","before":before,"after":value}));
                 add(t,json!({"kind":"selection","before":before,"after":value,"source":"between_contents","location":null}));
             }
         }
@@ -426,6 +430,7 @@ pub(crate) fn observe_selection(value: Value) {
 }
 pub(crate) fn selection(node: u64, before: Value, after: Value) {
     if !identity_equal(&before, &after) {
+        crate::debug_step::observe(json!({"kind":"selection","before":before,"after":after}));
         row(
             node,
             json!({"kind":"selection","before":before,"after":after}),
@@ -446,6 +451,7 @@ pub(crate) fn variable(
     after: Value,
 ) {
     if before != after {
+        crate::debug_step::observe(json!({"kind":"variable","variable_kind":kind,"scope":scope,"name":name,"before":before,"after":after}));
         row(
             node,
             json!({"kind":"variable","variable_kind":kind,"name":name,"scope":scope,"before":before,"after":after}),

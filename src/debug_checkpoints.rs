@@ -129,7 +129,7 @@ fn decode<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, String> {
 fn digest(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
 }
-fn fingerprint(req: &Value) -> Result<String, String> {
+pub(crate) fn fingerprint(req: &Value) -> Result<String, String> {
     let original = PathBuf::from(req["path"].as_str().ok_or_else(|| err("missing source"))?);
     let original = original.canonicalize().map_err(io)?;
     let is_summary = original
@@ -754,8 +754,14 @@ impl DebugEnvironment {
         let mut candidate = None;
         // Candidate audio/material resources are isolated until the response is valid.
         let mut candidate_audio = ArchiveAudioCache::default();
-        let loaded = crate::handle(request, &mut candidate, &mut candidate_audio).and_then(|r| {
-            if fingerprint(&run.request)? == run.fingerprint {
+        if restore.is_none() {
+            crate::debug_step::begin(self.describe(),run.request.clone(),run.fingerprint.clone());
+        }
+        let mut handled=crate::handle(request, &mut candidate, &mut candidate_audio);
+        let changed_while_stepping=restore.is_none() && crate::debug_step::is_tainted();
+        if restore.is_none(){crate::debug_step::end(&mut handled);}
+        let loaded = handled.and_then(|r| {
+            if !changed_while_stepping && fingerprint(&run.request)? == run.fingerprint {
                 Ok(r)
             } else {
                 Err(err("source changed"))
@@ -796,6 +802,7 @@ impl DebugEnvironment {
                 self.generation = self.generation.wrapping_add(1);
                 self.view = r.clone();
                 self.source_tainted = false;
+                if restore.is_some(){crate::debug_step::reset_trial();}
                 self.source_warning_reported = false;
                 self.last_auto = None;
                 self.intervened = restore.is_some_and(|p| p.intervened);
@@ -1047,7 +1054,7 @@ pub(crate) fn dispatch(
         })());
     }
     let Some(e) = env.as_mut() else {
-        return (cmd == "debug_checkpoint").then(|| Err(err("no debug environment")));
+        return matches!(cmd,"debug_checkpoint"|"debug_step").then(|| Err(err("no debug environment")));
     };
     if cmd == "hello" {
         return None;
@@ -1056,6 +1063,14 @@ pub(crate) fn dispatch(
         e.verify(&req)?;
         if req.get("inn_path").is_some() || req.get("edit_id").is_some() {
             return Err(err("arbitrary inn path rejected"));
+        }
+        if cmd == "debug_step" {
+            let result=crate::debug_step::command(&req);
+            if result.is_ok() && crate::debug_step::enabled(){crate::debug_trace::enable();}
+            return result;
+        }
+        if cmd == "debug_trace_set" && req["enabled"]==false && crate::debug_step::enabled(){
+            return Err(err("stepping requires trace"));
         }
         if cmd == "debug_checkpoint" {
             // Also latch changes discovered by an explicit list/save/restore
@@ -1091,6 +1106,7 @@ pub(crate) fn dispatch(
                         .request
                         .clone();
                     request.as_object_mut().unwrap().remove("scenario_version");
+                    crate::debug_step::reset_trial();
                     let mut r = e.start(request, session, audio)?;
                     e.auto(session, &mut r);
                     Ok(r)
@@ -1205,7 +1221,13 @@ pub(crate) fn dispatch(
         if reads_source {
             e.check_source();
         }
-        let result = crate::handle(req.clone(), session, audio);
+        if let Some(run)=&e.meta.run {
+            crate::debug_step::begin(e.describe(),run.request.clone(),run.fingerprint.clone());
+            if e.source_tainted { crate::debug_step::source_changed(); }
+        }
+        let mut result = crate::handle(req.clone(), session, audio);
+        if crate::debug_step::is_tainted(){e.source_tainted=true;}
+        crate::debug_step::end(&mut result);
         if reads_source {
             e.check_source();
         }

@@ -168,6 +168,7 @@ impl Origin {
         }
         self.known.insert(key.to_owned());
     }
+    pub(crate) fn invalid(&self) -> bool { self.invalid }
     pub(crate) fn unchanged(&self) -> bool {
         !self.invalid
             && self.known.contains("summary")

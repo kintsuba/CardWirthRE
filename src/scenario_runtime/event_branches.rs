@@ -52,9 +52,13 @@ pub(super) fn keycode_event(
         }
         matched
     });
-    if recording {
+    if recording || crate::debug_step::watches("keycode") {
+        let target=context();
+        if let Some((index,event))=result.as_ref(){
+            crate::debug_step::observe(json!({"kind":"keycode","target":target,"index":index,"keycodes":keycodes,"conditions":event.keycodes,"all":event.all,"outcome":outcome}));
+        }
         let evaluated=result.as_ref().map_or(events.len(),|(i,_)|i+1);
-        crate::debug_trace::detail(json!({"kind":"keycode_ignition","target":context(),"outcome":outcome,
+        crate::debug_trace::detail(json!({"kind":"keycode_ignition","target":target,"outcome":outcome,
             "keycodes":keycodes.iter().take(8).map(|k|crate::debug_trace::short(k)).collect::<Vec<_>>(),
             "keycodes_truncated":keycodes.len()>8,"candidate_count":events.len(),"evaluated":evaluated,
             "unevaluated":events.len()-evaluated,"candidates":candidates,
