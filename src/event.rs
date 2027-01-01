@@ -2122,9 +2122,10 @@ impl Conversation {
                 }).collect::<Vec<_>>();
                 Some((seq, selected, values, branch))
             } else { None };
+            inn_state.diagnostic_observe("before_content",None);
             let debug_cards=(crate::debug_step::watches("card_gain")&&matches!(&node.kind,Kind::GetItem{..}|Kind::SkillCard{operation:scenario_runtime::CardOperation::Grant,..}|Kind::BeastCard{operation:scenario_runtime::CardOperation::Grant,..})).then(||crate::debug_step::cards(&inn_state.party));
             macro_rules! trace_finish {
-                ($branch:expr) => {
+                ($branch:expr) => { inn_state.diagnostic_observe("content",trace.as_ref().map(|v|v.0));
                     if let Some(cards)=debug_cards.as_ref(){crate::debug_step::card_changes(cards,&inn_state.party);}
                     if let Some((seq,before,values,is_branch)) = trace.as_ref() {
                         crate::debug_trace::selection(*seq,before.clone(),crate::debug_trace::selected(self.selected,&inn_state.party));

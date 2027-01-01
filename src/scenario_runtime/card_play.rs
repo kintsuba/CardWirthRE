@@ -1037,6 +1037,7 @@ impl EventState {
             || (card.level > 0
                 && dice != 12
                 && (dice as i32) < card.level - i32::from(status.level) - 1);
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("card_activation",json!({"actor":crate::debug_trace::target_id(Some(actor)),"card":card.name,"targets":targets.iter().map(|t|crate::debug_trace::target_id(Some(*t))).collect::<Vec<_>>(),"roll":dice,"misfire":misfire,"card_level":card.level,"actor_level":status.level}));}
         if let Some(sound) = &card.effect.sound {
             self.play_effect_sound(sound);
         }
@@ -1417,6 +1418,7 @@ impl EventState {
                 } else {
                     None
                 };
+                if died&&crate::debug_diagnostics::active(){crate::debug_diagnostics::record("death_event",json!({"actor":crate::debug_trace::target_id(Some(target)),"adopted":death_event.is_some(),"suppressed":suppress_death}));}
                 if let Some(roots) = death_event {
                     self.card_activation = Some(card);
                     return Ok(Some(roots));
@@ -1632,6 +1634,7 @@ impl EventState {
             card.log["target"] = card.outcomes[0]["target"].clone();
         }
         card.log["targets"] = json!(card.outcomes);
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("action_result",card.log.clone());}
         if let Some((key, slot, index)) = card.field {
             card.log["member_slot"] = json!(slot);
             card.log[if key == "item_used" {

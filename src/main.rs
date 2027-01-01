@@ -3,6 +3,7 @@ mod debug_trace;
 mod debug_checkpoints;
 mod debug_rng;
 mod debug_step;
+mod debug_diagnostics;
 mod protocol;
 mod card_layout;
 mod cards;

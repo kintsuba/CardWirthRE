@@ -20,6 +20,7 @@ SUITES = (
     "debug_trace_decisions",
     "debug_checkpoints",
     "debug_stepping",
+    "debug_diagnostics",
     "dialogue",
     "companion_recruitment",
     "engine_detection",

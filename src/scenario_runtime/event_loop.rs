@@ -458,9 +458,10 @@ impl EventState {
                 }).collect::<Vec<_>>();
                 Some((seq,selected,values,node.clone(),frame.depth))
             } else { None };
+            self.inn_state.diagnostic_observe("before_content",None);
             let debug_cards=(crate::debug_step::watches("card_gain")&&matches!(&node.action,Action::GiveItem{..}|Action::GiveClassicItem{..}|Action::GiveSkill{..}|Action::BeastCard{operation:CardOperation::Grant,..})).then(||crate::debug_step::cards(&self.inn_state.party));
             macro_rules! trace_finish {
-                () => { if let Some(cards)=debug_cards.as_ref(){crate::debug_step::card_changes(cards,&self.inn_state.party);}
+                () => { self.inn_state.diagnostic_observe("content",trace.as_ref().map(|v|v.0)); if let Some(cards)=debug_cards.as_ref(){crate::debug_step::card_changes(cards,&self.inn_state.party);}
                     if let Some((seq,before,values,_,_))=trace.as_ref() {
                     crate::debug_trace::selection(*seq,before.clone(),crate::debug_trace::selected(self.selected,&self.inn_state.party));
                     for (k,n,scope,old) in values {

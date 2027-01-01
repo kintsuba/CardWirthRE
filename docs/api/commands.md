@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 100 commands.
+プロトコル v1 / 102 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -1484,4 +1484,36 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 
 ```json
 {"version":1,"command":"use_skill","member_slot":0,"skill_index":0}
+```
+
+## debug_diagnostics
+
+Read isolated trial battle, reward and checkpoint diagnostics or a redacted report.
+- 区分: 試験的 / Scenario debug
+- 利用条件: Dedicated debug connection
+- データへの影響: Read only.
+- 必須: `debug_action`, `environment_id`, `debug_generation`
+- 任意（条件によって必要）: `after`, `limit`, `kind`, `battle_instance`, `round`, `actor`, `reward_offset`, `sections`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_diagnostics)
+
+```json
+{"version":1,"command":"debug_diagnostics","debug_action":"read","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42,"after":0,"limit":64}
+```
+
+```json
+{"version":1,"command":"debug_diagnostics","debug_action":"report","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42,"sections":["battle","reward","comparison","warning"]}
+```
+
+## debug_battle
+
+Inspect dealt cast hands and reserve one validated next action on the verification connection.
+- 区分: 試験的 / Scenario debug
+- 利用条件: Battle input boundary in dedicated debug connection
+- データへの影響: Set saves pre-intervention point and reserves one cast action.
+- 必須: `debug_action`, `environment_id`, `debug_generation`
+- 任意（条件によって必要）: `battle_instance`, `battle_id`, `round`, `actor`, `hand_index`, `card`, `target`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_battle)
+
+```json
+{"version":1,"command":"debug_battle","debug_action":"read","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42}
 ```

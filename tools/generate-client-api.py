@@ -28,7 +28,7 @@ def check_dispatch():
     edit = (ROOT / "src/inn/edit.rs").read_text(encoding="utf8").split("pub(crate) fn route")[0]
     found.update(re.findall(r'"(inn_edit_[a-z]+)"', edit))
     debug = (ROOT / "src/debug_checkpoints.rs").read_text(encoding="utf8")
-    found.update(re.findall(r'cmd\s*==\s*"(debug_(?:environment|checkpoint|step))"', debug))
+    found.update(re.findall(r'cmd\s*==\s*"(debug_(?:environment|checkpoint|step|diagnostics|battle))"', debug))
     declared = [r["command"] for r in ROWS]
     assert len(declared) == len(set(declared)) and set(declared) == found, (found-set(declared),set(declared)-found)
     assert all(r["stability"] in {"core","optional","experimental"} for r in ROWS)
@@ -75,7 +75,7 @@ OBJ = {"type":"object"}
 ARRAY = {"type":"array"}
 SLOT = {"type":"integer","minimum":1,"maximum":100}
 PROPS = {
-    "continuation_id":UINT,"mode":STR,"conditions":ARRAY,"pause":BOOL,"environment_id":STR,"checkpoint_id":STR,"point_count":UINT,"debug_action":STR,"debug_generation":UINT,"variable_kind":STR,"value":{},
+    "battle_id":UINT,"card":OBJ,"target":{},"battle_instance":UINT,"round":INT,"actor":OBJ,"reward_offset":UINT,"sections":ARRAY,"continuation_id":UINT,"mode":STR,"conditions":ARRAY,"pause":BOOL,"environment_id":STR,"checkpoint_id":STR,"point_count":UINT,"debug_action":STR,"debug_generation":UINT,"variable_kind":STR,"value":{},
     "details":BOOL,"seq":UINT,"detail":UINT,"candidate":UINT,
     **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id scenario_version priority_kind expected_account title".split()},
     **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor generation after limit member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money expected_amount shared_money".split()},

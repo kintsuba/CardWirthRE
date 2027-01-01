@@ -294,6 +294,7 @@ impl Session {
         inn.save(&wiped)
     }
 
+    pub(crate) fn diagnostic_observe(&self){self.state.inn_state.diagnostic_observe("operation",None);}
     pub(crate) fn debug_area_id(&self) -> u32 { self.area.id }
     pub(crate) fn uses_active_inn(&self, path: &Path) -> bool {
         !self.finished && self.inn.as_ref().is_some_and(|inn| inn.matches_path(path))

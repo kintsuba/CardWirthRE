@@ -309,6 +309,7 @@ pub(crate) fn node(depth: usize, command: &str, location: Value) -> u64 {
         let parent=if depth==0 {None} else {t.stack.get(depth-1).map(|v|v.1).filter(|seq|*seq!=0)};
         t.stack.truncate(depth+1);
         let seq=add(t,json!({"kind":"content","command":command,"location":location,"depth":depth,"parent":parent}));
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::event(t.generation,seq,command,t.last_location.clone());}
         // Mid-call recording has unknown ancestors, never unrelated ones.
         t.stack.resize(depth+1,(None,0));
         t.stack[depth]=(parent,seq);

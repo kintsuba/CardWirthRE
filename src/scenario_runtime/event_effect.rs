@@ -963,11 +963,12 @@ impl EventState {
             targets.pending.retain(|&pending| pending != target);
             ignition.phase = IgnitionPhase::NextTarget;
 
-            if self.update_effect_death(target, was_alive)? && !keys.iter().any(|key| key == "逃走")
-            {
-                if let Some(roots) = numeric_event(events, 1) {
-                    return Ok(Some(roots));
-                }
+            let died=self.update_effect_death(target,was_alive)?;
+            if died {
+                let suppressed=keys.iter().any(|key|key=="逃走");
+                let roots=if suppressed{None}else{numeric_event(events,1)};
+                if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("death_event",json!({"actor":crate::debug_trace::target_id(Some(target)),"adopted":roots.is_some(),"suppressed":suppressed}));}
+                if let Some(roots)=roots{return Ok(Some(roots));}
             }
             let suffix = if success { '○' } else { '×' };
             let outcome_keys: Vec<_> = keys.iter().map(|key| format!("{key}{suffix}")).collect();
@@ -1839,14 +1840,19 @@ impl EventState {
                 )
             }
         };
+        let diagnostic=crate::debug_diagnostics::active();
+        let diagnostic_before=diagnostic.then(||status.numeric_view());
+        let diagnostic_hp=status.hp();
+        if diagnostic {crate::debug_diagnostics::record("target_start",json!({"target":crate::debug_trace::target_id(Some(target)),"before_hp":diagnostic_hp,"status":diagnostic_before}));}
         if profile.blocks_effect(attribute, status) {
+            if diagnostic {crate::debug_diagnostics::record("target_effect",json!({"target":crate::debug_trace::target_id(Some(target)),"before_hp":diagnostic_hp,"after_hp":diagnostic_hp,"immune":true}));}
             // Preserve the same outward signal as the original avoidance branch.
             return Ok(TargetEffect::Ineffective {
                 plays_event_sound: !check.is_some_and(|check| !check.resistance),
             });
         }
         let resisted = match checked_effect(check, profile, status, &bonuses) {
-            EffectOutcome::Avoided => return Ok(TargetEffect::Avoided),
+            EffectOutcome::Avoided => {if diagnostic {crate::debug_diagnostics::record("target_effect",json!({"target":crate::debug_trace::target_id(Some(target)),"before_hp":diagnostic_hp,"after_hp":diagnostic_hp,"avoided":true}));}return Ok(TargetEffect::Avoided);},
             EffectOutcome::Resisted => true,
             EffectOutcome::Applied => false,
         };
@@ -1923,8 +1929,19 @@ impl EventState {
                     }
                 }
                 motion => {
+                    let calculation=diagnostic.then(||match &motion{
+                        CharacterMotion::Heal(v)=>json!({"motion":"heal","amount":v}),
+                        CharacterMotion::Damage(v)=>json!({"motion":"damage","amount":v}),
+                        CharacterMotion::Absorb(v)=>json!({"motion":"absorb","amount":v}),
+                        CharacterMotion::WsnResolvedLife{action,amount,ignore_defense}=>json!({"motion":"resolved_life","action":action,"amount":amount,"ignore_defense":ignore_defense}),
+                        CharacterMotion::FullHeal=>json!({"motion":"full_heal"}),
+                        CharacterMotion::FullDamage{absorb}=>json!({"motion":"full_damage","absorb":absorb}),
+                        _=>json!({"motion":"status"})
+                    });
+                    let motion_before=status.hp();
                     let (applied, drain) =
                         motion.apply_status(status, defense, resisted, compatibility);
+                    if let Some(calculation)=calculation{crate::debug_diagnostics::record("motion",json!({"target":crate::debug_trace::target_id(Some(target)),"before_hp":motion_before,"after_hp":status.hp(),"defense":defense,"resisted":resisted,"applied":applied,"calculation":calculation,"absorbed":drain}));}
                     changed |= applied;
                     absorbed = absorbed.saturating_add(drain);
                     if reboot && applied {
@@ -1940,6 +1957,7 @@ impl EventState {
         // Capture the value while we still hold the status. A vanishing
         // companion can leave the cast list during the following operation.
         let life_change = before.map(|hp| (hp, status.hp()));
+        if diagnostic {crate::debug_diagnostics::record("target_effect",json!({"target":crate::debug_trace::target_id(Some(target)),"before_hp":diagnostic_hp,"after_hp":status.hp(),"before_status":diagnostic_before,"after_status":status.numeric_view(),"resisted":resisted,"immune":blocked&&!eligible,"absorbed":absorbed,"changed":changed,"cancelled":cancelled,"vanished":vanished}));}
         if cancelled {
             self.battle_round.cancel_action(target);
         }

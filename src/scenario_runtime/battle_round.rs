@@ -363,6 +363,7 @@ pub(super) fn checked_effect(
     cards: &[[i32; 3]],
 ) -> EffectOutcome {
     let Some(check) = check else {
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("effect_check",json!({"reason":"no_check","allowed":true}));}
         return EffectOutcome::Applied;
     };
     let (can_defend, bonus, aptitude, defended) = if check.resistance {
@@ -389,20 +390,18 @@ pub(super) fn checked_effect(
         )
     };
     if !can_defend || check.success_rate >= 5 || bonus <= -10 {
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("effect_check",json!({"reason":if !can_defend{"cannot_defend"}else{"automatic_hit"},"allowed":true,"bonus":bonus,"success_rate":check.success_rate,"resistance":check.resistance}));}
         return EffectOutcome::Applied;
     }
     let level = check.level.clamp(-65536, 65536);
-    if check.success_rate <= -5
+    let defense_won=check.success_rate <= -5
         || bonus >= 10
         || wins_check(
             i32::from(status.level) + half_aptitude(aptitude + bonus),
             level + half_aptitude(check.aptitude) + check.success_rate,
-        )
-    {
-        defended
-    } else {
-        EffectOutcome::Applied
-    }
+        );
+    if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("effect_check",json!({"reason":if check.success_rate<=-5||bonus>=10{"automatic_defense"}else{"rolled"},"allowed":!defense_won,"bonus":bonus,"success_rate":check.success_rate,"resistance":check.resistance,"defender_total":i32::from(status.level)+half_aptitude(aptitude+bonus),"attacker_total":level+half_aptitude(check.aptitude)+check.success_rate}));}
+    if defense_won {defended} else {EffectOutcome::Applied}
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -657,6 +656,29 @@ impl Session {
         Ok(self.state.clone())
     }
 
+    pub(crate) fn diagnostic_battle_options(&self)->Result<Value,String>{
+        let mut state=self.battle_input()?;
+        let battle=state.battle.clone().ok_or("debug diagnostics: no battle")?;
+        let mut rows=Vec::new();
+        let actors=state.living_enemies(&battle)?.into_iter().map(Selected::Enemy)
+            .chain(state.battle_round.companions.iter().copied().map(Selected::Companion)).collect::<Vec<_>>();
+        for actor in actors {
+            // Only actual dealt hands. Never draw for the diagnostic UI.
+            let cast=match actor {
+                Selected::Enemy(id)=>state.enemy_states.get(&id),
+                Selected::Companion(id)=>state.classic_companions.get(id).map(|c|&c.state),
+                _=>None
+            };
+            let Some(cast)=cast.filter(|c|active(&c.status)) else{continue;};
+            let cards=cast.deck.hand.clone();
+            for (index,card) in cards.iter().enumerate(){
+                let targets=state.diagnostic_cast_targets(actor,card,&battle)?;
+                if !targets.is_empty(){rows.push(json!({"actor":crate::debug_trace::target_id(Some(actor)),"hand_index":index,"card":card.view(),"targets":targets}));}
+                if rows.len()>=128{return Ok(json!({"options":rows,"truncated":true}));}
+            }
+        }
+        Ok(json!({"options":rows,"truncated":false}))
+    }
     pub(crate) fn set_battle_action(
         &mut self,
         slot: usize,
@@ -726,6 +748,7 @@ impl Session {
         state.battle_round.orders.fill(None);
         if let Some(roots) = battle.event(2) {
             state.battle_round.escape_event_running = true;
+            if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("escape",json!({"event":true}));}
             return self.advance(state, vec![Frame::entry(roots)]);
         }
         let mut levels = Vec::new();
@@ -754,7 +777,9 @@ impl Session {
             .count();
         let escaped = successes > eligible / 2;
         state.battle_round.escape = Some(escaped);
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("escape",json!({"escaped":escaped,"eligible":eligible,"successes":successes}));}
         if escaped {
+            crate::debug_diagnostics::battle_end("escape");
             state.leave_battle();
             return self.advance(state, Vec::new());
         }
@@ -863,11 +888,13 @@ impl EventState {
         self.battle_round.wsn_spread_count = if self.wsn_files.is_some() && battle.auto_arrange {
             Some(self.wsn_visible_enemies(&battle)?.count())
         } else { None };
+        crate::debug_diagnostics::battle_start(battle.id);
         self.battle = Some(battle);
         Ok(())
     }
 
     pub(super) fn finish_battle(&mut self, won: bool, result_event_battle_id: Option<u32>) {
+        crate::debug_diagnostics::battle_end(if won{"victory"}else{"defeat"});
         self.leave_battle();
         if self.wsn_files.is_some() { self.wsn_card_layout.restore_area_groups(); }
         if won && !self.classic {
@@ -892,11 +919,10 @@ impl EventState {
                 self.battle_round.dead_enemies.remove(&index);
                 continue;
             }
-            if self.enemy_visible(index, enemy)?
-                && self.battle_round.dead_enemies.insert(index)
-                && !suppress
-            {
-                if let Some(roots) = numeric_event(&enemy.events, 1) {
+            if self.enemy_visible(index, enemy)? && self.battle_round.dead_enemies.insert(index) {
+                let roots=if suppress{None}else{numeric_event(&enemy.events,1)};
+                if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("death_event",json!({"actor":crate::debug_trace::target_id(Some(Selected::Enemy(index))),"adopted":roots.is_some(),"suppressed":suppress}));}
+                if let Some(roots)=roots {
                     self.selected = Some(Selected::Enemy(index));
                     return Ok(Some(roots));
                 }
@@ -920,6 +946,7 @@ impl EventState {
         if self.battle.take().is_none() {
             return;
         }
+        crate::debug_diagnostics::battle_end("left_battle");
         self.wsn_selected_card = None;
         if let Some(track) = self.battle_round.previous_music.take() {
             self.restore_battle_music(&track);
@@ -1252,9 +1279,13 @@ impl EventState {
 
     pub(super) fn battle_result(&mut self, battle: &Battle) -> Result<Option<bool>, String> {
         if self.party_defeated() {
+            if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("battle_result",json!({"won":false,"reason":"party_defeated"}));}
             return Ok(Some(false));
         }
-        Ok(self.living_enemies(battle)?.is_empty().then_some(true))
+        let enemies=self.living_enemies(battle)?;
+        let result=enemies.is_empty().then_some(true);
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("battle_result",json!({"won":result,"living_enemy_slots":enemies,"party_can_fight":self.party_can_fight()}));}
+        Ok(result)
     }
 
     pub(super) fn planned_keycode_card(&self, owner: Selected) -> Option<BattleCard> {
@@ -1409,6 +1440,12 @@ impl EventState {
         }
         self.battle_round.number = self.battle_round.number % 999999 + 1;
         self.battle_round.resolving = false;
+        if crate::debug_diagnostics::active(){
+            crate::debug_diagnostics::round(self.battle_round.number,json!({"selection":if self.wsn_files.is_some()&&crate::reboot_auto_selection(){"reboot"}else{"legacy"}}));
+            for (slot,deck) in self.battle_decks.iter().enumerate(){
+                crate::debug_diagnostics::record("hand",json!({"actor":crate::debug_trace::target_id(Some(Selected::Party(slot as u8))),"cards":deck.hand.iter().map(BattleCard::view).collect::<Vec<_>>(),"order":self.battle_round.orders.get(slot).and_then(Option::as_ref).map(Order::view)}));
+            }
+        }
         Ok(())
     }
 
@@ -1498,6 +1535,50 @@ impl EventState {
         Ok(())
     }
 
+    fn diagnostic_cast_targets(&mut self,actor:Selected,card:&BattleCard,battle:&Battle)->Result<Vec<Value>,String>{
+        let to_value=|target:Option<Selected>|crate::debug_trace::target_id(target);
+        match card{
+            BattleCard::Item{..}|BattleCard::Skill{..}=>{
+                let selection=self.cast_state(actor)?.card(card).filter(|c|c.available()).map(|c|c.selection.clone());
+                let Some(selection)=selection else{return Ok(vec![]);};
+                if self.card_targets(actor,&selection.effect,None).is_ok(){return Ok(vec![Value::Null]);}
+                let candidates=self.card_candidates(actor,selection.effect.target)?;
+                Ok(candidates.into_iter().filter(|target|self.card_targets(actor,&selection.effect,Some(*target)).is_ok()).map(|t|to_value(Some(t))).collect())
+            }
+            // Custom skin actions may have a different target definition.
+            // They are intentionally not offered without a cached definition.
+            BattleCard::Action(id) if crate::material::skin_definition_revision().is_none()=>{
+                match id{
+                    0|5|6=>Ok(vec![Value::Null]),
+                    1..=4 if matches!(actor,Selected::Enemy(_))=>Ok(self.status.iter().enumerate().filter(|(slot,status)|status.matches_life_status(LifeStatus::Alive)&&!self.fighter_reversed(Selected::Party(*slot as u8))).map(|(slot,_)|to_value(Some(Selected::Party(slot as u8)))).collect()),
+                    1..=4=>Ok(self.living_enemies(battle)?.into_iter().map(|id|to_value(Some(Selected::Enemy(id)))).collect()),
+                    _=>Ok(vec![])
+                }
+            }
+            _=>Ok(vec![])
+        }
+    }
+    fn diagnostic_override(&mut self,actor:Selected,battle:&Battle,plans:&mut SelectionPlans)->Result<Option<Option<QueuedAction>>,String>{
+        let actor_value=crate::debug_trace::target_id(Some(actor));
+        let Some(order)=crate::debug_diagnostics::take_override(&actor_value) else{return Ok(None);};
+        let Some(index)=order["hand_index"].as_u64().and_then(|n|usize::try_from(n).ok()) else{return Ok(Some(None));};
+        let card=self.cast_state(actor)?.deck.hand.get(index).cloned();
+        let target=match order["target"]["kind"].as_str(){
+            Some("party")=>order["target"]["slot"].as_u64().and_then(|n|u8::try_from(n).ok()).map(Selected::Party),
+            Some("enemy")=>order["target"]["slot"].as_u64().and_then(|n|usize::try_from(n).ok()).map(Selected::Enemy),
+            Some("companion")=>order["target"]["id"].as_u64().and_then(|n|u32::try_from(n).ok()).map(Selected::Companion),
+            _=>None
+        };
+        let Some(card)=card.filter(|c|c.view()==order["card"]) else {
+            crate::debug_diagnostics::record("action_cancel",json!({"actor":actor_value,"reason":"override_card_changed"}));return Ok(Some(None));
+        };
+        let valid=active(self.card_status(actor)?)&&self.diagnostic_cast_targets(actor,&card,battle)?.contains(&order["target"]);
+        if !valid {crate::debug_diagnostics::record("action_cancel",json!({"actor":actor_value,"reason":"override_target_or_actor_changed"}));return Ok(Some(None));}
+        let action=QueuedAction{actor,target,index,card};
+        if self.wsn_files.is_some()&&crate::reboot_auto_selection(){self.register_experimental_action(&action,plans)?;}
+        crate::debug_diagnostics::record("override_applied",json!({"actor":actor_value,"target":order["target"],"card":order["card"],"hand_index":index}));
+        Ok(Some(Some(action)))
+    }
     fn cast_round_action(
         &mut self,
         actor: Selected,
@@ -1514,6 +1595,7 @@ impl EventState {
         if cast.deck.hand.is_empty() {
             cast.draw(matches!(actor, Selected::Enemy(_)), experimental, allowed);
         }
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("hand",json!({"actor":crate::debug_trace::target_id(Some(actor)),"cards":cast.deck.hand.iter().map(BattleCard::view).collect::<Vec<_>>()}));}
         if experimental {
             let hand = cast.deck.hand.clone();
             return Ok(self.experimental_order(actor, &hand, plans)?.map(|order| QueuedAction {
@@ -1658,9 +1740,9 @@ impl EventState {
             let initiative = self.fighter_profile(actor).initiative();
             initiatives.insert(actor, initiative);
             let group = if !experimental { &mut plans } else if matches!(actor, Selected::Enemy(_)) { &mut enemy_plans } else { &mut friend_plans };
-            if let Some(action) = self.cast_round_action(actor, &living_party, &enemies, group)? {
-                actions.push((initiative, action));
-            }
+            let selection=if let Some(order)=self.diagnostic_override(actor,battle,group)?{order}else{self.cast_round_action(actor,&living_party,&enemies,group)?};
+            if let Some(action)=selection{actions.push((initiative,action));}
+
         }
         if self.wsn_files.is_some() {
             // Reboot lets visible fighters use beasts even when they cannot act.
@@ -1673,6 +1755,7 @@ impl EventState {
                 }
             }
         }
+        crate::debug_diagnostics::clear_overrides();
         let mut fighters: Vec<_> = initiatives.into_iter().collect();
         if self.wsn_files.is_some() && crate::reboot_auto_selection() {
             // Keep selection deterministic in party/enemy/companion order,
@@ -1742,6 +1825,9 @@ impl EventState {
         if experimental {
             self.battle_round.priority_history = Some(actions.iter().flat_map(|(_, action)| self.action_priority_entries(action, true)).collect());
         }
+        if crate::debug_diagnostics::active(){for (index,(initiative,act)) in actions.iter().enumerate(){
+            crate::debug_diagnostics::record("queued_action",json!({"order":index,"initiative":initiative,"actor":crate::debug_trace::target_id(Some(act.actor)),"target":crate::debug_trace::target_id(act.target),"card":act.card.view(),"hand_index":act.index}));
+        }}
         self.battle_round.queue = Some(actions.into_iter().map(|(_, action)| action).collect());
         Ok(())
     }
@@ -1757,6 +1843,7 @@ impl EventState {
             }
         } else if self.living_enemies(battle)?.is_empty() {
             // A card event can suspend the round before its action finishes.
+            if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("battle_result",json!({"won":true,"reason":"no_living_enemies"}));}
             return Ok((Some(true), None));
         }
         if self.battle_round.queue.is_none() {
@@ -1764,7 +1851,9 @@ impl EventState {
         }
         while let Some(mut action) = self.battle_round.queue.as_mut().unwrap().pop_front() {
             let beast = matches!(action.card, BattleCard::Beast { .. });
+            if crate::debug_diagnostics::active(){crate::debug_diagnostics::action(json!({"actor":crate::debug_trace::target_id(Some(action.actor)),"target":crate::debug_trace::target_id(action.target),"card":action.card.view(),"hand_index":action.index}));}
             if !beast && self.battle_round.cancelled.contains(&action.actor) {
+                if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("action_cancel",json!({"actor":crate::debug_trace::target_id(Some(action.actor)),"reason":"cancelled"}));}
                 continue;
             }
             let can_act = if beast {
@@ -1773,11 +1862,13 @@ impl EventState {
                 self.fighter_matches(action.actor, battle, LifeStatus::Active)?
             };
             if !can_act {
+                if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("action_cancel",json!({"actor":crate::debug_trace::target_id(Some(action.actor)),"reason":"cannot_act"}));}
                 continue;
             }
             if let (Selected::Party(slot), false) = (action.actor, beast) {
                 let slot = usize::from(slot);
                 let Some(order) = &self.battle_round.orders[slot] else {
+                    if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("action_cancel",json!({"actor":crate::debug_trace::target_id(Some(action.actor)),"reason":"order_removed"}));}
                     continue;
                 };
                 action.index = order.hand_index;
@@ -1791,6 +1882,7 @@ impl EventState {
             }
             if wsn {
                 if self.living_enemies(battle)?.is_empty() {
+                    if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("battle_result",json!({"won":true,"reason":"no_living_enemies"}));}
                     return Ok((Some(true), None));
                 }
             } else if let Some(won) = self.battle_result(battle)? {
@@ -2091,6 +2183,7 @@ impl EventState {
                     ));
                 }
                 let after = status.hp();
+                if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("target_effect",json!({"target":crate::debug_trace::target_id(Some(target)),"before_hp":before,"after_hp":after,"immune":immune,"avoided":defended,"avoidance":avoid,"attacker_total":actor_level+half_aptitude(aptitude)+accuracy,"defender_total":i32::from(status.level)+half_aptitude(defender.agility+defender.cautious+avoid)}));}
                 if !immune && !defended {
                     // The default action cards specify horizontal for the three
                     // attacks, and vertical for the fourth action (feint).
@@ -2110,6 +2203,7 @@ impl EventState {
                 log["effect"] = json!("target_inactive");
             }
         }
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("action_result",log.clone());}
         self.battle_round.actions.push(log);
         Ok(None)
     }
@@ -2281,7 +2375,10 @@ fn roll_2d6() -> i32 {
 
 fn wins_check(defender: i32, attacker: i32) -> bool {
     let roll = roll_2d6();
-    roll == 12 || (roll != 2 && defender + roll >= attacker + roll_2d6())
+    let attacker_roll=if roll!=2&&roll!=12{Some(roll_2d6())}else{None};
+    let won=roll==12||attacker_roll.is_some_and(|r|defender+roll>=attacker+r);
+    if crate::debug_diagnostics::active(){crate::debug_diagnostics::record("check_roll",json!({"roll":roll,"attacker_roll":attacker_roll,"defender_total":defender,"attacker_total":attacker,"defended":won}));}
+    won
 }
 
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

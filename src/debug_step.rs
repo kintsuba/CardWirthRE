@@ -340,6 +340,7 @@ fn wait(
                     send(crate::debug_trace::read(&req))?;
                 }
                 Some("debug_trace_location")=>send(crate::debug_trace::location(&req))?,
+                Some("debug_diagnostics") if req["debug_action"]=="read"=>send(crate::debug_diagnostics::read(&req))?,
                 Some("debug_step")=>match req["debug_action"].as_str(){
                     Some("status")=>send(Ok(STATE.with_borrow(|s|json!({"enabled":s.enabled,"paused":paused,"continuation_id":token,"position":info["position"],"reasons":reasons,"frames":info["frames"],"conditions":s.conditions}))))?,
                     Some("configure")=>send(configure(&req,true))?,

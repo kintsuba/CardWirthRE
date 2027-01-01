@@ -758,10 +758,53 @@ impl InnState {
         }
         Ok(())
     }
+    pub(crate) fn diagnostic_ledger(&self)->crate::debug_diagnostics::Ledger {
+        use crate::event::{BackpackCard,EquippedItem};
+        let mut l=crate::debug_diagnostics::Ledger::default();
+        l.add(json!({"kind":"money","owner":"party"}),i64::from(self.party.money));
+        l.add(json!({"kind":"money","owner":"shared"}),i64::from(self.shared_money));
+        for g in &self.gossips {l.add(json!({"kind":"gossip","name":g}),1);}
+        for g in &self.completion_stamps {l.add(json!({"kind":"stamp","name":g}),1);}
+        fn card(l:&mut crate::debug_diagnostics::Ledger,owner:&Value,kind:&str,id:i64,name:&str,origin:&Path,quantity:u32,uses:Option<u32>){
+            let mut key=json!({"kind":"card","owner":owner,"card_kind":kind,"id":id,"name":name,"origin":crate::debug_diagnostics::origin(origin)});
+            l.add(key.clone(),i64::from(quantity));
+            if let Some(count)=uses {key["kind"]=json!("card_uses");l.add(key,i64::from(count)*i64::from(quantity));}
+        }
+        fn stack(l:&mut crate::debug_diagnostics::Ledger,owner:&Value,c:&BackpackCard){
+            match c {
+                BackpackCard::ClassicItem(v)=>card(l,owner,"item",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
+                BackpackCard::ClassicBeast(v)=>card(l,owner,"beast",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
+                BackpackCard::NextItem(v)=>card(l,owner,"item",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
+                BackpackCard::NextBeast(v)=>card(l,owner,"beast",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
+                BackpackCard::NextSkill(v)=>card(l,owner,"skill",i64::from(v.id),&v.name,&v.origin,1,v.remaining_uses.map(u32::from)),
+            }
+        }
+        for c in &self.party.backpack {stack(&mut l,&json!("backpack"),c);}
+        for c in &self.storage {stack(&mut l,&json!("storage"),c);}
+        for (slot,m) in self.party.members.iter().flatten().enumerate(){
+            let owner=m.registration.as_ref().map_or_else(||json!({"slot":slot}),|r|json!({"member_id":r.id}));
+            l.add(json!({"kind":"member","owner":owner}),1);
+            for (name,points) in &m.coupons {l.add(json!({"kind":"title","owner":owner,"name":name}),i64::from(*points));}
+            for c in &m.skills {card(&mut l,&owner,"skill",i64::from(c.id),&c.name,&c.origin,1,c.remaining_uses.map(u32::from));}
+            for c in &m.items {match c {
+                EquippedItem::Classic(v)=>card(&mut l,&owner,"item",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
+                EquippedItem::Next(v)=>card(&mut l,&owner,"item",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
+            }}
+        }
+        for (slot,m) in self.adventurers.iter().enumerate(){
+            let owner=m.registration.as_ref().map_or_else(||json!({"waiting_slot":slot}),|r|json!({"member_id":r.id}));
+            l.add(json!({"kind":"waiting_member","owner":owner}),1);
+        }
+        l
+    }
+    pub(crate) fn diagnostic_observe(&self,stage:&str,node:Option<u64>){
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::observe_rewards(self.diagnostic_ledger(),stage,node);}
+    }
     /// Return to the inn once, after the scenario's final event. Original
     /// slots are captured before permanent losses compact the roster.
     pub(crate) fn finish_party_return(&mut self, status: &mut Vec<crate::skill::MemberStatus>,
         beasts: &crate::scenario_runtime::PartyBeasts) -> Result<Vec<Value>, String> {
+        self.diagnostic_observe("before_return",None);
         for member in status.iter_mut() { member.cancel_pending_vanish(); }
         self.record_permanent_losses(status);
         crate::scenario_runtime::save_party_beasts(&mut self.party, beasts);
@@ -773,6 +816,7 @@ impl InnState {
         crate::wsn_variables::reset_party_cards(&mut self.party)?;
         let (statuses, rows) = self.apply_return_growth(&slots)?;
         *status = statuses;
+        self.diagnostic_observe("after_return",None);
         Ok(rows)
     }
 
@@ -1141,6 +1185,7 @@ impl Inn {
         } else {
             (InnState::new(money.unwrap_or(0)), None)
         };
+        if crate::debug_diagnostics::needs_baseline(){crate::debug_diagnostics::observe_rewards(state.diagnostic_ledger(),"initial",None);}
         Ok((
             Self {
                 path,
@@ -1224,7 +1269,7 @@ impl Inn {
     }
 
     pub fn save(&self, state: &InnState) -> Result<(), String> {
-        self.write(state, None).map(|_| ())
+        self.write(state, None).map(|_| {if crate::debug_diagnostics::active(){crate::debug_diagnostics::saved_rewards(state.diagnostic_ledger());}})
     }
 
     pub(crate) fn checkpoint(&self) -> Option<&serde_json::Value> {

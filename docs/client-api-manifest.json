@@ -151,8 +151,18 @@
       "command": "debug_step",
       "stability": "experimental",
       "summary": "Configure scenario stepping, inspect a paused event, or continue a one-use token.",
-      "required": ["debug_action", "environment_id", "debug_generation"],
-      "optional": ["enabled", "pause", "conditions", "continuation_id", "mode"],
+      "required": [
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "optional": [
+        "enabled",
+        "pause",
+        "conditions",
+        "continuation_id",
+        "mode"
+      ],
       "group": "Scenario debug",
       "state": "Dedicated debug connection",
       "side_effect": "Live debug trial only."
@@ -1546,6 +1556,51 @@
       "group": "シナリオ・冒険",
       "state": "冒険中に技能カードを使用できるとき",
       "side_effect": "カードの効果を適用し、イベントを進めます。"
+    },
+    {
+      "command": "debug_diagnostics",
+      "stability": "experimental",
+      "summary": "Read isolated trial battle, reward and checkpoint diagnostics or a redacted report.",
+      "required": [
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "optional": [
+        "after",
+        "limit",
+        "kind",
+        "battle_instance",
+        "round",
+        "actor",
+        "reward_offset",
+        "sections"
+      ],
+      "group": "Scenario debug",
+      "state": "Dedicated debug connection",
+      "side_effect": "Read only."
+    },
+    {
+      "command": "debug_battle",
+      "stability": "experimental",
+      "summary": "Inspect dealt cast hands and reserve one validated next action on the verification connection.",
+      "required": [
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "optional": [
+        "battle_instance",
+        "battle_id",
+        "round",
+        "actor",
+        "hand_index",
+        "card",
+        "target"
+      ],
+      "group": "Scenario debug",
+      "state": "Battle input boundary in dedicated debug connection",
+      "side_effect": "Set saves pre-intervention point and reserves one cast action."
     }
   ]
 }

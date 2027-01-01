@@ -5835,6 +5835,157 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_debug_diagnostics": {
+      "type": "object",
+      "description": "Read isolated trial battle, reward and checkpoint diagnostics or a redacted report.",
+      "required": [
+        "version",
+        "command",
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_diagnostics"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "actor": {
+          "type": "object"
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "battle_instance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "debug_action": {
+          "type": "string"
+        },
+        "debug_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "reward_offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "round": {
+          "type": "integer"
+        },
+        "sections": {
+          "type": "array"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_diagnostics": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_debug_battle": {
+      "type": "object",
+      "description": "Inspect dealt cast hands and reserve one validated next action on the verification connection.",
+      "required": [
+        "version",
+        "command",
+        "debug_action",
+        "environment_id",
+        "debug_generation"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_battle"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "actor": {
+          "type": "object"
+        },
+        "battle_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "battle_instance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "card": {
+          "type": "object"
+        },
+        "debug_action": {
+          "type": "string"
+        },
+        "debug_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "hand_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "round": {
+          "type": "integer"
+        },
+        "target": {}
+      },
+      "additionalProperties": true
+    },
+    "result_debug_battle": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request": {
       "oneOf": [
         {
@@ -6136,6 +6287,12 @@
         },
         {
           "$ref": "#/$defs/request_use_skill"
+        },
+        {
+          "$ref": "#/$defs/request_debug_diagnostics"
+        },
+        {
+          "$ref": "#/$defs/request_debug_battle"
         }
       ]
     },
