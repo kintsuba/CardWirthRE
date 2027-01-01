@@ -6,11 +6,13 @@ CardWirthREとは、令和の時代を乗り切れるCardWirthエンジンを目
 
 ## プレイヤーの皆様へ
 
-2027年1〜2月を目標に、[IWA の Releases](https://github.com/kintsuba/IWA/releases) で REIWA Windows セット版（x64）のα版を配布する予定です。
+[REIWA Windows セット版（x64）](https://github.com/kintsuba/IWA/releases) のアルファ版を配布しています。クラシック 1.50、NEXT 1.60、Py（WSN）のシナリオを同じパーティで遊べます。シナリオは別途ご用意ください。
 
-新しく作った宿で、クラシック1.50とNEXT1.60の検証済みの作品を同じ冒険者で遊べます。荷物袋はパーティで共有します。通常の技能は宿で別の冒険者に渡せますが、NEXTのバックパック非対応の技能は習得者から外せません。
+新しく宿を作るほか、Py-Reboot、クラシック、NEXTの宿を取り込めます。クラシックとNEXTの宿の取り込みは試験対応です。冒険の中断データは引き継げないため、帰宿して保存してから取り込んでください。
 
-Py専用のWSNは読み込めますが、試験対応でα版の動作保証の対象外です。既存の宿の取り込みもα版の確認対象外です。元の宿は保管しておいてください。
+荷物袋はパーティで共有します。NEXTの個人用バックパックを調べる場面では、分岐が変わることがあります。通常の技能カードは別の冒険者に渡せますが、NEXTのバックパック非対応の技能カードは習得者から外せません。
+
+[配布サイト](https://kintsuba.github.io/cardwirth-reiwa-site/) · [操作ガイド](https://github.com/kintsuba/IWA/blob/main/docs/guide.md) · [セット版の不具合報告](https://github.com/kintsuba/IWA/issues)
 
 ## 開発者の皆様へ
 
