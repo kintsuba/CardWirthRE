@@ -2666,16 +2666,17 @@ fn run_protocol() -> io::Result<()> {
                     "escape_battle" | "use_skill" | "use_item" | "accept_defeat" | "open_camp" | "close_camp");
                 let fresh = matches!(command, "start" | "resume");
                 let clears_trace = matches!(command, "suspend" | "skin_system_open" | "discard_adventure");
-                if req["version"].as_u64() == Some(protocol::VERSION) && fresh {
+                let valid_version = req["version"].as_u64() == Some(protocol::VERSION);
+                if valid_version && fresh {
                     if req.get("debug_trace").is_some_and(|v| !v.is_boolean()) {
                         return Err("invalid debug_trace".into());
                     }
                     debug_trace::prepare_start(req["debug_trace"] == true);
                 }
-                if trace_command && req["version"].as_u64() == Some(protocol::VERSION) { debug_trace::begin(command, &req); }
+                if trace_command && valid_version { debug_trace::begin(command, &req); }
                 let result = handle(req, &mut session, &mut archive_audio);
-                if trace_command { debug_trace::finish(result.is_ok()); }
-                if fresh { debug_trace::finish_start(result.is_ok()); }
+                if trace_command && valid_version { debug_trace::finish(result.is_ok()); }
+                if fresh && valid_version { debug_trace::finish_start(result.is_ok()); }
                 if result.is_ok() && clears_trace {
                     debug_trace::clear();
                 }

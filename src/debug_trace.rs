@@ -67,7 +67,8 @@ pub(crate) fn finish_start(success: bool) {
     STORE.with_borrow_mut(|s| {
         if success {
             s.previous = None;
-        } else if s.previous.is_some() {
+        } else {
+            // None is also a valid pre-start state (recording was disabled).
             s.trace = s.previous.take();
         }
     });
@@ -214,12 +215,12 @@ pub(crate) fn node(depth: usize, command: &str, location: Value) -> u64 {
     })
 }
 pub(crate) fn row(node: u64, mut value: Value) {
-    if node == 0 {
-        return;
-    }
     STORE.with_borrow_mut(|s| {
         if let Some(t) = s.trace.as_mut().filter(|t| t.pending.is_some()) {
-            value["parent"] = json!(node);
+            // With recording enabled mid-wait, the triggering content may
+            // have no sequence number. Keep the observed change or route
+            // without inventing a parent (0 is not a valid trace sequence).
+            value["parent"] = json!((node != 0).then_some(node));
             add(t, value);
         }
     });

@@ -599,7 +599,15 @@ impl Session {
                         crate::debug_trace::selection(crate::debug_trace::last_node(),crate::debug_trace::selected(before,&state.inn_state.party),crate::debug_trace::selected(state.selected,&state.inn_state.party));
                     }
                 }
-                frames.last_mut().unwrap().next = state.boolean_branch(node, confirmed)?;
+                let next = state.boolean_branch(node, confirmed)?;
+                if crate::debug_trace::recording() {
+                    let child = match &next {
+                        Some(Continuation::Node(target)) => node.children.iter().position(|c| Rc::ptr_eq(c, target)),
+                        _ => None,
+                    };
+                    crate::debug_trace::row(crate::debug_trace::last_node(), json!({"kind":"route","child":child}));
+                }
+                frames.last_mut().unwrap().next = next;
             }
         }
         let work = crate::script_wait::Work {

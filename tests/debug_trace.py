@@ -130,10 +130,97 @@ def selected_and_resume():
         assert not rows[4]["result"]["enabled"] and rows[6]["result"]["generation"]!=trace["generation"],rows
         print("Selected adventurer and actual speaker are distinct; resume starts new generation")
 
+
+def manual_selection_routes():
+    from coupon_roundtrip import write_summary, write_classic_area, write_next_area, next_node, next_message
+    from dialogue import node, message
+    from wsn_substitute_flag import scenario
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        classic=root/'Classic'
+        write_summary(classic,40000,"Manual selection")
+        write_classic_area(classic,node(12,"",[message("×","cancel"),message("○","confirmed")],b"\0\0"))
+        nxt=root/'Next'
+        write_summary(nxt,70000,"Manual selection")
+        write_next_area(nxt,next_node(12,children=[next_message("cancel",name="×"),
+            next_message("confirmed",name="○")],payload=b"\0\0"))
+        wsn=root/'Manual.wsn'
+        scenario(wsn,'Manual selection','',
+            '<Branch type="Select" method="Manual" targetall="True"><Contents>'
+            '<Talk type="Message" name="×"><Text>cancel</Text></Talk>'
+            '<Talk type="Message" name="○"><Text>confirmed</Text></Talk></Contents></Branch>')
+        read=dict(command="debug_trace_read")
+        on=dict(command="debug_trace_set",enabled=True)
+        for path,fmt in ((classic/'Summary.wsm','Classic'),(nxt/'Summary.wsm','NEXT'),(wsn,'WSN')):
+            import json
+            inn=root/(fmt+".json")
+            inn.write_text(json.dumps(dict(format="reiwa-cardwirth-inn",version=7,party=dict(money=0,backpack=[],members=[dict(name=n,level=3,coupons={}) for n in ("One","Two")]))),encoding="utf8")
+            start=dict(command="start",path=str(path),inn_path=str(inn))
+            for choice,child,label in ((1,1,"confirmed"),(2,0,"cancel")):
+                choose=dict(command="choose",id=choice)
+                normal=engine_requests(start,choose)
+                assert normal[0]["result"]["phase"]=="member_selection",normal
+                assert normal[1]["result"]["message"]==label,normal
+                for mid in (False, True):
+                    req=[start,on] if mid else [dict(start,debug_trace=True)]
+                    replies=engine_requests(*req,read,dict(command="choose",id=99),read,choose,read)
+                    assert replies[0]==normal[0] and replies[-2]==normal[1],replies
+                    assert "error" in replies[-4],replies
+                    old=replies[-5]["result"]["entries"]
+                    failed=replies[-3]["result"]["entries"]
+                    assert all(r["kind"] not in ("selection","route") for r in failed[len(old):]),failed
+                    rows=replies[-1]["result"]["entries"]
+                    change_op=next(r["operation"] for r in reversed(rows) if r["kind"]=="operation" and r["command"]=="choose")
+                    operation=[r for r in rows if r["operation"]==change_op]
+                    routes=[r for r in operation if r["kind"]=="route"]
+                    assert routes and routes[0]["child"]==child,(fmt,mid,choice,rows)
+                    changes=[r for r in operation if r["kind"]=="selection"]
+                    if choice == 1:
+                        assert len(changes)==1 and changes[0]["after"]["slot"]==1,(fmt,mid,rows)
+                        assert changes[0]["parent"]==routes[0]["parent"],rows
+                    else:
+                        assert not changes,(fmt,mid,rows)
+                    if mid:
+                        assert routes[0]["parent"] is None,rows
+                    else:
+                        parent=next(r for r in rows if r["seq"]==routes[0]["parent"])
+                        assert parent["kind"]=="content" and parent["command"]=="SelectMember",parent
+            print(fmt,"manual confirm and cancel routes (initial and mid-wait recording) passed")
+
+
+def failed_start_restores_trace():
+    from wsn_substitute_flag import scenario
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        path=root/'valid.wsn'
+        scenario(path,'Valid','', '<Talk type="Message"><Text>Wait</Text></Talk>')
+        read=dict(command="debug_trace_read")
+        invalid=dict(command="start",path=str(root/'missing.wsn'),debug_trace=True)
+        missing_resume=dict(command="resume",inn_path=str(root/'missing.json'),debug_trace=True)
+        start=dict(command="start",path=str(path),party_size=1,debug_trace=True)
+        for bad in (invalid,missing_resume):
+            fail,after=engine_requests(bad,read)
+            assert "error" in fail and after["result"]=={"enabled":False,"generation":None,"entries":[]},(fail,after)
+            opened,before,fail,after=engine_requests(start,read,bad,read)
+            assert "result" in opened and "error" in fail and before==after,(opened,before,fail,after)
+        _,before,fail,after=engine_requests(start,read,dict(invalid,debug_trace=False),read)
+        assert "error" in fail and before==after,(before,fail,after)
+        import subprocess, json
+        from engine_test_client import ENGINE
+        request_lines = [dict(version=1, **start), dict(version=1, **read),
+            dict(version=999, **invalid), dict(version=1, **read)]
+        wire = subprocess.run([ENGINE], input="".join(json.dumps(r)+"\n" for r in request_lines),
+            encoding="utf-8",capture_output=True,check=True,timeout=15)
+        _,before,fail,after=map(json.loads,wire.stdout.splitlines())
+        assert "error" in fail and before==after,(before,fail,after)
+        print("Failed start/resume leaves prior trace unchanged, including disabled and invalid-version cases")
+
 if __name__=="__main__":
     run()
     classic_next()
     bounded()
     local_scope()
     selected_and_resume()
+    manual_selection_routes()
+    failed_start_restores_trace()
 

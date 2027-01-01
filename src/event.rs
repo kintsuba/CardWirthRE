@@ -1905,13 +1905,12 @@ impl Conversation {
                 if crate::debug_trace::recording() { crate::debug_trace::selection(crate::debug_trace::last_node(), crate::debug_trace::selected(previous,&inn_state.party), crate::debug_trace::selected(self.selected,&inn_state.party)); }
             }
             let node = &self.tree.nodes[self.current.ok_or("event finished")?];
-            return self.seek(
-                self.boolean_child(node, confirmed, scene, (inn_state, status))?,
-                inn_state,
-                status,
-                directory,
-                scene,
-            );
+            let next = self.boolean_child(node, confirmed, scene, (inn_state, status))?;
+            if crate::debug_trace::recording() {
+                let child = next.and_then(|id| node.children.iter().position(|c| *c == id));
+                crate::debug_trace::row(crate::debug_trace::last_node(), serde_json::json!({"kind":"route","child":child}));
+            }
+            return self.seek(next, inn_state, status, directory, scene);
         }
         let choices = self.choices(scene, (inn_state, status))?;
         let (_, _, next) = choices
