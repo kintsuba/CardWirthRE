@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WsnCouponScope {
     Selected,
     Random,
@@ -54,6 +54,7 @@ pub(super) fn coupon_branch<'a, C: CouponSearch, T: Copy>(
         }
     };
     let label = if !branch.multi && branch.names.is_empty() {
+        trace_coupon(branch,&[],0,0,Vec::new(),false,selected,"no_condition");
         "×"
     } else {
         // Boolean substitutions see the selection before scope resolution.
@@ -87,6 +88,11 @@ pub(super) fn coupon_branch<'a, C: CouponSearch, T: Copy>(
                     ));
                 }
             }
+            if crate::debug_trace::recording_decisions(){
+                crate::debug_trace::decision("coupon_multi_fallback",json!(fallback.is_some()),
+                    json!({"scope":format!("{:?}",branch.scope),"target_count":targets.len(),
+                        "reason":if fallback.is_some(){"fallback_child"}else{"no_matching_child"}}));
+            }
             return Ok((
                 fallback,
                 SelectionUpdate::between(initial_selection, selected),
@@ -94,9 +100,13 @@ pub(super) fn coupon_branch<'a, C: CouponSearch, T: Copy>(
         }
         let found = if targets.is_empty() && branch.scope != Companions {
             selected = None;
-            branch.scope != SelectedScope
+            let found=branch.scope != SelectedScope;
+            trace_coupon(branch,&names,targets.len(),0,Vec::new(),found,selected,"no_target");
+            found
         } else if names.len() == 1 && names[0] == event::CLASSIC_MP3_COUPON {
-            !branch.invert
+            let found=!branch.invert;
+            trace_coupon(branch,&names,targets.len(),0,Vec::new(),found,selected,"special_coupon");
+            found
         } else {
             match_coupons(search, &targets, &names, branch, &mut selected)?
         };
@@ -127,17 +137,41 @@ fn match_coupons(
     let every_target = branch.scope == WsnCouponScope::Party;
     let every_name = !branch.multi && branch.all;
     let invert = !branch.multi && branch.invert;
+    let recording=crate::debug_trace::recording_decisions();
     let mut found = false;
     let mut selected = None;
+    let mut observations=Vec::new();
+    let mut evaluated=0usize;
     for &target in targets {
         let mut matched = every_name;
+        let mut conditions=Vec::new();
+        let mut checked=0usize;
+        let mut matched_count=0usize;
         for name in names {
             matched = name == event::CLASSIC_MP3_COUPON || search.has_coupon(target, name)?;
+            if recording {
+                if checked<4 || matched!=every_name {
+                    if conditions.len()==4 {conditions.pop();}
+                    conditions.push(json!({"index":checked,"name":crate::debug_trace::short(name),"matched":matched}));
+                }
+                checked+=1;
+                matched_count+=usize::from(matched);
+            }
             if matched != every_name {
                 break;
             }
         }
         found = matched != invert;
+        if recording {
+            if evaluated<4 || found!=every_target {
+                if observations.len()==4 {observations.pop();}
+                observations.push(json!({"index":evaluated,"target":crate::debug_trace::target_id(Some(target)),
+                    "matched":found,"matched_count":matched_count,"checked":checked,
+                    "conditions_omitted":checked.saturating_sub(conditions.len()),
+                    "unevaluated":names.len().saturating_sub(checked),"conditions":conditions}));
+            }
+            evaluated+=1;
+        }
         if found != every_target {
             selected = Some(target);
             break;
@@ -146,7 +180,21 @@ fn match_coupons(
     if branch.scope != WsnCouponScope::Selected && (!branch.multi || found) {
         *selection = selected;
     }
+    trace_coupon(branch,names,targets.len(),evaluated,observations,found,*selection,"coupon_lookup");
     Ok(found)
+}
+
+fn trace_coupon(branch:&WsnCouponBranch,names:&[String],target_count:usize,evaluated:usize,
+    observations:Vec<Value>,found:bool,selected:Option<Selected>,reason:&str) {
+    if !crate::debug_trace::recording_decisions(){return;}
+    crate::debug_trace::decision("coupon",json!(found),json!({
+        "scope":format!("{:?}",branch.scope),"names":names.iter().take(4).map(|s|crate::debug_trace::short(s)).collect::<Vec<_>>(),
+        "name_count":names.len(),"all":!branch.multi&&branch.all,"invert":!branch.multi&&branch.invert,
+        "multi":branch.multi,"target_count":target_count,"evaluated":evaluated,
+        "targets_omitted":evaluated.saturating_sub(observations.len()),
+        "unevaluated":target_count.saturating_sub(evaluated),"targets":observations,
+        "selected":crate::debug_trace::target_id(selected),"reason":reason
+    }));
 }
 
 pub(super) fn party_coupon_targets(
@@ -233,7 +281,7 @@ impl EventState {
                 .map(|child| (child, child.name.as_str())),
             |state, child, selected| {
                 state.selected = selected;
-                state.check(&child.action)
+                state.check_child(child)
             },
         );
         self.selected = initial_selection;

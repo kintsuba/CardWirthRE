@@ -3,6 +3,25 @@
 use super::*;
 use crate::event_commands;
 
+// Scope source information to the current frame, including checks performed
+// while resolving Continuation::Children after an input wait.
+thread_local! {
+    static CHECK_CONTEXT: std::cell::RefCell<Option<(Roots,Value,usize)>> = const {std::cell::RefCell::new(None)};
+}
+struct CheckContextGuard(Option<(Roots,Value,usize)>);
+impl Drop for CheckContextGuard {
+    fn drop(&mut self) {CHECK_CONTEXT.with_borrow_mut(|v|*v=self.0.take());}
+}
+impl CheckContextGuard {
+    fn new(state:&EventState,area:&Area,frame:&Frame,wsn:bool,is_next:bool)->Option<Self>{
+        if !crate::debug_trace::recording_decisions(){return None;}
+        let source=next_checkpoint::FrameSource::trace_source(area,state,frame);
+        let card=state.card_activation.as_ref().and_then(|c|c.in_use_card.as_ref()).map(|c|c.name.as_str());
+        let base=json!({"format":if wsn {"WSN"}else if is_next {"NEXT"}else{"Classic"},
+            "area_id":area.id,"source":source,"active_card_name":card});
+        Some(Self(CHECK_CONTEXT.with_borrow_mut(|v|v.replace((frame.roots.clone(),base,frame.depth)))))
+    }
+}
 enum Portrait<'a> {
     Image(&'a str),
     Card(PortraitArt),
@@ -223,6 +242,7 @@ impl EventState {
                 }
                 .into());
             }
+            let _check_context=CheckContextGuard::new(self,area,frame,wsn,is_next);
             let next = match frame.next.take() {
                 Some(Continuation::Node(node)) => Some(node),
                 Some(Continuation::Children(parent)) => {
@@ -1011,7 +1031,7 @@ impl EventState {
                 Action::WsnMultiRandom => {
                     let mut candidates = Vec::new();
                     for child in &node.children {
-                        if self.check(&child.action)? {
+                        if self.check_child(child)? {
                             candidates.push(child.clone());
                         }
                     }
@@ -1237,14 +1257,13 @@ impl EventState {
                 }
                 Action::CompareSteps(first, second) => {
                     let steps = &self.variables()?.steps;
-                    frame.next = if let (Some(first), Some(second)) =
-                        (steps.get(first), steps.get(second))
-                    {
-                        let branch = match first.value.cmp(&second.value) {
-                            std::cmp::Ordering::Less => "<",
-                            std::cmp::Ordering::Equal => "=",
-                            std::cmp::Ordering::Greater => ">",
-                        };
+                    let a=steps.get(first).map(|v|v.value);
+                    let b=steps.get(second).map(|v|v.value);
+                    let label=event_commands::comparison_label(a,b);
+                    if crate::debug_trace::recording_decisions(){
+                        crate::debug_trace::compare_references("step",("scenario",first,json!(a)),("scenario",second,json!(b)),json!(label));
+                    }
+                    frame.next = if let Some(branch)=label {
                         self.child(&node, |name| name == branch)?
                             .map(Continuation::Node)
                     } else {
@@ -1274,10 +1293,16 @@ impl EventState {
                     self.wsn_redraw_changed_enemies(before)?;
                 }
                 Action::WsnCompareFlags(first, second) => {
-                    let first = self.event_flag(first)?.map(|flag| flag.value);
-                    let second = self.event_flag(second)?.map(|flag| flag.value);
-                    if let (Some(first), Some(second)) = (first, second) {
-                        frame.next = self.boolean_branch(&node, first == second)?;
+                    let a = self.event_flag(first)?.map(|flag|flag.value);
+                    let b = self.event_flag(second)?.map(|flag|flag.value);
+                    let equal=a.zip(b).map(|(a,b)|a==b);
+                    if crate::debug_trace::recording_decisions(){
+                        let (scope_a,_)=self.trace_variable("flag",first);
+                        let (scope_b,_)=self.trace_variable("flag",second);
+                        crate::debug_trace::compare_references("flag",(scope_a,first,json!(a)),(scope_b,second,json!(b)),json!(equal));
+                    }
+                    if let Some(equal)=equal {
+                        frame.next = self.boolean_branch(&node, equal)?;
                     } else if !self.foreign_card() {
                         frame.next = None;
                     }
@@ -1285,10 +1310,13 @@ impl EventState {
                 }
                 Action::CompareFlags(first, second) => {
                     let flags = &self.variables()?.flags;
-                    frame.next = if let (Some(first), Some(second)) =
-                        (flags.get(first), flags.get(second))
-                    {
-                        let equal = first.value == second.value;
+                    let a=flags.get(first).map(|v|v.value);
+                    let b=flags.get(second).map(|v|v.value);
+                    let result=a.zip(b).map(|(a,b)|a==b);
+                    if crate::debug_trace::recording_decisions(){
+                        crate::debug_trace::compare_references("flag",("scenario",first,json!(a)),("scenario",second,json!(b)),json!(result));
+                    }
+                    frame.next = if let Some(equal)=result {
                         self.boolean_branch(&node, equal)?
                     } else {
                         None
@@ -1515,6 +1543,25 @@ impl EventState {
         Ok(Outcome::Complete)
     }
 
+    // Attribute speculative checks to the checked child, not to the branch
+    // that asks the question. Do not change the execution frame/selection.
+    pub(super) fn check_child(&mut self,child:&Rc<Node>)->Result<bool,String>{
+        let command=match &child.action {
+            Action::CheckFlag(..)=>Some("CheckFlag"),
+            Action::CheckStep{..}|Action::CheckClassicStep(..)=>Some("CheckStep"),
+            Action::CheckWsnVariable(..)=>Some("CheckWsnVariable"),
+            _=>None,
+        };
+        let _check=if crate::debug_trace::recording_decisions(){
+            command.map(|command|{
+                let (location,depth)=CHECK_CONTEXT.with_borrow(|v|v.as_ref().map(|(roots,base,depth)|{
+                    let mut location=base.clone();location["path"]=json!(trace_path(roots,child));(location,*depth)
+                }).unwrap_or((Value::Null,0)));
+                crate::debug_trace::check_scope(command,location,depth)
+            })
+        }else{None};
+        self.check(&child.action)
+    }
     // Check contents gate a child before it contributes a branch or reply.
     pub(super) fn check(&mut self, action: &Action) -> Result<bool, String> {
         match action {
@@ -1555,7 +1602,7 @@ impl EventState {
                 .iter()
                 .map(|child| (child, child.name.as_str())),
             matches,
-            |child| self.check(&child.action),
+            |child| self.check_child(child),
         )?
         .cloned())
     }
@@ -1760,7 +1807,7 @@ impl EventState {
             node.children
                 .iter()
                 .map(|child| (child, child.name.as_str())),
-            |child| self.check(&child.action),
+            |child| self.check_child(child),
         )?;
         if text.is_empty() && replies.entries.len() <= 1 {
             return Ok(None);

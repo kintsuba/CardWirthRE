@@ -31,7 +31,13 @@ pub(super) fn keycode_event(
                 None=>keycodes.contains(code),
             };
             if recording {
-                if evaluated<4 {conditions.push(json!({"index":evaluated,"code":crate::debug_trace::short(code),"matched":passed,"negated":code.starts_with('！')}));}
+                // Keep early observations AND the short-circuiting condition.
+                let decisive=if event.all {!passed} else {passed};
+                if evaluated<4 || decisive {
+                    let condition=json!({"index":evaluated,"code":crate::debug_trace::short(code),"matched":passed,"negated":code.starts_with('！')});
+                    if conditions.len()==4 {conditions.pop();}
+                    conditions.push(condition);
+                }
                 evaluated+=1;
             }
             passed
@@ -40,7 +46,7 @@ pub(super) fn keycode_event(
         if recording {
             let row=json!({"index":index,"mode":if event.all {"all"} else {"any"},"status":if matched {"adopted"} else {"rejected"},"conditions":conditions,
                 "evaluated":evaluated,"condition_count":event.keycodes.len(),"unevaluated":event.keycodes.len()-evaluated,
-                "conditions_truncated":evaluated>4});
+                "conditions_omitted":evaluated.saturating_sub(conditions.len()),"conditions_truncated":evaluated>conditions.len()});
             if matched {adopted=Some(row.clone());}
             if *index<6 {candidates.push(row);}
         }

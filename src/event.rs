@@ -2488,14 +2488,15 @@ impl Conversation {
                 }
                 Kind::CompareFlags(first, second) | Kind::WsnCompareFlags(first, second) => {
                     let flags = scene.flags.as_ref().map_err(Clone::clone)?;
-                    next = match (flags.get(first), flags.get(second)) {
-                        (Some(first), Some(second)) => self.boolean_child(
-                            node,
-                            first.value == second.value,
-                            scene,
-                            (inn_state, status),
-                        )?,
-                        _ => None,
+                    let a=flags.get(first).map(|v|v.value);
+                    let b=flags.get(second).map(|v|v.value);
+                    let result=a.zip(b).map(|(a,b)|a==b);
+                    if crate::debug_trace::recording_decisions(){
+                        crate::debug_trace::compare_references("flag",("scenario",first,serde_json::json!(a)),("scenario",second,serde_json::json!(b)),serde_json::json!(result));
+                    }
+                    next = match result {
+                        Some(equal) => self.boolean_child(node,equal,scene,(inn_state,status))?,
+                        None => None,
                     };
                 }
                 Kind::CheckFlag(_) if !self.check(id, scene, (inn_state, status))? => next = None,
@@ -2578,11 +2579,11 @@ impl Conversation {
                     next = self.child(node, scene, (inn_state, status), |_| true)?;
                 }
                 Kind::CompareSteps(first, second) => {
-                    let label = compare_classic_steps(
-                        scene.steps.as_ref().map_err(Clone::clone)?,
-                        first,
-                        second,
-                    );
+                    let steps=scene.steps.as_ref().map_err(Clone::clone)?;
+                    let label = compare_classic_steps(steps,first,second);
+                    if crate::debug_trace::recording_decisions(){
+                        crate::debug_trace::compare_references("step",("scenario",first,serde_json::json!(steps.get(first).map(|s|s.value))),("scenario",second,serde_json::json!(steps.get(second).map(|s|s.value))),serde_json::json!(label));
+                    }
                     next =
                         self.child(node, scene, (inn_state, status), |name| Some(name) == label)?;
                 }
@@ -3213,7 +3214,21 @@ impl Conversation {
         party: scenario_runtime::AreaParty<'_>,
         selected: Option<scenario_runtime::Selected>,
     ) -> Result<bool, String> {
-        match &self.tree.nodes[node].kind {
+        let kind=&self.tree.nodes[node].kind;
+        let _check=if crate::debug_trace::recording_decisions() {
+            let command=match kind {
+                Kind::CheckFlag(..)=>Some("CheckFlag"),
+                Kind::CheckStep(..)=>Some("CheckStep"),
+                Kind::CheckWsnVariable(..)=>Some("CheckWsnVariable"),
+                _=>None,
+            };
+            command.map(|command|crate::debug_trace::check_scope(command,
+                serde_json::json!({"format":if scene.wsn_files.is_some(){"WSN"}else{"Classic"},
+                "area_id":scene.area_id,"source":self.tree.source,"event_index":self.tree.event_index,
+                "node_index":node,"path":trace_classic_path(&self.tree,node),
+                "editor_path":trace_classic_editor_path(&self.tree,node)}),self.returns.len()))
+        } else {None};
+        match kind {
             Kind::CheckFlag(name) => {
                 let value=scene.flags.as_ref().map_err(Clone::clone)?.get(name).map(|f|f.value);
                 let result=value==Some(true);

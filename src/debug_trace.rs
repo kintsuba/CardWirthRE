@@ -50,6 +50,7 @@ struct Store {
     previous: Option<Trace>,
 }
 thread_local! { static STORE: RefCell<Store> = RefCell::new(Store::default()); }
+thread_local! { static DETAIL_PARENT: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)}; }
 thread_local! { static EXECUTION: std::cell::Cell<u32> = const {std::cell::Cell::new(0)}; }
 pub(crate) struct ExecutionGuard(bool);
 impl Drop for ExecutionGuard {fn drop(&mut self){if self.0{EXECUTION.with(|v|v.set(v.get()-1));}}}
@@ -191,13 +192,14 @@ pub(crate) fn read(req: &Value) -> Result<Value, String> {
             .rows
             .iter()
             .map(|r| &r.0)
-            .filter(|r| r["seq"].as_u64().unwrap_or(0) > after)
+            .filter(|r| r["seq"].as_u64().unwrap_or(0) > after && (details || r["check_only"] != true))
             .take(limit as usize)
             .collect();
-        let cursor = entries
-            .last()
-            .and_then(|r| r["seq"].as_u64())
-            .unwrap_or(after);
+        // Legacy readers omit check-only rows. Advance past hidden trailing
+        // rows as well, so an all-hidden page cannot stall pagination.
+        let cursor = if entries.len()<limit as usize {t.seq} else {
+            entries.last().and_then(|r|r["seq"].as_u64()).unwrap_or(after)
+        };
         let entries: Vec<_> = entries.into_iter().map(|row| {
             let mut row = row.clone();
             if !details {
@@ -293,7 +295,7 @@ pub(crate) fn detail(mut value: Value, operation: bool) {
     STORE.with_borrow_mut(|s| {
         let Some(t)=s.trace.as_mut().filter(|t|t.pending.is_some()) else {return;};
         if value["kind"]=="keycode_ignition" {t.comparison+=1;value["comparison"]=json!(t.comparison);}
-        let preferred=if operation {t.operation_seq} else {t.stack.last().map(|r|r.1).unwrap_or(0)};
+        let preferred=if operation {t.operation_seq} else {DETAIL_PARENT.with(|v|v.get()).unwrap_or_else(||t.stack.last().map(|r|r.1).unwrap_or(0))};
         let ring=t.pending.as_mut().unwrap();
         let index=ring.rows.iter().rposition(|(r,_)|r["seq"].as_u64()==Some(preferred))
             .or_else(||ring.rows.iter().position(|(r,_)|r["seq"].as_u64()==Some(t.operation_seq)));
@@ -325,6 +327,34 @@ pub(crate) fn detail(mut value: Value, operation: bool) {
         }
     });
 }
+/// Record a check evaluated while selecting a child without changing the
+/// interpreter's execution stack. A rejected child still has a real location.
+pub(crate) struct CheckGuard(Option<Option<u64>>);
+impl Drop for CheckGuard {
+    fn drop(&mut self) {
+        if let Some(previous)=self.0 {DETAIL_PARENT.with(|v|v.set(previous));}
+    }
+}
+pub(crate) fn check_scope(command:&str, location:Value, depth:usize)->CheckGuard {
+    if !recording_decisions(){return CheckGuard(None);}
+    let seq=STORE.with_borrow_mut(|s| {
+        let t=s.trace.as_mut()?;
+        let parent=t.stack.get(depth).map(|v|v.1).filter(|n|*n!=0);
+        // A Check content already executing normally has its own row.
+        if !location.is_null() && t.last_location==location {return None;}
+        Some(add(t,json!({"kind":"content","command":command,"location":location,
+            "depth":depth,"parent":parent,"check_only":true})))
+    });
+    CheckGuard(seq.map(|seq|DETAIL_PARENT.with(|v|v.replace(Some(seq)))))
+}
+pub(crate) fn compare_references(kind:&str, a:(&str,&str,Value), b:(&str,&str,Value), result:Value) {
+    if !recording_decisions(){return;}
+    reference(kind,a.0,a.1,a.2.clone());
+    reference(kind,b.0,b.1,b.2.clone());
+    decision(if kind=="flag" {"compare_flags"} else {"compare_steps"},result,
+        json!({"first":short(a.1),"first_scope":a.0,"first_value":a.2,
+               "second":short(b.1),"second_scope":b.0,"second_value":b.2}));
+}
 pub(crate) fn short(text:&str)->String {
     let mut chars=text.chars();
     let mut result:String=chars.by_ref().take(48).collect();
@@ -348,6 +378,15 @@ pub(crate) fn decision(kind:&str,result:Value,fields:Value) {
     }
 }
 
+pub(crate) fn target_id(value:Option<crate::scenario_runtime::Selected>)->Value {
+    use crate::scenario_runtime::Selected::*;
+    match value {
+        Some(Party(slot))=>json!({"kind":"party","slot":slot}),
+        Some(Enemy(slot))=>json!({"kind":"enemy","slot":slot}),
+        Some(Companion(id))=>json!({"kind":"companion","id":id}),
+        None=>Value::Null,
+    }
+}
 pub(crate) fn selected(
     value: Option<crate::scenario_runtime::Selected>,
     party: &crate::event::Party,

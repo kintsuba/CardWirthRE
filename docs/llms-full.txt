@@ -3163,7 +3163,7 @@ kind は operation（操作）、content（実行された命令）、route（�
 
 ### 分岐・発火の詳細（debug_trace_decisions）
 
-hello で任意機能 `debug_trace_decisions` を確認できた場合は、`debug_trace_read` の `details: true` により既存行の details 配列を取得できます。省略時・false のときは従来の行だけを取得します。details は実際の処理中に記録した reference（変数の参照）、decision（判定）、keycode_ignition（発火照合）です。番号は0始まり。候補の evaluated は実際に照合した件数、unevaluated は採用後に評価しなかった件数です。conditions_truncated、candidates_truncated、details_truncated は説明情報が上限により省略されたことを示します。未評価は不成立ではありません。common variant の変更は variable_kind: variant として扱います。カード内参照は scope: card とし、同名でも個体を一意に特定できない履歴を自動で結び付けないでください。
+hello で任意機能 `debug_trace_decisions` を確認できた場合は、`debug_trace_read` の `details: true` により既存行の details 配列を取得できます。省略時・false のときは従来の行だけを取得します。details は実際の処理中に記録した reference（変数の参照）、decision（判定）、keycode_ignition（発火照合）です。番号は0始まり。候補の evaluated は実際に照合した件数、unevaluated は採用後に評価しなかった件数です。conditions_truncated、candidates_truncated、details_truncated は説明情報が上限により省略されたことを示します。未評価は不成立ではありません。条件内の `conditions_omitted` は評価済みだが詳細が省略された件数です。短絡を決めた条件は優先して残し、各条件の index は元の順番を示します。`content` 行の `check_only: true` は子コンテントを実行する前に行った判定であり、子を実行したことを意味しません。実際に調べた子の位置と参照を持ち、details を省略した読み取りではこの行を返しません（cursor は省略した行も通過します）。 `decision` の `owned_card` は card_kind/card_id/required/scope、実際に調べた holders と各 count、評価済み・未評価・省略件数を返します。actual_count は単一対象または合算条件で実際に算出した場合のみ数値になります。`coupon` は名前と範囲、対象ごとに実際に調べた条件と一致数を返します。`compare_flags` / `compare_steps` は両方の参照元と値を返し、結果が定義されないときは null です。 common variant の変更は variable_kind: variant として扱います。カード内参照は scope: card とし、同名でも個体を一意に特定できない履歴を自動で結び付けないでください。
 
 ```json
 {"version":1,"command":"debug_trace_read","generation":1,"after":0,"limit":200,"details":true}

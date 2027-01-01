@@ -466,7 +466,6 @@ pub(super) fn wsn_card_branch(
     initial: Option<Selected>,
 ) -> Result<(bool, SelectionUpdate<Selected>), String> {
     let mut selected = initial;
-    let result = |found, selected| Ok((found, SelectionUpdate::between(initial, selected)));
     use WsnCardScope::{
         Backpack, Companions, Enemy, Field, FieldCasts, Party, PartyAndBackpack, Random,
     };
@@ -477,16 +476,60 @@ pub(super) fn wsn_card_branch(
         scope,
         invert,
     } = branch;
+    let recording=crate::debug_trace::recording_decisions();
+    let mut observations=Vec::new();
+    let mut evaluated=0usize;
+    let mut holder_count=0usize;
+    let mut total_count=None;
+    let mut card_name=None;
+    // Record only counts produced by the real search. For a short-circuited
+    // search, retain the decisive holder as well as the first observations.
+    macro_rules! observe {
+        ($holder:expr,$count:expr,$decisive:expr) => {
+            if recording {
+                let holder:Option<Selected>=$holder;
+                let count=$count;
+                if evaluated<6 || $decisive {
+                    let owner=holder.map_or_else(||json!({"kind":"backpack"}),|h|crate::debug_trace::target_id(Some(h)));
+                    if observations.len()==6 {observations.pop();}
+                    observations.push(json!({"index":evaluated,"holder":owner,"count":count,"matched":(count>=quantity)!=invert}));
+                }
+                evaluated+=1;
+            }
+        };
+    }
+    macro_rules! result {
+        ($found:expr,$selected:expr,$reason:expr) => {{
+            let found=$found;
+            let selected=$selected;
+            if recording {
+                crate::debug_trace::decision("owned_card",json!(found),json!({
+                    "card_kind":kind.resource(),"card_id":id,"card_name":card_name,
+                    "scope":format!("{scope:?}"),"required":quantity,"invert":invert,
+                    "holder_count":holder_count,"evaluated":evaluated,
+                    "unevaluated":holder_count.saturating_sub(evaluated),
+                    "holders_omitted":evaluated.saturating_sub(observations.len()),
+                    "holders":observations,"actual_count":total_count,
+                    "reason":$reason,"selected":crate::debug_trace::target_id(selected)
+                }));
+            }
+            Ok((found,SelectionUpdate::between(initial,selected)))
+        }};
+    }
     let Some((name, description)) = search.card_identity(kind, id)? else {
-        return result(false, selected);
+        return result!(false, selected,"card_definition_missing");
     };
+    if recording {card_name=Some(crate::debug_trace::short(&name));}
     if scope == WsnCardScope::Selected {
         selected = search.selected_target(selected);
         let Some(target) = selected else {
-            return result(false, selected);
+            return result!(false, selected,"no_selected_holder");
         };
         let count = count_wsn_cards(search, kind, Some(target), &name, &description)?;
-        return result((count >= quantity) != invert, selected);
+        holder_count=1;
+        total_count=Some(count);
+        observe!(Some(target),count,true);
+        return result!((count >= quantity) != invert, selected,"selected_holder");
     }
     // None represents the backpack. Field tests each holder separately.
     let mut holders: Vec<_> = match scope {
@@ -508,15 +551,17 @@ pub(super) fn wsn_card_branch(
         holders.extend(companion_item_targets(search.companions()).map(Some));
     }
 
+    holder_count=holders.len();
     let mut total = 0_u32;
     let mut first_member = None;
     for holder in holders {
         let count = count_wsn_cards(search, kind, holder, &name, &description)?;
         let found = (count >= quantity) != invert;
+        observe!(holder,count,(scope==Party&&!found)||(scope!=Party&&scope!=PartyAndBackpack&&found));
         match scope {
             Party if !found => {
                 selected = holder;
-                return result(false, selected);
+                return result!(false, selected,"party_member_failed");
             }
             Party => {}
             PartyAndBackpack => {
@@ -526,15 +571,18 @@ pub(super) fn wsn_card_branch(
                 }
             }
             _ if found => {
-                return result(true, holder.or(selected));
+                return result!(true, holder.or(selected),"holder_matched");
             }
             _ => {}
         }
     }
     match scope {
-        Party => result(true, search.random_party_member().or(selected)),
-        PartyAndBackpack => result((total >= quantity) != invert, first_member.or(selected)),
-        _ => result(false, selected),
+        Party => result!(true, search.random_party_member().or(selected),"all_party_members_passed"),
+        PartyAndBackpack => {
+            total_count=Some(total);
+            result!((total >= quantity) != invert, first_member.or(selected),"combined_count")
+        },
+        _ => result!(false, selected,"no_holder_matched"),
     }
 }
 
