@@ -367,6 +367,12 @@ impl FrameSource {
             .map(|index| Self::Battle(battle.id, index))
     }
 
+    // The trace only inspects already parsed data; no checkpoint serialization or
+    // material loading is involved. Area.cards() is a borrowed Result.
+    pub(super) fn trace_source(area:&Area,state:&EventState,frame:&Frame)->Option<Self> {
+        Self::capture(area,state,frame)
+    }
+
     fn capture(area: &Area, state: &EventState, frame: &Frame) -> Option<Self> {
         if let Some(source) = &frame.checkpoint_source {
             return Some(source.clone());

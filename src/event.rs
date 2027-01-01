@@ -1900,7 +1900,9 @@ impl Conversation {
                 if !candidates.contains(&slot) {
                     return Err("unknown party member".into());
                 }
+                let previous = self.selected;
                 self.selected = Some(scenario_runtime::Selected::Party(slot));
+                if crate::debug_trace::recording() { crate::debug_trace::selection(crate::debug_trace::last_node(), crate::debug_trace::selected(previous,&inn_state.party), crate::debug_trace::selected(self.selected,&inn_state.party)); }
             }
             let node = &self.tree.nodes[self.current.ok_or("event finished")?];
             return self.seek(
@@ -1917,6 +1919,7 @@ impl Conversation {
             .into_iter()
             .find(|(id, _, _)| *id == choice)
             .ok_or("invalid choice")?;
+        if crate::debug_trace::recording() { crate::debug_trace::row(crate::debug_trace::last_node(),serde_json::json!({"kind":"choice","choice":choice,"node_index":next})); }
         let work = if choices.auto_advance == Some(choice) {
             crate::script_wait::Work {
                 actions: self.message_actions,
@@ -1990,6 +1993,139 @@ impl Conversation {
             self.message_last_wait_actions = work.last_wait_actions;
             let tree = Arc::clone(&self.tree);
             let node = &tree.nodes[id];
+            let trace = if crate::debug_trace::recording() {
+                let command = match &node.kind {
+                    Kind::Start => "Start",
+                    Kind::Battle(..) => "Battle",
+                    Kind::ChangeArea(..) => "ChangeArea",
+                    Kind::WsnChangeEnvironment(..) => "WsnChangeEnvironment",
+                    Kind::BreakEffect { .. } => "BreakEffect",
+                    Kind::SkinPost(..) => "SkinPost",
+                    Kind::Music(..) => "Music",
+                    Kind::Sound(..) => "Sound",
+                    Kind::WsnAudio(..) => "WsnAudio",
+                    Kind::Wait(..) => "Wait",
+                    Kind::ElapseTime => "ElapseTime",
+                    Kind::SelectMember { .. } => "SelectMember",
+                    Kind::SelectRatedMember(..) => "SelectRatedMember",
+                    Kind::BranchFlag(..) => "BranchFlag",
+                    Kind::BranchRandom(..) => "BranchRandom",
+                    Kind::WsnMultiRandom => "WsnMultiRandom",
+                    Kind::SelectRandomCast(..) => "SelectRandomCast",
+                    Kind::BranchKeycode { .. } => "BranchKeycode",
+                    Kind::BranchAbility(..) => "BranchAbility",
+                    Kind::CheckFlag(..) => "CheckFlag",
+                    Kind::ChangeFlag(..) => "ChangeFlag",
+                    Kind::SubstituteFlag(..) => "SubstituteFlag",
+                    Kind::WsnSubstituteFlag(..) => "WsnSubstituteFlag",
+                    Kind::CompareFlags(..) => "CompareFlags",
+                    Kind::WsnCompareFlags(..) => "WsnCompareFlags",
+                    Kind::BranchPartyNumber(..) => "BranchPartyNumber",
+                    Kind::BranchCast(..) => "BranchCast",
+                    Kind::WsnJoinCast(..) => "WsnJoinCast",
+                    Kind::BranchInfo(..) => "BranchInfo",
+                    Kind::GiveInfo(..) => "GiveInfo",
+                    Kind::RemoveInfo(..) => "RemoveInfo",
+                    Kind::ChangeCast { .. } => "ChangeCast",
+                    Kind::BranchStep(..) => "BranchStep",
+                    Kind::BranchStepThreshold(..) => "BranchStepThreshold",
+                    Kind::SubstituteStep(..) => "SubstituteStep",
+                    Kind::CompareSteps(..) => "CompareSteps",
+                    Kind::CheckStep(..) => "CheckStep",
+                    Kind::ChangeStep(..) => "ChangeStep",
+                    Kind::WsnSubstituteStep(..) => "WsnSubstituteStep",
+                    Kind::Local { call, .. } => if *call { "LocalCall" } else { "LocalLink" },
+                    Kind::Package { call, .. } => if *call { "PackageCall" } else { "PackageLink" },
+                    Kind::ChangeBackground(..) => "ChangeBackground",
+                    Kind::InitialBackground(..) => "InitialBackground",
+                    Kind::WsnBackground(..) => "WsnBackground",
+                    Kind::WsnMoveBackground(..) => "WsnMoveBackground",
+                    Kind::WsnMoveCard(..) => "WsnMoveCard",
+                    Kind::WsnReplaceBackground { .. } => "WsnReplaceBackground",
+                    Kind::Redisplay => "Redisplay",
+                    Kind::PartyVisibility(..) => "PartyVisibility",
+                    Kind::BranchMoney(..) => "BranchMoney",
+                    Kind::BranchCoupon { .. } => "BranchCoupon",
+                    Kind::ChangeCoupon { .. } => "ChangeCoupon",
+                    Kind::ChangeWsnCouponHolders { .. } => "ChangeWsnCouponHolders",
+                    Kind::InnRecord(..) => "InnRecord",
+                    Kind::ChangeMoney(..) => "ChangeMoney",
+                    Kind::Effect(..) => "Effect",
+                    Kind::GetItem { .. } => "GetItem",
+                    Kind::SkillCard { .. } => "SkillCard",
+                    Kind::BeastCard { .. } => "BeastCard",
+                    Kind::WsnCouponBranch(..) => "WsnCouponBranch",
+                    Kind::ChangeWsnExpandedCoupon(..) => "ChangeWsnExpandedCoupon",
+                    Kind::WsnKeycodeBranch(..) => "WsnKeycodeBranch",
+                    Kind::WsnCardBranch(..) => "WsnCardBranch",
+                    Kind::LoseWsnSelectedCard(..) => "LoseWsnSelectedCard",
+                    Kind::SearchItem { .. } => "SearchItem",
+                    Kind::Message(..) => "Message",
+                    Kind::Dialogue(..) => "Dialogue",
+                    Kind::End { .. } => "End",
+                    Kind::BadEnd => "BadEnd",
+                    Kind::BranchIsBattle => "BranchIsBattle",
+                    Kind::BranchArea => "BranchArea",
+                    Kind::BranchBattle => "BranchBattle",
+                    Kind::WsnBranchBattle => "WsnBranchBattle",
+                    Kind::BranchLevel { .. } => "BranchLevel",
+                    Kind::BranchStatus(..) => "BranchStatus",
+                    Kind::BranchRound(..) => "BranchRound",
+                    Kind::Blocked(..) => "Blocked",
+                    Kind::WsnUnsupported(..) => "WsnUnsupported",
+                    Kind::SetWsnVariable(..) => "SetWsnVariable",
+                    Kind::ChangeEffectTargets { .. } => "ChangeEffectTargets",
+                    Kind::BranchWsnVariable(..) => "BranchWsnVariable",
+                    Kind::CheckWsnVariable(..) => "CheckWsnVariable",
+                };
+                let selected=crate::debug_trace::selected(self.selected,&inn_state.party);
+                crate::debug_trace::observe_selection(selected.clone());
+                let branch = command.starts_with("Branch") || command.starts_with("Compare") || command.starts_with("WsnCompare") || command.starts_with("Select");
+                let seq = crate::debug_trace::node(self.returns.len(), command,
+                    serde_json::json!({"format":if wsn {"WSN"} else {"Classic"},
+                        "area_id":scene.area_id,"source":tree.source,"node_index":id,"path":trace_classic_path(&tree,id)}));
+                let names = match &node.kind {
+                    Kind::ChangeFlag(name, _) | Kind::SubstituteFlag(_, name) | Kind::WsnSubstituteFlag(_, name) => vec![("flag", name.as_str())],
+                    Kind::ChangeStep(name, _) | Kind::SubstituteStep(_, name) | Kind::WsnSubstituteStep(_, name) => vec![("step", name.as_str())],
+                    Kind::SetWsnVariable(a) => vec![("flag",a.flag.as_str()),("step",a.step.as_str())],
+                    _ => vec![],
+                };
+                let values = names.into_iter().filter(|(_,n)|!n.is_empty()).map(|(k,n)| {
+                    let v = if k=="flag" {serde_json::json!(scene.flags.as_ref().ok().and_then(|f|f.get(n)).map(|f|f.value))}
+                        else {serde_json::json!(scene.steps.as_ref().ok().and_then(|f|f.get(n)).map(|f|f.value))};
+                    (k,n,v)
+                }).collect::<Vec<_>>();
+                Some((seq, selected, values, branch))
+            } else { None };
+            macro_rules! trace_finish {
+                ($branch:expr) => {
+                    if let Some((seq,before,values,is_branch)) = trace.as_ref() {
+                        crate::debug_trace::selection(*seq,before.clone(),crate::debug_trace::selected(self.selected,&inn_state.party));
+                        for (k,n,old) in values {
+                            let v=if *k=="flag" {serde_json::json!(scene.flags.as_ref().ok().and_then(|f|f.get(*n)).map(|f|f.value))}
+                                else {serde_json::json!(scene.steps.as_ref().ok().and_then(|f|f.get(*n)).map(|f|f.value))};
+                            crate::debug_trace::variable(*seq,k,n,"scenario",old.clone(),v);
+                        }
+                        if $branch && Arc::ptr_eq(&tree,&self.tree) {
+                            let child=next.and_then(|n|node.children.iter().position(|c|*c==n));
+                            if *is_branch || child.is_some() {
+                                crate::debug_trace::row(*seq,serde_json::json!({"kind":"route","child":child}));
+                            }
+                        }
+                        if !$branch {
+                            let result=if self.pending_wait.is_some() {"wait"} else if self.pending_capture.is_some() {"capture"} else if self.member_selection.is_some() {"member_selection"} else if self.skill_learning.is_some() {"skill_learning"} else if self.area_change.is_some() {"area_change"} else if self.completion.is_some() {"scenario_end"} else if self.current==Some(id) {"input_wait"} else {"stopped_or_skipped"};
+                            crate::debug_trace::row(*seq,serde_json::json!({"kind":"outcome","result":result}));
+                        }
+                        if self.current==Some(id) && matches!(&node.kind,Kind::Message(..)|Kind::Dialogue(..)) {
+                            let speaker = self.speaker_slot();
+                            let talker = self.message_first_talker();
+                            let companion = match talker { Some(talk_portraits::Source::Character(scenario_runtime::Selected::Companion(id)))=>Some(id), _=>None };
+                            let speaker_name=speaker.and_then(|slot|inn_state.party.member_name(slot)).or_else(||companion.and_then(|id|scene.companions.name(id)));
+                            crate::debug_trace::row(*seq,serde_json::json!({"kind":"message","speaker_slot":speaker,"speaker_companion_id":companion,"speaker_name":speaker_name,"selected":crate::debug_trace::selected(self.selected,&inn_state.party),"waiting":true}));
+                        }
+                    }
+                }
+            }
             next = self.child(node, scene, (inn_state, status), |_| true)?;
             match &node.kind {
                 Kind::Message(text, portrait)
@@ -2040,7 +2176,7 @@ impl Conversation {
                         }
                         if talkers.iter().all(|s| matches!(s, Source::Missing))
                             && !node.message_layers.iter().any(|spec| matches!(spec.token(), "??Random" | "??Selected")) {
-                            continue;
+                            trace_finish!(false); continue;
                         }
                         self.message_speaker = talkers.iter().find_map(|s| match s {
                             Source::Character(Selected::Party(slot)) => Some(*slot),
@@ -2048,13 +2184,13 @@ impl Conversation {
                         });
                         self.message_talkers = talkers;
                         self.current = Some(id);
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                     // Py skips a message whose only talker is a selected card
                     // when there is no selected card. Its path may be prefixed
                     // with Material/ by the editor.
                     if wsn && portrait.ends_with("??Card") && scene.wsn_selected_card.is_none() {
-                        continue;
+                        trace_finish!(false); continue;
                     }
                     self.message_speaker = match portrait.as_str() {
                         "??Selected" => {
@@ -2074,24 +2210,24 @@ impl Conversation {
                             let Some(slot) =
                                 classic_random_member_except(status, members, self.selected_slot())
                             else {
-                                continue;
+                                trace_finish!(false); continue;
                             };
                             Some(slot)
                         }
                         _ => None,
                     };
                     self.current = Some(id);
-                    return Ok(());
+                    trace_finish!(false); return Ok(());
                 }
                 Kind::Dialogue(speaker, lines) => {
                     let Some(members) = inn_state.party.members.as_deref() else {
-                        continue;
+                        trace_finish!(false); continue;
                     };
                     let speaker_slot = self.update_party_selection(|selection| {
                         Self::dialogue_speaker(selection, speaker, members, status)
                     })?;
                     let Some(slot) = speaker_slot else {
-                        continue;
+                        trace_finish!(false); continue;
                     };
                     let line = event_commands::dialogue_line(lines, |coupon| {
                         Ok(has_party_coupon(members, slot, coupon))
@@ -2105,30 +2241,30 @@ impl Conversation {
                         )? {
                             self.current = Some(id);
                             self.dialogue_line = Some((slot, line));
-                            return Ok(());
+                            trace_finish!(false); return Ok(());
                         }
                     }
                 }
                 Kind::Music(track) => self.bgm.push(track.clone()),
                 Kind::Battle(_) => {
                     self.current = Some(id);
-                    return Ok(());
+                    trace_finish!(false); return Ok(());
                 }
                 Kind::BadEnd => {
                     self.game_over = true;
-                    return Ok(());
+                    trace_finish!(false); return Ok(());
                 }
                 Kind::BranchIsBattle => {
                     next = self.boolean_child(node, false, scene, (inn_state, status))?
                 }
-                Kind::BreakEffect { .. } => break,
+                Kind::BreakEffect { .. } => { trace_finish!(false); break; },
                 Kind::SkinPost(command, arg) => {
                     if scene.wsn_files.as_ref().is_some_and(|files| files.is_skin()) {
                         self.skin_command = Some(crate::skin::SystemCommand::new(command, arg)?);
                     }
                     // Reboot terminates this event; scenarios never get a host command.
                     self.returns.clear();
-                    break;
+                    trace_finish!(false); break;
                 }
                 Kind::Sound(path) => self.sounds.push(path.clone()),
                 Kind::WsnAudio(audio) => audio.emit(
@@ -2142,7 +2278,7 @@ impl Conversation {
                     if scene.yield_waits && millis > 0 {
                         self.pending_wait =
                             Some((crate::script_wait::ScriptWait::new(millis), next, work));
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                     self.waits_ms.push(millis);
                 }
@@ -2164,7 +2300,7 @@ impl Conversation {
                         && inn_state.party.classic_game_over(status)
                     {
                         self.game_over = true;
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                 }
                 Kind::SelectMember { all, random } => {
@@ -2173,7 +2309,7 @@ impl Conversation {
                     if !random {
                         self.current = Some(id);
                         self.member_selection = Some(candidates);
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                     self.selected = scenario_runtime::random_slot(&candidates)
                         .map(scenario_runtime::Selected::Party);
@@ -2491,7 +2627,7 @@ impl Conversation {
                 }
                 Kind::ChangeBackground(cells) | Kind::InitialBackground(cells) => {
                     if self.defer_jpdc_background(directory, scene, cells, id, next, &work, false, None)? {
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
@@ -2503,7 +2639,7 @@ impl Conversation {
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
                     if self.defer_jpdc_background(directory, scene, &cells, id, next, &work, false, None)? {
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                     scenario_runtime::compose_background(&mut scene.backgrounds, &cells, false);
                     scene.redisplay(inn_state, status, self.selected_slot());
@@ -2549,7 +2685,7 @@ impl Conversation {
                         &mut backgrounds, path, name, cells, *ignore_effect_booster,
                     )? {
                         if self.defer_jpdc_background(directory, scene, &replacements, id, next, &work, false, Some(backgrounds.clone()))? {
-                            return Ok(());
+                            trace_finish!(false); return Ok(());
                         }
                         scene.backgrounds = backgrounds;
                         scene.redisplay(inn_state, status, self.selected_slot());
@@ -2565,7 +2701,7 @@ impl Conversation {
                             .defer_jpdc_background(directory, scene, &cells, id, next, &work, true, None)
                             .unwrap_or(false)
                         {
-                            return Ok(());
+                            trace_finish!(false); return Ok(());
                         }
                     }
                     scene.redisplay(inn_state, status, self.selected_slot());
@@ -2687,7 +2823,7 @@ impl Conversation {
                         || (effect.targets_selected() && self.selected_companion().is_some())
                     {
                         self.pending_effect = Some((effect.clone(), next, id));
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                     let previous = self.selected_slot();
                     let mut selected = previous;
@@ -2723,7 +2859,7 @@ impl Conversation {
                         && inn_state.party.classic_game_over(status)
                     {
                         self.game_over = true;
-                        return Ok(());
+                        trace_finish!(false); return Ok(());
                     }
                 }
                 Kind::ChangeMoney(amount) => {
@@ -2778,7 +2914,7 @@ impl Conversation {
                         AreaSkillResult::Learn(learning) => {
                             self.current = Some(id);
                             self.skill_learning = Some(learning);
-                            return Ok(());
+                            trace_finish!(false); return Ok(());
                         }
                         AreaSkillResult::Continue => {}
                     }
@@ -2873,12 +3009,12 @@ impl Conversation {
                 Kind::WsnChangeEnvironment(change) => change.apply(&mut scene.party_environment),
                 Kind::ChangeArea(id) => {
                     self.area_change = Some(*id);
-                    return Ok(());
+                    trace_finish!(false); return Ok(());
                 }
                 Kind::End { complete } => {
                     self.returns.clear();
                     self.completion = Some(*complete);
-                    return Ok(());
+                    trace_finish!(false); return Ok(());
                 }
                 Kind::Blocked(opcode) => {
                     return Err(format!(
@@ -2890,6 +3026,7 @@ impl Conversation {
                     return Err(format!("unsupported WSN content {kind} ({})", node.name));
                 }
             }
+            trace_finish!(true);
         }
         self.returns.clear();
         self.jump_depth = 0;
@@ -4741,4 +4878,27 @@ mod tests {
             assert!(parse_event(&data[..length], 2).is_err());
         }
     }
+}
+
+fn trace_classic_path(tree:&EventTree, target:usize) -> Option<Vec<usize>> {
+    fn search(tree:&EventTree,id:usize,target:usize,path:&mut Vec<usize>,budget:&mut usize)->bool {
+        if *budget==0 || path.len()>64 {return false;}
+        *budget-=1;
+        if id==target {return true;}
+        let Some(node)=tree.nodes.get(id) else {return false;};
+        for (i,child) in node.children.iter().enumerate() {
+            if *budget==0 {break;}
+            path.push(i);
+            if search(tree,*child,target,path,budget) {return true;}
+            path.pop();
+        }
+        false
+    }
+    let mut budget=4096;
+    for (i,id) in tree.roots.iter().enumerate() {
+        let mut path=vec![i];
+        if search(tree,*id,target,&mut path,&mut budget) {return Some(path);}
+        if budget==0 {break;}
+    }
+    None
 }

@@ -111,6 +111,32 @@
       "side_effect": "キャンプを閉じます。"
     },
     {
+      "command": "debug_trace_read",
+      "stability": "optional",
+      "summary": "記録済みのイベント実行履歴を読み取ります。",
+      "required": [],
+      "optional": [
+        "generation",
+        "after",
+        "limit"
+      ],
+      "group": "シナリオ・冒険",
+      "state": "デバッグ履歴",
+      "side_effect": "ゲーム状態を変更しない"
+    },
+    {
+      "command": "debug_trace_set",
+      "stability": "optional",
+      "summary": "イベント実行履歴の記録を切り替えます。",
+      "required": [
+        "enabled"
+      ],
+      "optional": [],
+      "group": "シナリオ・冒険",
+      "state": "デバッグ履歴",
+      "side_effect": "ゲーム状態を変更しない"
+    },
+    {
       "command": "discard_adventure",
       "stability": "optional",
       "summary": "宿に保存されている冒険の中断データを削除します。",
@@ -771,8 +797,16 @@
       "command": "inn_adjust_level",
       "stability": "optional",
       "summary": "冒険者のレベルを調節します。",
-      "required": ["inn_path", "revision", "level"],
-      "optional": ["adventurer_id", "member_slot", "edit_id"],
+      "required": [
+        "inn_path",
+        "revision",
+        "level"
+      ],
+      "optional": [
+        "adventurer_id",
+        "member_slot",
+        "edit_id"
+      ],
       "group": "宿・編成",
       "state": "冒険中・中断中を除く宿。adventurer_id と member_slot の一方を指定",
       "side_effect": "現在レベルを変更し、所持枠を超えたカードを荷物袋またはカード置場へ移します。"
@@ -799,8 +833,14 @@
       "command": "inn_set_levelup_suspended",
       "stability": "optional",
       "summary": "現在のパーティのレベルアップ停止を設定します。",
-      "required": ["inn_path", "revision", "suspended"],
-      "optional": ["edit_id"],
+      "required": [
+        "inn_path",
+        "revision",
+        "suspended"
+      ],
+      "optional": [
+        "edit_id"
+      ],
       "group": "宿・編成",
       "state": "編成済みで冒険中・中断中ではない宿",
       "side_effect": "現在のパーティの成長後の表示レベルを維持する設定だけを更新します。"
@@ -1133,7 +1173,8 @@
         "effect_booster_playback",
         "effect_booster_blend_capture",
         "effect_booster_checkpoint",
-        "effect_booster_screen_overlay"
+        "effect_booster_screen_overlay",
+        "debug_trace"
       ],
       "group": "シナリオ・冒険",
       "state": "宿に冒険の中断データがあるとき",
@@ -1351,7 +1392,8 @@
         "effect_booster_screen_overlay",
         "archive_member",
         "archive_revision",
-        "scenario_version"
+        "scenario_version",
+        "debug_trace"
       ],
       "group": "シナリオ・冒険",
       "state": "シナリオを開始できるとき",

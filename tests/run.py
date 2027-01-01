@@ -13,6 +13,7 @@ from engine_test_client import ENGINE_ENV, ROOT
 SUITES = (
     "error_codes",
     "protocol_contract",
+    "debug_trace",
     "dialogue",
     "companion_recruitment",
     "engine_detection",

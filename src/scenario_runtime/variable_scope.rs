@@ -25,6 +25,20 @@ impl event::Scene {
 }
 
 impl EventState {
+
+    pub(super) fn trace_variable(&self, kind:&str, name:&str) -> (&'static str, serde_json::Value) {
+        use serde_json::json;
+        if let Some(local)=self.local_variables() {
+            if kind=="flag" { if let Some(v)=local.flags.get(name) {return ("card",json!(v.value));} }
+            else if let Some(v)=local.steps.get(name) {return ("card",json!(v.value));}
+        }
+        if self.foreign_card() {return ("unknown",serde_json::Value::Null);}
+        if self.variables.is_none() && (kind=="flag" || (!self.classic && self.wsn_files.is_none())) {return ("unloaded",serde_json::Value::Null);}
+        if kind=="flag" {("scenario",json!(self.variables.as_ref().and_then(|v|v.flags.get(name)).map(|v|v.value)))}
+        else if self.classic || self.wsn_files.is_some() {("scenario",json!(self.classic_steps.as_ref().ok().and_then(|v|v.get(name)).map(|v|v.value)))}
+        else {("scenario",json!(self.variables.as_ref().and_then(|v|v.steps.get(name)).map(|v|v.value)))}
+    }
+
     fn local_variables(&self) -> Option<&crate::wsn_variables::Local> {
         if self.scenario_ignition {
             return None;
@@ -268,6 +282,7 @@ impl EventState {
     pub(super) fn variables(&mut self) -> Result<&mut NextVariables, String> {
         if self.variables.is_none() {
             self.variables = Some(crate::scenario::inspect(&self.summary)?.next_variables?);
+            if crate::debug_trace::recording() { crate::debug_trace::capture_loaded(self.variables.as_ref().unwrap()); }
         }
         Ok(self.variables.as_mut().unwrap())
     }

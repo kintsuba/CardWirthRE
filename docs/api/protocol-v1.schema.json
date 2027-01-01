@@ -393,6 +393,170 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_debug_trace_read": {
+      "type": "object",
+      "description": "記録済みのイベント実行履歴を読み取ります。",
+      "required": [
+        "version",
+        "command"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_trace_read"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_trace_read": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "enabled",
+        "generation",
+        "entries"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "oldest": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latest": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "gap": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": [
+              "seq",
+              "operation",
+              "kind"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "request_debug_trace_set": {
+      "type": "object",
+      "description": "イベント実行履歴の記録を切り替えます。",
+      "required": [
+        "version",
+        "command",
+        "enabled"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_trace_set"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_trace_set": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "enabled",
+        "generation"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
     "request_discard_adventure": {
       "type": "object",
       "description": "宿に保存されている冒険の中断データを削除します。",
@@ -4262,6 +4426,9 @@
         "capture_stage": {
           "type": "boolean"
         },
+        "debug_trace": {
+          "type": "boolean"
+        },
         "edit_id": {
           "type": "string"
         },
@@ -5050,6 +5217,9 @@
         "classic_party_profiles_path": {
           "type": "string"
         },
+        "debug_trace": {
+          "type": "boolean"
+        },
         "edit_id": {
           "type": "string"
         },
@@ -5438,6 +5608,12 @@
         },
         {
           "$ref": "#/$defs/request_close_camp"
+        },
+        {
+          "$ref": "#/$defs/request_debug_trace_read"
+        },
+        {
+          "$ref": "#/$defs/request_debug_trace_set"
         },
         {
           "$ref": "#/$defs/request_discard_adventure"

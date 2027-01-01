@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 94 commands.
+プロトコル v1 / 96 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -141,6 +141,34 @@ EffectBoosterの一時描画を終え、次の処理へ進みます。
 
 ```json
 {"version":1,"command":"close_camp"}
+```
+
+## debug_trace_read
+
+記録済みのイベント実行履歴を読み取ります。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: デバッグ履歴
+- データへの影響: ゲーム状態を変更しない
+- 必須: なし
+- 任意（条件によって必要）: `generation`, `after`, `limit`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#イベント実行履歴任意機能)
+
+```json
+{"version":1,"command":"debug_trace_read","generation":1,"after":0,"limit":200}
+```
+
+## debug_trace_set
+
+イベント実行履歴の記録を切り替えます。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: デバッグ履歴
+- データへの影響: ゲーム状態を変更しない
+- 必須: `enabled`
+- 任意（条件によって必要）: なし
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#イベント実行履歴任意機能)
+
+```json
+{"version":1,"command":"debug_trace_set","enabled":true}
 ```
 
 ## discard_adventure
@@ -1079,7 +1107,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 宿に冒険の中断データがあるとき
 - データへの影響: 中断データを読み込んで冒険の状態を復元します。
 - 必須: `inn_path`
-- 任意（条件によって必要）: `edit_id`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`
+- 任意（条件によって必要）: `edit_id`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `debug_trace`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#冒険の保存再開)
 
 ```json
@@ -1283,7 +1311,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: シナリオを開始できるとき
 - データへの影響: 冒険を開始します。帰宿時には宿を保存する場合があります。
 - 必須: `path`
-- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`, `scenario_version`
+- 任意（条件によって必要）: `inn_path`, `edit_id`, `party_size`, `member_names`, `member_levels`, `money`, `classic_party_profiles_path`, `visual_playback`, `yield_waits`, `capture_stage`, `effect_booster_playback`, `effect_booster_blend_capture`, `effect_booster_checkpoint`, `effect_booster_screen_overlay`, `archive_member`, `archive_revision`, `scenario_version`, `debug_trace`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#start)
 
 ```json

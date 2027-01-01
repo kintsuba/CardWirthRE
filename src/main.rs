@@ -1,3 +1,4 @@
+mod debug_trace;
 mod protocol;
 mod card_layout;
 mod cards;
@@ -1489,6 +1490,14 @@ fn dispatch(
     if req["command"].as_str() == Some("hello") {
         return protocol::hello(&req);
     }
+    // Trace reads/toggles are independent of the interpreter and skin/material
+    // resolution, including when the last adventure has already ended.
+    if req["command"].as_str() == Some("debug_trace_set") {
+        return debug_trace::set(&req, session.is_some());
+    }
+    if req["command"].as_str() == Some("debug_trace_read") {
+        return debug_trace::read(&req);
+    }
     if req["command"].as_str() == Some("inn_preflight") {
         return inn::preflight(&req);
     }
@@ -2651,7 +2660,26 @@ fn run_protocol() -> io::Result<()> {
                 REBOOT_AUTO_SELECTION.set(experimental);
                 let track = req["progress_events"] == true;
                 PROGRESS_EVENTS.with_borrow_mut(|events| *events = track.then(Vec::new));
-                handle(req, &mut session, &mut archive_audio)
+                let command = req["command"].as_str().unwrap_or("");
+                let trace_command = matches!(command, "start" | "resume" | "click" | "choose" |
+                    "ack_wait" | "ack_capture" | "ack_effect_booster_frame" | "start_battle_round" |
+                    "escape_battle" | "use_skill" | "use_item" | "accept_defeat" | "open_camp" | "close_camp");
+                let fresh = matches!(command, "start" | "resume");
+                let clears_trace = matches!(command, "suspend" | "skin_system_open" | "discard_adventure");
+                if req["version"].as_u64() == Some(protocol::VERSION) && fresh {
+                    if req.get("debug_trace").is_some_and(|v| !v.is_boolean()) {
+                        return Err("invalid debug_trace".into());
+                    }
+                    debug_trace::prepare_start(req["debug_trace"] == true);
+                }
+                if trace_command && req["version"].as_u64() == Some(protocol::VERSION) { debug_trace::begin(command, &req); }
+                let result = handle(req, &mut session, &mut archive_audio);
+                if trace_command { debug_trace::finish(result.is_ok()); }
+                if fresh { debug_trace::finish_start(result.is_ok()); }
+                if result.is_ok() && clears_trace {
+                    debug_trace::clear();
+                }
+                result
             });
         let events = PROGRESS_EVENTS.with_borrow_mut(Option::take);
         let reply = match result {

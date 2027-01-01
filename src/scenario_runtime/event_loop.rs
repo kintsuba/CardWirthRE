@@ -224,7 +224,13 @@ impl EventState {
             }
             let next = match frame.next.take() {
                 Some(Continuation::Node(node)) => Some(node),
-                Some(Continuation::Children(parent)) => self.child(&parent, |_| true)?,
+                Some(Continuation::Children(parent)) => {
+                    let child=self.child(&parent, |_| true)?;
+                    if crate::debug_trace::recording() {
+                        crate::debug_trace::row(crate::debug_trace::node_at_depth(frame.depth),json!({"kind":"route","child":child.as_ref().and_then(|n|parent.children.iter().position(|c|Rc::ptr_eq(c,n)))}));
+                    }
+                    child
+                },
                 Some(Continuation::Effect(mut ignition)) => {
                     if let Some(roots) = self.resume_effect_ignition(&mut ignition, area)? {
                         let checkpoint_source = ignition.player_event_source(&roots, self, area);
@@ -291,13 +297,175 @@ impl EventState {
                 };
                 if changes { card.mark_change(); }
             }
+            let trace = if crate::debug_trace::recording() {
+                let command = match &node.action {
+                    Action::Start => "Start",
+                    Action::End { .. } => "End",
+                    Action::BadEnd => "BadEnd",
+                    Action::BreakEffect { .. } => "BreakEffect",
+                    Action::Message { .. } => "Message",
+                    Action::Dialogue { .. } => "Dialogue",
+                    Action::Music(..) => "Music",
+                    Action::Sound(..) => "Sound",
+                    Action::WsnAudio(..) => "WsnAudio",
+                    Action::Wait(..) => "Wait",
+                    Action::ClassicWait(..) => "ClassicWait",
+                    Action::ElapseTime => "ElapseTime",
+                    Action::CharacterEffect { .. } => "CharacterEffect",
+                    Action::EventEffect(..) => "EventEffect",
+                    Action::ChangeArea(..) => "ChangeArea",
+                    Action::ChangeClassicArea(..) => "ChangeClassicArea",
+                    Action::WsnChangeEnvironment(..) => "WsnChangeEnvironment",
+                    Action::StartBattle(..) => "StartBattle",
+                    Action::BranchArea => "BranchArea",
+                    Action::BranchBattle => "BranchBattle",
+                    Action::WsnBranchBattle => "WsnBranchBattle",
+                    Action::WsnMoveCard(..) => "WsnMoveCard",
+                    Action::BranchIsBattle => "BranchIsBattle",
+                    Action::SelectMember { .. } => "SelectMember",
+                    Action::SelectRatedMember(..) => "SelectRatedMember",
+                    Action::BranchClassicCoupon { .. } => "BranchClassicCoupon",
+                    Action::BranchCast(..) => "BranchCast",
+                    Action::WsnJoinCast(..) => "WsnJoinCast",
+                    Action::ChangeCast { .. } => "ChangeCast",
+                    Action::ChangeClassicCoupon { .. } => "ChangeClassicCoupon",
+                    Action::ChangeEffectTargets { .. } => "ChangeEffectTargets",
+                    Action::BranchAbility(..) => "BranchAbility",
+                    Action::ChangeBackground(..) => "ChangeBackground",
+                    Action::ChangeClassicBackground(..) => "ChangeClassicBackground",
+                    Action::ChangeWsnBackground(..) => "ChangeWsnBackground",
+                    Action::MoveWsnBackground(..) => "MoveWsnBackground",
+                    Action::ReplaceWsnBackground { .. } => "ReplaceWsnBackground",
+                    Action::WsnUnsupported(..) => "WsnUnsupported",
+                    Action::ChangeWsnCouponHolders { .. } => "ChangeWsnCouponHolders",
+                    Action::SetWsnVariable(..) => "SetWsnVariable",
+                    Action::BranchWsnVariable(..) => "BranchWsnVariable",
+                    Action::CheckWsnVariable(..) => "CheckWsnVariable",
+                    Action::ChangeClassicFlag(..) => "ChangeClassicFlag",
+                    Action::RedisplayClassic => "RedisplayClassic",
+                    Action::MoveBackground { .. } => "MoveBackground",
+                    Action::RemoveBackground(..) => "RemoveBackground",
+                    Action::ReplaceBackground(..) => "ReplaceBackground",
+                    Action::MoveMenuCards { .. } => "MoveMenuCards",
+                    Action::RestrictOperations(..) => "RestrictOperations",
+                    Action::PartyVisibility(..) => "PartyVisibility",
+                    Action::PartySize(..) => "PartySize",
+                    Action::Coupon { .. } => "Coupon",
+                    Action::GiveCoupon { .. } => "GiveCoupon",
+                    Action::RemoveCoupon { .. } => "RemoveCoupon",
+                    Action::GiveSkill { .. } => "GiveSkill",
+                    Action::GiveItem { .. } => "GiveItem",
+                    Action::GiveClassicItem { .. } => "GiveClassicItem",
+                    Action::WsnCouponBranch(..) => "WsnCouponBranch",
+                    Action::ChangeWsnExpandedCoupon(..) => "ChangeWsnExpandedCoupon",
+                    Action::WsnKeycodeBranch(..) => "WsnKeycodeBranch",
+                    Action::WsnCardBranch(..) => "WsnCardBranch",
+                    Action::LoseWsnSelectedCard(..) => "LoseWsnSelectedCard",
+                    Action::BranchItem { .. } => "BranchItem",
+                    Action::RemoveItem { .. } => "RemoveItem",
+                    Action::GiveInfo(..) => "GiveInfo",
+                    Action::BranchInfo(..) => "BranchInfo",
+                    Action::RemoveInfo(..) => "RemoveInfo",
+                    Action::BeastCard { .. } => "BeastCard",
+                    Action::BranchSkill { .. } => "BranchSkill",
+                    Action::RemoveSkill { .. } => "RemoveSkill",
+                    Action::BranchKeycode { .. } => "BranchKeycode",
+                    Action::BranchRandom(..) => "BranchRandom",
+                    Action::WsnMultiRandom => "WsnMultiRandom",
+                    Action::SelectClassicRandomCast(..) => "SelectClassicRandomCast",
+                    Action::SelectRandomCast { .. } => "SelectRandomCast",
+                    Action::BranchMoney(..) => "BranchMoney",
+                    Action::BranchClassicPartyNumber(..) => "BranchClassicPartyNumber",
+                    Action::BranchLevel { .. } => "BranchLevel",
+                    Action::BranchClassicLevel { .. } => "BranchClassicLevel",
+                    Action::BranchRound { .. } => "BranchRound",
+                    Action::ChangeMoney(..) => "ChangeMoney",
+                    Action::BranchStep(..) => "BranchStep",
+                    Action::BranchClassicStep(..) => "BranchClassicStep",
+                    Action::ChangeClassicStep(..) => "ChangeClassicStep",
+                    Action::WsnSubstituteStep(..) => "WsnSubstituteStep",
+                    Action::ClassicPackage { call, .. } => if *call { "ClassicPackageCall" } else { "ClassicPackageLink" },
+                    Action::BranchStepThreshold(..) => "BranchStepThreshold",
+                    Action::BranchClassicStepThreshold(..) => "BranchClassicStepThreshold",
+                    Action::SubstituteClassicStep(..) => "SubstituteClassicStep",
+                    Action::CompareClassicSteps(..) => "CompareClassicSteps",
+                    Action::CheckClassicStep(..) => "CheckClassicStep",
+                    Action::InnRecord(..) => "InnRecord",
+                    Action::BranchStatus { .. } => "BranchStatus",
+                    Action::BranchClassicStatus(..) => "BranchClassicStatus",
+                    Action::SetStep(..) => "SetStep",
+                    Action::StepUp(..) => "StepUp",
+                    Action::StepDown(..) => "StepDown",
+                    Action::SubstituteStep { .. } => "SubstituteStep",
+                    Action::CompareSteps(..) => "CompareSteps",
+                    Action::SubstituteFlag { .. } => "SubstituteFlag",
+                    Action::WsnSubstituteFlag(..) => "WsnSubstituteFlag",
+                    Action::CompareFlags(..) => "CompareFlags",
+                    Action::WsnCompareFlags(..) => "WsnCompareFlags",
+                    Action::BranchFlag(..) => "BranchFlag",
+                    Action::CheckFlag(..) => "CheckFlag",
+                    Action::CheckStep { .. } => "CheckStep",
+                    Action::SetFlag(..) => "SetFlag",
+                    Action::ToggleFlag(..) => "ToggleFlag",
+                    Action::Redisplay => "Redisplay",
+                    Action::Local { call, .. } => if *call { "LocalCall" } else { "LocalLink" },
+                    Action::Package { call, .. } => if *call { "PackageCall" } else { "PackageLink" },
+                    Action::Unsupported(..) => "Unsupported",
+                };
+                let source = next_checkpoint::FrameSource::trace_source(area,self,frame);
+                let path = trace_path(&frame.roots,&node);
+                let selected=crate::debug_trace::selected(self.selected,&self.inn_state.party);
+                crate::debug_trace::observe_selection(selected.clone());
+                let card = self.card_activation.as_ref().and_then(|c|c.in_use_card.as_ref()).map(|c|c.name.as_str());
+                let seq = crate::debug_trace::node(frame.depth,command,serde_json::json!({"format":if wsn {"WSN"} else if is_next {"NEXT"} else {"Classic"},"area_id":area.id,"source":source,"path":path,"active_card_name":card}));
+                let names = match &node.action {
+                    Action::ChangeClassicFlag(n,_) | Action::SetFlag(n,_) | Action::ToggleFlag(n) | Action::WsnSubstituteFlag(_,n) | Action::SubstituteFlag{destination:n,..} => vec![("flag",n.clone())],
+                    Action::ChangeClassicStep(n,_) | Action::SetStep(n,_) | Action::StepUp(n) | Action::StepDown(n) | Action::WsnSubstituteStep(_,n) | Action::SubstituteClassicStep(_,n) | Action::SubstituteStep{destination:n,..} => vec![("step",n.clone())],
+                    Action::SetWsnVariable(a) => vec![("flag",a.flag.clone()),("step",a.step.clone())],
+                    _ => vec![],
+                };
+                let values=names.into_iter().filter(|(_,n)|!n.is_empty()).map(|(k,n)| {
+                    let (scope,v)=self.trace_variable(k,&n); if scope=="unloaded" {crate::debug_trace::watch(k,&n);} (k,n,scope,v)
+                }).collect::<Vec<_>>();
+                Some((seq,selected,values,node.clone(),frame.depth))
+            } else { None };
+            macro_rules! trace_finish {
+                () => { if let Some((seq,before,values,_,_))=trace.as_ref() {
+                    crate::debug_trace::selection(*seq,before.clone(),crate::debug_trace::selected(self.selected,&self.inn_state.party));
+                    for (k,n,scope,old) in values {
+                        let (_,v)=self.trace_variable(k,n);
+                        let (scope,before)=if *scope=="unloaded" {("scenario",crate::debug_trace::baseline(k,n))} else {(*scope,old.clone())};
+                        crate::debug_trace::variable(*seq,k,n,scope,before,v);
+                    }
+                } }
+            }
+            macro_rules! trace_outcome {
+                ($outcome:expr) => {{
+                    let outcome=$outcome;
+                    trace_finish!();
+                    if let (Some((seq,_,_,_,_)), Outcome::Message(_,view))=(trace.as_ref(),&outcome) {
+                        crate::debug_trace::row(*seq,serde_json::json!({"kind":"message","speaker_slot":view["speaker_slot"],"speaker_enemy_id":view["speaker_enemy_id"],"speaker_companion_id":view["speaker_companion_id"],"speaker_name":view["speaker_slot"].as_u64().and_then(|slot|self.inn_state.party.member_name(slot as u8)).or_else(||view["speaker_companion_id"].as_u64().and_then(|id|self.classic_companions.name(id as u32))).or_else(||view["speaker_enemy_id"].as_u64().and_then(|id|self.battle.as_ref()?.enemies.get(id as usize).map(|e|e.name.as_str()))),"selected":crate::debug_trace::selected(self.selected,&self.inn_state.party),"waiting":true}));
+                    }
+                    if let Some((seq,_,_,_,_))=trace.as_ref() {
+                        let result=match &outcome {
+                            Outcome::Message(..)=>"message", Outcome::SkillLearning(..)=>"skill_learning",
+                            Outcome::MemberSelection(..)=>"member_selection", Outcome::Wait(..)=>"wait",
+                            Outcome::Capture(..)=>"capture", Outcome::AreaChange(..)|Outcome::ClassicAreaChange(..)=>"area_change",
+                            Outcome::BattleStart(..)=>"battle_start", Outcome::Complete=>"complete",
+                            Outcome::Defeat=>"defeat",Outcome::ScenarioEnd{..}=>"scenario_end",Outcome::GameOver=>"game_over",
+                        };
+                        crate::debug_trace::row(*seq,json!({"kind":"outcome","result":result}));
+                    }
+                    Ok(outcome)
+                }}
+            }
             match &node.action {
                 Action::Start => {}
                 Action::End { complete } => {
                     if *complete {
                         self.inn_state.change_completion_stamp(&self.title, true);
                     }
-                    return Ok(Outcome::ScenarioEnd {
+                    return trace_outcome!(Outcome::ScenarioEnd {
                         complete: *complete,
                     });
                 }
@@ -306,7 +474,7 @@ impl EventState {
                     if let Some(card) = &mut self.card_activation {
                         card.break_effect(*consume);
                     }
-                    return Ok(Outcome::Complete);
+                    return trace_outcome!(Outcome::Complete);
                 }
                 Action::Music(track) => self.play_music(track),
                 Action::Sound(sound) => self.play_sound(sound),
@@ -315,7 +483,7 @@ impl EventState {
                     // NEXT v7 uses tenths of a second or negative milliseconds.
                     let millis = u64::from(value.unsigned_abs()) * if *value < 0 { 1 } else { 100 };
                     if self.yield_waits && millis > 0 {
-                        return Ok(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
+                        return trace_outcome!(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
                     }
                     self.waits_ms.push(millis);
                     if self.visual_playback.is_some() {
@@ -328,7 +496,7 @@ impl EventState {
                 Action::ClassicWait(value) => {
                     let millis = event::classic_wait_ms(*value);
                     if self.yield_waits && millis > 0 {
-                        return Ok(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
+                        return trace_outcome!(Outcome::Wait(crate::script_wait::ScriptWait::new(millis)));
                     }
                     self.waits_ms.push(millis);
                 }
@@ -336,21 +504,21 @@ impl EventState {
                     self.elapse_party_time();
                     if !self.status.is_empty() && self.party_defeated() {
                         if self.battle.is_none() {
-                            return Ok(Outcome::GameOver);
+                            return trace_outcome!(Outcome::GameOver);
                         }
                         if let Some(card) = &mut self.card_activation {
                             card.interrupted = true;
                         }
                         self.battle_round.resolving = true;
-                        return Ok(Outcome::Complete);
+                        return trace_outcome!(Outcome::Complete);
                     }
                 }
-                Action::ChangeArea(id) => return Ok(Outcome::AreaChange(*id)),
+                Action::ChangeArea(id) => return trace_outcome!(Outcome::AreaChange(*id)),
                 Action::WsnChangeEnvironment(change) => change.apply(&mut self.party_environment),
-                Action::ChangeClassicArea(id) => return Ok(Outcome::ClassicAreaChange(*id)),
-                Action::StartBattle(id) => return Ok(Outcome::BattleStart(*id)),
+                Action::ChangeClassicArea(id) => return trace_outcome!(Outcome::ClassicAreaChange(*id)),
+                Action::StartBattle(id) => return trace_outcome!(Outcome::BattleStart(*id)),
                 Action::BadEnd => {
-                    return Ok(if self.classic && self.battle.is_some() {
+                    return trace_outcome!(if self.classic && self.battle.is_some() {
                         if self.party_environment.can_game_over(&self.status) {
                             Outcome::Defeat
                         } else {
@@ -420,7 +588,7 @@ impl EventState {
                         self.member_candidates(*all)
                     };
                     if !random {
-                        return Ok(Outcome::MemberSelection(candidates, node));
+                        return trace_outcome!(Outcome::MemberSelection(candidates, node));
                     }
                     self.selected = random_slot(&candidates).map(Selected::Party);
                     frame.next = self.boolean_branch(&node, self.selected.is_some())?;
@@ -464,7 +632,7 @@ impl EventState {
                 }
                 Action::ChangeBackground(cells) => {
                     if let Some(capture) = self.defer_background_capture(cells, false, false, None)? {
-                        return Ok(Outcome::Capture(capture));
+                        return trace_outcome!(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, cells, true);
                 }
@@ -475,7 +643,7 @@ impl EventState {
                         .ok_or("missing WSN scenario path")?;
                     let cells = crate::wsn::read_backgrounds(path, cells, false)?;
                     if let Some(capture) = self.defer_background_capture(&cells, true, false, None)? {
-                        return Ok(Outcome::Capture(capture));
+                        return trace_outcome!(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, &cells, false);
                     self.redisplay_classic()?;
@@ -499,7 +667,7 @@ impl EventState {
                         &mut backgrounds, path, name, cells, *ignore_effect_booster,
                     )? {
                         if let Some(capture) = self.defer_background_capture(&replacements, true, false, Some(backgrounds.clone()))? {
-                            return Ok(Outcome::Capture(capture));
+                            return trace_outcome!(Outcome::Capture(capture));
                         }
                         self.backgrounds = backgrounds;
                         self.redisplay_classic()?;
@@ -510,7 +678,7 @@ impl EventState {
                 }
                 Action::ChangeClassicBackground(cells) => {
                     if let Some(capture) = self.defer_background_capture(cells, true, false, None)? {
-                        return Ok(Outcome::Capture(capture));
+                        return trace_outcome!(Outcome::Capture(capture));
                     }
                     compose_background(&mut self.backgrounds, cells, false);
                     self.redisplay_classic()?;
@@ -524,7 +692,7 @@ impl EventState {
                         let cells = self.backgrounds.clone();
                         if let Ok(Some(capture)) = self.defer_background_capture(&cells, true, true, None)
                         {
-                            return Ok(Outcome::Capture(capture));
+                            return trace_outcome!(Outcome::Capture(capture));
                         }
                     }
                     self.redisplay_classic()?;
@@ -653,7 +821,7 @@ impl EventState {
                         }
                     }
                     if self.status.iter().any(|status| status.vanished) && self.party_defeated() {
-                        return Ok(if self.battle.is_some() {
+                        return trace_outcome!(if self.battle.is_some() {
                             Outcome::Complete
                         } else {
                             Outcome::GameOver
@@ -669,14 +837,14 @@ impl EventState {
                             depth,
                             ..Frame::entry(Roots::default())
                         });
-                        continue;
+                        trace_finish!(); continue;
                     }
                     self.apply_event_effect(effect)?;
                     if self.status.iter().any(|status| status.vanished)
                         && self.party_environment.can_game_over(&self.status)
                         && self.inn_state.party.classic_game_over(&self.status)
                     {
-                        return Ok(if self.battle.is_some() {
+                        return trace_outcome!(if self.battle.is_some() {
                             Outcome::Complete
                         } else {
                             Outcome::GameOver
@@ -733,7 +901,7 @@ impl EventState {
                     scope,
                 } => {
                     if let Some(learning) = self.give_skill(*id, *quantity, *scope)? {
-                        return Ok(Outcome::SkillLearning(learning));
+                        return trace_outcome!(Outcome::SkillLearning(learning));
                     }
                 }
                 Action::LoseWsnSelectedCard(kind) => self.lose_wsn_selected_card(*kind)?,
@@ -1169,7 +1337,7 @@ impl EventState {
                         .cloned();
                     let Some(start) = start else {
                         if *classic {
-                            continue;
+                            trace_finish!(); continue;
                         }
                         return Err(format!("undefined NEXT event start {target:?}"));
                     };
@@ -1187,7 +1355,7 @@ impl EventState {
                 }
                 Action::ClassicPackage { id, call } => {
                     if self.wsn_files.is_some() && self.foreign_card() {
-                        continue;
+                        trace_finish!(); continue;
                     }
                     let source = next_checkpoint::FrameSource::ClassicPackage(*id);
                     let shared = callers.iter().chain(std::iter::once(&*frame))
@@ -1253,10 +1421,10 @@ impl EventState {
                         self.message_portraits(layers)?
                     };
                     let Some(portrait) = composed else {
-                        continue;
+                        trace_finish!(); continue;
                     };
                     if let Some(outcome) = self.message(&node, text, portrait, *columns, *layout)? {
-                        return Ok(outcome);
+                        return trace_outcome!(outcome);
                     }
                 }
                 Action::Dialogue {
@@ -1299,7 +1467,7 @@ impl EventState {
                         if *select_speaker {
                             self.selected = Some(speaker);
                         }
-                        let Some(line) = line else { continue };
+                        let Some(line) = line else { trace_finish!(); continue };
                         if let Some(outcome) = self.message(
                             &node,
                             &lines[line].text,
@@ -1307,12 +1475,26 @@ impl EventState {
                             *columns,
                             *layout,
                         )? {
-                            return Ok(outcome);
+                            return trace_outcome!(outcome);
                         }
                     }
                 }
                 Action::Unsupported(label) => {
                     return Err(format!("unsupported NEXT content: {label} ({})", node.name));
+                }
+            }
+            trace_finish!();
+            if let Some((seq,_,_,original,depth))=trace.as_ref() {
+                if let Some(frame)=frames.get(*depth) {
+                    match &frame.next {
+                        Some(Continuation::Node(child)) => {
+                            if let Some(index)=original.children.iter().position(|c|Rc::ptr_eq(c,child)) {
+                                crate::debug_trace::row(*seq,json!({"kind":"route","child":index}));
+                            }
+                        }
+                        None => crate::debug_trace::row(*seq,json!({"kind":"route","child":null})),
+                        _=>{}
+                    }
                 }
             }
         }
@@ -1650,4 +1832,27 @@ impl EventState {
             view,
         )))
     }
+}
+
+
+fn trace_path(roots: &Roots, target: &Rc<Node>) -> Option<Vec<usize>> {
+    fn search(node: &Rc<Node>, target: &Rc<Node>, path: &mut Vec<usize>, budget: &mut usize) -> bool {
+        if *budget == 0 || path.len()>64 { return false; }
+        *budget -= 1;
+        if Rc::ptr_eq(node,target) { return true; }
+        for (i,child) in node.children.iter().enumerate() {
+            if *budget==0 {break;}
+            path.push(i);
+            if search(child,target,path,budget) { return true; }
+            path.pop();
+        }
+        false
+    }
+    let mut budget=4096;
+    for (i,root) in roots.iter().enumerate() {
+        let mut path=vec![i];
+        if search(root,target,&mut path,&mut budget) { return Some(path); }
+        if budget==0 {break;}
+    }
+    None
 }

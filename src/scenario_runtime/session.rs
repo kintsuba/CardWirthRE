@@ -556,6 +556,9 @@ impl Session {
                     .iter()
                     .find(|choice| choice.id == id)
                     .ok_or("unknown choice")?;
+                if crate::debug_trace::recording() {
+                    crate::debug_trace::row(crate::debug_trace::last_node(),json!({"kind":"choice","choice":id}));
+                }
                 frames.last_mut().unwrap().next = choice.next.clone().map(Continuation::Node);
             }
             PendingInput::SkillLearning(learning) => {
@@ -590,7 +593,11 @@ impl Session {
                     if !candidates.contains(&slot) {
                         return Err("unknown party member".into());
                     }
+                    let before=state.selected;
                     state.selected = Some(Selected::Party(slot));
+                    if crate::debug_trace::recording() {
+                        crate::debug_trace::selection(crate::debug_trace::last_node(),crate::debug_trace::selected(before,&state.inn_state.party),crate::debug_trace::selected(state.selected,&state.inn_state.party));
+                    }
                 }
                 frames.last_mut().unwrap().next = state.boolean_branch(node, confirmed)?;
             }
