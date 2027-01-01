@@ -222,11 +222,11 @@ impl Assignment {
                 evaluate_with_references(
                     expression,
                     -1,
-                    &|kind, name| view.get(kind, name).ok_or_else(|| kind.missing()),
+                    &|kind, name| {let value=view.get(kind,name); trace_lookup(kind,"scenario",name,value.as_ref()); value.ok_or_else(||kind.missing())},
                     &|name, args| reference(name, args, view),
                 )
             },
-            |tables, (), name, value| tables.write(name, value),
+            |tables, (), name, value| tables.write_traced("scenario",name,value),
         )
         .unwrap();
     }
@@ -281,6 +281,16 @@ impl AssignmentTables<'_> {
         }
     }
 
+    pub(crate) fn write_traced(&mut self,scope:&str,name:&str,value:AssignmentValue) {
+        if crate::debug_trace::recording_decisions(){
+            if let AssignmentValue::Variant(next)=&value{
+                if let Some(before)=self.variants.get(name).filter(|before|*before!=next){
+                    crate::debug_trace::row(crate::debug_trace::last_node(),serde_json::json!({"kind":"variable","variable_kind":"variant","scope":scope,"name":name,"before":trace_value(Some(before)),"after":trace_value(Some(next))}));
+                }
+            }
+        }
+        self.write(name,value);
+    }
     pub(crate) fn write(&mut self, name: &str, value: AssignmentValue) {
         match value {
             AssignmentValue::Variant(value) => *self.variants.get_mut(name).unwrap() = value,
@@ -392,6 +402,24 @@ pub(crate) enum EvaluationError {
     DifferentScenario,
 }
 
+pub(crate) fn trace_value(value:Option<&Value>)->serde_json::Value {
+    use serde_json::json;
+    match value {
+        None=>serde_json::Value::Null,
+        Some(Value::Boolean(v))=>json!({"type":"boolean","value":v}),
+        Some(Value::Number(v))=>json!({"type":"number","value":v}),
+        Some(Value::Text(v))=>json!({"type":"text","value":crate::debug_trace::short(v),"truncated":v.chars().take(49).count()>48}),
+        Some(Value::List(v))=>json!({"type":"list","count":v.len(),"truncated":true}),
+        Some(Value::CardInfo(v))=>json!({"type":"card_info","value":v}),
+    }
+}
+pub(crate) fn trace_lookup(kind:VariableKind,scope:&str,name:&str,value:Option<&Value>) {
+    if crate::debug_trace::recording_decisions() {
+        let kind=match kind {VariableKind::Flag=>"flag",VariableKind::Step=>"step",VariableKind::Variant=>"variant"};
+        let v=match value {Some(Value::Boolean(v))=>serde_json::json!(v),Some(Value::Number(v)) if kind=="step"=>serde_json::json!(v),_=>trace_value(value)};
+        crate::debug_trace::reference(kind,scope,name,v);
+    }
+}
 impl VariableKind {
     pub(crate) fn missing(self) -> EvaluationError {
         match self {
@@ -413,12 +441,15 @@ pub(crate) fn condition(
         steps,
         flags,
     };
-    evaluate_with_references(
+    let value=evaluate_with_references(
         expression,
         -1,
-        &|kind, name| tables.get(kind, name).ok_or_else(|| kind.missing()),
+        &|kind, name| {let value=tables.get(kind,name); trace_lookup(kind,"scenario",name,value.as_ref()); value.ok_or_else(||kind.missing())},
         &|name, args| reference(name, args, tables),
-    ) == Ok(Value::Boolean(true))
+    );
+    let result=value==Ok(Value::Boolean(true));
+    if crate::debug_trace::recording() {crate::debug_trace::decision("wsn_expression",serde_json::json!(result),serde_json::json!({"expression":crate::debug_trace::short(expression),"evaluated":trace_value(value.as_ref().ok())}));}
+    result
 }
 
 #[cfg(test)]

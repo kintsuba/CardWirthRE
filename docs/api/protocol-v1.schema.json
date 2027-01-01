@@ -393,6 +393,75 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_debug_trace_location": {
+      "type": "object",
+      "description": "記録された実行位置を現在の定義と照合し、CWXPathを取得します。",
+      "required": [
+        "version",
+        "command",
+        "generation",
+        "seq"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_trace_location"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "candidate": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "detail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_trace_location": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "available"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "cwxpath": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
     "request_debug_trace_read": {
       "type": "object",
       "description": "記録済みのイベント実行履歴を読み取ります。",
@@ -416,6 +485,9 @@
         "after": {
           "type": "integer",
           "minimum": 0
+        },
+        "details": {
+          "type": "boolean"
         },
         "generation": {
           "type": "integer",
@@ -5608,6 +5680,9 @@
         },
         {
           "$ref": "#/$defs/request_close_camp"
+        },
+        {
+          "$ref": "#/$defs/request_debug_trace_location"
         },
         {
           "$ref": "#/$defs/request_debug_trace_read"

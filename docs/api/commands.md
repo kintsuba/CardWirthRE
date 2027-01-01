@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 96 commands.
+プロトコル v1 / 97 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -143,6 +143,20 @@ EffectBoosterの一時描画を終え、次の処理へ進みます。
 {"version":1,"command":"close_camp"}
 ```
 
+## debug_trace_location
+
+記録された実行位置を現在の定義と照合し、CWXPathを取得します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: デバッグ履歴
+- データへの影響: ゲーム状態を変更しない
+- 必須: `generation`, `seq`
+- 任意（条件によって必要）: `detail`, `candidate`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#実行位置の照合)
+
+```json
+{"version":1,"command":"debug_trace_location","generation":1,"seq":5}
+```
+
 ## debug_trace_read
 
 記録済みのイベント実行履歴を読み取ります。
@@ -150,11 +164,15 @@ EffectBoosterの一時描画を終え、次の処理へ進みます。
 - 利用条件: デバッグ履歴
 - データへの影響: ゲーム状態を変更しない
 - 必須: なし
-- 任意（条件によって必要）: `generation`, `after`, `limit`
+- 任意（条件によって必要）: `generation`, `after`, `limit`, `details`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#イベント実行履歴任意機能)
 
 ```json
 {"version":1,"command":"debug_trace_read","generation":1,"after":0,"limit":200}
+```
+
+```json
+{"version":1,"command":"debug_trace_read","generation":1,"after":0,"limit":200,"details":true}
 ```
 
 ## debug_trace_set

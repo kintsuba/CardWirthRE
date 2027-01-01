@@ -63,6 +63,7 @@ struct EventReturn {
 
 struct EventTree {
     source: Option<ConversationSource>,
+    event_index:Option<usize>,
     nodes: Vec<Node>,
     roots: Vec<usize>,
 }
@@ -122,6 +123,7 @@ struct AreaCapturePause {
 
 
 impl Conversation {
+    pub(crate) fn set_event_index(&mut self,index:usize){Arc::get_mut(&mut self.tree).expect("newly parsed event tree").event_index=Some(index);}
     pub(crate) fn set_source(&mut self, source: ConversationSource) {
         Arc::get_mut(&mut self.tree)
             .expect("newly parsed event tree")
@@ -1174,20 +1176,28 @@ impl AbilityCheck {
             LifeStatus::Active
         };
         if !member.matches_life_status(condition) {
+            if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("ability",serde_json::Value::Null,serde_json::json!({"reason":"ineligible","member_level":member.level,"required_level":self.level}));}
             return None;
         }
         let dice =
             || i64::from(2 + scenario_runtime::random_below(6) + scenario_runtime::random_below(6));
         let rolled = dice();
-        Some(match rolled {
+        let mut opposing = None;
+        let mut correction = None;
+        let result=match rolled {
             12 => true,
             2 => false,
             _ => {
                 let aptitude = aptitude + member.enhancement(Enhancement::Action);
                 let bonus = i64::from(half_aptitude(aptitude));
-                i64::from(member.level) + rolled + bonus >= i64::from(self.level) + dice() + 3
+                let other=dice();
+                opposing=Some(other);
+                correction=Some(bonus);
+                i64::from(member.level) + rolled + bonus >= i64::from(self.level) + other + 3
             }
-        })
+        };
+        if crate::debug_trace::recording(){crate::debug_trace::decision("ability",serde_json::json!(result),serde_json::json!({"roll":rolled,"opposing_roll":opposing,"aptitude":aptitude,"bonus":correction,"member_level":member.level,"required_level":self.level,"automatic":rolled==12||rolled==2}));}
+        Some(result)
     }
 
     pub(crate) fn party(
@@ -1204,7 +1214,9 @@ impl AbilityCheck {
                 .map_or(6, |aptitudes| {
                     aptitudes.aptitude(self.physical, self.mental)
                 });
-            self.roll(status.get(index)?, aptitude)
+            let result=self.roll(status.get(index)?, aptitude);
+            if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("ability_target",serde_json::json!(result),serde_json::json!({"slot":slot}));}
+            result
         };
         if self.uses_selected() {
             *selected = selected.or_else(|| classic_random_member(status, members));
@@ -1273,6 +1285,9 @@ impl StepComparison {
         }
     }
 
+    // matches compares the reference against current; display the inverse
+    // operator so the debugger reads "actual <operator> reference".
+    pub(crate) fn trace_operator(self)->&'static str {match self {Self::Equal=>"=",Self::NotEqual=>"!=",Self::Less=>">",Self::Greater=>"<"}}
     pub(crate) fn matches(self, reference: i32, current: impl Into<i64>) -> bool {
         let reference = i64::from(reference);
         let current = current.into();
@@ -1876,6 +1891,7 @@ impl Conversation {
         directory: &Path,
         scene: &mut Scene,
     ) -> Result<(), String> {
+        let _trace_execution=crate::debug_trace::execution();
         if self.pending_wait.is_some() || self.pending_capture.is_some() {
             return Err("scenario is waiting for acknowledgement".into());
         }
@@ -1958,6 +1974,7 @@ impl Conversation {
         scene: &mut Scene,
         mut work: crate::script_wait::Work,
     ) -> Result<(), String> {
+        let _trace_execution=crate::debug_trace::execution();
         self.pending_wait = None;
         self.pending_capture = None;
         self.message_actions = work.actions;
@@ -2082,7 +2099,7 @@ impl Conversation {
                 let branch = command.starts_with("Branch") || command.starts_with("Compare") || command.starts_with("WsnCompare") || command.starts_with("Select");
                 let seq = crate::debug_trace::node(self.returns.len(), command,
                     serde_json::json!({"format":if wsn {"WSN"} else {"Classic"},
-                        "area_id":scene.area_id,"source":tree.source,"node_index":id,"path":trace_classic_path(&tree,id)}));
+                        "area_id":scene.area_id,"source":tree.source,"event_index":tree.event_index,"node_index":id,"path":trace_classic_path(&tree,id),"editor_path":trace_classic_editor_path(&tree,id)}));
                 let names = match &node.kind {
                     Kind::ChangeFlag(name, _) | Kind::SubstituteFlag(_, name) | Kind::WsnSubstituteFlag(_, name) => vec![("flag", name.as_str())],
                     Kind::ChangeStep(name, _) | Kind::SubstituteStep(_, name) | Kind::WsnSubstituteStep(_, name) => vec![("step", name.as_str())],
@@ -2091,6 +2108,7 @@ impl Conversation {
                 };
                 let values = names.into_iter().filter(|(_,n)|!n.is_empty()).map(|(k,n)| {
                     let v = if k=="flag" {serde_json::json!(scene.flags.as_ref().ok().and_then(|f|f.get(n)).map(|f|f.value))}
+                        else if k=="variant" {crate::wsn_expression::trace_value(scene.wsn_variables.get(n))}
                         else {serde_json::json!(scene.steps.as_ref().ok().and_then(|f|f.get(n)).map(|f|f.value))};
                     (k,n,v)
                 }).collect::<Vec<_>>();
@@ -2102,6 +2120,7 @@ impl Conversation {
                         crate::debug_trace::selection(*seq,before.clone(),crate::debug_trace::selected(self.selected,&inn_state.party));
                         for (k,n,old) in values {
                             let v=if *k=="flag" {serde_json::json!(scene.flags.as_ref().ok().and_then(|f|f.get(*n)).map(|f|f.value))}
+                                else if *k=="variant" {crate::wsn_expression::trace_value(scene.wsn_variables.get(*n))}
                                 else {serde_json::json!(scene.steps.as_ref().ok().and_then(|f|f.get(*n)).map(|f|f.value))};
                             crate::debug_trace::variable(*seq,k,n,"scenario",old.clone(),v);
                         }
@@ -2371,7 +2390,12 @@ impl Conversation {
                     next = self.boolean_child(node, false, scene, (inn_state, status))?
                 }
                 Kind::BranchFlag(name) => {
-                    if let Some(flag) = scene.flags.as_ref().map_err(Clone::clone)?.get(name) {
+                    let flag = scene.flags.as_ref().map_err(Clone::clone)?.get(name);
+                    if crate::debug_trace::recording() {
+                        let value=flag.map(|f|f.value);
+                        crate::debug_trace::variable_decision("flag","scenario",name,serde_json::json!(value),"=",serde_json::json!(true),serde_json::json!(value));
+                    }
+                    if let Some(flag) = flag {
                         next = self.boolean_child(node, flag.value, scene, (inn_state, status))?;
                     }
                 }
@@ -2387,9 +2411,11 @@ impl Conversation {
                     });
                 }
                 Kind::BranchRandom(percent) => {
+                    let roll=scenario_runtime::random_below(100);
+                    if crate::debug_trace::recording() {crate::debug_trace::decision("random",serde_json::json!(roll<*percent),serde_json::json!({"roll":roll,"operator":"<","threshold":percent,"range":100}));}
                     next = self.boolean_child(
                         node,
-                        scenario_runtime::random_below(100) < *percent,
+                        roll < *percent,
                         scene,
                         (inn_state, status),
                     )?;
@@ -2421,6 +2447,7 @@ impl Conversation {
                         keycode,
                     )?;
                     self.selected = selected;
+                    if crate::debug_trace::recording() {crate::debug_trace::decision("owned_keycode",serde_json::json!(found),serde_json::json!({"keycode":crate::debug_trace::short(keycode),"scope":scope,"selected":crate::debug_trace::selected(self.selected,&inn_state.party)}));}
                     next = self.boolean_child(node, found, scene, (inn_state, status))?;
                 }
                 Kind::BranchAbility(check) => {
@@ -2516,7 +2543,9 @@ impl Conversation {
                 }
                 Kind::RemoveInfo(id) => scene.info_cards.retain(|card| card.id != *id),
                 Kind::BranchStep(name) => {
-                    if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
+                    let step=scene.steps.as_ref().map_err(Clone::clone)?.get(name);
+                    if crate::debug_trace::recording() {crate::debug_trace::reference("step","scenario",name,serde_json::json!(step.map(|s|s.value)));}
+                    if let Some(step) = step {
                         next = crate::event_commands::classic_value_branch(step.value, |value| {
                             self.child(node, scene, (inn_state, status), |label| {
                                 classic_value_label(label) == Some(value)
@@ -2525,7 +2554,12 @@ impl Conversation {
                     }
                 }
                 Kind::BranchStepThreshold(name, minimum) => {
-                    if let Some(step) = scene.steps.as_ref().map_err(Clone::clone)?.get(name) {
+                    let step=scene.steps.as_ref().map_err(Clone::clone)?.get(name);
+                    if crate::debug_trace::recording() {
+                       let value=step.map(|s|s.value);
+                       crate::debug_trace::variable_decision("step","scenario",name,serde_json::json!(value),">=",serde_json::json!(minimum),serde_json::json!(value.map(|v|v>=*minimum)));
+                    }
+                    if let Some(step) = step {
                         next = self.boolean_child(
                             node,
                             step.value >= *minimum,
@@ -2749,7 +2783,9 @@ impl Conversation {
                                     .iter()
                                     .copied()
                                     .find(|&slot| {
-                                        has_party_coupon(members.unwrap_or(&[]), slot, name) == any
+                                        let found=has_party_coupon(members.unwrap_or(&[]),slot,name);
+                                        if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("coupon_target",serde_json::json!(found),serde_json::json!({"slot":slot,"name":crate::debug_trace::short(name)}));}
+                                        found==any
                                     })
                                     .map(scenario_runtime::Selected::Party);
                                 slots.is_empty() || (self.selected.is_some() == any)
@@ -2762,6 +2798,7 @@ impl Conversation {
                             ))
                         }
                     };
+                    if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("coupon",serde_json::json!(passes),serde_json::json!({"name":crate::debug_trace::short(name),"scope":scope,"selected":crate::debug_trace::selected(self.selected,&inn_state.party)}));}
                     next = self.boolean_child(node, passes, scene, (inn_state, status))?;
                 }
                 Kind::ChangeCoupon { name, value, scope } => {
@@ -3108,6 +3145,7 @@ impl Conversation {
         scene: &Scene,
         party: scenario_runtime::AreaParty<'_>,
     ) -> Result<Option<usize>, String> {
+        if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("boolean_branch",serde_json::json!(passes),serde_json::json!({}));}
         let label = crate::event_commands::boolean_label(passes);
         self.child(node, scene, party, |name| name == label)
     }
@@ -3176,18 +3214,18 @@ impl Conversation {
         selected: Option<scenario_runtime::Selected>,
     ) -> Result<bool, String> {
         match &self.tree.nodes[node].kind {
-            Kind::CheckFlag(name) => Ok(scene
-                .flags
-                .as_ref()
-                .map_err(Clone::clone)?
-                .get(name)
-                .is_some_and(|flag| flag.value)),
-            Kind::CheckStep(name, reference, comparison) => Ok(scene
-                .steps
-                .as_ref()
-                .map_err(Clone::clone)?
-                .get(name)
-                .is_some_and(|step| comparison.matches(*reference, step.value))),
+            Kind::CheckFlag(name) => {
+                let value=scene.flags.as_ref().map_err(Clone::clone)?.get(name).map(|f|f.value);
+                let result=value==Some(true);
+                if crate::debug_trace::recording_decisions(){crate::debug_trace::variable_decision("flag","scenario",name,serde_json::json!(value),"=",serde_json::json!(true),serde_json::json!(result));}
+                Ok(result)
+            },
+            Kind::CheckStep(name, reference, comparison) => {
+                let value=scene.steps.as_ref().map_err(Clone::clone)?.get(name).map(|s|s.value);
+                let result=value.is_some_and(|v|comparison.matches(*reference,v));
+                if crate::debug_trace::recording_decisions(){crate::debug_trace::variable_decision("step","scenario",name,serde_json::json!(value),comparison.trace_operator(),serde_json::json!(reference),serde_json::json!(result));}
+                Ok(result)
+            },
             Kind::CheckWsnVariable(expression) => Ok(Self::wsn_condition_with_selection(
                 expression, scene, party, selected,
             )),
@@ -3827,6 +3865,7 @@ pub fn open_area(
 ) -> Result<(Conversation, Result<Vec<crate::cards::Card>, String>), String> {
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut input = bytes.as_slice();
+    if crate::debug_trace::recording(){crate::debug_trace::source_loaded(path,&format!("area:id:{expected_area_id}"),&bytes);}
     let stamp = conversation_stamp(&bytes);
     let mut conversation = read_entry(&mut input, expected_area_id)
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -3884,6 +3923,7 @@ fn read_entry(input: &mut &[u8], expected_area_id: i32) -> Result<Conversation, 
 pub(crate) fn conversation(nodes: Vec<Node>, roots: Vec<usize>) -> Conversation {
     conversation_from_tree(Arc::new(EventTree {
         source: None,
+        event_index:None,
         nodes,
         roots,
     }))
@@ -4065,6 +4105,8 @@ impl ClassicPackages {
             }
             let mut package = read_simple_event(&mut input)?;
             package.set_source(ConversationSource::Package(id, conversation_stamp(&bytes)));
+            package.set_event_index(0);
+            if crate::debug_trace::recording(){crate::debug_trace::source_loaded(&path,&format!("package:id:{id}"),&bytes);}
             Ok(package.current.is_some().then_some(package))
         };
         let package =
@@ -4102,8 +4144,9 @@ pub(crate) fn read_triggered(
 ) -> Result<Option<Conversation>, String> {
     let mut matching_event = None;
     let mut budget = ClassicBudget::new(input);
-    for _ in 0..read_count(input, "event count")? {
-        let event = read_card_event(input, &mut budget, 0)?;
+    for index in 0..read_count(input, "event count")? {
+        let mut event = read_card_event(input, &mut budget, 0)?;
+        event.set_event_index(index as usize);
         let mut matches = false;
         for _ in 0..read_count(input, "event ignition count")? {
             matches |= read_i32(input, "event ignition number")? == trigger;
@@ -4900,4 +4943,12 @@ fn trace_classic_path(tree:&EventTree, target:usize) -> Option<Vec<usize>> {
         if budget==0 {break;}
     }
     None
+}
+
+fn trace_classic_editor_path(tree:&EventTree,target:usize)->Option<Vec<usize>> {
+    let path=trace_classic_path(tree,target)?;
+    let synthetic=tree.roots.first().and_then(|id|tree.nodes.get(*id)).is_some_and(|n|matches!(n.kind,Kind::InitialBackground(_)));
+    if !synthetic{return Some(path);}
+    if path[0]==0{return (path.len()>1).then(||path[1..].to_vec());}
+    let mut path=path;path[0]-=1;Some(path)
 }

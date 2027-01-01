@@ -76,3 +76,11 @@ CWXEditor同梱の `references/CWXEditor/editor_readme.txt` の起動引数と�
 REは `tests/debug_trace.py`、`tests/inventory_keycodes.py`、`tests/protocol_contract.py` とRust単体テストを起点にし、最後に `python tests/run.py --offline` を実行する。IWAは検証用の宿で `tests/Test-ScenarioTrace.py` と `tests/Test-UtilitySearchEditor.py` を拡張し、引数の検査と実際の選択位置の確認を分ける。
 
 チェックポイントと再実行は #134、停止・ステップ実行は #135、戦闘全体の分析は #136、網羅率の集計は #137 で扱う。
+
+## 実装状況（2027-01-01）
+
+- `debug_trace_decisions`、`debug_trace_read` の `details` と `debug_trace_location` を追加。通常の履歴取得・記録無効時の動作を維持し、詳細は既存の保持制限内に収める。キーコード照合では実際の候補順、条件の採否、短絡と採用結果を記録する。
+- フラグ・ステップ・WSN式の実行時の参照、コモン変数の変更、主要な所持・クーポン・能力・乱数分岐を記録する。カード内変数を一意に識別できない場合は履歴移動の対象から外す。所有カードの正確な件数や個別のカード識別、未対応の分岐パターンについては追加対応が必要。
+- 展開済み作品の読込時の定義をSHA-256で照合し、元のイベント順を確認できる位置のみCWXPathを返す。書庫、途中からの記録、定義変更、重複ID、位置不明の経路は起動を拒否する。未保存のエディタ編集は検出できない。NEXTの一部メニューイベント等については位置の確認が未完了。
+- `tests/debug_trace_decisions.py` で宝箱候補の採否と短絡、順序変更、全不成立、WSN参照・変更、3形式のCWXPath、定義差し替え、書庫、旧取得方式を確認。`python tests/run.py --offline` は成功。乱数を再実行せず実際の出目を取得するが、固定乱数列での全経路比較は未実施。
+- CWXEditor本体での選択位置、版ごとの引き渡し、既存ウィンドウへの引き渡しは未検証。IWAのテスト用実行ファイルへの引数の引き渡しとは区別する。上記の未完了項目は #133 を閉じる前の確認事項として残す。

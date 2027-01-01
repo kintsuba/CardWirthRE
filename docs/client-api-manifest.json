@@ -111,6 +111,22 @@
       "side_effect": "キャンプを閉じます。"
     },
     {
+      "command": "debug_trace_location",
+      "stability": "optional",
+      "summary": "記録された実行位置を現在の定義と照合し、CWXPathを取得します。",
+      "required": [
+        "generation",
+        "seq"
+      ],
+      "optional": [
+        "detail",
+        "candidate"
+      ],
+      "group": "シナリオ・冒険",
+      "state": "デバッグ履歴",
+      "side_effect": "ゲーム状態を変更しない"
+    },
+    {
       "command": "debug_trace_read",
       "stability": "optional",
       "summary": "記録済みのイベント実行履歴を読み取ります。",
@@ -118,7 +134,8 @@
       "optional": [
         "generation",
         "after",
-        "limit"
+        "limit",
+        "details"
       ],
       "group": "シナリオ・冒険",
       "state": "デバッグ履歴",

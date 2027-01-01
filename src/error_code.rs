@@ -52,6 +52,8 @@ fn classify(message: &str) -> (&'static str, Value) {
         "invalid debug trace cursor" => "debug_trace.invalid_cursor",
         "invalid debug trace limit" => "debug_trace.invalid_limit",
         "invalid debug trace generation" => "debug_trace.invalid_generation",
+        "invalid debug trace details" | "invalid debug trace detail" | "invalid debug trace candidate" | "invalid debug trace source path" => "debug_trace.invalid_option",
+        "debug trace row not retained" => "debug_trace.not_retained",
         "invalid debug_trace" | "invalid debug_trace enabled" => "debug_trace.invalid_option",
         "no active adventure for debug trace" => "debug_trace.inactive",
         "元のエンジンで冒険を終えて保存してください。"

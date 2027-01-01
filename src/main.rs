@@ -1,3 +1,4 @@
+mod debug_location;
 mod debug_trace;
 mod protocol;
 mod card_layout;
@@ -1495,6 +1496,9 @@ fn dispatch(
     if req["command"].as_str() == Some("debug_trace_set") {
         return debug_trace::set(&req, session.is_some());
     }
+    if req["command"].as_str() == Some("debug_trace_location") {
+        return debug_trace::location(&req);
+    }
     if req["command"].as_str() == Some("debug_trace_read") {
         return debug_trace::read(&req);
     }
@@ -2671,7 +2675,11 @@ fn run_protocol() -> io::Result<()> {
                     if req.get("debug_trace").is_some_and(|v| !v.is_boolean()) {
                         return Err("invalid debug_trace".into());
                     }
-                    debug_trace::prepare_start(req["debug_trace"] == true);
+                    let path = req["path"].as_str();
+                    let archived = command=="start" && (req.get("archive_member").is_some() || path.is_some_and(|path| {
+                        Path::new(path).extension().and_then(|ext|ext.to_str()).is_some_and(|ext| ["wsn","zip","7z","cab","lzh"].iter().any(|kind|kind.eq_ignore_ascii_case(ext)))
+                    }));
+                    debug_trace::prepare_start(req["debug_trace"] == true, (command=="start" && !archived).then_some(path).flatten(),archived);
                 }
                 if trace_command && valid_version { debug_trace::begin(command, &req); }
                 let result = handle(req, &mut session, &mut archive_audio);

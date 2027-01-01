@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 pub(crate) const VERSION: u64 = 1;
 const CAPABILITIES: &[&str] = &[
     "visual_playback", "yield_waits", "capture_stage", "scenario_catalog", "scenario_cache_pages", "scenario_list_rows",
-    "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint", "effect_booster_live_overlay", "effect_booster_screen_overlay", "numeric_display", "experimental_auto_selection", "field_card_menu_target", "spend_noeffect_card", "debug_trace",
+    "effect_booster_playback", "effect_booster_blend_capture", "effect_booster_checkpoint", "effect_booster_live_overlay", "effect_booster_screen_overlay", "numeric_display", "experimental_auto_selection", "field_card_menu_target", "spend_noeffect_card", "debug_trace", "debug_trace_decisions",
 ];
 
 pub(crate) fn hello(req: &Value) -> Result<Value, String> {

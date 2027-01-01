@@ -1763,6 +1763,7 @@ impl EventState {
                             .iter()
                             .any(|card| !card.exhausted_beast() && card.has_keycode(keycode))
                     });
+                if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("owned_keycode_target",json!(found),json!({"keycode":crate::debug_trace::short(keycode),"owner":"party","slot":slot}));}
                 if found {
                     self.selected = Some(Selected::Party(slot));
                     return Ok(true);
@@ -1773,7 +1774,7 @@ impl EventState {
             return Ok(false);
         }
         // The personal backpack shares the party inventory in Reiwa.
-        for card in &self.inn_state.party.backpack {
+        for (index,card) in self.inn_state.party.backpack.iter().enumerate() {
             let found = match card {
                 BackpackCard::ClassicItem(item) if search_items => {
                     stored_item_has_keycode(item, keycode)?
@@ -1797,6 +1798,7 @@ impl EventState {
                 }
                 _ => false,
             };
+            if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("owned_keycode_target",json!(found),json!({"keycode":crate::debug_trace::short(keycode),"owner":"backpack","index":index}));}
             if found {
                 return Ok(true);
             }

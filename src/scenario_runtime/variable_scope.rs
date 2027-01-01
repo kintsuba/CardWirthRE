@@ -28,6 +28,11 @@ impl EventState {
 
     pub(super) fn trace_variable(&self, kind:&str, name:&str) -> (&'static str, serde_json::Value) {
         use serde_json::json;
+        if kind=="variant" {
+            if let Some(v)=self.local_variables().and_then(|local|local.variants.get(name)){return ("card",crate::wsn_expression::trace_value(Some(v)));}
+            if self.foreign_card(){return ("unknown",serde_json::Value::Null);}
+            return ("scenario",crate::wsn_expression::trace_value(self.wsn_variables.get(name)));
+        }
         if let Some(local)=self.local_variables() {
             if kind=="flag" { if let Some(v)=local.flags.get(name) {return ("card",json!(v.value));} }
             else if let Some(v)=local.steps.get(name) {return ("card",json!(v.value));}
@@ -151,12 +156,14 @@ impl EventState {
             self.wsn_round(),
             &|kind, name| {
                 if let Some(value) = local.get(kind, name) {
+                    crate::wsn_expression::trace_lookup(kind,"card",name,Some(&value));
                     return Ok(value);
                 }
                 let value = scenario.get(kind, name).ok_or_else(|| kind.missing())?;
                 if self.foreign_card() {
                     return Err(EvaluationError::DifferentScenario);
                 }
+                crate::wsn_expression::trace_lookup(kind,"scenario",name,Some(&value));
                 Ok(value)
             },
             &|name, arguments| {
@@ -225,7 +232,7 @@ impl EventState {
                     .map(|variables| &mut variables.flags),
             },
         };
-        tables.write(name, value);
+        tables.write_traced(match scope {AssignmentScope::Card=>"card",AssignmentScope::Scenario=>"scenario"},name,value);
     }
 
     pub(super) fn expand_event_wsn_text(&self, text: &str) -> String {
@@ -276,7 +283,10 @@ impl EventState {
     }
 
     pub(super) fn wsn_condition(&self, expression: &str) -> bool {
-        self.evaluate_wsn(expression) == Ok(crate::wsn_expression::Value::Boolean(true))
+        let value=self.evaluate_wsn(expression);
+        let result=value==Ok(crate::wsn_expression::Value::Boolean(true));
+        if crate::debug_trace::recording(){crate::debug_trace::decision("wsn_expression",serde_json::json!(result),serde_json::json!({"expression":crate::debug_trace::short(expression),"evaluated":crate::wsn_expression::trace_value(value.as_ref().ok())}));}
+        result
     }
 
     pub(super) fn variables(&mut self) -> Result<&mut NextVariables, String> {

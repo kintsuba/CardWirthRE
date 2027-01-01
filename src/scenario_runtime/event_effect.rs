@@ -910,7 +910,7 @@ impl EventState {
             let events = battle
                 .as_ref()
                 .map_or(area.events.as_slice(), |battle| &battle.events);
-            if let Some(roots) = keycode_event(events, keys, false) {
+            if let Some(roots) = keycode_event(events, keys, false, || json!({"source":"effect","stage":"global","area_id":area.id,"battle_id":battle.as_ref().map(|b|b.id)})) {
                 return Ok(Some(roots));
             }
         }
@@ -951,7 +951,7 @@ impl EventState {
             if matches!(ignition.phase, IgnitionPhase::NextTarget) {
                 self.effect_targets.as_mut().unwrap().event_target = Some(target);
                 ignition.phase = IgnitionPhase::Apply(target);
-                if let Some(roots) = keycode_event(events, keys, false) {
+                if let Some(roots) = keycode_event(events, keys, false, || json!({"source":"effect","stage":"target","target":battle_round::fighter_view(target),"area_id":area.id,"battle_id":battle.as_ref().map(|b|b.id)})) {
                     return Ok(Some(roots));
                 }
             }
@@ -971,7 +971,7 @@ impl EventState {
             }
             let suffix = if success { '○' } else { '×' };
             let outcome_keys: Vec<_> = keys.iter().map(|key| format!("{key}{suffix}")).collect();
-            if let Some(roots) = keycode_event(events, &outcome_keys, true) {
+            if let Some(roots) = keycode_event(events, &outcome_keys, true, || json!({"source":"effect","stage":"outcome","target":battle_round::fighter_view(target),"area_id":area.id,"battle_id":battle.as_ref().map(|b|b.id)})) {
                 return Ok(Some(roots));
             }
         }

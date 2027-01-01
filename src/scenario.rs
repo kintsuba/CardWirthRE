@@ -97,6 +97,7 @@ pub fn inspect(path: &Path) -> Result<Summary, String> {
         return crate::wsn::inspect(path);
     }
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if crate::debug_trace::recording() {crate::debug_trace::source_loaded(path,"summary",&bytes);}
     parse_summary(&bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 

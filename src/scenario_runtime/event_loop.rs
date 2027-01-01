@@ -204,6 +204,7 @@ impl EventState {
         area: &Area,
         continuing: &mut crate::script_wait::Work,
     ) -> Result<Outcome, String> {
+        let _trace_execution=crate::debug_trace::execution();
         let wsn = self.is_wsn_event();
         let is_next = !self.classic && !wsn;
         let work = continuing;
@@ -755,6 +756,7 @@ impl EventState {
                 }
                 Action::BranchClassicCoupon { name, scope } => {
                     let found = self.branch_coupon_in_format(name, *scope, false, true)?;
+                    if crate::debug_trace::recording(){crate::debug_trace::decision("coupon",json!(found),json!({"name":crate::debug_trace::short(name),"scope":scope,"selected":crate::debug_trace::selected(self.selected,&self.inn_state.party)}));}
                     frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::ChangeWsnExpandedCoupon(change) => self.change_wsn_expanded_coupon(change)?,
@@ -915,6 +917,7 @@ impl EventState {
                     scope,
                 } => {
                     let found = self.has_item(*id, *quantity, *scope)?;
+                    if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("owned_item",json!(found),json!({"id":id,"requested":quantity,"scope":scope,"selected":crate::debug_trace::selected(self.selected,&self.inn_state.party)}));}
                     frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::RemoveItem {
@@ -945,6 +948,7 @@ impl EventState {
                     CardOperation::Grant => self.give_beast(*id, *quantity, *scope)?,
                     CardOperation::Branch => {
                         let found = self.has_beast(*id, *quantity, *scope)?;
+                    if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("owned_beast",json!(found),json!({"id":id,"requested":quantity,"scope":scope,"selected":crate::debug_trace::selected(self.selected,&self.inn_state.party)}));}
                         frame.next = self.boolean_branch(&node, found)?;
                     }
                     CardOperation::Remove => self.remove_beast(*id, *quantity, *scope)?,
@@ -955,6 +959,7 @@ impl EventState {
                     scope,
                 } => {
                     let found = self.branch_skill(*id, *quantity, *scope)?;
+                    if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("owned_skill",json!(found),json!({"id":id,"requested":quantity,"scope":scope,"selected":crate::debug_trace::selected(self.selected,&self.inn_state.party)}));}
                     frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::RemoveSkill {
@@ -972,6 +977,7 @@ impl EventState {
                     category,
                 } => {
                     let found = self.has_keycode(*scope, *category, keycode)?;
+                    if crate::debug_trace::recording(){crate::debug_trace::decision("owned_keycode",json!(found),json!({"keycode":crate::debug_trace::short(keycode),"scope":scope,"selected":crate::debug_trace::selected(self.selected,&self.inn_state.party)}));}
                     frame.next = self.boolean_branch(&node, found)?;
                 }
                 Action::BranchStatus { status, scope } => {
@@ -1016,7 +1022,9 @@ impl EventState {
                     });
                 }
                 Action::BranchRandom(percent) => {
-                    frame.next = self.boolean_branch(&node, random_below(100) < *percent)?;
+                    let roll=random_below(100);
+                    if crate::debug_trace::recording(){crate::debug_trace::decision("random",json!(roll<*percent),json!({"roll":roll,"operator":"<","threshold":percent,"range":100}));}
+                    frame.next = self.boolean_branch(&node, roll < *percent)?;
                 }
                 Action::SelectClassicRandomCast(selection) => {
                     let found = self.select_classic_random_cast(*selection)?;
@@ -1081,8 +1089,10 @@ impl EventState {
                     frame.next = self.boolean_branch(&node, count >= *minimum)?;
                 }
                 Action::BranchClassicStep(name) => {
-                    if let Some(step) = self.event_step(name)? {
-                        frame.next = event_commands::classic_value_branch(step.value, |value| {
+                    let value=self.event_step(name)?.map(|s|s.value);
+                    if crate::debug_trace::recording(){let (scope,_)=self.trace_variable("step",name); crate::debug_trace::reference("step",scope,name,json!(value));}
+                    if let Some(value) = value {
+                        frame.next = event_commands::classic_value_branch(value, |value| {
                             self.child(&node, |label| {
                                 event::classic_value_label(label) == Some(value)
                             })
@@ -1119,6 +1129,7 @@ impl EventState {
                         .get(name)
                         .ok_or_else(|| format!("undefined NEXT step {name:?}"))?
                         .value;
+                    if crate::debug_trace::recording(){crate::debug_trace::reference("step","scenario",name,json!(value));}
                     let selected = self.child(&node, |name| name.parse() == Ok(value))?;
                     frame.next = match selected {
                         Some(child) => Some(Continuation::Node(child)),
@@ -1138,9 +1149,9 @@ impl EventState {
                         .min(step.count.saturating_sub(1));
                 }
                 Action::BranchClassicStepThreshold(name, minimum) => {
-                    if let Some(step) = self.event_step(name)? {
-                        frame.next = self.boolean_branch(&node, step.value >= *minimum)?;
-                    }
+                    let value=self.event_step(name)?.map(|s|s.value);
+                    if crate::debug_trace::recording(){let (scope,_)=self.trace_variable("step",name);crate::debug_trace::variable_decision("step",scope,name,json!(value),">=",json!(minimum),json!(value.map(|v|v>=*minimum)));}
+                    if let Some(value)=value {frame.next=self.boolean_branch(&node,value>=*minimum)?;}
                 }
                 Action::SubstituteClassicStep(source, destination) => {
                     let selected = match self.selected {
@@ -1185,6 +1196,7 @@ impl EventState {
                 Action::BranchStepThreshold(name, minimum) => {
                     if let Some(step) = self.variables()?.steps.get(name) {
                         let meets_threshold = i64::from(step.value) >= i64::from(*minimum);
+                        if crate::debug_trace::recording(){crate::debug_trace::variable_decision("step","scenario",name,json!(step.value),">=",json!(minimum),json!(meets_threshold));}
                         frame.next = self.boolean_branch(&node, meets_threshold)?;
                     }
                 }
@@ -1284,10 +1296,12 @@ impl EventState {
                 }
                 Action::BranchFlag(name) => {
                     // Reboot follows the first child when the flag is undefined.
-                    if let Some(flag) = self.event_flag(name)? {
-                        let found = flag.value;
-                        frame.next = self.boolean_branch(&node, found)?;
+                    let value=self.event_flag(name)?.map(|flag|flag.value);
+                    if crate::debug_trace::recording(){
+                        let (scope,_)=self.trace_variable("flag",name);
+                        crate::debug_trace::variable_decision("flag",scope,name,json!(value),"=",json!(true),json!(value));
                     }
+                    if let Some(found)=value {frame.next=self.boolean_branch(&node,found)?;}
                 }
                 Action::SetWsnVariable(assignment) => {
                     let before = self.wsn_auto_enemy_count()?;
@@ -1504,19 +1518,28 @@ impl EventState {
     // Check contents gate a child before it contributes a branch or reply.
     pub(super) fn check(&mut self, action: &Action) -> Result<bool, String> {
         match action {
-            Action::CheckFlag(name) => Ok(self.event_flag(name)?.is_some_and(|flag| flag.value)),
+            Action::CheckFlag(name) => {
+                let value=self.event_flag(name)?.map(|flag|flag.value);
+                let result=value==Some(true);
+                if crate::debug_trace::recording_decisions(){let (scope,_)=self.trace_variable("flag",name);crate::debug_trace::variable_decision("flag",scope,name,json!(value),"=",json!(true),json!(result));}
+                Ok(result)
+            },
             Action::CheckStep {
                 name,
                 value,
                 comparison,
-            } => Ok(self
-                .variables()?
-                .steps
-                .get(name)
-                .is_some_and(|step| comparison.matches(*value, step.value))),
-            Action::CheckClassicStep(name, value, comparison) => Ok(self
-                .event_step(name)?
-                .is_some_and(|step| comparison.matches(*value, step.value))),
+            } => {
+                let actual=self.variables()?.steps.get(name).map(|s|s.value);
+                let result=actual.is_some_and(|v|comparison.matches(*value,v));
+                if crate::debug_trace::recording_decisions(){crate::debug_trace::variable_decision("step","scenario",name,json!(actual),comparison.trace_operator(),json!(value),json!(result));}
+                Ok(result)
+            },
+            Action::CheckClassicStep(name, value, comparison) => {
+                let actual=self.event_step(name)?.map(|s|s.value);
+                let result=actual.is_some_and(|v|comparison.matches(*value,v));
+                if crate::debug_trace::recording_decisions(){let (scope,_)=self.trace_variable("step",name);crate::debug_trace::variable_decision("step",scope,name,json!(actual),comparison.trace_operator(),json!(value),json!(result));}
+                Ok(result)
+            },
             Action::CheckWsnVariable(expression) => Ok(self.wsn_condition(expression)),
             _ => Ok(true),
         }
@@ -1542,6 +1565,7 @@ impl EventState {
         node: &Node,
         result: bool,
     ) -> Result<Option<Continuation>, String> {
+        if crate::debug_trace::recording_decisions(){crate::debug_trace::decision("boolean_branch",json!(result),json!({}));}
         let branch = event_commands::boolean_label(result);
         Ok(self
             .child(node, |name| name == branch)?

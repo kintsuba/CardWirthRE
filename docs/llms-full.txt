@@ -19,7 +19,7 @@ Base URL: https://kintsuba.github.io/CardWirthRE/
 
 ## API資料
 
-- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全96コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
+- [コマンド早見表](https://kintsuba.github.io/CardWirthRE/api/commands.md): 全97コマンドの用途、必須・任意の引数、利用条件、保存の有無、JSONの要求例。必要な操作を探すときに使用。
 - [クライアントAPIの詳しい仕様](https://kintsuba.github.io/CardWirthRE/client-api.md): 通信手順、ゲームの進行、応答例、エラー、宿の保存・移行処理。
 - [コマンド一覧 JSON](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json): コマンド名、区分、必須・任意項目と利用条件をプログラムから参照するための一覧。
 - [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json): 要求と応答の基本構造を検証するためのDraft 2020-12スキーマ。
@@ -40,7 +40,7 @@ Source: https://kintsuba.github.io/CardWirthRE/api/commands.md
 
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 96 commands.
+プロトコル v1 / 97 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](https://kintsuba.github.io/CardWirthRE/client-api.md) と [JSON Schema](https://kintsuba.github.io/CardWirthRE/api/protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -183,6 +183,20 @@ EffectBoosterの一時描画を終え、次の処理へ進みます。
 {"version":1,"command":"close_camp"}
 ```
 
+## debug_trace_location
+
+記録された実行位置を現在の定義と照合し、CWXPathを取得します。
+- 区分: 任意 / シナリオ・冒険
+- 利用条件: デバッグ履歴
+- データへの影響: ゲーム状態を変更しない
+- 必須: `generation`, `seq`
+- 任意（条件によって必要）: `detail`, `candidate`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#実行位置の照合)
+
+```json
+{"version":1,"command":"debug_trace_location","generation":1,"seq":5}
+```
+
 ## debug_trace_read
 
 記録済みのイベント実行履歴を読み取ります。
@@ -190,11 +204,15 @@ EffectBoosterの一時描画を終え、次の処理へ進みます。
 - 利用条件: デバッグ履歴
 - データへの影響: ゲーム状態を変更しない
 - 必須: なし
-- 任意（条件によって必要）: `generation`, `after`, `limit`
+- 任意（条件によって必要）: `generation`, `after`, `limit`, `details`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#イベント実行履歴任意機能)
 
 ```json
 {"version":1,"command":"debug_trace_read","generation":1,"after":0,"limit":200}
+```
+
+```json
+{"version":1,"command":"debug_trace_read","generation":1,"after":0,"limit":200,"details":true}
 ```
 
 ## debug_trace_set
@@ -1553,7 +1571,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace","debug_trace_decisions"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_trace_location","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog`、保存済み一覧・定義・検索語のページ取得は `scenario_cache_pages` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -3142,6 +3160,24 @@ hello の対応機能に `debug_trace` がある場合のみ使用します。st
 generation を省略すると現在の世代を取得できます。after は最後に取得した通し番号、limit は1～200（省略時200）です。読み取りは履歴を消費せずイベントも進めません。世代違い・範囲外の番号はエラー（debug_trace.stale_generation / debug_trace.invalid_cursor）です。gap は破棄された番号の範囲です。確定済み履歴は最大4,096件かつJSON換算4 MiB、1件8 KiBを超える情報は省略行に置き換えます。要求実行中には失敗時の巻き戻しのため、同じ上限の一時履歴を別に保持します。失敗した要求の実行履歴は確定せず、失敗位置のみ残します。source/path が null の場合は位置不明です。履歴は保存データに含めません。無効化・別の冒険の開始・中断で消去します。開始・再開の要求が失敗した場合は、それ以前の記録状態と履歴をそのまま保持します（無効だった場合は無効のままです）。
 
 kind は operation（操作）、content（実行された命令）、route（進んだ子の位置、0始まり）、choice、selection、variable、message、return、outcome、failure、omitted です。parent は呼び出し元または対象命令の通し番号で、深さは0始まりです。記録前の命令で入力待ちになっていた場合、その命令につながる選択変更や分岐先も記録し、parent は null とします。手動メンバ選択では確定・キャンセルの実際に進んだ子の位置を route に記録します。該当する子がない場合の child は null です。変数は before/after、scope（scenario/card）、variable_kind（flag/step）を含みます。会話の speaker_slot、speaker_companion_id、speaker_enemy_id、speaker_name 等は実際の話者で selected とは別です。source が between_contents の選択変更は命令間で観測したもので、直接の書き込み位置は不明です。本文や素材、絶対パスは含めません。
+
+### 分岐・発火の詳細（debug_trace_decisions）
+
+hello で任意機能 `debug_trace_decisions` を確認できた場合は、`debug_trace_read` の `details: true` により既存行の details 配列を取得できます。省略時・false のときは従来の行だけを取得します。details は実際の処理中に記録した reference（変数の参照）、decision（判定）、keycode_ignition（発火照合）です。番号は0始まり。候補の evaluated は実際に照合した件数、unevaluated は採用後に評価しなかった件数です。conditions_truncated、candidates_truncated、details_truncated は説明情報が上限により省略されたことを示します。未評価は不成立ではありません。common variant の変更は variable_kind: variant として扱います。カード内参照は scope: card とし、同名でも個体を一意に特定できない履歴を自動で結び付けないでください。
+
+```json
+{"version":1,"command":"debug_trace_read","generation":1,"after":0,"limit":200,"details":true}
+{"version":1,"result":{"enabled":true,"generation":1,"oldest":1,"latest":1,"cursor":1,"gap":null,"has_more":false,"entries":[{"seq":1,"operation":1,"kind":"content","command":"BranchFlag","details":[{"kind":"reference","variable_kind":"flag","scope":"scenario","name":"罠解除済","value":false}]}]}}
+```
+
+### 実行位置の照合
+
+`debug_trace_location` は履歴の世代と行番号を指定し、記録対象の定義が開始時の内容と一致する場合のみ CWXPath を返します。キーコード照合候補を開く場合は detail（details の配列番号）と candidate（候補番号）を指定します。任意のファイルパスを受け付けません。冒険開始から記録した展開済み作品に限り、定義のダイジェスト・対象を照合します。書庫、途中開始、位置が不明な場合、または定義が変わった場合は available: false と reason を返します。未保存のエディタ内編集は判定できません。
+
+```json
+{"version":1,"command":"debug_trace_location","generation":1,"seq":5}
+{"version":1,"result":{"available":true,"cwxpath":"area:id:1/event:0/:0/:0"}}
+```
 
 ---
 Source: https://kintsuba.github.io/CardWirthRE/client-api-compatibility.md

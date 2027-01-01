@@ -201,7 +201,11 @@ impl Files {
         let name = match &self.source {
             Source::Directory { summary, .. } | Source::Archive { summary, .. } => summary.clone(),
         };
-        self.xml(&name)
+        let xml=self.xml(&name)?;
+        if crate::debug_trace::recording() {
+            if let Source::Directory{root,..}=&self.source {crate::debug_trace::source_loaded(&root.join(&name),"summary",xml.as_bytes());}
+        }
+        Ok(xml)
     }
 
     pub(crate) fn scaled_images(&self) -> Result<bool, String> {
@@ -372,7 +376,15 @@ impl Files {
         let indexes = self.indexes.borrow();
         indexes[kind]
             .get(&id)
-            .map(|file| Ok((file.clone(), self.xml(file)?)))
+            .map(|file| {
+                let xml=self.xml(file)?;
+                if crate::debug_trace::recording() {
+                    if let Source::Directory{root,..}=&self.source {
+                        crate::debug_trace::source_loaded(&root.join(file),&format!("{}:id:{id}",kind.to_ascii_lowercase()),xml.as_bytes());
+                    }
+                }
+                Ok((file.clone(),xml))
+            })
             .transpose()
     }
 
@@ -1200,20 +1212,21 @@ pub(crate) fn read_package(files: &Files, id: i32) -> Result<Option<Conversation
     first.map(event).transpose().map(|event| {
         event.map(|mut event| {
             event.set_source(crate::event::ConversationSource::Package(id, stamp));
+            event.set_event_index(0);
             event
         })
     })
 }
 
 fn triggered(node: Xml<'_, '_>) -> Result<Option<Conversation>, String> {
-    let entry = elements(child(node, "Events")).find(|event| {
+    let entry = elements(child(node, "Events")).enumerate().find(|(_,event)| {
         child(*event, "Ignitions").is_some_and(|ignitions| {
             display_text(text(ignitions, "Number"))
                 .split_whitespace()
                 .any(|token| token == "1")
         })
     });
-    entry.map(event).transpose()
+    entry.map(|(index,xml)|{let mut conversation=event(xml)?;conversation.set_event_index(index);Ok(conversation)}).transpose()
 }
 
 pub(crate) fn event(xml: Xml<'_, '_>) -> Result<Conversation, String> {

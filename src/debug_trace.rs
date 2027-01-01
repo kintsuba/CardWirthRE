@@ -30,6 +30,7 @@ struct Trace {
     generation: u64,
     seq: u64,
     operation: u64,
+    operation_seq: u64,
     log: Ring,
     pending: Option<Ring>,
     stack: Vec<(Option<u64>, u64)>,
@@ -38,6 +39,9 @@ struct Trace {
     watch: Vec<(&'static str, String, Value)>,
     last_selection: Option<Value>,
     previous_selection: Option<Value>,
+    editor: Option<crate::debug_location::Origin>,
+    editor_reason: Option<&'static str>,
+    comparison:u64,
 }
 #[derive(Default)]
 struct Store {
@@ -46,6 +50,14 @@ struct Store {
     previous: Option<Trace>,
 }
 thread_local! { static STORE: RefCell<Store> = RefCell::new(Store::default()); }
+thread_local! { static EXECUTION: std::cell::Cell<u32> = const {std::cell::Cell::new(0)}; }
+pub(crate) struct ExecutionGuard(bool);
+impl Drop for ExecutionGuard {fn drop(&mut self){if self.0{EXECUTION.with(|v|v.set(v.get()-1));}}}
+pub(crate) fn execution()->ExecutionGuard {
+    let active=recording();if active{EXECUTION.with(|v|v.set(v.get()+1));}ExecutionGuard(active)
+}
+pub(crate) fn recording_decisions()->bool {recording()&&EXECUTION.with(|v|v.get()!=0)}
+
 pub(crate) fn recording() -> bool {
     STORE.with_borrow(|s| s.trace.as_ref().is_some_and(|t| t.pending.is_some()))
 }
@@ -55,12 +67,16 @@ pub(crate) fn clear() {
         s.previous = None;
     });
 }
-pub(crate) fn prepare_start(enabled: bool) {
+pub(crate) fn prepare_start(enabled: bool, path: Option<&str>, archived:bool) {
     STORE.with_borrow_mut(|s| {
         s.previous = s.trace.take();
     });
     if enabled {
         enable();
+        // Only an unpacked scenario opened from its summary can be associated
+        // with an editor source. No extra file reads when recording is off.
+        let editor=path.and_then(|p|crate::debug_location::Origin::new(std::path::Path::new(p)));
+        STORE.with_borrow_mut(|s| if let Some(t)=s.trace.as_mut(){t.editor=editor;t.editor_reason=Some(if archived {"archive"} else {"source_not_verified"});});
     }
 }
 pub(crate) fn finish_start(success: bool) {
@@ -100,6 +116,40 @@ pub(crate) fn set(req: &Value, active: bool) -> Result<Value, String> {
         |s| json!({"enabled":s.trace.is_some(),"generation":s.trace.as_ref().map(|t|t.generation)}),
     ))
 }
+pub(crate) fn source_digest(path:&std::path::Path,key:&str,hash:[u8;32]) {
+    STORE.with_borrow_mut(|s| if let Some(editor)=s.trace.as_mut().filter(|t|t.pending.is_some()).and_then(|t|t.editor.as_mut()) {
+        editor.loaded_digest(path,key,hash);
+    });
+}
+pub(crate) fn source_loaded(path:&std::path::Path,key:&str,bytes:&[u8]) {
+    STORE.with_borrow_mut(|s| if let Some(editor)=s.trace.as_mut().filter(|t|t.pending.is_some()).and_then(|t|t.editor.as_mut()) {
+        editor.loaded(path,key,bytes);
+    });
+}
+pub(crate) fn location(req:&Value)->Result<Value,String> {
+    if req.get("path").is_some(){return Err("invalid debug trace source path".into());}
+    let generation=req["generation"].as_u64().ok_or("invalid debug trace generation")?;
+    let seq=req["seq"].as_u64().filter(|n|*n>0).ok_or("invalid debug trace cursor")?;
+    STORE.with_borrow(|s|{
+        let t=s.trace.as_ref().filter(|t|t.generation==generation).ok_or("stale debug trace generation")?;
+        let row=t.log.rows.iter().find(|(r,_)|r["seq"].as_u64()==Some(seq)).map(|(r,_)|r).ok_or("debug trace row not retained")?;
+        let Some(editor)=t.editor.as_ref() else{return Ok(json!({"available":false,"reason":t.editor_reason.unwrap_or("source_not_verified")}));};
+        let result=if let Some(detail_index)=req.get("detail") {
+            let idx=detail_index.as_u64().and_then(|i|usize::try_from(i).ok()).ok_or("invalid debug trace detail")?;
+            let candidate=req["candidate"].as_u64().ok_or("invalid debug trace candidate")?;
+            let detail=row["details"].get(idx).ok_or("invalid debug trace detail")?;
+            editor.candidate(detail,candidate)
+        } else {
+            let source=if row.get("location").is_some(){Some(row)} else {
+                row["parent"].as_u64().and_then(|p|t.log.rows.iter().find(|(r,_)|r["seq"].as_u64()==Some(p)).map(|(r,_)|r))
+            };
+            source.and_then(|r|editor.content(&r["location"]))
+        };
+        let Some(cwxpath)=result else{return Ok(json!({"available":false,"reason":"position_unknown"}));};
+        if !editor.unchanged(){return Ok(json!({"available":false,"reason":"source_changed"}));}
+        Ok(json!({"available":true,"cwxpath":cwxpath}))
+    })
+}
 pub(crate) fn read(req: &Value) -> Result<Value, String> {
     let after = match req.get("after") {
         None => 0,
@@ -112,6 +162,7 @@ pub(crate) fn read(req: &Value) -> Result<Value, String> {
             .filter(|n| (1..=200).contains(n))
             .ok_or("invalid debug trace limit")?,
     };
+    let details = match req.get("details") { None => false, Some(v) => v.as_bool().ok_or("invalid debug trace details")? };
     let generation = req
         .get("generation")
         .map(|v| v.as_u64().ok_or("invalid debug trace generation"))
@@ -147,6 +198,13 @@ pub(crate) fn read(req: &Value) -> Result<Value, String> {
             .last()
             .and_then(|r| r["seq"].as_u64())
             .unwrap_or(after);
+        let entries: Vec<_> = entries.into_iter().map(|row| {
+            let mut row = row.clone();
+            if !details {
+                if let Some(obj) = row.as_object_mut() { obj.remove("details"); obj.remove("details_truncated"); }
+            }
+            row
+        }).collect();
         Ok(
             json!({"enabled":true,"generation":t.generation,"oldest":oldest,"latest":t.seq,
             "gap":(after.saturating_add(1)<oldest).then(||json!([after+1,oldest-1])),
@@ -167,12 +225,13 @@ pub(crate) fn begin(command: &str, req: &Value) {
     STORE.with_borrow_mut(|s| {
         if let Some(t) = &mut s.trace {
             t.operation += 1;
+            t.comparison=0;
             t.previous_stack = t.stack.clone();
             t.previous_selection = t.last_selection.clone();
             t.pending = Some(Ring::default());
             t.last_location = Value::Null;
             if !matches!(command,"choose"|"ack_wait"|"ack_capture"|"ack_effect_booster_frame") { t.stack.clear(); }
-            add(t,json!({"kind":"operation","command":command,"id":req.get("id").and_then(Value::as_u64),"member_slot":req.get("member_slot").and_then(Value::as_u64),"card_id":req.get("card_id").and_then(Value::as_u64)}));
+            t.operation_seq=add(t,json!({"kind":"operation","command":command,"id":req.get("id").and_then(Value::as_u64),"member_slot":req.get("member_slot").and_then(Value::as_u64),"card_id":req.get("card_id").and_then(Value::as_u64)}));
         }
     });
 }
@@ -225,6 +284,70 @@ pub(crate) fn row(node: u64, mut value: Value) {
         }
     });
 }
+
+/// A detail belongs to a row being recorded in the current operation. If the
+/// parent is from an older operation (e.g. after a wait), fall back to the
+/// current operation rather than modifying a row already delivered to clients.
+pub(crate) fn detail(mut value: Value, operation: bool) {
+    if !operation && !recording_decisions(){return;}
+    STORE.with_borrow_mut(|s| {
+        let Some(t)=s.trace.as_mut().filter(|t|t.pending.is_some()) else {return;};
+        if value["kind"]=="keycode_ignition" {t.comparison+=1;value["comparison"]=json!(t.comparison);}
+        let preferred=if operation {t.operation_seq} else {t.stack.last().map(|r|r.1).unwrap_or(0)};
+        let ring=t.pending.as_mut().unwrap();
+        let index=ring.rows.iter().rposition(|(r,_)|r["seq"].as_u64()==Some(preferred))
+            .or_else(||ring.rows.iter().position(|(r,_)|r["seq"].as_u64()==Some(t.operation_seq)));
+        let Some(i)=index else {return;};
+        let (row,size)=&mut ring.rows[i];
+        if row["kind"]=="omitted" {return;}
+        if value["kind"]=="keycode_ignition" {
+            while value.to_string().len()>3600 {
+                if let Some(items)=value["candidates"].as_array_mut().filter(|a|!a.is_empty()) {items.pop();value["candidates_truncated"]=json!(true);}
+                else if let Some(items)=value["keycodes"].as_array_mut().filter(|a|!a.is_empty()){items.pop();value["keycodes_truncated"]=json!(true);}
+                else {break;}
+            }
+        }
+        let mut candidate=row.clone();
+        if candidate["details"].is_null() {candidate["details"]=json!([]);}
+        if let Some(list)=candidate["details"].as_array_mut() {list.push(value);}
+        let new_size=candidate.to_string().len();
+        let old=*size;
+        // Preserve the base row regardless of the size of optional details.
+        if new_size<=MAX_ROW-40 && candidate["details"].as_array().is_some_and(|v|v.len()<=32) {
+            *row=candidate; *size=new_size;
+        } else {
+            row["details_truncated"]=json!(true);
+            *size=row.to_string().len();
+        }
+        ring.bytes=ring.bytes-old+*size;
+        while ring.rows.len()>MAX_ENTRIES || ring.bytes>MAX_BYTES {
+            if let Some((_,size))=ring.rows.pop_front(){ring.bytes-=size;}
+        }
+    });
+}
+pub(crate) fn short(text:&str)->String {
+    let mut chars=text.chars();
+    let mut result:String=chars.by_ref().take(48).collect();
+    if chars.next().is_some(){result.push('…');}
+    result
+}
+pub(crate) fn variable_decision(kind:&str, scope:&str, name:&str, actual:Value, operator:&str, expected:Value, result:Value) {
+    if recording() {
+        reference(kind,scope,name,actual.clone());
+        decision(kind,result,json!({"name":short(name),"scope":scope,"actual":actual,"operator":operator,"expected":expected}));
+    }
+}
+pub(crate) fn reference(kind:&str,scope:&str,name:&str,value:Value) {
+    if recording() {
+        detail(json!({"kind":"reference","variable_kind":kind,"scope":scope,"name":short(name),"name_truncated":name.chars().take(49).count()>48,"value":value}),false);
+    }
+}
+pub(crate) fn decision(kind:&str,result:Value,fields:Value) {
+    if recording() {
+        detail(json!({"kind":"decision","condition":kind,"result":result,"values":fields}),false);
+    }
+}
+
 pub(crate) fn selected(
     value: Option<crate::scenario_runtime::Selected>,
     party: &crate::event::Party,

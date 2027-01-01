@@ -372,6 +372,14 @@ pub(super) fn keycode_branch(
             Some(owner) => search.member_keycode(owner, branch)?,
             None => search.backpack_keycode(branch)?,
         };
+        if crate::debug_trace::recording_decisions() {
+            crate::debug_trace::decision("owned_keycode_target",serde_json::json!(found.is_some()),serde_json::json!({
+                "keycode":crate::debug_trace::short(&branch.keycode),
+                "owner":owner.map(battle_round::fighter_view),"backpack":owner.is_none(),
+                "matched_card":found.as_ref().map(|c|crate::debug_trace::short(&c.name)),
+                "hand":branch.hand,"invert":branch.invert,
+            }));
+        }
         if found.is_some() != branch.invert {
             return Ok(result(
                 true,

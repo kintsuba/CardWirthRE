@@ -544,6 +544,7 @@ impl Session {
     }
 
     pub fn choose(&mut self, id: usize) -> Result<Value, String> {
+        let _trace_execution=crate::debug_trace::execution();
         let pending = self.pending.as_ref().ok_or("no pending choice")?;
         let mut state = self.state.clone();
         let mut frames = pending.frames.clone();

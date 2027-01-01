@@ -1244,7 +1244,7 @@ impl EventState {
                     .as_ref()
                     .map_or(area.events.as_slice(), |battle| &battle.events);
                 if matches!(card.actor, Selected::Party(_)) {
-                    if let Some(roots) = keycode_event(events, &card.keycodes, false) {
+                    if let Some(roots) = keycode_event(events, &card.keycodes, false, || json!({"source":"card","card_name":card.in_use_card.as_ref().map(|c|crate::debug_trace::short(&c.name)),"actor":battle_round::fighter_view(card.actor),"stage":"global","area_id":area.id,"battle_id":self.battle.as_ref().map(|b|b.id)})) {
                         self.selected = Some(card.actor);
                         self.card_activation = Some(card);
                         return Ok(Some(roots));
@@ -1318,7 +1318,7 @@ impl EventState {
                 }
                 if card.target_checked.replace(target) != Some(target) {
                     if let Some(roots) =
-                        enemy_events.and_then(|events| keycode_event(events, &card.keycodes, false))
+                        enemy_events.and_then(|events| keycode_event(events, &card.keycodes, false, || json!({"source":"card","card_name":card.in_use_card.as_ref().map(|c|crate::debug_trace::short(&c.name)),"actor":battle_round::fighter_view(card.actor),"stage":"target","target":battle_round::fighter_view(target),"area_id":area.id,"battle_id":self.battle.as_ref().map(|b|b.id)})))
                     {
                         self.card_activation = Some(card);
                         return Ok(Some(roots));
@@ -1434,7 +1434,7 @@ impl EventState {
                         .iter()
                         .map(|key| format!("{key}{suffix}"))
                         .collect();
-                    if let Some(roots) = keycode_event(events, &keys, true) {
+                    if let Some(roots) = keycode_event(events, &keys, true, || json!({"source":"card","card_name":card.in_use_card.as_ref().map(|c|crate::debug_trace::short(&c.name)),"actor":battle_round::fighter_view(card.actor),"stage":"outcome","target":battle_round::fighter_view(target),"area_id":area.id,"battle_id":self.battle.as_ref().map(|b|b.id)})) {
                         self.card_activation = Some(card);
                         return Ok(Some(roots));
                     }
@@ -1444,7 +1444,7 @@ impl EventState {
                 card.menu_checked = true;
                 card.targets.event_target = None;
                 if self.field_menu_visible(area, id)? {
-                    let roots = keycode_event(&area.field_menu_events(self)?[id].events, &card.keycodes, false);
+                    let roots = keycode_event(&area.field_menu_events(self)?[id].events, &card.keycodes, false, || json!({"source":"card","card_name":card.in_use_card.as_ref().map(|c|crate::debug_trace::short(&c.name)),"actor":battle_round::fighter_view(card.actor),"stage":"menu","id":id,"area_id":area.id}));
                     card.outcomes.push(json!({"target":{"side":"menu","id":id},"hp_recovered":0,
                         "damage":0,"outcome":if roots.is_some() {"applied"} else {"no_effect"}}));
                     if let Some(roots) = roots {

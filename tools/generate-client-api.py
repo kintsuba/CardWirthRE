@@ -73,6 +73,7 @@ OBJ = {"type":"object"}
 ARRAY = {"type":"array"}
 SLOT = {"type":"integer","minimum":1,"maximum":100}
 PROPS = {
+    "details":BOOL,"seq":UINT,"detail":UINT,"candidate":UINT,
     **{k:STR for k in "description path inn_path source_path destination_path destination_directory destination name source_revision archive_source_revision revision edit_id skin_id kind source rgba_b64 archive_member archive_revision document definition_id scenario_version priority_kind expected_account title".split()},
     **{k:UINT for k in "id capture_id width height effect_booster_frame_id wait_id scan_id cursor generation after limit member_slot backpack_index item_index skill_index adventurer_id card_index hand_index enemy_id target_member_slot target_menu_id party_index money initial_shared_money expected_amount shared_money".split()},
     **{k:BOOL for k in "mask visual_playback yield_waits capture_stage effect_booster_playback effect_booster_blend_capture effect_booster_checkpoint effect_booster_live_overlay effect_booster_screen_overlay effect_booster_clicked allow_partial include_managed_portraits allow_py_omissions confirm_retire force spend_noeffect_card debug_trace enabled camp_skill_transfer list_first suspended allow_premium_discard utility_mode present".split()},
@@ -98,6 +99,7 @@ RESULTS = {
     "hello":{"required":["protocol_versions","selected_version","engine_version","commands","scenario_formats","capabilities","selected_capabilities"],
              "properties":{"protocol_versions":{"type":"array","items":INT},"selected_version":{"const":1},"engine_version":STR,**{k:{"type":"array","items":STR} for k in "commands scenario_formats capabilities selected_capabilities".split()}}},
     "debug_trace_set":{"required":["enabled","generation"],"properties":{"enabled":BOOL,"generation":{"type":["integer","null"],"minimum":1}}},
+    "debug_trace_location":{"required":["available"],"properties":{"available":BOOL,"cwxpath":STR,"reason":STR}},
     "debug_trace_read":{"required":["enabled","generation","entries"],"properties":{"enabled":BOOL,"generation":{"type":["integer","null"],"minimum":1},"oldest":UINT,"latest":UINT,"cursor":UINT,"has_more":BOOL,"gap":{"type":["array","null"],"items":UINT,"minItems":2,"maxItems":2},"entries":{"type":"array","maxItems":200,"items":{"type":"object","required":["seq","operation","kind"],"additionalProperties":True}}}},
     "inn_preflight":{"required":["compatible","inn_format","save_version","max_read_version","revision","checkpoint","editing"],
                      "properties":{"compatible":{"const":True},"inn_format":STR,"save_version":UINT,"max_read_version":UINT,"revision":STR,"checkpoint":{"type":["object","null"]},"editing":BOOL,"snapshot":OBJ}},

@@ -14,6 +14,7 @@ SUITES = (
     "error_codes",
     "protocol_contract",
     "debug_trace",
+    "debug_trace_decisions",
     "dialogue",
     "companion_recruitment",
     "engine_detection",

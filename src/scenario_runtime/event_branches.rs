@@ -13,24 +13,48 @@ pub(super) fn keycode_event(
     events: &[TriggeredEvent],
     keycodes: &[String],
     outcome: bool,
+    context: impl FnOnce() -> Value,
 ) -> Option<Roots> {
-    events
-        .iter()
-        .find(|event| {
-            if event.keycodes.is_empty() {
-                return false;
-            }
-            let matches = |code: &String| match code.strip_prefix('！') {
-                Some(code) => !outcome && !keycodes.iter().any(|key| key == code),
-                None => keycodes.contains(code),
+    let recording=crate::debug_trace::recording();
+    let mut candidates=Vec::new();
+    let mut adopted=None;
+    let result=events.iter().enumerate().find(|(index,event)| {
+        if event.keycodes.is_empty() {
+            if recording && *index<6 {candidates.push(json!({"index":index,"status":"no_condition","conditions":[]}));}
+            return false;
+        }
+        let mut evaluated=0usize;
+        let mut conditions=Vec::new();
+        let mut matches=|code:&String| {
+            let passed=match code.strip_prefix('！') {
+                Some(code)=>!outcome && !keycodes.iter().any(|key|key==code),
+                None=>keycodes.contains(code),
             };
-            if event.all {
-                event.keycodes.iter().all(matches)
-            } else {
-                event.keycodes.iter().any(matches)
+            if recording {
+                if evaluated<4 {conditions.push(json!({"index":evaluated,"code":crate::debug_trace::short(code),"matched":passed,"negated":code.starts_with('！')}));}
+                evaluated+=1;
             }
-        })
-        .map(|event| event.roots.clone())
+            passed
+        };
+        let matched=if event.all {event.keycodes.iter().all(&mut matches)} else {event.keycodes.iter().any(&mut matches)};
+        if recording {
+            let row=json!({"index":index,"mode":if event.all {"all"} else {"any"},"status":if matched {"adopted"} else {"rejected"},"conditions":conditions,
+                "evaluated":evaluated,"condition_count":event.keycodes.len(),"unevaluated":event.keycodes.len()-evaluated,
+                "conditions_truncated":evaluated>4});
+            if matched {adopted=Some(row.clone());}
+            if *index<6 {candidates.push(row);}
+        }
+        matched
+    });
+    if recording {
+        let evaluated=result.as_ref().map_or(events.len(),|(i,_)|i+1);
+        crate::debug_trace::detail(json!({"kind":"keycode_ignition","target":context(),"outcome":outcome,
+            "keycodes":keycodes.iter().take(8).map(|k|crate::debug_trace::short(k)).collect::<Vec<_>>(),
+            "keycodes_truncated":keycodes.len()>8,"candidate_count":events.len(),"evaluated":evaluated,
+            "unevaluated":events.len()-evaluated,"candidates":candidates,
+            "candidates_truncated":evaluated>6,"adopted":adopted}),true);
+    }
+    result.map(|(_,event)|event.roots.clone())
 }
 
 impl EventState {
