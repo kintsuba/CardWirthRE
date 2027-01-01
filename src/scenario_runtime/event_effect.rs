@@ -1466,6 +1466,7 @@ impl CharacterMotion {
             }
             Self::FullDamage { absorb } => {
                 let defense = if compatibility.engine_1_20_or_earlier {
+                    crate::debug_diagnostics::warning("compatibility","full_damage_defense","legacy_rule");
                     defense
                 } else {
                     0.0
@@ -1907,10 +1908,14 @@ impl EventState {
                     }
                     vanished = true;
                     if matches!(target, Selected::Companion(_)) && compatibility.keep_companions {
+                        crate::debug_diagnostics::warning("compatibility","keep_companions","legacy_rule");
                         continue;
                     }
                     let pending = matches!(target, Selected::Party(_))
                         && compatibility.cancel_before_redisposition;
+                    if pending {
+                        crate::debug_diagnostics::warning("compatibility","cancel_before_redisposition","legacy_rule");
+                    }
                     status.vanish(pending);
                     break;
                 }

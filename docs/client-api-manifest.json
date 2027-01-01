@@ -1574,7 +1574,9 @@
         "round",
         "actor",
         "reward_offset",
-        "sections"
+        "sections",
+        "diagnostic_seq",
+        "include_origins"
       ],
       "group": "Scenario debug",
       "state": "Dedicated debug connection",
@@ -1596,7 +1598,8 @@
         "actor",
         "hand_index",
         "card",
-        "target"
+        "target",
+        "order_generation"
       ],
       "group": "Scenario debug",
       "state": "Battle input boundary in dedicated debug connection",

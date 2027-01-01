@@ -900,7 +900,16 @@ fn resolve_scenario_data(
             return Ok(Some(data));
         }
     }
-    MaterialRoots::configured().read_shared_inner(&normalized, kind, limit, false, as_path)
+    let result = MaterialRoots::configured().read_shared_inner(&normalized, kind, limit, false, as_path);
+    if matches!(&result, Ok(Some(_))) {
+        let category = match kind {
+            MaterialKind::Image => "image", MaterialKind::Music => "music",
+            MaterialKind::Sound => "sound", MaterialKind::Wave => "wave",
+            MaterialKind::TableWave => "table_wave", MaterialKind::EffectScript => "effect_script",
+        };
+        crate::debug_diagnostics::warning(category, &normalized, "shared_fallback");
+    }
+    result
 }
 
 /// Audio is larger than images: encode to one string instead of allocating

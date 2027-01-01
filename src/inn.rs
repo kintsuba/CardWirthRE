@@ -758,7 +758,8 @@ impl InnState {
         }
         Ok(())
     }
-    pub(crate) fn diagnostic_ledger(&self)->crate::debug_diagnostics::Ledger {
+    pub(crate) fn diagnostic_ledger(&self)->crate::debug_diagnostics::Ledger {self.diagnostic_ledger_with_beasts(None)}
+    fn diagnostic_ledger_with_beasts(&self,live:Option<&crate::scenario_runtime::PartyBeasts>)->crate::debug_diagnostics::Ledger {
         use crate::event::{BackpackCard,EquippedItem};
         let mut l=crate::debug_diagnostics::Ledger::default();
         l.add(json!({"kind":"money","owner":"party"}),i64::from(self.party.money));
@@ -790,6 +791,14 @@ impl InnState {
                 EquippedItem::Classic(v)=>card(&mut l,&owner,"item",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
                 EquippedItem::Next(v)=>card(&mut l,&owner,"item",i64::from(v.id),&v.name,&v.origin,v.quantity,v.remaining_uses),
             }}
+            let live=live.map(|beasts|beasts.get(&(slot as u8)).map(Vec::as_slice).unwrap_or(&[]));
+            let (beasts,incomplete)=crate::scenario_runtime::inventory::diagnostic_beasts(m,live);
+            l.incomplete|=incomplete;
+            for beast in beasts{
+                let mut key=json!({"kind":"card","owner":owner,"card_kind":"beast","id":beast.id,"name":beast.name,"origin":beast.identity});
+                l.add(key.clone(),i64::from(beast.quantity));
+                if let Some(uses)=beast.uses{key["kind"]=json!("card_uses");l.add(key,i64::from(uses)*i64::from(beast.quantity));}
+            }
         }
         for (slot,m) in self.adventurers.iter().enumerate(){
             let owner=m.registration.as_ref().map_or_else(||json!({"waiting_slot":slot}),|r|json!({"member_id":r.id}));
@@ -800,11 +809,14 @@ impl InnState {
     pub(crate) fn diagnostic_observe(&self,stage:&str,node:Option<u64>){
         if crate::debug_diagnostics::active(){crate::debug_diagnostics::observe_rewards(self.diagnostic_ledger(),stage,node);}
     }
+    pub(crate) fn diagnostic_observe_live(&self,stage:&str,node:Option<u64>,beasts:&crate::scenario_runtime::PartyBeasts){
+        if crate::debug_diagnostics::active(){crate::debug_diagnostics::observe_rewards(self.diagnostic_ledger_with_beasts(Some(beasts)),stage,node);}
+    }
     /// Return to the inn once, after the scenario's final event. Original
     /// slots are captured before permanent losses compact the roster.
     pub(crate) fn finish_party_return(&mut self, status: &mut Vec<crate::skill::MemberStatus>,
         beasts: &crate::scenario_runtime::PartyBeasts) -> Result<Vec<Value>, String> {
-        self.diagnostic_observe("before_return",None);
+        self.diagnostic_observe_live("before_return",None,beasts);
         for member in status.iter_mut() { member.cancel_pending_vanish(); }
         self.record_permanent_losses(status);
         crate::scenario_runtime::save_party_beasts(&mut self.party, beasts);

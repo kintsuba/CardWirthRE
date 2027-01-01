@@ -645,7 +645,8 @@ impl DebugEnvironment {
         let mut result =
             self.run_candidate(request, path, run, rng, Some(&pre), Some(&diagnostic), session, audio)?;
         crate::debug_diagnostics::begin(false,None);
-        crate::debug_diagnostics::record("intervention",json!({"kind":kind,"name":name}));
+        crate::debug_diagnostics::variable_intervention(kind,name);
+        crate::debug_diagnostics::operation("intervention",&Value::Null);
         crate::debug_diagnostics::finish(true);
         self.intervened = true;
         debug_trace::intervention(&pre.id, kind, name, &before, value);
@@ -759,6 +760,7 @@ impl DebugEnvironment {
             &request,
         );
         crate::debug_diagnostics::begin(true,None);
+        if restore.is_none(){crate::debug_diagnostics::operation("start",&Value::Null);}
         let mut candidate = None;
         // Candidate audio/material resources are isolated until the response is valid.
         let mut candidate_audio = ArchiveAudioCache::default();
@@ -837,6 +839,7 @@ impl DebugEnvironment {
                 if restore.is_some(){
                     crate::debug_diagnostics::restore_checkpoint(presentation.and_then(|p|p.get("_diagnostics")));
                     if let Some(point)=restore{crate::debug_diagnostics::note_point(&point.id);}
+                    crate::debug_diagnostics::operation("restore",&Value::Null);
                     if let Ok(inn)=self.capture_inn(session){
                         let actual=crate::debug_diagnostics::comparison_values(&actual_restore_view,&inn);
                         crate::debug_diagnostics::compare(presentation.and_then(|p|p.get("_diagnostic_comparison")),&actual);
@@ -1102,7 +1105,7 @@ pub(crate) fn dispatch(
                 None=>None
             }.ok_or("debug diagnostics: no battle")?;
             let mut options=runtime.diagnostic_battle_options()?;
-            options["battle_instance"]=json!(instance);options["battle_id"]=json!(battle);options["round"]=json!(round);
+            options["battle_instance"]=json!(instance);options["battle_id"]=json!(battle);options["round"]=json!(round);options["order_generation"]=json!(e.generation);
             return match req["debug_action"].as_str(){
                 Some("read")=>Ok(options),
                 Some("clear")=>{
@@ -1110,10 +1113,12 @@ pub(crate) fn dispatch(
                     crate::debug_diagnostics::begin(false,None);crate::debug_diagnostics::clear_overrides();crate::debug_diagnostics::finish(true);Ok(json!({"cleared":true}))
                 }
                 Some("set")=>{
+                    if req["order_generation"].as_u64()!=Some(e.generation){return Err("debug diagnostics: stale order generation".into());}
                     if req["battle_instance"]!=instance||req["battle_id"]!=battle||req["round"]!=round{return Err("debug diagnostics: stale battle".into());}
                     if !options["options"].as_array().is_some_and(|a|a.iter().any(|o|o["actor"]==req["actor"]&&o["hand_index"]==req["hand_index"]&&o["card"]==req["card"]&&o["targets"].as_array().is_some_and(|t|t.contains(&req["target"])))){return Err("debug diagnostics: invalid action".into());}
                     let pre=e.save(session,"Before battle intervention",false)?;
                     crate::debug_diagnostics::begin(false,None);
+                    crate::debug_diagnostics::operation("debug_battle_set",&req);
                     crate::debug_diagnostics::set_override(json!({"actor":req["actor"],"hand_index":req["hand_index"],"card":req["card"],"target":req["target"],"checkpoint":pre.id}));
                     crate::debug_diagnostics::finish(true);
                     e.intervened=true;
@@ -1126,6 +1131,7 @@ pub(crate) fn dispatch(
             return match req["debug_action"].as_str(){
                 Some("read")=>crate::debug_diagnostics::read(&req),
                 Some("report")=>crate::debug_diagnostics::report(&req),
+                Some("origin")=>crate::debug_diagnostics::read_origin(&req),
                 _=>Err("debug diagnostics: invalid action".into()),
             };
         }
@@ -1242,6 +1248,7 @@ pub(crate) fn dispatch(
             )?;
             if cmd == "suspend" {
                 crate::debug_diagnostics::begin(false,None);
+                crate::debug_diagnostics::operation("suspend",&req);
                 crate::debug_diagnostics::outcome(&json!({"phase":"suspended","finished":true}));
                 crate::debug_diagnostics::finish(true);
                 *session = None;
@@ -1294,7 +1301,7 @@ pub(crate) fn dispatch(
             if e.source_tainted { crate::debug_step::source_changed(); }
         }
         let diagnostic = !matches!(cmd,"debug_trace_set"|"debug_trace_read"|"debug_trace_location"|"numeric_snapshot"|"adventure_inventory"|"inspect_member"|"skin_background");
-        if diagnostic {crate::debug_diagnostics::begin(false,None);}
+        if diagnostic {crate::debug_diagnostics::begin(false,None);crate::debug_diagnostics::operation(cmd,&req);}
         let mut result = crate::handle(req.clone(), session, audio);
         crate::debug_step::end(&mut result);
         if crate::debug_step::is_tainted() || crate::debug_trace::source_invalid(){e.source_tainted=true;}
@@ -1333,7 +1340,7 @@ pub(crate) fn dispatch(
             }
             if let Ok(r)=&result{
                 if !matches!(cmd,"scenario_material"|"effect_booster_image"){ match session.as_ref(){
-                    Some(Session::Area(s))=>{if let Some(b)=&s.battle{b.diagnostic_observe();}else{s.inn_state.diagnostic_observe("operation",None);}},
+                    Some(Session::Area(s))=>{if let Some(b)=&s.battle{b.diagnostic_observe();}else if r["finished"]==true||s.terminal {s.inn_state.diagnostic_observe("operation",None);}else{s.inn_state.diagnostic_observe_live("operation",None,&s.scene.party_beasts);}},
                     Some(Session::Next{session,..})=>session.diagnostic_observe(),
                     None=>{}
                 }}

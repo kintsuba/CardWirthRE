@@ -5876,8 +5876,15 @@
           "type": "integer",
           "minimum": 0
         },
+        "diagnostic_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
         "environment_id": {
           "type": "string"
+        },
+        "include_origins": {
+          "type": "boolean"
         },
         "kind": {
           "type": "string"
@@ -5971,6 +5978,10 @@
             "numeric",
             "debug"
           ]
+        },
+        "order_generation": {
+          "type": "integer",
+          "minimum": 0
         },
         "progress_events": {
           "type": "boolean"

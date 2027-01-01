@@ -297,8 +297,28 @@ pub(crate) fn finish(success: bool) {
         }
     });
 }
+/// Capture a minimal, immutable origin and its actual callers from the current
+/// trace. No invented parent, no event text/material, no later generation lookup.
+pub(crate) fn snapshot_origin(seq:u64)->Option<Value>{
+    STORE.with_borrow(|s|{
+        let trace=s.trace.as_ref()?;
+        let lookup=|id:u64|trace.pending.as_ref().and_then(|p|p.rows.iter().find(|(r,_)|r["seq"].as_u64()==Some(id))).or_else(||trace.log.rows.iter().find(|(r,_)|r["seq"].as_u64()==Some(id))).map(|(r,_)|r);
+        let mut rows=Vec::new();let mut next=Some(seq);let mut truncated=false;
+        while let Some(id)=next{
+            if rows.len()>=8{truncated=true;break;}
+            let Some(row)=lookup(id) else{truncated=true;break;};
+            let mut minimal=json!({"seq":row["seq"],"operation":row["operation"],"kind":row["kind"],"command":row["command"],"location":row["location"],"depth":row["depth"],"parent":row["parent"]});
+            if minimal.to_string().len()>800{minimal["location"]=Value::Null;truncated=true;}
+            rows.push(minimal);
+            next=row["parent"].as_u64().filter(|n|*n>0&&*n<id);
+        }
+        if rows.is_empty(){return None;}
+        rows.reverse();
+        Some(json!({"enabled":true,"generation":trace.generation,"selected_seq":seq,"oldest":rows[0]["seq"],"latest":seq,"cursor":seq,"has_more":false,"entries":rows,"truncated":truncated}))
+    })
+}
 pub(crate) fn node(depth: usize, command: &str, location: Value) -> u64 {
-    STORE.with_borrow_mut(|s| {
+    let seq=STORE.with_borrow_mut(|s| {
         let Some(t)=s.trace.as_mut().filter(|t|t.pending.is_some()) else { return 0; };
         t.last_location=location.clone();
         t.watch.clear();
@@ -309,12 +329,13 @@ pub(crate) fn node(depth: usize, command: &str, location: Value) -> u64 {
         let parent=if depth==0 {None} else {t.stack.get(depth-1).map(|v|v.1).filter(|seq|*seq!=0)};
         t.stack.truncate(depth+1);
         let seq=add(t,json!({"kind":"content","command":command,"location":location,"depth":depth,"parent":parent}));
-        if crate::debug_diagnostics::active(){crate::debug_diagnostics::event(t.generation,seq,command,t.last_location.clone());}
         // Mid-call recording has unknown ancestors, never unrelated ones.
         t.stack.resize(depth+1,(None,0));
         t.stack[depth]=(parent,seq);
         seq
-    })
+    });
+    if seq>0&&crate::debug_diagnostics::in_battle(){if let Some(origin)=snapshot_origin(seq){crate::debug_diagnostics::event(command,origin);}}
+    seq
 }
 pub(crate) fn row(node: u64, mut value: Value) {
     STORE.with_borrow_mut(|s| {

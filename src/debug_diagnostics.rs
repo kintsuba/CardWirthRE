@@ -35,6 +35,12 @@ struct State {
     #[serde(default)] warnings:BTreeMap<String,Value>,
     #[serde(skip)] overrides:Vec<Value>,
     #[serde(default)] points:Vec<String>,
+    #[serde(default)] origins:BTreeMap<u64,Value>,
+    #[serde(default)] active_actor:Value,
+    #[serde(default)] intervention_types:BTreeMap<String,u64>,
+    #[serde(default)] operations:VecDeque<Value>,
+    #[serde(default)] operations_dropped:u64,
+    #[serde(default)] reward_incomplete:bool,
 }
 #[derive(Default)]
 struct Store { committed:Option<State>, pending:Option<State> }
@@ -67,38 +73,79 @@ pub(crate) fn restore_checkpoint(value:Option<&Value>){
         s.pending=Some(state);
     });
 }
-fn add(s:&mut State,kind:&str, data:Value){
+fn actor(value:&Value)->Value{
+    let kind=value["kind"].as_str().or_else(||value["side"].as_str());
+    match kind{
+        Some("party"|"enemy")=>value.get("slot").or_else(||value.get("id")).and_then(Value::as_u64).map_or(Value::Null,|slot|json!({"kind":kind,"slot":slot})),
+        Some("companion")=>value["id"].as_u64().map_or(Value::Null,|id|json!({"kind":"companion","id":id})),
+        _=>Value::Null,
+    }
+}
+fn add(s:&mut State,kind:&str, mut data:Value)->u64{
     s.seq+=1;
+    let direct=actor(&data["actor"]);
+    if !direct.is_null(){data["actor"]=direct.clone();}
+    let row_actor=if !direct.is_null(){direct}else if s.action>0{ s.active_actor.clone() }else{Value::Null};
     let mut row=json!({"seq":s.seq,"kind":kind,"battle_instance":s.battle_instance,"battle_id":s.battle,
-        "round":s.round,"action":s.action,"data":data});
+        "round":s.round,"action":s.action,"data":data,"actor":row_actor});
     let bytes=row.to_string().len();
     if bytes>MAX_ROW {row["data"]=json!({"omitted":true});s.dropped+=1;}
     let bytes=row.to_string().len();
     s.bytes=s.bytes.saturating_add(bytes);s.rows.push_back(row);
     while s.rows.len()>MAX_ROWS || s.bytes>1024*1024 {
-        if let Some(row)=s.rows.pop_front(){s.bytes=s.bytes.saturating_sub(row.to_string().len());s.dropped+=1;}else{break;}
+        if let Some(row)=s.rows.pop_front(){s.bytes=s.bytes.saturating_sub(row.to_string().len());if let Some(seq)=row["seq"].as_u64(){s.origins.remove(&seq);}s.dropped+=1;}else{break;}
+    }
+    s.seq
+}
+fn keep_origin(s:&mut State,seq:u64,origin:Value){
+    if origin.to_string().len()<=8192&&s.rows.iter().any(|r|r["seq"]==seq&&r["data"]["omitted"]!=true){
+        s.origins.insert(seq,origin);
+        while s.origins.len()>MAX_ROWS {s.origins.pop_first();}
     }
 }
-pub(crate) fn event(generation:u64,seq:u64,command:&str,location:Value){
+pub(crate) fn in_battle()->bool{STORE.with_borrow(|s|s.pending.as_ref().is_some_and(|p|p.battle.is_some()))}
+pub(crate) fn event(command:&str,origin:Value){
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){if p.battle.is_some(){
-        add(p,"event",json!({"trace_generation":generation,"trace_seq":seq,"command":command,"location":location}));
+        let seq=add(p,"event",json!({"trace_generation":origin["generation"],"trace_seq":origin["selected_seq"],"command":command}));
+        keep_origin(p,seq,origin);
     }});
 }
+pub(crate) fn read_origin(req:&Value)->Result<Value,String>{
+    let seq=req["diagnostic_seq"].as_u64().filter(|n|*n>0).ok_or("debug diagnostics: invalid diagnostic sequence")?;
+    STORE.with_borrow(|s|Ok(s.committed.as_ref().and_then(|p|p.origins.get(&seq)).map_or(json!({"available":false}),|origin|json!({"available":true,"trace":origin}))))
+}
+fn count_intervention(p:&mut State,kind:&str){*p.intervention_types.entry(kind.to_owned()).or_default()+=1;}
+pub(crate) fn variable_intervention(kind:&str,name:&str){
+    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
+        let label=match kind{"flags"=>"variable_flag","steps"=>"variable_step","variants"=>"variable_common",_=>"variable"};
+        count_intervention(p,label);
+        add(p,"intervention",json!({"kind":kind,"name":name}));
+    });
+}
+pub(crate) fn operation(command:&str,req:&Value){
+    // Redacted reproduction data: no paths, free-form strings, identifiers or values.
+    if !matches!(command,"start"|"restore"|"restart"|"suspend"|"click"|"choose"|"ack_wait"|"ack_capture"|"ack_effect_booster_frame"|"start_battle_round"|"escape_battle"|"use_skill"|"use_item"|"accept_defeat"|"open_camp"|"close_camp"|"set_battle_action"|"equip_skill"|"unequip_skill"|"equip_item"|"unequip_item"|"finish_skill_moves"|"intervention"|"debug_battle_set"){return;}
+    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
+        let mut row=json!({"command":command});
+        for key in ["id","member_slot","hand_index","enemy_id","target_member_slot","card_id","item_index","skill_index","backpack_index"]{if let Some(v)=req[key].as_u64(){row[key]=json!(v);}}
+        if p.operations.len()>=512{p.operations.pop_front();p.operations_dropped+=1;}p.operations.push_back(row);
+    });
+}
 pub(crate) fn record(kind:&str,data:Value){
-    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){add(p,kind,data)});
+    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){add(p,kind,data);});
 }
 pub(crate) fn battle_start(id:u32){
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
-        p.battle_instance+=1;p.battle=Some(id);p.round=0;p.action=0;p.overrides.clear();add(p,"battle_start",json!({}));
+        p.battle_instance+=1;p.battle=Some(id);p.round=0;p.action=0;p.active_actor=Value::Null;p.overrides.clear();add(p,"battle_start",json!({}));
     });
 }
 pub(crate) fn battle_end(result:&str){
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
-        if p.battle.is_some(){add(p,"battle_end",json!({"result":result}));p.battle=None;p.round=0;p.action=0;p.overrides.clear();}
+        if p.battle.is_some(){add(p,"battle_end",json!({"result":result}));p.battle=None;p.round=0;p.action=0;p.active_actor=Value::Null;p.overrides.clear();}
     });
 }
 pub(crate) fn round(n:i32,data:Value){
-    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){p.round=n;p.action=0;p.overrides.clear();add(p,"round",data);});
+    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){p.round=n;p.action=0;p.active_actor=Value::Null;p.overrides.clear();add(p,"round",data);});
 }
 pub(crate) fn note_point(id:&str){
     STORE.with_borrow_mut(|s|{
@@ -112,7 +159,7 @@ pub(crate) fn battle_identity()->Option<(u64,u32,i32)> {
 }
 pub(crate) fn set_override(req:Value){
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
-        p.overrides.retain(|v|v["actor"]!=req["actor"]);p.overrides.push(req.clone());add(p,"intervention",req);
+        p.overrides.retain(|v|v["actor"]!=req["actor"]);p.overrides.push(req.clone());count_intervention(p,"battle_action");add(p,"intervention",req);
     });
 }
 pub(crate) fn clear_overrides(){
@@ -122,7 +169,7 @@ pub(crate) fn take_override(actor:&Value)->Option<Value>{
     STORE.with_borrow_mut(|s|{let p=s.pending.as_mut()?;let i=p.overrides.iter().position(|v|&v["actor"]==actor)?;Some(p.overrides.remove(i))})
 }
 pub(crate) fn action(data:Value){
-    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){p.action+=1;add(p,"action",data);});
+    STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){p.action+=1;p.active_actor=actor(&data["actor"]);add(p,"action",data);});
 }
 pub(crate) fn origin(path:&std::path::Path)->String{
     let h=Sha256::digest(path.to_string_lossy().as_bytes());
@@ -146,11 +193,15 @@ fn diff(a:&Ledger,b:&Ledger)->Vec<Value>{
 }
 pub(crate) fn observe_rewards(ledger:Ledger,stage:&str,node:Option<u64>){
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
+        p.reward_incomplete|=ledger.incomplete;
         if p.baseline.is_none(){p.baseline=Some(ledger.clone());}
         if let Some(old)=&p.latest {
             let changes=diff(old,&ledger);
-            let trace_gen=crate::debug_trace::position()["generation"].clone();
-            for row in changes{add(p,"reward",json!({"stage":stage,"trace_seq":node.filter(|n|*n>0),"trace_generation":trace_gen,"change":row}));}
+            let origin=if changes.is_empty(){None}else{node.filter(|n|*n>0).and_then(crate::debug_trace::snapshot_origin)};
+            for row in changes{
+                let seq=add(p,"reward",json!({"stage":stage,"trace_seq":node.filter(|n|*n>0),"trace_generation":origin.as_ref().map(|v|&v["generation"]),"change":row}));
+                if let Some(origin)=origin.as_ref(){keep_origin(p,seq,origin.clone());}
+            }
         }
         p.latest=Some(ledger);
     });
@@ -212,14 +263,18 @@ fn matches(row:&Value,req:&Value)->bool{
     req.get("kind").is_none_or(|i|i==&row["kind"]) &&
     req.get("battle_instance").is_none_or(|i|i==&row["battle_instance"]) &&
     req.get("round").is_none_or(|i|i==&row["round"]) &&
-    req.get("actor").is_none_or(|i|i==&row["data"]["actor"])
+    req.get("actor").is_none_or(|i|i==&row["actor"]||i==&actor(&row["data"]["actor"]))
 }
 pub(crate) fn read(req:&Value)->Result<Value,String>{
     let limit=req.get("limit").map_or(Some(64),Value::as_u64).filter(|n|*n>0&&*n<=100).ok_or("debug diagnostics: invalid limit")? as usize;
     let after=req.get("after").map_or(Some(0),Value::as_u64).ok_or("debug diagnostics: invalid cursor")?;
     STORE.with_borrow(|s|{
         let Some(c)=s.committed.as_ref() else{return Ok(json!({"available":false,"pending":s.pending.is_some()}));};
-        let rows=c.rows.iter().filter(|r|r["seq"].as_u64().unwrap_or(0)>after&&matches(r,req)).take(limit).cloned().collect::<Vec<_>>();
+        let rows=c.rows.iter().filter(|r|r["seq"].as_u64().unwrap_or(0)>after&&matches(r,req)).take(limit).map(|row|{
+            let mut row=row.clone();
+            if req["include_origins"]==true {if let Some(origin)=row["seq"].as_u64().and_then(|seq|c.origins.get(&seq)){row["source_trace"]=origin.clone();}}
+            row
+        }).collect::<Vec<_>>();
         let cursor=if rows.len()<limit{c.seq}else{rows.last().and_then(|r|r["seq"].as_u64()).unwrap_or(after)};
         let oldest=c.rows.front().and_then(|r|r["seq"].as_u64()).unwrap_or(c.seq+1);
         let net=if let (Some(a),Some(b))=(&c.baseline,&c.latest){diff(a,b)}else{vec![]};
@@ -234,19 +289,22 @@ pub(crate) fn read(req:&Value)->Result<Value,String>{
             "saved_reward_count":saved_net.as_ref().map(Vec::len),
             "saved_rewards":saved_net.map(|v|v.into_iter().skip(reward_offset).take(limit).collect::<Vec<_>>()),
             "has_more_rewards":has_more_rewards,"warnings":c.warnings.values().collect::<Vec<_>>(),
-            "reward_incomplete":c.baseline.as_ref().is_none_or(|v|v.incomplete)||c.latest.as_ref().is_none_or(|v|v.incomplete),"comparison":c.comparison}))
+            "reward_incomplete":c.reward_incomplete||c.baseline.as_ref().is_none_or(|v|v.incomplete)||c.latest.as_ref().is_none_or(|v|v.incomplete),"comparison":c.comparison}))
     })
 }
 /// Public report deliberately contains no scenario/user strings or raw diagnostic
 /// payload. Only known kind tags, numeric measurements and coarse results.
 pub(crate) fn report(req:&Value)->Result<Value,String>{
     let sections=req["sections"].as_array().ok_or("debug diagnostics: invalid report sections")?;
-    if sections.iter().any(|v|!matches!(v.as_str(),Some("battle"|"reward"|"comparison"|"warning"))){return Err("debug diagnostics: invalid report sections".into());}
+    if sections.iter().any(|v|!matches!(v.as_str(),Some("battle"|"reward"|"comparison"|"warning"|"operations"))){return Err("debug diagnostics: invalid report sections".into());}
     let section=|name:&str|sections.iter().any(|v|v==name);
     STORE.with_borrow(|s|{
         let c=s.committed.as_ref().ok_or("debug diagnostics: no trial")?;
         let mut report=json!({"version":1,"engine_version":env!("CARGO_PKG_VERSION"),"comparison_scope":"RE only; other engines unverified",
             "partial":c.partial||s.pending.is_some(),"dropped":c.dropped,"format":c.format});
+        let total=c.intervention_types.values().copied().sum::<u64>();
+        report["intervention"]=json!({"performed":total>0,"count":total,"types":c.intervention_types});
+        if section("operations"){report["operations"]=json!({"entries":c.operations,"dropped":c.operations_dropped});}
         if section("battle"){
             report["battle"]=json!(c.rows.iter().filter(|r|matches!(r["kind"].as_str(),Some("battle_start"|"battle_end"|"round"|"queued_action"|"action"|"check_roll"|"effect_check"|"target_effect"|"death_event"|"battle_result"|"action_cancel"|"card_activation"|"override_applied"|"motion"))).map(|r|{
                 let mut row=json!({"seq":r["seq"],"kind":r["kind"],"battle_instance":r["battle_instance"],"battle_id":r["battle_id"],"round":r["round"],"action":r["action"]});
@@ -268,10 +326,18 @@ pub(crate) fn report(req:&Value)->Result<Value,String>{
                     json!(sums)
                 }else{Value::Null}
             };
-            report["reward"]=json!({"changes":c.rows.iter().filter(|r|r["kind"]=="reward").count(),"saved":aggregate(c.saved.as_ref()),"current":aggregate(c.latest.as_ref()),"incomplete":c.baseline.as_ref().is_none_or(|x|x.incomplete)||c.latest.as_ref().is_none_or(|x|x.incomplete)});
+            report["reward"]=json!({"changes":c.rows.iter().filter(|r|r["kind"]=="reward").count(),"saved":aggregate(c.saved.as_ref()),"current":aggregate(c.latest.as_ref()),"incomplete":c.reward_incomplete||c.baseline.as_ref().is_none_or(|x|x.incomplete)||c.latest.as_ref().is_none_or(|x|x.incomplete)});
         }
         if section("comparison"){report["comparison"]=c.comparison.clone();}
-        if section("warning"){report["warning_count"]=json!(c.warnings.values().map(|v|v["count"].as_u64().unwrap_or(0)).sum::<u64>());}
+        if section("warning"){
+            let mut categories=BTreeMap::<&str,u64>::new();
+            for v in c.warnings.values(){
+                let reason=match v["reason"].as_str(){Some("missing")=>"missing",Some("read_failed")=>"read_failed",Some("shared_fallback")=>"shared_fallback",Some("legacy_rule")=>"legacy_rule",_=>"other"};
+                *categories.entry(reason).or_default()+=v["count"].as_u64().unwrap_or(0);
+            }
+            report["warning_count"]=json!(categories.values().sum::<u64>());
+            report["warning_counts_by_reason"]=json!(categories);
+        }
         Ok(report)
     })
 }

@@ -1493,7 +1493,7 @@ Read isolated trial battle, reward and checkpoint diagnostics or a redacted repo
 - 利用条件: Dedicated debug connection
 - データへの影響: Read only.
 - 必須: `debug_action`, `environment_id`, `debug_generation`
-- 任意（条件によって必要）: `after`, `limit`, `kind`, `battle_instance`, `round`, `actor`, `reward_offset`, `sections`
+- 任意（条件によって必要）: `after`, `limit`, `kind`, `battle_instance`, `round`, `actor`, `reward_offset`, `sections`, `diagnostic_seq`, `include_origins`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_diagnostics)
 
 ```json
@@ -1511,7 +1511,7 @@ Inspect dealt cast hands and reserve one validated next action on the verificati
 - 利用条件: Battle input boundary in dedicated debug connection
 - データへの影響: Set saves pre-intervention point and reserves one cast action.
 - 必須: `debug_action`, `environment_id`, `debug_generation`
-- 任意（条件によって必要）: `battle_instance`, `battle_id`, `round`, `actor`, `hand_index`, `card`, `target`
+- 任意（条件によって必要）: `battle_instance`, `battle_id`, `round`, `actor`, `hand_index`, `card`, `target`, `order_generation`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_battle)
 
 ```json

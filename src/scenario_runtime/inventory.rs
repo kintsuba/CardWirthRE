@@ -778,6 +778,54 @@ fn check_beast_space(member: &Member, capacity: usize) -> Result<(), String> {
     Ok(())
 }
 
+// A diagnostic snapshot follows the same persistence eligibility as
+// save_party_beasts, without serializing the live party or modifying the cards.
+pub(crate) struct DiagnosticBeast {
+    pub id:Option<i64>,
+    pub name:String,
+    pub identity:String,
+    pub quantity:u32,
+    pub uses:Option<u32>,
+}
+pub(crate) fn diagnostic_beasts(member:&Member,live:Option<&[CombatCard]>)->(Vec<DiagnosticBeast>,bool){
+    use sha2::{Digest,Sha256};
+    fn classic(raw:&Rc<[u8]>,card:&CombatCard)->Result<DiagnosticBeast,String>{
+        let (offset,_)=classic_binary::classic_attachment_use_offset(raw)?;
+        let mut h=Sha256::new();h.update(b"classic_attachment");h.update(&raw[..offset]);h.update(&raw[offset+4..]);
+        let mut header=raw.as_ref();
+        let kind=if raw.first()==Some(&0){0}else{6};
+        let id=crate::cards::read_classic_card_header(&mut header,kind)?.map(|v|i64::from(v.0));
+        Ok(DiagnosticBeast{id,name:card.selection.name.clone(),identity:format!("{:x}",h.finalize()),quantity:1,uses:card.uses})
+    }
+    fn next(raw:&Rc<[u8]>,id:u32,card:&CombatCard)->DiagnosticBeast{
+        DiagnosticBeast{id:Some(i64::from(id)),name:card.selection.name.clone(),identity:format!("{:x}",Sha256::digest(raw)),quantity:1,uses:card.uses}
+    }
+    fn wsn(item:&BackpackItem,uses:Option<u32>)->DiagnosticBeast{
+        DiagnosticBeast{id:Some(i64::from(item.id)),name:item.name.clone(),identity:crate::debug_diagnostics::origin(&item.origin),quantity:item.quantity,uses}
+    }
+    let mut rows=Vec::new();let mut incomplete=false;
+    let mut append=|r:Result<DiagnosticBeast,String>|match r {Ok(v)=>rows.push(v),Err(_)=>incomplete=true};
+    if let Some(cards)=live{
+        for card in cards{
+            match card.saved_attachment.as_ref(){
+                Some(SavedAttachment::Classic(raw)) if !card.exhausted_beast()=>append(classic(raw,card)),
+                Some(SavedAttachment::Wsn(item)) if card.attached&&!card.exhausted_beast()=>append(Ok(wsn(item,card.uses))),
+                Some(SavedAttachment::Next(raw))=>{
+                    let mut input=raw.as_ref();
+                    append(read_beast_record(&mut input,0).and_then(|(id,_)|if input.is_empty(){Ok(next(raw,id,card))}else{Err("unsupported attachment".into())}));
+                }
+                None if card.attached&&!card.exhausted_beast()=>append(Err("unsupported attachment".into())),
+                _=>{}
+            }
+        }
+    }else{
+        for raw in &member.classic_attachments{append(classic_binary::read_classic_attachment(raw,member.level).and_then(|card|classic(raw,&card)));}
+        for raw in &member.next_attachments{let mut input=raw.as_ref();append(read_beast_record(&mut input,0).and_then(|(id,card)|if input.is_empty(){Ok(next(raw,id,&card))}else{Err("unsupported attachment".into())}));}
+        for item in &member.wsn_attachments{append(if item.wsn.is_some(){Ok(wsn(item,item.remaining_uses))}else{Err("unsupported WSN attachment".into())});}
+    }
+    (rows,incomplete)
+}
+
 pub(crate) fn save_party_beasts(party: &mut Party, beasts: &PartyBeasts) {
     for (slot, member) in party.members.iter_mut().flatten().enumerate() {
         member.classic_attachments = beasts
