@@ -1,11 +1,14 @@
 """Build and test the engine. Pass suite names to select integration tests."""
 
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import time
 
 from engine_test_client import ENGINE_ENV, ROOT
 
@@ -133,11 +136,55 @@ def build_engine(cargo_flags):
     raise SystemExit("Cargo did not report the cardwirth-engine executable.")
 
 
+def run_suite(suite, env):
+    start = time.monotonic()
+    # Archive caches and temporary inn files must be private to each process.
+    with tempfile.TemporaryDirectory(prefix="cw-") as folder:
+        result = subprocess.run(
+            [sys.executable, "-X", "utf8", ROOT / "tests" / f"{suite}.py"],
+            cwd=ROOT, env=dict(env, TEMP=folder, TMP=folder, TMPDIR=folder),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+            errors="replace",
+        )
+    return result, time.monotonic() - start
+
+
+def run_suites(suites, env, jobs):
+    remaining = iter(dict.fromkeys(suites))
+    failed = []
+    pending = {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        while True:
+            while not failed and len(pending) < jobs:
+                suite = next(remaining, None)
+                if suite is None:
+                    break
+                print(f"Running {suite}", flush=True)
+                pending[pool.submit(run_suite, suite, env)] = suite
+            if not pending:
+                break
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                suite = pending.pop(future)
+                result, elapsed = future.result()
+                if result.returncode:
+                    failed.append(suite)
+                status = "FAIL" if result.returncode else "PASS"
+                print(f"{status} {suite} ({elapsed:.2f}s)\n{result.stdout}", end="", flush=True)
+    if failed:
+        raise SystemExit("Failed suites: " + ", ".join(failed))
+
+
 def main():
+    sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__, epilog="Suites: " + ", ".join(SUITES))
     parser.add_argument("--offline", action="store_true", help="Run Cargo without network access")
+    parser.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1),
+                        help="Concurrent integration suites (default up to 4, use 1 for serial)")
     parser.add_argument("suites", nargs="*", metavar="SUITE")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     suites = args.suites or SUITES
     for suite in suites:
         if suite not in SUITES:
@@ -150,12 +197,7 @@ def main():
         subprocess.run(["cargo", "test", *cargo_flags], cwd=ROOT, check=True)
         engine = build_engine(cargo_flags)
         env = {**os.environ, ENGINE_ENV: str(engine)}
-        for suite in suites:
-            print(f"Running {suite}", flush=True)
-            subprocess.run(
-                [sys.executable, "-X", "utf8", ROOT / "tests" / f"{suite}.py"],
-                cwd=ROOT, env=env, check=True,
-            )
+        run_suites(suites, env, args.jobs)
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.returncode) from error
 
