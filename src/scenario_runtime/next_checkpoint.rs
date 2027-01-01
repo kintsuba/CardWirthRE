@@ -1509,6 +1509,11 @@ impl Session {
 }
 
 impl AreaBattlePause {
+    pub(crate) fn has_priority_history(&self) -> bool {
+        self.battle.as_ref().is_some_and(|battle| battle.round.has_priority_history()) ||
+            self.aftermath.as_ref().is_some_and(|round| round.has_priority_history())
+    }
+
     pub(crate) fn has_field_policy(&self) -> bool {
         self.activation.as_ref().is_some_and(card_play::SavedActivation::has_field_policy)
     }

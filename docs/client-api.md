@@ -508,6 +508,8 @@ Classic、NEXT、対応するWSN戦闘で共通です。 `phase: "battle"` は�
 
 `hello` で `experimental_auto_selection` を提示し、同機能が選択された場合のみ使用してください。戦闘進行に関わる各要求（`start`、`resume`、`click`、`choose`、`start_battle_round`、演出の応答など）に `"experimental_auto_selection":"reboot"` を追加すると、WSNの冒険者の初期行動、敵・同行者の自動行動、召喚獣の対象選択に試験的なReboot式を使います。省略または `"legacy"` はこれまでの選択方法です。Classic・NEXTには適用しません。その他の値は `invalid experimental_auto_selection` エラーです。
 
+WSNの試験的な戦闘中、予定した回復などの対象を途中加入の自動選択に引き継ぎます。実行済みの行動もラウンド終了までは残り、取消済みの行動は除きます。これらの履歴を持つ中断データはエリアチェックポイント版9です。版8以前のデータも読み込めますが、既に実行された行動の履歴は復元できません。旧版REは版9を安全に拒否します。
+
 ```json
 {"version":1,"command":"start_battle_round","experimental_auto_selection":"reboot"}
 ```
@@ -1526,7 +1528,7 @@ ClassicとNEXTで共通して、判明したレア度を `rarity` の `normal`�
 
 ### 探索中のカード使用と無効果時の消費
 
-Classic・WSNの探索画面で、敵側または敵味方両方を対象とする技能カード・アイテムカードを、表示中のメニューカード1枚に使用できます。対応機能は `hello` の `field_card_menu_target` です。カードに `menu_target: true` があれば対象の種類に対応しています。実際に使えるかどうかは現在の状態によります。NEXTの探索画面には適用しません。
+Classic・WSNの探索画面で、敵側または敵味方両方を対象とする技能カード・アイテムカードを、表示中のメニューカード1枚に使用できます。対応機能は `hello` の `field_card_menu_target` です。カードに `menu_target: true` があれば対象の種類に対応しています。実際に使えるかどうかは現在の状態によります。NEXTの探索画面には適用しません。 探索中の `members[].items` と `skill_members[].skills` の種類内の位置を、`inspect_member` の `cards[].index` と照合します。`target: "ally"` は味方1人を指定し、`target` キーがなければ対象指定なし（本人、全体、対象なし）です。`target: null` は味方への使用不可を示します。`menu_target: true` と `target` キーなしの組み合わせでは、メニューカード1枚または対象指定なし（味方全体）を選べます。アイテムの `usable`、所有カードの残り回数、冒険者の `active` も参照し、送信後は更新された表示を読み直します。
 
 `target_menu_id` には画面の `cards[].id`（メニューカードID）を指定します。`target_member_slot` との併用、非表示・存在しないカード、使用対象外のカードはエラーです。全体対象のカードでもメニューカードは1枚ずつ指定します。通常のクリックイベントは実行せず、使用札のキーコード・カード名に合うイベントを起動します。
 

@@ -164,6 +164,25 @@ def verify_summon_capacity(root):
     print("experimental summon capacity: allowed with space, excluded when full",flush=True)
 
 
+def verify_mixed_effects(root):
+    root.mkdir()
+    for injured, silenced, allrange in ((False,False,False),(False,True,False),(True,False,True),(True,True,False)):
+        path=root/f"mixed-{injured}-{silenced}-{allrange}.wsn";fixture(path,beasts=False)
+        def adjust(records):
+            opening=records["Area/01.xml"].replace('<Get type="Item" id="1" targets="Party"/>','').replace('<Get type="Item" id="2" targets="Party"/>','')
+            if not injured:opening=opening.replace('<Motion type="Damage" element="All" damagetype="Fixed" value="10"/>','')
+            if not silenced:opening=opening.replace('<Motion type="Silence" element="All" duration="50"/>','')
+            records["Area/01.xml"]=opening
+            records["ItemCard/03.xml"]=item(3,"Mixed",allrange=allrange).replace('</Motions>','<Motion type="DisSilence" element="All"/></Motions>')
+        rewrite(path,adjust)
+        inn=root/(path.stem+'.json');create_inn(inn)
+        ready,=result(dict(command="start",path=str(path),inn_path=str(inn)))
+        names=selected(ready)
+        assert (names==["Mixed"]*2 if injured or silenced else "Mixed" not in names),(injured,silenced,allrange,names)
+        if allrange:assert all(o.get('target_member_slot') is None for o in ready['battle_orders']),ready
+        print('mixed heal/status',injured,silenced,allrange,names,flush=True)
+
+
 def verify_native_formats(root):
     from card_battle_compatibility import fixture
     for mode in ("Classic","NEXT"):
@@ -339,6 +358,7 @@ if __name__=="__main__":
         verify(root/"allrange",allrange=True)
         verify_skill(root/"skill")
         verify_summon_capacity(root/"summons")
+        verify_mixed_effects(root/"mixed")
         verify_native_formats(root)
         verify_hold_all(root/"hold-all")
         verify_noeffect(root/"noeffect")

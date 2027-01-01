@@ -206,6 +206,48 @@ def verify():
     battle.priorityacts=[]
     print("Reboot target bonuses: critical healing, area preservation, duplicate plans, separate summon plans")
 
+    # Actual pinned methods: initial beast plans are merged into the normal
+    # list after the three independent group selections; clear_action removes
+    # an actor's entries, not execution of its card.
+    set_action=method("battle.py","BattleEngine","set_action")
+    clear_action=method("character.py","Character","clear_action")
+    actor=PlayerCard("planned")
+    def plan():
+        battle.priorityacts.append(("Heal",[critical],actor))
+        battle.priorityacts_beast.append(("Heal",[injured],actor))
+    battle.pmembers=[NS(decide_action=plan)];battle.fmembers=[];battle.emembers=[]
+    battle.clear_priorityacts=lambda: (battle.priorityacts.clear(),battle.priorityacts_beast.clear())
+    set_action(battle)
+    assert get_bonus(critical,"Heal")==-1 and get_bonus(injured,"Heal")==-2
+    assert not battle.priorityacts_beast
+    clear_action(actor)
+    assert not battle.priorityacts and actor.actiondata is None
+    # A skill has one physical hand copy and two talon copies. Interruption
+    # returns one to the bottom; a normal use removes it exactly once.
+    deck_use=method("deck.py","Deck","use")
+    deck=NS(hand=[skill],talon=[skill,skill])
+    deck_use(deck,skill,False);assert not deck.hand and len(deck.talon)==3
+    deck=NS(hand=[skill],talon=[skill,skill])
+    deck_use(deck,skill,True);assert not deck.hand and len(deck.talon)==2
+    adjust=method("character.py","Character","adjust_action")
+    for sleep in (False,True):
+        marks=[]
+        actor.actiondata=None;actor.is_inactive=lambda **kw:True;actor.is_unconscious=lambda:False
+        actor.is_paralyze=lambda:False;actor.is_sleep=lambda:sleep
+        actor.deck=NS(throwaway=lambda:marks.append("redraw"),clear_nextcards=lambda:marks.append("clear"))
+        adjust(actor);assert marks==(["redraw","clear"] if sleep else ["redraw"])
+    print("Reboot deck use, bound/sleep reservation and initial priority merge verified")
+    effective=method("character.py","Character","is_effective")
+    cw.effectmotion=NS(is_noeffect=lambda element,target:element=="Blocked")
+    for injured_state,silenced in ((False,False),(True,False),(False,True),(True,True)):
+        target=PlayerCard("mixed")
+        target.is_injuredall=lambda:injured_state
+        target.is_silence=lambda:silenced
+        assert effective(target,heal,{"type":"Heal","element":"All"})==injured_state
+        assert effective(target,heal,{"type":"DisSilence","element":"All"})==silenced
+        assert not effective(target,heal,{"type":"Heal","element":"Blocked"})
+    print("Reboot mixed target eligibility confirmed per motion")
+
     # When actor A's attack kills enemy A, the next actor's scheduled
     # target stays A; check_enabledtarget removes it before target ignition.
     enabled=method("effectmotion.py","Effect","check_enabledtarget")

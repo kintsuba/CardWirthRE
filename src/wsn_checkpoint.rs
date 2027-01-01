@@ -22,6 +22,7 @@ const EFFECT_CONTINUATION_VERSION: u32 = 5;
 const PRESENTATION_VERSION: u32 = 6;
 const RUNTIME_CHARGE_VERSION: u32 = 7;
 const FIELD_CARD_POLICY_VERSION: u32 = 8;
+const PRIORITY_HISTORY_VERSION: u32 = 9;
 
 #[derive(Deserialize, Serialize)]
 struct SkillUses {
@@ -179,7 +180,9 @@ pub(crate) fn save(session: &mut AreaSession) -> Result<(), String> {
             "classic"
         }
         .into(),
-        version: if battle.as_ref().is_some_and(AreaBattlePause::has_field_policy) {
+        version: if battle.as_ref().is_some_and(AreaBattlePause::has_priority_history) {
+            PRIORITY_HISTORY_VERSION
+        } else if battle.as_ref().is_some_and(AreaBattlePause::has_field_policy) {
             FIELD_CARD_POLICY_VERSION
         } else if battle.as_ref().is_some_and(AreaBattlePause::has_runtime_charge) {
             RUNTIME_CHARGE_VERSION
@@ -262,7 +265,7 @@ fn validate_version(value: &Value) -> Result<(), String> {
     let format = format(value);
     let version = value["version"].as_u64();
     if !matches!(version, Some(v) if v == u64::from(VERSION) || v == u64::from(CAPTURE_VERSION) || v == u64::from(ORDERED_CAPTURE_VERSION) || v == u64::from(PRESENTATION_VERSION) || v == u64::from(FIELD_CARD_POLICY_VERSION))
-        && !(format == Format::Wsn && matches!(version, Some(v) if v == u64::from(LEGACY_WSN_VERSION) || v == u64::from(EFFECT_CONTINUATION_VERSION) || v == u64::from(RUNTIME_CHARGE_VERSION)))
+        && !(format == Format::Wsn && matches!(version, Some(v) if v == u64::from(LEGACY_WSN_VERSION) || v == u64::from(EFFECT_CONTINUATION_VERSION) || v == u64::from(RUNTIME_CHARGE_VERSION) || v == u64::from(PRIORITY_HISTORY_VERSION)))
     {
         return Err("unsupported area checkpoint version".into());
     }
@@ -279,10 +282,12 @@ fn validate_effect_version(saved: &Checkpoint) -> Result<(), String> {
     let runtime_version = saved.version == RUNTIME_CHARGE_VERSION;
     let field_policy = saved.battle.as_ref().is_some_and(AreaBattlePause::has_field_policy);
     let field_version = saved.version == FIELD_CARD_POLICY_VERSION;
-    if field_policy != field_version || (field_policy && runtime_charge)
-        || runtime_charge != runtime_version
-        || (!runtime_version && !field_version && (new_format != (saved.version == PRESENTATION_VERSION)
-            || (!new_format && has_effects != (saved.version == EFFECT_CONTINUATION_VERSION))))
+    let priority = saved.battle.as_ref().is_some_and(AreaBattlePause::has_priority_history);
+    let priority_version = saved.version == PRIORITY_HISTORY_VERSION;
+    if priority != priority_version || (field_policy && runtime_charge)
+        || (!priority_version && (field_policy != field_version || runtime_charge != runtime_version
+            || (!runtime_version && !field_version && (new_format != (saved.version == PRESENTATION_VERSION)
+                || (!new_format && has_effects != (saved.version == EFFECT_CONTINUATION_VERSION))))))
         || (outer && !has_effects)
         || (saved.battle.is_some() && saved.conversation.is_some() && !outer)
     {
@@ -317,7 +322,7 @@ pub(crate) fn resume(inn: Inn, enable_visual_playback: bool, checkpoint_playback
     if !saved.path.is_absolute() {
         return Err("expected an absolute scenario path in the checkpoint".into());
     }
-    if !matches!(saved.version, EFFECT_CONTINUATION_VERSION | PRESENTATION_VERSION | RUNTIME_CHARGE_VERSION | FIELD_CARD_POLICY_VERSION)
+    if !matches!(saved.version, EFFECT_CONTINUATION_VERSION | PRESENTATION_VERSION | RUNTIME_CHARGE_VERSION | FIELD_CARD_POLICY_VERSION | PRIORITY_HISTORY_VERSION)
         && (matches!(saved.version, CAPTURE_VERSION | ORDERED_CAPTURE_VERSION)
             != saved.captures.is_some()
             || (saved.version == ORDERED_CAPTURE_VERSION)

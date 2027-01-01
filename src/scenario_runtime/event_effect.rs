@@ -1809,6 +1809,7 @@ impl EventState {
             && self.wsn_files.is_none()
             && self.battle.is_none()
             && matches!(target, Selected::Companion(_));
+        let reboot = self.wsn_files.is_some() && crate::reboot_auto_selection() && self.battle.is_some();
         let reversed = self.fighter_reversed(target);
         let profile = self.fighter_profile(target);
         let (status, deck, party_member, enemy_skills, beasts) = match target {
@@ -1926,6 +1927,10 @@ impl EventState {
                         motion.apply_status(status, defense, resisted, compatibility);
                     changed |= applied;
                     absorbed = absorbed.saturating_add(drain);
+                    if reboot && applied {
+                        if let Some(deck) = &mut deck { deck.adjust_reboot_status(status); }
+                        if !status.matches_life_status(LifeStatus::Active) { cancelled = true; }
+                    }
                     if classic {
                         changed |= dismiss_unconscious_summons(beasts, status);
                     }

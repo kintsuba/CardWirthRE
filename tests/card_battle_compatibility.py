@@ -78,11 +78,12 @@ def fixture(root, mode, match, *, revive=False):
     return path/"Summary.wsm"
 
 
-def observe(path, mode, *, revive=False):
+def observe(path, mode, *, revive=False, trace=None):
     with subprocess.Popen([ENGINE], stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf8") as p:
         def ask(command,**kw):
             p.stdin.write(json.dumps(dict(version=1,command=command,**kw))+"\n");p.stdin.flush()
             r=json.loads(p.stdout.readline());assert "result" in r,r
+            if trace is not None:trace.append({"request":dict(command=command,**kw),"result":r["result"]})
             return r["result"]
         def resolve(view):
             messages, actions = [], []
@@ -238,8 +239,17 @@ def verify(root):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export",type=Path,help="Write minimal scenarios to a new directory for native testing.")
+    parser.add_argument("--record",type=Path,help="Record the six engine observations and full protocol transcript, not a native comparison.")
     args=parser.parse_args()
-    if args.export:
+    if args.record:
+        args.record.mkdir(parents=True)
+        for mode in ("Classic","NEXT","WSN"):
+            for match in (True,False):
+                directory=args.record/(mode+str(match));directory.mkdir()
+                scenario=fixture(directory,mode,match);trace=[]
+                observation=observe(scenario.resolve(),mode,trace=trace)
+                (directory/"RE-observation.json").write_text(json.dumps(dict(observation=observation,trace=trace),ensure_ascii=False,indent=2),encoding="utf8")
+    elif args.export:
         args.export.mkdir(parents=True)
         for mode in ("Classic","NEXT","WSN"):
             for match in (True,False):

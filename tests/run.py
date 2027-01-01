@@ -40,6 +40,7 @@ SUITES = (
     "runtime_card_consumption",
     "field_card_consumption",
     "reboot_auto_selection",
+    "reboot_priority_history",
     "card_visual_cues",
     "next_empty_effect",
     "scenario_catalog",

@@ -3,7 +3,7 @@ use super::*;
 
 #[path = "auto_selection.rs"]
 mod auto_selection;
-use auto_selection::SelectionPlans;
+use auto_selection::{PriorityEntry, SelectionPlans};
 
 #[derive(Clone, Copy)]
 pub(super) struct BattleProfile {
@@ -447,6 +447,8 @@ pub(super) struct BattleRound {
     enhancements: HashMap<Selected, [i32; 3]>,
     pub(super) dead_enemies: std::collections::HashSet<usize>,
     cancelled: std::collections::HashSet<Selected>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    priority_history: Option<Vec<PriorityEntry>>,
 }
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
@@ -476,6 +478,8 @@ mod fighter_enhancements {
 }
 
 impl BattleRound {
+    pub(super) fn has_priority_history(&self) -> bool { self.priority_history.is_some() }
+
     pub(super) fn valid_checkpoint(
         &self,
         decks: &[BattleDeck],
@@ -511,6 +515,8 @@ impl BattleRound {
                 .chain(&self.cancelled)
                 .copied()
                 .all(fighter)
+            && self.priority_history.as_ref().is_none_or(|entries| entries.len() <= 32768 &&
+                entries.iter().all(|entry| fighter(entry.actor) && fighter(entry.target)))
             && self.queue.as_ref().is_none_or(|queue| {
                 queue.iter().all(|action| {
                     fighter(action.actor)
@@ -523,6 +529,7 @@ impl BattleRound {
     pub(super) fn clear_result_context(&mut self) {
         self.ending_defeat = false;
         self.result_battle_id = None;
+        self.priority_history = None;
     }
 
     pub(super) fn remove_companion(&mut self, id: u32) {
@@ -530,6 +537,9 @@ impl BattleRound {
         self.recruited_this_round.retain(|&member| member != id);
         let actor = Selected::Companion(id);
         self.enhancements.remove(&actor);
+        if let Some(history) = &mut self.priority_history {
+            history.retain(|row| row.actor != actor && row.target != actor);
+        }
         if let Some(queue) = &mut self.queue {
             queue.retain(|action| action.actor != actor);
         }
@@ -537,6 +547,7 @@ impl BattleRound {
 
     pub(super) fn remove_vanished_orders(&mut self, fighter: Selected) {
         self.enhancements.remove(&fighter);
+        if let Some(history) = &mut self.priority_history { history.retain(|row| row.actor != fighter && row.target != fighter); }
         for (slot, order) in self.orders.iter_mut().enumerate() {
             if fighter == Selected::Party(slot as u8)
                 || order
@@ -552,6 +563,9 @@ impl BattleRound {
         if self.resolving {
             self.cancelled.insert(target);
             self.enhancements.remove(&target);
+            // Character.clear_action removes the normal priority list for this
+            // actor; late-recruit beast priorities remain separate in Py.
+            if let Some(history) = &mut self.priority_history { history.retain(|row| row.actor != target || row.beast); }
         }
     }
     pub(super) fn push_action(&mut self, log: Value) {
@@ -1270,6 +1284,7 @@ impl EventState {
     pub(super) fn ready_battle_round(&mut self, battle: &Battle) -> Result<(), String> {
         self.battle_round.enhancements.clear();
         self.battle_round.cancelled.clear();
+        self.battle_round.priority_history = None;
         for deck in &mut self.battle_decks {
             deck.used = None;
         }
@@ -1327,7 +1342,7 @@ impl EventState {
                         .count();
                     // An event can give a new item during the round. It enters play on the redraw.
                     deck.discard_hand |= items.len() > previous_count;
-                    deck.sync_skills(
+                    let added = deck.sync_skills(
                         member
                             .into_iter()
                             .flat_map(|member| &member.skills)
@@ -1340,6 +1355,7 @@ impl EventState {
                                 )
                             }),
                     );
+                    if added && self.wsn_files.is_some() && crate::reboot_auto_selection() { deck.shuffle(); }
                     if crate::material::skin_definition_revision().is_some() || (self.wsn_files.is_some() && crate::reboot_auto_selection()) { deck.remove_runaway(); }
                     deck.draw_with_policy(status.level, &items, DrawPolicy::for_status(status, PLAYER_AUTO_ACTIONS, self.wsn_files.is_some() && crate::reboot_auto_selection()));
                 } else {
@@ -1451,16 +1467,31 @@ impl EventState {
         if self.battle_round.queue.is_some() {
             // Reboot appends a recruit to the fighters that still get to act.
             let enemies = self.living_enemies(battle)?;
+            let experimental = self.wsn_files.is_some() && crate::reboot_auto_selection();
             let mut plans = SelectionPlans::default();
-            if crate::reboot_auto_selection() {
-                // Reuse resolved targets of actions still in the queue.
-                let queue = self.battle_round.queue.as_ref().unwrap().clone();
-                for action in queue { self.register_experimental_action(&action, &mut plans)?; }
+            if experimental {
+                // Py BattleEngine.set_action merges the initial three groups
+                // (including their beasts) into priorityacts. Executed orders
+                // remain until clear_action or the round ends. Legacy saves
+                // cannot reconstruct executed orders: retain their queue-only fallback.
+                if let Some(history) = &self.battle_round.priority_history {
+                    plans = SelectionPlans::from_history(history);
+                } else {
+                    let queue = self.battle_round.queue.as_ref().unwrap().clone();
+                    let history = queue.iter().filter(|action| !self.battle_round.cancelled.contains(&action.actor))
+                        .cloned().collect::<Vec<_>>().iter().flat_map(|action| self.action_priority_entries(action, true)).collect::<Vec<_>>();
+                    plans = SelectionPlans::from_history(&history);
+                    self.battle_round.priority_history = Some(history);
+                }
             }
             let mut actions = self.beast_round_actions(actor, &mut plans)?;
             if let Some(action) = self.cast_round_action(actor, &[], &enemies, &mut plans)? {
                 self.apply_action_bonuses(&action)?;
                 actions.push(action);
+            }
+            if experimental {
+                let entries = actions.iter().flat_map(|action| self.action_priority_entries(action, false)).collect::<Vec<_>>();
+                self.battle_round.priority_history.as_mut().unwrap().extend(entries);
             }
             self.battle_round.queue.as_mut().unwrap().extend(actions);
         }
@@ -1708,6 +1739,9 @@ impl EventState {
         for (_, action) in &actions {
             self.apply_action_bonuses(action)?;
         }
+        if experimental {
+            self.battle_round.priority_history = Some(actions.iter().flat_map(|(_, action)| self.action_priority_entries(action, true)).collect());
+        }
         self.battle_round.queue = Some(actions.into_iter().map(|(_, action)| action).collect());
         Ok(())
     }
@@ -1775,6 +1809,7 @@ impl EventState {
                     return Ok((Some(won), None));
                 }
                 self.battle_round.orders.fill(None);
+                self.battle_round.priority_history = None;
                 self.battle_round.enhancements.clear();
                 for deck in &mut self.battle_decks {
                     deck.used = None;
@@ -2166,11 +2201,12 @@ impl CastState {
             self.deck
                 .prepare(&self.status, &items, self.deck_skills(), enemy, DrawPolicy::for_status(&self.status, allowed, experimental));
         } else {
-            self.deck.sync_skills(
+            let added = self.deck.sync_skills(
                 self.skill_cards.iter().enumerate().map(|(slot, card)| {
                     (slot, card.selection.name.as_str(), card.uses.unwrap_or(0))
                 }),
             );
+            if added && experimental { self.deck.shuffle(); }
             if !enemy && (crate::material::skin_definition_revision().is_some() || experimental) { self.deck.remove_runaway(); }
             self.deck.draw_with_policy(self.status.level, &items, DrawPolicy::for_status(&self.status, allowed, experimental));
         }
@@ -2368,7 +2404,7 @@ impl BattleDeck {
         removed
     }
 
-    fn sync_skills<'a>(&mut self, skills: impl Iterator<Item = (usize, &'a str, u32)>) {
+    fn sync_skills<'a>(&mut self, skills: impl Iterator<Item = (usize, &'a str, u32)>) -> bool {
         let mut remaining: Vec<_> = skills
             .map(|(slot, name, uses)| (slot, name, uses))
             .collect();
@@ -2387,6 +2423,7 @@ impl BattleDeck {
         };
         self.hand.retain(&mut keep);
         self.talon.retain(&mut keep);
+        let added = remaining.iter().any(|(_, _, uses)| *uses > 0);
         for (slot, name, uses) in remaining {
             let card = BattleCard::Skill {
                 slot: slot as u32,
@@ -2394,11 +2431,23 @@ impl BattleDeck {
             };
             self.talon.extend(std::iter::repeat_n(card, uses as usize));
         }
+        added
     }
 
     pub(super) fn return_unspent_skill(&mut self, card: BattleCard) {
         debug_assert!(matches!(card, BattleCard::Skill { .. }));
         self.talon.insert(0, card);
+    }
+
+    // Py Character.adjust_action: inactivity requests a redraw, but Bind
+    // alone does not clear explicit card-deal reservations.
+    pub(super) fn adjust_reboot_status(&mut self, status: &MemberStatus) {
+        if !active(status) { self.discard_hand = true; }
+        if status.matches_life_status(LifeStatus::Unconscious) ||
+            status.matches_life_status(LifeStatus::Paralyzed) ||
+            status.matches_life_status(LifeStatus::Mentality(Mentality::Sleep)) {
+            self.next_cards.clear();
+        }
     }
 
     pub(super) fn apply(&mut self, motion: CharacterMotion) {
@@ -2875,6 +2924,29 @@ mod tests {
         assert_eq!(profile.attack(1).0, 14);
         assert_eq!(profile.aptitude(1, 5), 27);
         assert!(profile.initiative() > BattleProfile::default().initiative());
+    }
+
+    #[test]
+    fn reboot_reserved_deals_survive_bind_but_not_sleep() {
+        let mut status = MemberStatus::new(3);
+        let skill = BattleCard::Skill { slot: 0, name: "Test".into() };
+        let mut deck = BattleDeck { hand: vec![BattleCard::Action(0), skill.clone()],
+            talon: vec![skill.clone(), skill.clone()], ..BattleDeck::default() };
+        deck.apply(CharacterMotion::DealCard(NextDraw::Skill));
+        deck.apply(CharacterMotion::DealCard(NextDraw::Action(1)));
+        status.set_condition(TimedCondition::Bind, 3);
+        deck.adjust_reboot_status(&status);
+        assert!(deck.discard_hand && deck.next_cards.len() == 2);
+        status.set_mentality(Some(Mentality::Sleep), 3);
+        deck.adjust_reboot_status(&status);
+        assert!(deck.discard_hand && deck.next_cards.is_empty());
+        assert!(!deck.sync_skills(std::iter::once((0, "Test", 3))));
+        deck.hand.pop();
+        deck.return_unspent_skill(skill.clone());
+        assert!(!deck.sync_skills(std::iter::once((0, "Test", 3))));
+        assert_eq!(deck.talon.len(),3);
+        assert!(deck.sync_skills(std::iter::once((0, "Test", 4))));
+        assert_eq!(deck.talon.len(),4);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use super::super::event_effect::StatusMotion;
 use super::*;
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 enum BonusKind {
     Heal,
     Runaway,
@@ -15,7 +15,27 @@ pub(super) struct SelectionPlans {
     beasts: HashMap<(Selected, BonusKind), u32>,
 }
 
+// Py keeps priorityacts after the actor has executed. Store the actual
+// target of each bonused motion instead of re-reading a spent card.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct PriorityEntry {
+    pub(super) actor: Selected,
+    pub(super) target: Selected,
+    kind: BonusKind,
+    pub(super) beast: bool,
+}
+
 impl SelectionPlans {
+    pub(super) fn from_history(entries: &[PriorityEntry]) -> Self {
+        let mut plans = Self::default();
+        for row in entries {
+            let group = if row.beast { &mut plans.beasts } else { &mut plans.normal };
+            let count = group.entry((row.target, row.kind)).or_default();
+            *count = count.saturating_add(1);
+        }
+        plans
+    }
+
     fn count(&self, target: Selected, kind: BonusKind, beast: bool) -> u32 {
         let plans = if beast { &self.beasts } else { &self.normal };
         plans.get(&(target, kind)).copied().unwrap_or(0)
@@ -156,7 +176,7 @@ fn is_effective_motion(motion: &CharacterMotion, status: &MemberStatus) -> bool 
         Status(StatusMotion::Timed(kind, turns)) => {
             let present = status.condition_turns(*kind) > 0;
             if *turns == 0 {
-                present && (matches!(kind, TimedCondition::Bind) || conscious)
+                present && (!matches!(kind, TimedCondition::AntiMagic) || conscious)
             } else {
                 conscious && !present
             }
@@ -500,6 +520,16 @@ impl EventState {
         Ok(Some(target))
     }
 
+    pub(super) fn action_priority_entries(&mut self, action: &QueuedAction, initial: bool) -> Vec<PriorityEntry> {
+        let Ok(Some(selection)) = self.experimental_selection(action.actor, &action.card) else { return Vec::new(); };
+        let Ok(targets) = self.card_targets(action.actor, &selection.effect, action.target) else { return Vec::new(); };
+        let beast = !initial && matches!(action.card, BattleCard::Beast { .. });
+        let runaway = matches!(action.card, BattleCard::Action(7));
+        selection.effect.motions.as_deref().unwrap_or_default().iter().filter_map(|motion| bonus_kind(&motion.motion, runaway))
+            .flat_map(|kind| targets.iter().map(move |&target| PriorityEntry { actor: action.actor, target, kind, beast }))
+            .collect()
+    }
+
     pub(super) fn register_experimental_action(
         &mut self,
         action: &QueuedAction,
@@ -525,6 +555,22 @@ impl EventState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_priority_history_is_preserved_and_late_beast_is_separate() {
+        let target = Selected::Party(0);
+        let rows = vec![
+            PriorityEntry { actor: Selected::Party(1), target, kind: BonusKind::Heal, beast: false },
+            PriorityEntry { actor: Selected::Enemy(0), target, kind: BonusKind::Heal, beast: false },
+            PriorityEntry { actor: Selected::Companion(1), target, kind: BonusKind::Heal, beast: true },
+        ];
+        let saved = serde_json::to_string(&rows).unwrap();
+        let restored: Vec<PriorityEntry> = serde_json::from_str(&saved).unwrap();
+        let plans = SelectionPlans::from_history(&restored);
+        assert_eq!(plans.count(target, BonusKind::Heal, false), 2);
+        assert_eq!(plans.count(target, BonusKind::Heal, true), 1);
+        assert_eq!(life_bonus(BonusKind::Heal, 5, 100, plans.count(target, BonusKind::Heal, false)), -2);
+    }
 
     #[test]
     fn fixed_dice_ties_and_exchange_follow_reboot() {
