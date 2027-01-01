@@ -1,6 +1,6 @@
-use crate::{debug_rng, debug_trace, inn::Inn, material::ArchiveAudioCache, Session};
+use crate::{Session, debug_rng, debug_trace, inn::Inn, material::ArchiveAudioCache};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -231,6 +231,8 @@ pub(crate) struct DebugEnvironment {
     last_auto: Option<String>,
     intervened: bool,
     interaction: u64,
+    source_tainted: bool,
+    source_warning_reported: bool,
 }
 fn env_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     let p = safe_dir(&root.join(id))?;
@@ -374,6 +376,8 @@ impl DebugEnvironment {
             last_auto: None,
             intervened: false,
             interaction: 0,
+            source_tainted: false,
+            source_warning_reported: false,
         })
     }
     fn describe(&self) -> Value {
@@ -481,6 +485,46 @@ impl DebugEnvironment {
         self.meta = meta;
         Ok(())
     }
+    // A trial may lazily load definitions on later commands. Once any
+    // mismatch is observed, reverting files alone cannot make its state safe.
+    // Only a successfully constructed fresh trial or restored clean point
+    // clears the latch. An unreadable source is treated as a mismatch.
+    fn check_source(&mut self) -> bool {
+        if self.source_tainted {
+            return false;
+        }
+        let Some(run) = self.meta.run.as_ref() else {
+            return false;
+        };
+        let verified = fingerprint(&run.request).is_ok_and(|fp| fp == run.fingerprint);
+        if !verified && self.work.is_some() {
+            self.source_tainted = true;
+        }
+        verified
+    }
+    fn supported_boundary(view: &Value) -> bool {
+        view["can_save"] == true
+            && view["finished"] != true
+            && matches!(
+                view["phase"].as_str(),
+                Some("area" | "battle" | "message" | "member_selection")
+            )
+    }
+    fn can_save(&self, session: &Option<Session>) -> bool {
+        session.is_some() && !self.source_tainted && Self::supported_boundary(&self.view)
+    }
+    fn can_edit(&self, session: &Option<Session>) -> bool {
+        self.can_save(session) && self.view["phase"] == "area" && self.view["battle"].is_null()
+    }
+    fn decorate_view(&mut self, session: &Option<Session>, result: &mut Value) {
+        result["can_save"] = json!(self.can_save(session));
+        result["source_verified"] = json!(!self.source_tainted);
+        if self.source_tainted && !self.source_warning_reported {
+            result["debug_checkpoint_warning"] = json!("debug checkpoint: source changed");
+            self.source_warning_reported = true;
+        }
+        self.decorate(result);
+    }
     fn capture_inn(&self, session: &Option<Session>) -> Result<Value, String> {
         let bytes = match session.as_ref() {
             Some(Session::Area(s)) => s
@@ -545,7 +589,7 @@ impl DebugEnvironment {
             .get("value")
             .ok_or_else(|| err("missing variable value"))?;
         let run = self.meta.run.clone().ok_or_else(|| err("no trial"))?;
-        if fingerprint(&run.request)? != run.fingerprint {
+        if !self.check_source() {
             return Err(err("source changed"));
         }
         let mut inn = self.capture_inn(session)?;
@@ -610,21 +654,18 @@ impl DebugEnvironment {
         name: &str,
         automatic: bool,
     ) -> Result<PointMeta, String> {
-        if self.view["can_save"] != true
-            || self.view["finished"] == true
-            || !matches!(
-                self.view["phase"].as_str(),
-                Some("area" | "battle" | "message" | "member_selection")
-            )
-        {
+        if !Self::supported_boundary(&self.view) || session.is_none() {
             return Err(err("current interaction cannot be saved"));
         }
         let run = self.meta.run.clone().ok_or_else(|| err("no trial"))?;
-        if fingerprint(&run.request)? != run.fingerprint {
+        if !self.check_source() {
             return Err(err("source changed"));
         }
         let rng = debug_rng::get().ok_or_else(|| err("missing random state"))?;
         let inn = self.capture_inn(session)?;
+        if !self.check_source() {
+            return Err(err("source changed"));
+        }
         let meta = PointMeta {
             id: id(),
             name: name.to_owned(),
@@ -754,6 +795,8 @@ impl DebugEnvironment {
                 self.update_work(path);
                 self.generation = self.generation.wrapping_add(1);
                 self.view = r.clone();
+                self.source_tainted = false;
+                self.source_warning_reported = false;
                 self.last_auto = None;
                 self.intervened = restore.is_some_and(|p| p.intervened);
                 if let Some(p) = restore {
@@ -773,7 +816,7 @@ impl DebugEnvironment {
                     r["archive_member"] = run.request["archive_member"].clone();
                     r["archive_revision"] = run.request["archive_revision"].clone();
                 }
-                self.decorate(&mut r);
+                self.decorate_view(session, &mut r);
                 Ok(r)
             }
             Err(e) => {
@@ -874,10 +917,7 @@ impl DebugEnvironment {
             Some(Session::Next { session, .. }) => i64::from(session.debug_area_id()),
             None => -1,
         };
-        if result["can_save"] == true
-            && result["finished"] != true
-            && matches!(phase, "area" | "message" | "battle" | "member_selection")
-        {
+        if self.can_save(session) {
             let key = if phase == "message" || phase == "member_selection" {
                 format!("{}:{}", phase, self.interaction)
             } else {
@@ -891,7 +931,7 @@ impl DebugEnvironment {
                 }
             }
         }
-        self.decorate(result);
+        self.decorate_view(session, result);
     }
 }
 fn engine_revision() -> Result<String, String> {
@@ -1018,13 +1058,16 @@ pub(crate) fn dispatch(
             return Err(err("arbitrary inn path rejected"));
         }
         if cmd == "debug_checkpoint" {
+            // Also latch changes discovered by an explicit list/save/restore
+            // request, even if the user later reverts the edited files.
+            let verified = e.check_source();
             return match req["debug_action"].as_str() {
                 Some("variables") => e.variables(session),
                 Some("intervene") => e.intervene(&req, session, audio),
                 Some("list") => {
                     let points = e.listed_points()?;
                     Ok(
-                        json!({"debug_environment":e.describe(),"checkpoints":points,"can_save":e.view["can_save"]==true,"can_edit_variables":e.view["phase"]=="area"&&e.view["battle"].is_null(),"source_verified":e.meta.run.as_ref().is_some_and(|r|fingerprint(&r.request).is_ok_and(|fp|fp==r.fingerprint))}),
+                        json!({"debug_environment":e.describe(),"checkpoints":points,"can_save":verified&&e.can_save(session),"can_edit_variables":verified&&e.can_edit(session),"source_verified":verified,"source_tainted":e.source_tainted}),
                     )
                 }
                 Some("save") => {
@@ -1107,9 +1150,18 @@ pub(crate) fn dispatch(
             return Err(err("command not allowed in debug connection"));
         }
         if matches!(cmd, "save_adventure" | "suspend") {
-            let p = e.save(session, "Interrupted", false)?;
+            let p = e.save(
+                session,
+                if cmd == "suspend" {
+                    "\u{4e2d}\u{65ad}"
+                } else {
+                    "\u{30bb}\u{30fc}\u{30d6}"
+                },
+                false,
+            )?;
             if cmd == "suspend" {
                 *session = None;
+                e.view = Value::Null;
                 debug_rng::set(None);
             }
             return Ok(
@@ -1139,7 +1191,24 @@ pub(crate) fn dispatch(
             crate::REBOOT_AUTO_SELECTION
                 .set(run.request["experimental_auto_selection"] == "reboot");
         }
+        // Check before and after every command that can load scenario
+        // definitions or change gameplay, even if no checkpoint is due.
+        let reads_source = !matches!(
+            cmd,
+            "numeric_snapshot"
+                | "inspect_member"
+                | "adventure_inventory"
+                | "debug_trace_set"
+                | "debug_trace_read"
+                | "debug_trace_location"
+        );
+        if reads_source {
+            e.check_source();
+        }
         let result = crate::handle(req.clone(), session, audio);
+        if reads_source {
+            e.check_source();
+        }
         if result.is_err()
             || matches!(
                 cmd,
@@ -1175,7 +1244,7 @@ pub(crate) fn dispatch(
         }
         if cmd == "set_battle_action" && r.get("phase").is_some() {
             e.view = r.clone();
-            e.decorate(&mut r);
+            e.decorate_view(session, &mut r);
         }
         Ok(r)
     })())
