@@ -1604,6 +1604,61 @@
       "group": "Scenario debug",
       "state": "Battle input boundary in dedicated debug connection",
       "side_effect": "Set saves pre-intervention point and reserves one cast action."
+    },
+    {
+      "command": "debug_case",
+      "stability": "experimental",
+      "summary": "Record, save and manage local scenario test cases.",
+      "required": [
+        "debug_action"
+      ],
+      "optional": [
+        "environment_id",
+        "debug_generation",
+        "case_id",
+        "name",
+        "step",
+        "field",
+        "previous",
+        "value"
+      ],
+      "group": "Scenario debug",
+      "state": "Local debug case or dedicated replay connection",
+      "side_effect": "Writes local test files only; never the normal inn."
+    },
+    {
+      "command": "debug_run",
+      "stability": "experimental",
+      "summary": "Start and advance an isolated test replay or sample.",
+      "required": [
+        "debug_action"
+      ],
+      "optional": [
+        "case_id",
+        "run_id",
+        "mode",
+        "condition_case_id",
+        "sample_run_id"
+      ],
+      "group": "Scenario debug",
+      "state": "Local debug case or dedicated replay connection",
+      "side_effect": "Writes local test files only; never the normal inn."
+    },
+    {
+      "command": "debug_coverage",
+      "stability": "experimental",
+      "summary": "Read version-specific coverage counts.",
+      "required": [
+        "case_id"
+      ],
+      "optional": [
+        "fingerprint",
+        "offset",
+        "limit"
+      ],
+      "group": "Scenario debug",
+      "state": "Local debug case or dedicated replay connection",
+      "side_effect": "Read only."
     }
   ]
 }

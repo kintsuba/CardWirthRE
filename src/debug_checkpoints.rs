@@ -25,14 +25,14 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
-fn id() -> String {
+pub(crate) fn id() -> String {
     format!(
         "{:016x}{:016x}",
         RandomState::new().hash_one(0u8),
         RandomState::new().hash_one(1u8)
     )
 }
-fn valid_id(v: &str) -> bool {
+pub(crate) fn valid_id(v: &str) -> bool {
     v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn key(req: &Value, field: &str) -> Result<String, String> {
@@ -42,7 +42,7 @@ fn key(req: &Value, field: &str) -> Result<String, String> {
         .map(str::to_owned)
         .ok_or_else(|| err("invalid identifier"))
 }
-fn safe_meta(p: &Path) -> Result<fs::Metadata, String> {
+pub(crate) fn safe_meta(p: &Path) -> Result<fs::Metadata, String> {
     let m = fs::symlink_metadata(p).map_err(io)?;
     #[cfg(windows)]
     {
@@ -56,7 +56,7 @@ fn safe_meta(p: &Path) -> Result<fs::Metadata, String> {
     }
     Ok(m)
 }
-fn safe_dir(p: &Path) -> Result<PathBuf, String> {
+pub(crate) fn safe_dir(p: &Path) -> Result<PathBuf, String> {
     for a in p.ancestors() {
         if !safe_meta(a)?.is_dir() {
             return Err(err("unsafe directory"));
@@ -64,7 +64,7 @@ fn safe_dir(p: &Path) -> Result<PathBuf, String> {
     }
     p.canonicalize().map_err(io)
 }
-fn root() -> Result<PathBuf, String> {
+pub(crate) fn root() -> Result<PathBuf, String> {
     let p = std::env::var_os("CARDWIRTH_DEBUG_ROOT")
         .map(PathBuf::from)
         .ok_or_else(|| err("debug root not configured"))?;
@@ -78,7 +78,7 @@ fn root() -> Result<PathBuf, String> {
     fs::create_dir_all(&p).map_err(io)?;
     safe_dir(&p)
 }
-fn read(p: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read(p: &Path) -> Result<Vec<u8>, String> {
     let m = safe_meta(p)?;
     if !m.is_file() || m.len() > MAX_FILE {
         return Err(err("invalid or oversized file"));
@@ -94,7 +94,7 @@ fn read(p: &Path) -> Result<Vec<u8>, String> {
     }
     Ok(b)
 }
-fn write_new(p: &Path, b: &[u8]) -> Result<(), String> {
+pub(crate) fn write_new(p: &Path, b: &[u8]) -> Result<(), String> {
     if b.len() as u64 > MAX_FILE {
         return Err(err("capacity exceeded"));
     }
@@ -111,7 +111,7 @@ fn write_new(p: &Path, b: &[u8]) -> Result<(), String> {
     }
     result
 }
-fn atomic(p: &Path, b: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic(p: &Path, b: &[u8]) -> Result<(), String> {
     let tmp = p.with_file_name(format!(".{}.tmp", id()));
     write_new(&tmp, b)?;
     let result = fs::rename(&tmp, p).map_err(io);
@@ -126,7 +126,7 @@ fn encode<T: Serialize>(v: &T) -> Result<Vec<u8>, String> {
 fn decode<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, String> {
     serde_json::from_slice(b).map_err(|_| err("corrupt data"))
 }
-fn digest(b: &[u8]) -> String {
+pub(crate) fn digest(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
 }
 pub(crate) fn fingerprint(req: &Value) -> Result<String, String> {
@@ -233,6 +233,7 @@ pub(crate) struct DebugEnvironment {
     interaction: u64,
     source_tainted: bool,
     source_warning_reported: bool,
+    recording: Option<crate::debug_cases::Recording>,
 }
 fn env_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     let p = safe_dir(&root.join(id))?;
@@ -378,6 +379,7 @@ impl DebugEnvironment {
             interaction: 0,
             source_tainted: false,
             source_warning_reported: false,
+            recording: None,
         })
     }
     fn describe(&self) -> Value {
@@ -882,16 +884,15 @@ impl DebugEnvironment {
             return Err(err("corrupt preparation"));
         }
         let p = self.fresh_work(&prep)?;
-        self.run_candidate(
-            req,
-            p,
-            run,
-            debug_rng::initial(),
-            None,
-            None,
-            session,
-            audio,
-        )
+        let rng = debug_rng::initial();
+        crate::debug_cases::reset_coverage();
+        let recorder = crate::debug_cases::Recording::new(req.clone(),run.fingerprint.clone(),run.engine.clone(),prep,rng);
+        let result=self.run_candidate(req,p,run,rng,None,None,session,audio);
+        if let Ok(view)=&result {
+            self.recording=Some(recorder);
+            if let Some(recording)=&mut self.recording{recording.start(view,session);}
+        }else{self.recording=None;}
+        result
     }
     fn restore(
         &mut self,
@@ -966,7 +967,7 @@ impl DebugEnvironment {
         self.decorate_view(session, result);
     }
 }
-fn engine_revision() -> Result<String, String> {
+pub(crate) fn engine_revision() -> Result<String, String> {
     static REVISION: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
     REVISION
         .get_or_init(|| {
@@ -1089,6 +1090,22 @@ pub(crate) fn dispatch(
         if req.get("inn_path").is_some() || req.get("edit_id").is_some() {
             return Err(err("arbitrary inn path rejected"));
         }
+        if cmd == "debug_case" {
+            return match req["debug_action"].as_str(){
+                Some("status")=>Ok(e.recording.as_ref().map_or(json!({"available":false}),|r|r.status())),
+                Some("save")=>{let valid=e.check_source();e.recording.as_ref().ok_or("debug case: no recording")?.save(&req,valid)},
+                Some("cycle")=>{
+                    if !e.can_save(session)||crate::debug_step::enabled(){return Err(err("current interaction cannot be saved"));}
+                    let run=e.meta.run.clone().ok_or("debug case: no trial")?;
+                    let work=e.work.clone().ok_or("debug case: no working inn")?;
+                    let before=e.view.clone();
+                    let r=crate::debug_cases::cycle(&run.request,&work,&before,session,audio)?;
+                    if let Some(recording)=&mut e.recording{recording.record(&json!({"command":"cycle"}),&before,&r,session);}
+                    let mut r=r;e.auto(session,&mut r);Ok(r)
+                }
+                _=>Err("debug case: invalid recording action".into())
+            };
+        }
         if cmd=="debug_battle" {
             if req["debug_action"]=="round_point" {
                 let instance=req["battle_instance"].as_u64().ok_or("debug diagnostics: invalid battle instance")?;
@@ -1122,6 +1139,7 @@ pub(crate) fn dispatch(
                     crate::debug_diagnostics::set_override(json!({"actor":req["actor"],"hand_index":req["hand_index"],"card":req["card"],"target":req["target"],"checkpoint":pre.id}));
                     crate::debug_diagnostics::finish(true);
                     e.intervened=true;
+                    if let Some(recording)=&mut e.recording{recording.invalidate("manual_intervention");}
                     Ok(json!({"accepted":true,"checkpoint":pre.id}))
                 }
                 _=>Err("debug diagnostics: invalid battle action".into())
@@ -1136,6 +1154,7 @@ pub(crate) fn dispatch(
             };
         }
         if cmd == "debug_step" {
+            if let Some(recording)=&mut e.recording{recording.invalidate("step_debugging");}
             let result=crate::debug_step::command(&req);
             if result.is_ok() && crate::debug_step::enabled(){crate::debug_trace::enable();}
             return result;
@@ -1149,7 +1168,7 @@ pub(crate) fn dispatch(
             let verified = e.check_source();
             return match req["debug_action"].as_str() {
                 Some("variables") => e.variables(session),
-                Some("intervene") => e.intervene(&req, session, audio),
+                Some("intervene") => {let result=e.intervene(&req,session,audio);if result.is_ok(){if let Some(recording)=&mut e.recording{recording.invalidate("manual_intervention");}}result},
                 Some("list") => {
                     let points = e.listed_points()?;
                     Ok(
@@ -1167,7 +1186,7 @@ pub(crate) fn dispatch(
                         .ok_or_else(|| err("invalid name"))?;
                     Ok(json!({"checkpoint":e.save(session,name,false)?}))
                 }
-                Some("restore") => e.restore(&req, session, audio),
+                Some("restore") => {let result=e.restore(&req,session,audio);if result.is_ok(){if let Some(recording)=&mut e.recording{recording.invalidate("checkpoint_restore");}}result},
                 Some("restart") => {
                     let mut request = e
                         .meta
@@ -1246,6 +1265,7 @@ pub(crate) fn dispatch(
                 },
                 false,
             )?;
+            if let Some(recording)=&mut e.recording{recording.invalidate("debug_checkpoint_save_or_suspend");}
             if cmd == "suspend" {
                 crate::debug_diagnostics::begin(false,None);
                 crate::debug_diagnostics::operation("suspend",&req);
@@ -1349,6 +1369,9 @@ pub(crate) fn dispatch(
             crate::debug_diagnostics::finish(result.is_ok()||matches!(cmd,"scenario_material"|"effect_booster_image"));
         }
         let mut r = result?;
+        if let Some(recording)=&mut e.recording{
+            if crate::debug_cases::gameplay(cmd){recording.record(&req,&e.view,&r,session);}
+        }
         if !matches!(
             cmd,
             "scenario_material"

@@ -4,6 +4,7 @@ mod debug_checkpoints;
 mod debug_rng;
 mod debug_step;
 mod debug_diagnostics;
+mod debug_cases;
 mod protocol;
 mod card_layout;
 mod cards;
@@ -1423,6 +1424,7 @@ fn clear_numeric_view(value: &mut Value) {
 }
 
 pub(crate) fn record_area_entered(id: i64) {
+    crate::debug_cases::coverage_hit(json!(["area",id]));
     PROGRESS_EVENTS.with_borrow_mut(|events| {
         if let Some(events) = events {
             events.push(json!({"kind":"area_entered", "area_id":id}));
@@ -2025,6 +2027,7 @@ fn dispatch(
                 Some(files) => wsn::inspect_files(files)?,
                 None => scenario::inspect(path)?,
             };
+            if command=="start"{debug_cases::coverage_hit(json!(["area",summary.start_area]));}
             let inn_path = req
                 .get("inn_path")
                 .map(|value| {
@@ -2647,6 +2650,7 @@ fn run_protocol() -> io::Result<()> {
     let mut session = None;
     let mut archive_audio = material::ArchiveAudioCache::default();
     let mut debug_environment = None;
+    let mut case_runner = None;
     loop {
         // Do not keep the stdin lock across an interpreter call: the opt-in
         // cooperative debugger may read a continuation at a safe boundary.
@@ -2673,6 +2677,7 @@ fn run_protocol() -> io::Result<()> {
                 let track = req["progress_events"] == true;
                 PROGRESS_EVENTS.with_borrow_mut(|events| *events = track.then(Vec::new));
                 let command = req["command"].as_str().unwrap_or("");
+                if let Some(result)=debug_cases::dispatch(&req,&mut case_runner,debug_environment.is_some()||session.is_some()) {return result;}
                 if let Some(result) = debug_checkpoints::dispatch(req.clone(), &mut debug_environment, &mut session, &mut archive_audio) { return result; }
                 let trace_command = matches!(command, "start" | "resume" | "click" | "choose" |
                     "ack_wait" | "ack_capture" | "ack_effect_booster_frame" | "start_battle_round" |

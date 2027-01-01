@@ -1035,3 +1035,97 @@ mod tests {
         assert_eq!(preview.selected, Some(Selected::Party(0)));
     }
 }
+
+// Read-only coverage inventory using the same parsed runtime trees. No
+// game state, event execution, RNG, or material writes are involved.
+pub(crate) fn binary_coverage(summary:&Path)->(Vec<Value>,usize){
+    use std::collections::BTreeSet;
+    let mut keys=BTreeSet::<String>::new();
+    let mut unknown=0usize;
+    let Some(dir)=summary.parent()else{return (vec![],1);};
+    let format=match crate::scenario::inspect(summary){Ok(v)=>v.format,Err(_)=>return (vec![],1)};
+    let next=format==crate::scenario::Format::Next;
+    fn roots(keys:&mut BTreeSet<String>,base:Value,event:usize,nodes:&Roots)->bool{
+        let e=json!(["event",base,event]);keys.insert(e.to_string());
+        let mut stack=nodes.iter().enumerate().rev().map(|(i,n)|(n,vec![i])).collect::<Vec<_>>();
+        let mut ok=true;
+        while let Some((node,path))=stack.pop(){
+            if keys.len()>=8192||path.len()>64{ok=false;continue;}
+            keys.insert(json!(["content",e,path]).to_string());
+            for (i,child) in node.children.iter().enumerate().rev(){let mut p=path.clone();p.push(i);stack.push((child,p));}
+        }
+        ok
+    }
+    let Ok(entries)=fs::read_dir(dir)else{return (vec![],1);};
+    let mut seen=BTreeSet::new();
+    for e in entries.take(8193){
+        let Ok(e)=e else{unknown+=1;continue;};let path=e.path();
+        if !path.extension().is_some_and(|v|v.eq_ignore_ascii_case("wid")){continue;}
+        let Ok(bytes)=crate::debug_checkpoints::read(&path)else{unknown+=1;continue;};
+        if next{
+            let Ok(bytes)=unpack_wid(bytes)else{unknown+=1;continue;};
+            let stem=path.file_stem().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+            let (kind,header,offset)=if bytes.starts_with(&[0xff,7]){
+                if stem.starts_with("battle"){("battle",Header::Battle,2)}else{("area",Header::Area,2)}
+            }else if bytes.starts_with(&[7,0,0,0]){("package",Header::Package,4)}else{continue;};
+            let mut input=&bytes[offset..];
+            let Ok((name,id))=header.identity(&mut input)else{unknown+=1;continue;};
+            let base=json!([kind,id]);if !seen.insert(base.to_string()){unknown+=1;continue;}
+            keys.insert(base.to_string());
+            let offset=bytes.len()-input.len();
+            let wid=next_binary::Wid{name,path:path.clone(),bytes,offset};
+            match kind{
+                "area"=>match Area::read(id,wid){
+                    Ok((area,_))=>{
+                        for (j,event) in area.events.iter().enumerate(){if !roots(&mut keys,base.clone(),j,&event.roots){unknown+=1;}}
+                        match area.cards(){Ok(cards)=>for (i,card) in cards.iter().enumerate(){if !card.click.is_empty()&&!roots(&mut keys,json!(["menu",id,i]),0,&card.click){unknown+=1;}},Err(_)=>unknown+=1}
+                    },Err(_)=>unknown+=1
+                },
+                "battle"=>match Battle::read(dir,id,&wid){
+                    Ok((battle,_))=>{
+                        for (j,event) in battle.events.iter().enumerate(){if !roots(&mut keys,base.clone(),j,&event.roots){unknown+=1;}}
+                        for (i,enemy) in battle.enemies.iter().enumerate(){for (j,event) in enemy.events.iter().enumerate(){if !roots(&mut keys,json!(["enemy",id,i]),j,&event.roots){unknown+=1;}}}
+                    },Err(_)=>unknown+=1
+                },
+                _=>match package(&wid){Ok(nodes)=>if !roots(&mut keys,base.clone(),0,&nodes){unknown+=1;},Err(_)=>unknown+=1}
+            }
+        }else if bytes.first()==Some(&0){
+            let Ok(id)=event::area_id(&path)else{unknown+=1;continue;};
+            let base=json!(["area",id]);if !seen.insert(base.to_string()){unknown+=1;continue;}
+            keys.insert(base.to_string());
+            match classic_binary::read_area_events(&path){Ok(events)=>for (j,event) in events.iter().enumerate(){if !roots(&mut keys,base.clone(),j,&event.roots){unknown+=1;}},Err(_)=>unknown+=1}
+            match classic_binary::read_field_menu_events(&path){Ok(cards)=>for (i,card) in cards.iter().enumerate(){for (j,event) in card.events.iter().enumerate(){if !roots(&mut keys,json!(["menu",id,i]),j,&event.roots){unknown+=1;}}},Err(_)=>unknown+=1}
+        }else if bytes.first()==Some(&1)&&bytes.get(1)!=Some(&b'B'){
+            // Same header parser as classic_binary::find_wid_optional.
+            let mut input=&bytes[5.min(bytes.len())..];
+            let Ok(name)=classic_binary::classic_text(&mut input,"battle name")else{unknown+=1;continue;};
+            let Ok(raw)=classic_binary::unsigned(&mut input,"battle ID")else{unknown+=1;continue;};
+            let Some(id)=raw.checked_sub(40000)else{unknown+=1;continue;};
+            let base=json!(["battle",id]);if !seen.insert(base.to_string()){unknown+=1;continue;}
+            keys.insert(base.to_string());let _=name;
+            match classic_binary::read_battle(dir,id){
+                Ok(battle)=>{
+                    for (j,event) in battle.events.iter().enumerate(){if !roots(&mut keys,base.clone(),j,&event.roots){unknown+=1;}}
+                    for (i,enemy) in battle.enemies.iter().enumerate(){for (j,event) in enemy.events.iter().enumerate(){if !roots(&mut keys,json!(["enemy",id,i]),j,&event.roots){unknown+=1;}}}
+                },Err(_)=>unknown+=1
+            }
+        }
+        if keys.len()>=8192{unknown+=1;break;}
+    }
+    if !next{
+        match event::classic_package_index(dir){
+            Ok(index)=>{
+                let packages=event::ClassicPackages::default();let mut work=event::ClassicPackageWork::default();
+                for (id,_) in index{
+                    let base=json!(["package",id]);keys.insert(base.to_string());
+                    match packages.load(dir,id,&mut work){
+                        Ok(Some(conv))=>{let e=json!(["event",base,0]);keys.insert(e.to_string());for path in conv.coverage_paths(){keys.insert(json!(["content",e,path]).to_string());}},
+                        _=>unknown+=1
+                    }
+                    if keys.len()>=8192{unknown+=1;break;}
+                }
+            },Err(_)=>unknown+=1
+        }
+    }
+    (keys.into_iter().take(8192).filter_map(|s|serde_json::from_str(&s).ok()).collect(),unknown)
+}

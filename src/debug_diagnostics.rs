@@ -41,6 +41,8 @@ struct State {
     #[serde(default)] operations:VecDeque<Value>,
     #[serde(default)] operations_dropped:u64,
     #[serde(default)] reward_incomplete:bool,
+    #[serde(default)] gains:BTreeMap<String,i64>,
+    #[serde(default)] battle_outcomes:BTreeMap<String,u64>,
 }
 #[derive(Default)]
 struct Store { committed:Option<State>, pending:Option<State> }
@@ -62,6 +64,9 @@ pub(crate) fn finish(success:bool){
         let pending=s.pending.take();
         if success {if pending.is_some(){s.committed=pending;}}
     });
+}
+pub(crate) fn case_values()->Value{
+    STORE.with_borrow(|s|s.committed.as_ref().map_or(Value::Null,|p|json!({"ledger":p.latest,"saved":p.saved,"gains":p.gains,"incomplete":p.reward_incomplete,"battle_instance":p.battle_instance,"round":p.round,"battle_outcomes":p.battle_outcomes})))
 }
 pub(crate) fn checkpoint()->Value {
     STORE.with_borrow(|s|s.pending.as_ref().or(s.committed.as_ref()).map_or(Value::Null,|v|json!(v)))
@@ -135,16 +140,18 @@ pub(crate) fn record(kind:&str,data:Value){
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){add(p,kind,data);});
 }
 pub(crate) fn battle_start(id:u32){
+    crate::debug_cases::coverage_hit(json!(["battle",id]));
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
         p.battle_instance+=1;p.battle=Some(id);p.round=0;p.action=0;p.active_actor=Value::Null;p.overrides.clear();add(p,"battle_start",json!({}));
     });
 }
 pub(crate) fn battle_end(result:&str){
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){
-        if p.battle.is_some(){add(p,"battle_end",json!({"result":result}));p.battle=None;p.round=0;p.action=0;p.active_actor=Value::Null;p.overrides.clear();}
+        if p.battle.is_some(){if matches!(result,"victory"|"defeat"|"escape"|"left_battle"){*p.battle_outcomes.entry(result.to_owned()).or_default()+=1;}add(p,"battle_end",json!({"result":result}));p.battle=None;p.round=0;p.action=0;p.active_actor=Value::Null;p.overrides.clear();}
     });
 }
 pub(crate) fn round(n:i32,data:Value){
+    crate::debug_cases::coverage_hit(json!(["round",battle_identity().map(|(_,id,_)|id),n]));
     STORE.with_borrow_mut(|s|if let Some(p)=s.pending.as_mut(){p.round=n;p.action=0;p.active_actor=Value::Null;p.overrides.clear();add(p,"round",data);});
 }
 pub(crate) fn note_point(id:&str){
@@ -198,6 +205,16 @@ pub(crate) fn observe_rewards(ledger:Ledger,stage:&str,node:Option<u64>){
         if let Some(old)=&p.latest {
             let changes=diff(old,&ledger);
             let origin=if changes.is_empty(){None}else{node.filter(|n|*n>0).and_then(crate::debug_trace::snapshot_origin)};
+            let mut seen=std::collections::BTreeSet::new();
+            for row in &changes{
+                if row["key"]["kind"]=="card"{
+                    let mut key=row["key"].clone();key.as_object_mut().unwrap().remove("owner");let key=key.to_string();
+                    let delta=row["total_delta_across_owners"].as_i64().unwrap_or(0);
+                    if delta>0&&seen.insert(key.clone()){
+                        if p.gains.len()<MAX_REWARDS||p.gains.contains_key(&key){*p.gains.entry(key).or_default()+=delta;}else{p.reward_incomplete=true;}
+                    }
+                }
+            }
             for row in changes{
                 let seq=add(p,"reward",json!({"stage":stage,"trace_seq":node.filter(|n|*n>0),"trace_generation":origin.as_ref().map(|v|&v["generation"]),"change":row}));
                 if let Some(origin)=origin.as_ref(){keep_origin(p,seq,origin.clone());}

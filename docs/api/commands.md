@@ -1,6 +1,6 @@
 # CardWirthRE コマンド早見表
 
-プロトコル v1 / 102 commands.
+プロトコル v1 / 105 commands.
 すべての要求に version と command が必要です。下記の引数にはこの2項目を除いて記載しています。
 引数の型・追加条件や詳しい応答は [通信仕様](../client-api.md) と [JSON Schema](protocol-v1.schema.json) を参照してください。
 掲載する要求例は通信仕様から取得しています。例だけで利用条件を判断しないでください。
@@ -1516,4 +1516,54 @@ Inspect dealt cast hands and reserve one validated next action on the verificati
 
 ```json
 {"version":1,"command":"debug_battle","debug_action":"read","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42}
+```
+
+## debug_case
+
+Record, save and manage local scenario test cases.
+- 区分: 試験的 / Scenario debug
+- 利用条件: Local debug case or dedicated replay connection
+- データへの影響: Writes local test files only; never the normal inn.
+- 必須: `debug_action`
+- 任意（条件によって必要）: `environment_id`, `debug_generation`, `case_id`, `name`, `step`, `field`, `previous`, `value`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_case)
+
+```json
+{"version":1,"command":"debug_case","debug_action":"list"}
+```
+
+```json
+{"version":1,"command":"debug_case","debug_action":"save","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42,"name":"Chest"}
+```
+
+## debug_run
+
+Start and advance an isolated test replay or sample.
+- 区分: 試験的 / Scenario debug
+- 利用条件: Local debug case or dedicated replay connection
+- データへの影響: Writes local test files only; never the normal inn.
+- 必須: `debug_action`
+- 任意（条件によって必要）: `case_id`, `run_id`, `mode`, `condition_case_id`, `sample_run_id`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_run)
+
+```json
+{"version":1,"command":"debug_run","debug_action":"start","case_id":"0123456789abcdef0123456789abcdef","mode":"replay"}
+```
+
+```json
+{"version":1,"command":"debug_run","debug_action":"step","run_id":"abcdef0123456789abcdef0123456789"}
+```
+
+## debug_coverage
+
+Read version-specific coverage counts.
+- 区分: 試験的 / Scenario debug
+- 利用条件: Local debug case or dedicated replay connection
+- データへの影響: Read only.
+- 必須: `case_id`
+- 任意（条件によって必要）: `fingerprint`, `offset`, `limit`
+- [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_coverage)
+
+```json
+{"version":1,"command":"debug_coverage","case_id":"0123456789abcdef0123456789abcdef","offset":0,"limit":100}
 ```

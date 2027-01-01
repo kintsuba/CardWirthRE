@@ -1419,7 +1419,7 @@ impl Area {
             .transpose()
     }
 
-    fn read(id: u32, wid: Wid) -> Result<(Rc<Self>, Roots), String> {
+    pub(super) fn read(id: u32, wid: Wid) -> Result<(Rc<Self>, Roots), String> {
         let mut layout = &wid.bytes[wid.offset..];
         let events = read_area_events(&mut layout).map_err(|error| at(&wid.path, error))?;
         let entry = numeric_event(&events, 1).unwrap_or_default();
@@ -1456,7 +1456,7 @@ impl Battle {
     }
 
     // CWXEditor loadBattle, v7. Enemy events use a fixed-width event count.
-    fn read(directory: &Path, id: u32, wid: &Wid) -> Result<(Rc<Self>, Roots), String> {
+    pub(super) fn read(directory: &Path, id: u32, wid: &Wid) -> Result<(Rc<Self>, Roots), String> {
         let mut input = &wid.bytes[wid.offset..];
         let count = number(&mut input, "battle event count")?;
         let mut events = Vec::new();

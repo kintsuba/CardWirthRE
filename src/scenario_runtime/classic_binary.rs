@@ -749,6 +749,6 @@ pub(super) fn classic_sound(input: &mut &[u8]) -> Result<Option<String>, String>
     Ok((!matches!(sound.as_str(), "" | "（なし）" | "（なし）.wav")).then_some(sound))
 }
 
-fn unsigned(input: &mut &[u8], label: &str) -> Result<u32, String> {
+pub(super) fn unsigned(input: &mut &[u8], label: &str) -> Result<u32, String> {
     u32::try_from(read_i32(input, label)?).map_err(|_| format!("invalid {label}"))
 }

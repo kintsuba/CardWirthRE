@@ -86,7 +86,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace","debug_trace_decisions","debug_checkpoints","debug_stepping","debug_diagnostics"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_checkpoint","debug_environment","debug_step","debug_diagnostics","debug_battle","debug_trace_location","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace","debug_trace_decisions","debug_checkpoints","debug_stepping","debug_diagnostics","debug_cases"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_checkpoint","debug_environment","debug_step","debug_diagnostics","debug_battle","debug_case","debug_run","debug_coverage","debug_trace_location","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog`、保存済み一覧・定義・検索語のページ取得は `scenario_cache_pages` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -1761,4 +1761,39 @@ The read action lists actual already-dealt cards and legal targets for active en
 
 ```json
 {"version":1,"command":"debug_battle","debug_action":"read","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42}
+```
+
+### debug_case
+
+Experimental capability debug_cases. On an isolated verification connection, status reads the automatic recording since the last fresh start. save requires environment_id, debug_generation and name, saves private local case including initial preparation, exact RNG seed, accepted input selectors, observations and editable expectations; rejects unsupported input and manual interventions. cycle executes ordinary suspend and resume using only the isolated work inn, not a debug checkpoint. On a separate connection list, read, duplicate, delete and expect manage cases by case_id, with name validation for delete and previous expectation for expect. Limit: 512 operations, 16 MiB per case, 64 cases. There is no export or remote send.
+
+```json
+{"version":1,"command":"debug_case","debug_action":"list"}
+{"result":{"cases":[]},"version":1}
+```
+
+```json
+{"version":1,"command":"debug_case","debug_action":"save","environment_id":"0123456789abcdef0123456789abcdef","debug_generation":42,"name":"Chest"}
+```
+
+### debug_run
+
+Start on a dedicated, inactive connection with case_id and mode replay (exact engine and work fingerprints), compare (edited work/engine) statistics (independent seed, no pass assertion), condition (condition_case_id selects another prepared inn, original input sequence and seed), or sample_replay (sample_run_id selects a recorded statistical/condition run's seed and preparation). Each step processes at most one recorded input; status and cancel require run_id. At a recorded ordinary suspend boundary status reconnect requires closing the current process and asking debug_run reconnect with that run_id on a fresh connection. The continuation validates the work file, engine and scenario version before normal resume. A passed_prefix result is not a completed scenario. Failed input, difference, source change, cancellation, timeout and error are distinct from passed. Replays do not read or modify the author's inn, checkpoints or authored scenario. Limits: 512 operations, 180 seconds checked between operations, 256 result files. list reads retained runs for case_id.
+
+```json
+{"version":1,"command":"debug_run","debug_action":"start","case_id":"0123456789abcdef0123456789abcdef","mode":"replay"}
+{"result":{"run_id":"abcdef0123456789abcdef0123456789","status":"running","step":0,"total":5},"version":1}
+```
+
+```json
+{"version":1,"command":"debug_run","debug_action":"step","run_id":"abcdef0123456789abcdef0123456789"}
+```
+
+### debug_coverage
+
+Read observed committed coverage, separated by work fingerprint; optional fingerprint selects other version, offset and limit 1–200 paginate. Untaken known paths are unvisited, not a defect. Unsupported or incomplete enumeration is unknown; no ratio if no known paths or incomplete observations. Static coverage uses parsed WSN and Classic/NEXT area, menu, package, battle and enemy trees where readable; unsupported/dynamic sources remain unknown. Coverage is scoped to the work identity and its fingerprint, and complete and partial trials are counted separately. Statistical samples are excluded from replay totals.
+
+```json
+{"version":1,"command":"debug_coverage","case_id":"0123456789abcdef0123456789abcdef","offset":0,"limit":100}
+{"result":{"known":0,"visited":0,"unknown":1,"ratio":null,"rows":[],"has_more":false},"version":1}
 ```

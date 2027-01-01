@@ -264,6 +264,7 @@ fn add(t: &mut Trace, mut row: Value) -> u64 {
     t.seq
 }
 pub(crate) fn begin(command: &str, req: &Value) {
+    crate::debug_cases::coverage_begin();
     STORE.with_borrow_mut(|s| {
         if let Some(t) = &mut s.trace {
             t.operation += 1;
@@ -278,6 +279,7 @@ pub(crate) fn begin(command: &str, req: &Value) {
     });
 }
 pub(crate) fn finish(success: bool) {
+    crate::debug_cases::coverage_finish(success);
     STORE.with_borrow_mut(|s| {
         if let Some(t) = &mut s.trace {
             if let Some(p) = t.pending.take() {
@@ -318,6 +320,7 @@ pub(crate) fn snapshot_origin(seq:u64)->Option<Value>{
     })
 }
 pub(crate) fn node(depth: usize, command: &str, location: Value) -> u64 {
+    crate::debug_cases::coverage_node(command,&location);
     let seq=STORE.with_borrow_mut(|s| {
         let Some(t)=s.trace.as_mut().filter(|t|t.pending.is_some()) else { return 0; };
         t.last_location=location.clone();
@@ -334,6 +337,7 @@ pub(crate) fn node(depth: usize, command: &str, location: Value) -> u64 {
         t.stack[depth]=(parent,seq);
         seq
     });
+    if seq>0{crate::debug_cases::coverage_sequence(seq);}
     if seq>0&&crate::debug_diagnostics::in_battle(){if let Some(origin)=snapshot_origin(seq){crate::debug_diagnostics::event(command,origin);}}
     seq
 }
@@ -435,6 +439,7 @@ pub(crate) fn reference(kind:&str,scope:&str,name:&str,value:Value) {
     }
 }
 pub(crate) fn decision(kind:&str,result:Value,fields:Value) {
+    crate::debug_cases::coverage_decision(kind,&result);
     if recording() {
         detail(json!({"kind":"decision","condition":kind,"result":result,"values":fields}),false);
     }

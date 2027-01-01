@@ -5997,6 +5997,178 @@
       "type": "object",
       "additionalProperties": true
     },
+    "request_debug_case": {
+      "type": "object",
+      "description": "Record, save and manage local scenario test cases.",
+      "required": [
+        "version",
+        "command",
+        "debug_action"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_case"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "debug_action": {
+          "type": "string"
+        },
+        "debug_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "environment_id": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "previous": {},
+        "progress_events": {
+          "type": "boolean"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {}
+      },
+      "additionalProperties": true
+    },
+    "result_debug_case": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_debug_run": {
+      "type": "object",
+      "description": "Start and advance an isolated test replay or sample.",
+      "required": [
+        "version",
+        "command",
+        "debug_action"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_run"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "condition_case_id": {
+          "type": "string"
+        },
+        "debug_action": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "progress_events": {
+          "type": "boolean"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "sample_run_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_run": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "request_debug_coverage": {
+      "type": "object",
+      "description": "Read version-specific coverage counts.",
+      "required": [
+        "version",
+        "command",
+        "case_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "command": {
+          "const": "debug_coverage"
+        },
+        "experimental_auto_selection": {
+          "enum": [
+            "legacy",
+            "reboot"
+          ]
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "numeric_display": {
+          "enum": [
+            "standard",
+            "numeric",
+            "debug"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "progress_events": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "result_debug_coverage": {
+      "type": "object",
+      "additionalProperties": true
+    },
     "request": {
       "oneOf": [
         {
@@ -6304,6 +6476,15 @@
         },
         {
           "$ref": "#/$defs/request_debug_battle"
+        },
+        {
+          "$ref": "#/$defs/request_debug_case"
+        },
+        {
+          "$ref": "#/$defs/request_debug_run"
+        },
+        {
+          "$ref": "#/$defs/request_debug_coverage"
         }
       ]
     },

@@ -125,6 +125,8 @@ struct AreaCapturePause {
 
 
 impl Conversation {
+    pub(crate) fn coverage_paths(&self)->Vec<Vec<usize>>{(0..self.tree.nodes.len().min(4096)).filter_map(|id|trace_classic_editor_path(&self.tree,id)).collect()}
+
     pub(crate) fn set_event_index(&mut self,index:usize){Arc::get_mut(&mut self.tree).expect("newly parsed event tree").event_index=Some(index);}
     pub(crate) fn set_source(&mut self, source: ConversationSource) {
         Arc::get_mut(&mut self.tree)
@@ -4016,7 +4018,7 @@ pub(crate) struct ClassicPackageWork {
 const CLASSIC_PACKAGE_FILE_LIMIT: usize = 32 * 1024 * 1024;
 const CLASSIC_PACKAGE_LOAD_LIMIT: usize = 512;
 
-fn classic_package_index(directory: &Path) -> Result<HashMap<i32, PathBuf>, String> {
+pub(crate) fn classic_package_index(directory: &Path) -> Result<HashMap<i32, PathBuf>, String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut index = HashMap::new();
     for entry in fs::read_dir(directory).map_err(|e| format!("classic package directory: {e}"))? {
