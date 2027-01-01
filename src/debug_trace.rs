@@ -39,8 +39,6 @@ struct Trace {
     watch: Vec<(&'static str, String, Value)>,
     last_selection: Option<Value>,
     previous_selection: Option<Value>,
-    editor: Option<crate::debug_location::Origin>,
-    editor_reason: Option<&'static str>,
     comparison:u64,
 }
 #[derive(Default)]
@@ -48,6 +46,11 @@ struct Store {
     generation: u64,
     trace: Option<Trace>,
     previous: Option<Trace>,
+    // Definition evidence belongs to the run, not the optional history.
+    editor: Option<crate::debug_location::Origin>,
+    previous_editor: Option<crate::debug_location::Origin>,
+    editor_reason: Option<&'static str>,
+    previous_editor_reason: Option<&'static str>,
 }
 thread_local! { static STORE: RefCell<Store> = RefCell::new(Store::default()); }
 thread_local! { static DETAIL_PARENT: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)}; }
@@ -79,27 +82,37 @@ pub(crate) fn clear() {
     STORE.with_borrow_mut(|s| {
         s.trace = None;
         s.previous = None;
+        s.editor = None;
+        s.previous_editor = None;
+        s.editor_reason = None;
+        s.previous_editor_reason = None;
     });
 }
 pub(crate) fn prepare_start(enabled: bool, path: Option<&str>, archived:bool) {
     STORE.with_borrow_mut(|s| {
         s.previous = s.trace.take();
+        s.previous_editor = s.editor.take();
+        s.previous_editor_reason = s.editor_reason.take();
     });
     if enabled {
         enable();
         // Only an unpacked scenario opened from its summary can be associated
         // with an editor source. No extra file reads when recording is off.
         let editor=path.and_then(|p|crate::debug_location::Origin::new(std::path::Path::new(p)));
-        STORE.with_borrow_mut(|s| if let Some(t)=s.trace.as_mut(){t.editor=editor;t.editor_reason=Some(if archived {"archive"} else {"source_not_verified"});});
+        STORE.with_borrow_mut(|s| {s.editor=editor;s.editor_reason=Some(if archived {"archive"} else {"source_not_verified"});});
     }
 }
 pub(crate) fn finish_start(success: bool) {
     STORE.with_borrow_mut(|s| {
         if success {
             s.previous = None;
+            s.previous_editor = None;
+            s.previous_editor_reason = None;
         } else {
             // None is also a valid pre-start state (recording was disabled).
             s.trace = s.previous.take();
+            s.editor = s.previous_editor.take();
+            s.editor_reason = s.previous_editor_reason.take();
         }
     });
 }
@@ -124,20 +137,31 @@ pub(crate) fn set(req: &Value, active: bool) -> Result<Value, String> {
     if enabled {
         enable();
     } else {
-        clear();
+        // Turning off the history must not discard the run's version evidence.
+        if crate::debug_step::tracking_source() {
+            STORE.with_borrow_mut(|s| { s.trace = None; s.previous = None; });
+        } else {
+            clear();
+        }
     }
     Ok(STORE.with_borrow(
         |s| json!({"enabled":s.trace.is_some(),"generation":s.trace.as_ref().map(|t|t.generation)}),
     ))
 }
+pub(crate) fn source_tracking() -> bool {
+    recording() || crate::debug_step::tracking_source()
+}
+pub(crate) fn source_invalid() -> bool {
+    STORE.with_borrow(|s| s.editor.as_ref().is_some_and(|e| e.invalid()))
+}
 pub(crate) fn source_digest(path:&std::path::Path,key:&str,hash:[u8;32]) {
-    STORE.with_borrow_mut(|s| if let Some(editor)=s.trace.as_mut().filter(|t|t.pending.is_some()).and_then(|t|t.editor.as_mut()) {
+    STORE.with_borrow_mut(|s| if let Some(editor)=s.editor.as_mut() {
         editor.loaded_digest(path,key,hash);
         if editor.invalid(){crate::debug_step::source_changed();}
     });
 }
 pub(crate) fn source_loaded(path:&std::path::Path,key:&str,bytes:&[u8]) {
-    STORE.with_borrow_mut(|s| if let Some(editor)=s.trace.as_mut().filter(|t|t.pending.is_some()).and_then(|t|t.editor.as_mut()) {
+    STORE.with_borrow_mut(|s| if let Some(editor)=s.editor.as_mut() {
         editor.loaded(path,key,bytes);
         if editor.invalid(){crate::debug_step::source_changed();}
     });
@@ -149,7 +173,7 @@ pub(crate) fn location(req:&Value)->Result<Value,String> {
     STORE.with_borrow(|s|{
         let t=s.trace.as_ref().filter(|t|t.generation==generation).ok_or("stale debug trace generation")?;
         let row=t.log.rows.iter().find(|(r,_)|r["seq"].as_u64()==Some(seq)).map(|(r,_)|r).ok_or("debug trace row not retained")?;
-        let Some(editor)=t.editor.as_ref() else{return Ok(json!({"available":false,"reason":t.editor_reason.unwrap_or("source_not_verified")}));};
+        let Some(editor)=s.editor.as_ref() else{return Ok(json!({"available":false,"reason":s.editor_reason.unwrap_or("source_not_verified")}));};
         let result=if let Some(detail_index)=req.get("detail") {
             let idx=detail_index.as_u64().and_then(|i|usize::try_from(i).ok()).ok_or("invalid debug trace detail")?;
             let candidate=req["candidate"].as_u64().ok_or("invalid debug trace candidate")?;

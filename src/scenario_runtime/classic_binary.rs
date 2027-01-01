@@ -5,7 +5,7 @@ use super::*;
 
 pub(super) fn read_area_events(path: &Path) -> Result<Vec<TriggeredEvent>, String> {
     let bytes = fs::read(path).map_err(|error| at(path, error))?;
-    if crate::debug_trace::recording(){crate::debug_trace::source_loaded(path,"classic_area_reread",&bytes);}
+    if crate::debug_trace::source_tracking(){crate::debug_trace::source_loaded(path,"classic_area_reread",&bytes);}
     let mut input = bytes.as_slice();
     take(&mut input, 5, "classic area header")?;
     read_field(&mut input, "classic area name")?;
@@ -15,7 +15,7 @@ pub(super) fn read_area_events(path: &Path) -> Result<Vec<TriggeredEvent>, Strin
 
 pub(super) fn read_field_menu_events(path: &Path) -> Result<Vec<FieldMenuEvents>, String> {
     let bytes = fs::read(path).map_err(|error| at(path, error))?;
-    if crate::debug_trace::recording(){crate::debug_trace::source_loaded(path,"classic_area_reread",&bytes);}
+    if crate::debug_trace::source_tracking(){crate::debug_trace::source_loaded(path,"classic_area_reread",&bytes);}
     let mut input = bytes.as_slice();
     take(&mut input, 5, "classic area header")?;
     read_field(&mut input, "classic area name")?;

@@ -755,11 +755,12 @@ impl DebugEnvironment {
         // Candidate audio/material resources are isolated until the response is valid.
         let mut candidate_audio = ArchiveAudioCache::default();
         if restore.is_none() {
+            crate::debug_step::reset_candidate();
             crate::debug_step::begin(self.describe(),run.request.clone(),run.fingerprint.clone());
         }
         let mut handled=crate::handle(request, &mut candidate, &mut candidate_audio);
-        let changed_while_stepping=restore.is_none() && crate::debug_step::is_tainted();
         if restore.is_none(){crate::debug_step::end(&mut handled);}
+        let changed_while_stepping=crate::debug_trace::source_invalid() || (restore.is_none() && crate::debug_step::is_tainted());
         let loaded = handled.and_then(|r| {
             if !changed_while_stepping && fingerprint(&run.request)? == run.fingerprint {
                 Ok(r)
@@ -1226,8 +1227,8 @@ pub(crate) fn dispatch(
             if e.source_tainted { crate::debug_step::source_changed(); }
         }
         let mut result = crate::handle(req.clone(), session, audio);
-        if crate::debug_step::is_tainted(){e.source_tainted=true;}
         crate::debug_step::end(&mut result);
+        if crate::debug_step::is_tainted() || crate::debug_trace::source_invalid(){e.source_tainted=true;}
         if reads_source {
             e.check_source();
         }

@@ -202,7 +202,7 @@ impl Files {
             Source::Directory { summary, .. } | Source::Archive { summary, .. } => summary.clone(),
         };
         let xml=self.xml(&name)?;
-        if crate::debug_trace::recording() {
+        if crate::debug_trace::source_tracking() {
             if let Source::Directory{root,..}=&self.source {crate::debug_trace::source_loaded(&root.join(&name),"summary",xml.as_bytes());}
         }
         Ok(xml)
@@ -378,7 +378,7 @@ impl Files {
             .get(&id)
             .map(|file| {
                 let xml=self.xml(file)?;
-                if crate::debug_trace::recording() {
+                if crate::debug_trace::source_tracking() {
                     if let Source::Directory{root,..}=&self.source {
                         crate::debug_trace::source_loaded(&root.join(file),&format!("{}:id:{id}",kind.to_ascii_lowercase()),xml.as_bytes());
                     }

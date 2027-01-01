@@ -346,7 +346,7 @@ pub(super) fn find_wid_optional(
             continue;
         }
         let bytes = fs::read(&path).map_err(|error| at(&path, error))?;
-        let source_digest = crate::debug_trace::recording().then(|| {use sha2::Digest; let hash:[u8;32]=sha2::Sha256::digest(&bytes).into(); hash});
+        let source_digest = crate::debug_trace::source_tracking().then(|| {use sha2::Digest; let hash:[u8;32]=sha2::Sha256::digest(&bytes).into(); hash});
         let bytes = match unpack_wid(bytes) {
             Ok(bytes) => bytes,
             Err(error) => {

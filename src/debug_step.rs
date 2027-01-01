@@ -48,6 +48,12 @@ fn error(reason: &str) -> String {
 pub(crate) fn enabled() -> bool {
     STATE.with_borrow(|s| s.enabled)
 }
+pub(crate) fn tracking_source() -> bool {
+    STATE.with_borrow(|s| s.context.is_some())
+}
+pub(crate) fn reset_candidate() {
+    STATE.with_borrow_mut(|s| { s.tainted = false; s.observed.clear(); s.last = Value::Null; });
+}
 pub(crate) fn is_tainted() -> bool {
     STATE.with_borrow(|s| s.tainted)
 }
@@ -84,8 +90,24 @@ pub(crate) fn begin(env: Value, source: Value, fingerprint: String) {
     });
 }
 pub(crate) fn end(result: &mut Result<Value, String>) {
+    // A final mutation may have no subsequent instruction. Park before the
+    // operation's real response, without pretending another node will run.
+    let terminal = STATE.with_borrow_mut(|s| {
+        let context = s.context.clone()?;
+        if !s.enabled || result.is_err() || s.observed.is_empty() { return None; }
+        let reasons = std::mem::take(&mut s.observed);
+        let info = json!({"position":s.last["position"],"command":"OperationEnd","frames":[],"at_operation_end":true});
+        s.mode = Mode::Run;
+        Some((context, info, reasons))
+    });
+    if let Some((context, info, reasons)) = terminal {
+        if let Err(e) = wait(&context, &info, &[], reasons, true) {
+            *result = Err(e);
+        }
+    }
     STATE.with_borrow_mut(|s| {
         s.context = None;
+        s.observed.clear();
         match result {
             Ok(r) if s.enabled => {
                 // A real input boundary remains a game response; a pending step
@@ -273,9 +295,9 @@ fn wait(
     loop {
         let token = frame_id();
         if paused
-            && reasons
+            && (info["at_operation_end"]==true || reasons
                 .iter()
-                .any(|r| matches!(r["kind"].as_str(), Some("pause" | "position")))
+                .any(|r| matches!(r["kind"].as_str(), Some("pause" | "position"))))
         {
             check_source(context);
         }
@@ -289,7 +311,7 @@ fn wait(
           "can_save":false,"debug_environment":context.env,"continuation_id":token,
           "position":info["position"],"command":info["command"],"frames":info["frames"],
           "reasons":reasons,"source_fingerprint":context.fingerprint,"source_verified":!is_tainted(),
-          "can_step_return":frames.len()>1});
+          "can_step_return":frames.len()>1,"at_operation_end":info["at_operation_end"]==true});
         send(Ok(response))?;
         loop {
             let mut line = String::new();
@@ -329,8 +351,8 @@ fn wait(
                                 paused=true;reasons=vec![json!({"kind":"pause"})];break;
                             }
                             Some("resume")=>Some(Mode::Run),
-                            Some("in") if paused=>Some(Mode::Into),
-                            Some("over") if paused=>Some(Mode::Over(frames.to_vec())),
+                            Some("in") if paused&&info["at_operation_end"]!=true=>Some(Mode::Into),
+                            Some("over") if paused&&info["at_operation_end"]!=true=>Some(Mode::Over(frames.to_vec())),
                             Some("return") if paused&&frames.len()>1=>Some(Mode::Return(frames.to_vec())),
                             Some("disable")=>{
                                 STATE.with_borrow_mut(|s|{s.enabled=false;s.conditions.clear();s.observed.clear();});

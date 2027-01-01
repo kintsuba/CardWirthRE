@@ -3892,7 +3892,7 @@ pub fn open_area(
 ) -> Result<(Conversation, Result<Vec<crate::cards::Card>, String>), String> {
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut input = bytes.as_slice();
-    if crate::debug_trace::recording(){crate::debug_trace::source_loaded(path,&format!("area:id:{expected_area_id}"),&bytes);}
+    if crate::debug_trace::source_tracking(){crate::debug_trace::source_loaded(path,&format!("area:id:{expected_area_id}"),&bytes);}
     let stamp = conversation_stamp(&bytes);
     let mut conversation = read_entry(&mut input, expected_area_id)
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -4134,7 +4134,7 @@ impl ClassicPackages {
             let mut package = read_simple_event(&mut input)?;
             package.set_source(ConversationSource::Package(id, conversation_stamp(&bytes)));
             package.set_event_index(0);
-            if crate::debug_trace::recording(){crate::debug_trace::source_loaded(&path,&format!("package:id:{id}"),&bytes);}
+            if crate::debug_trace::source_tracking(){crate::debug_trace::source_loaded(&path,&format!("package:id:{id}"),&bytes);}
             Ok(package.current.is_some().then_some(package))
         };
         let package =

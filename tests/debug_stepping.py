@@ -50,6 +50,10 @@ def nested(root,inn):
         assert status["continuation_id"]==r["continuation_id"]
         c.request("debug_step",debug_action="continue",mode="return",continuation_id=r["continuation_id"],error="debug_step.rejected")
         c.request("debug_step",debug_action="continue",mode="in",continuation_id=r["continuation_id"]+99,error="debug_step.stale_continuation")
+        c.request("debug_step",debug_action="configure",enabled=True,conditions=[dict(id="long",enabled=True,kind="variable",variable_kind="flag",scope="scenario",name="あ"*180)],error="debug_step.rejected")
+        assert c.request("debug_step",debug_action="status")["continuation_id"]==r["continuation_id"]
+        c.request("debug_step",debug_action="configure",enabled=True,conditions=[dict(id="long",enabled=True,kind="variable",variable_kind="flag",scope="scenario",name="あ"*170+"ab")])
+        c.request("debug_step",debug_action="configure",enabled=True,conditions=[])
         c.request("choose",id=0,error="debug_step.rejected")
         c.request("debug_checkpoint",debug_action="restore",checkpoint_id="1"*32,error="debug_step.rejected")
         r=step(c,r,"in")
@@ -164,22 +168,24 @@ def keycode_and_taint(root,inn):
     area=p.parent/"Area"/"1.xml"
     area.write_text('<Area><Property><Id>1</Id><Name>Root</Name></Property><MenuCards><MenuCard><Property><Name>Go</Name></Property><Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine><Call type="Package" call="2"/><Talk type="Message"><Text>done</Text></Talk></ContentsLine></Contents></Event></Events></MenuCard></MenuCards></Area>',encoding="utf8")
     b=p.parent/"Package"/"2.xml";old=b.read_bytes()
-    with Client(root/"debug") as c:
-        open_trial(c,inn,"changed")
-        r=c.request("start",path=str(p))
-        point=c.cp("save",name="clean")["checkpoint"]
-        c.request("debug_step",debug_action="configure",enabled=True,pause=True,conditions=[])
-        r=c.request("click",id=0);assert r["command"]=="PackageCall",r
-        b.write_bytes(old.replace(b'value="2"',b'value="9"'))
-        r=step(c,r,"in")
-        assert r["phase"]=="debug_paused" and not r["source_verified"],r
-        b.write_bytes(old)
-        r,stops=until_input(c,r,"resume")
-        assert r["phase"]=="message" and r["money"]==12 and not r["can_save"],r
-        state=c.cp("list")
-        assert state["source_tainted"] and not state["can_save"],state
-        c.request("debug_checkpoint",debug_action="save",name="mixed",error="debug_checkpoint.source_changed")
-        r=c.cp("restore",checkpoint_id=point["id"]);assert r["can_save"],r
+    for off in (False,True):
+        with Client(root/"debug") as c:
+            open_trial(c,inn,"changed-"+str(off))
+            r=c.request("start",path=str(p))
+            point=c.cp("save",name="clean")["checkpoint"]
+            if off:c.request("debug_trace_set",enabled=False)
+            c.request("debug_step",debug_action="configure",enabled=True,pause=True,conditions=[])
+            r=c.request("click",id=0);assert r["command"]=="PackageCall",r
+            b.write_bytes(old.replace(b'value="2"',b'value="9"'))
+            r=step(c,r,"in")
+            assert r["phase"]=="debug_paused" and not r["source_verified"],r
+            b.write_bytes(old)
+            r,stops=until_input(c,r,"resume")
+            assert r["phase"]=="message" and r["money"]==12 and not r["can_save"],r
+            state=c.cp("list")
+            assert state["source_tainted"] and not state["can_save"],state
+            c.request("debug_checkpoint",debug_action="save",name="mixed",error="debug_checkpoint.source_changed")
+            r=c.cp("restore",checkpoint_id=point["id"]);assert r["can_save"],r
     print("adopted vs rejected keycode; actual changed definition load remains tainted after reverting")
 
 def selection_and_repeat(root,inn):
@@ -214,6 +220,42 @@ def selection_and_repeat(root,inn):
         assert r["phase"]=="message" and r["money"]==10,r
     print("actual member selection, repeated position and distinct call frame passed")
 
+
+def review_regressions(root,inn):
+    p=packet(root/"terminal")
+    area=p.parent/"Area"/"1.xml"
+    area.write_text('<Area><Property><Id>1</Id><Name>Root</Name></Property><MenuCards><MenuCard><Property><Name>Go</Name></Property><Events><Event><Ignitions><Number>1</Number></Ignitions><Contents><ContentsLine><Start/><Set type="Flag" flag="Probe" value="True"/></ContentsLine></Contents></Event></Events></MenuCard></MenuCards></Area>',encoding="utf8")
+    with Client(root/"debug") as c:
+        open_trial(c,inn,"terminal")
+        c.request("debug_step",debug_action="configure",enabled=True,pause=False,conditions=[dict(id="v",enabled=True,kind="variable",variable_kind="flag",scope="scenario",name="Probe")])
+        r,_=until_input(c,c.request("start",path=str(p)),"resume")
+        r=c.request("click",id=0)
+        while r["phase"]=="debug_yield":r=step(c,r,"slice")
+        assert r["phase"]=="debug_paused" and r["at_operation_end"] and not r["can_step_return"],r
+        assert r["reasons"][0]["event"]["after"] is True,r
+        for mode in ("in","over","return"):
+            c.request("debug_step",debug_action="continue",mode=mode,continuation_id=r["continuation_id"],error="debug_step.rejected")
+        r=step(c,r,"resume")
+        assert r["phase"]=="area",r
+        r,stops=until_input(c,c.request("click",id=0),"resume")
+        assert r["phase"]=="area" and not stops,(r,stops)
+    p=packet(root/"retry")
+    b=p.parent/"Package"/"2.xml";old=b.read_bytes()
+    with Client(root/"debug") as c:
+        open_trial(c,inn,"retry")
+        c.request("debug_step",debug_action="configure",enabled=True,pause=True,conditions=[])
+        r=c.request("start",path=str(p))
+        b.write_bytes(old.replace(b'value="2"',b'value="9"'))
+        r=step(c,r,"in");r=step(c,r,"in")
+        assert not r["source_verified"],r
+        b.write_bytes(old)
+        # Disable then complete the pending candidate: the modified load must still invalidate it.
+        c.request("debug_step",debug_action="continue",mode="disable",continuation_id=r["continuation_id"],error="debug_checkpoint.source_changed")
+        r=c.request("start",path=str(p))
+        while r["phase"]=="wait":r=c.request("ack_wait",wait_id=r["wait_id"])
+        assert r["phase"]=="message" and r["money"]==10 and r["can_save"],r
+    print("terminal condition consumed in same operation, and failed candidate start retries cleanly")
+
 if __name__=="__main__":
     with TemporaryDirectory() as tmp:
         root=Path(tmp);inn=setup(root);original=inn.read_bytes()
@@ -223,5 +265,6 @@ if __name__=="__main__":
         conditions_and_yield(root,inn)
         keycode_and_taint(root,inn)
         selection_and_repeat(root,inn)
+        review_regressions(root,inn)
         assert inn.read_bytes()==original
 
