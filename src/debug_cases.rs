@@ -751,8 +751,14 @@ fn cycle_resume(
     resume["inn_path"] = json!(work);
     let mut r = run_handle(resume, session, audio, false)?;
     let post = snapshot(&r, session);
+    r["case_resume_check"] = resume_check(pre, &post);
+    Ok(r)
+}
+
+fn resume_check(pre: &Value, post: &Value) -> Value {
     let fields = [
         "phase",
+        "area",
         "message",
         "speaker",
         "selected",
@@ -760,18 +766,43 @@ fn cycle_resume(
         "cards",
         "round",
         "hands",
+        "orders",
         "money",
         "members",
         "variables",
         "rng",
     ];
-    let changed = fields
+    let mut changed = fields
         .into_iter()
         .filter(|k| pre[*k] != post[*k])
         .map(|k| json!({"field":k,"before":pre[k],"after":post[k]}))
         .collect::<Vec<_>>();
-    r["case_resume_check"] = json!({"equal":changed.is_empty(),"differences":changed});
-    Ok(r)
+    // Saving updates diagnostic history. Compare only the live reward ledger.
+    let before = &pre["rewards"]["ledger"];
+    let after = &post["rewards"]["ledger"];
+    if before != after {
+        changed.push(json!({"field":"rewards.ledger","before":before,"after":after}));
+    }
+    json!({"equal":changed.is_empty(),"differences":changed})
+}
+
+#[test]
+fn resume_checks_inventory_area_and_orders_independently() {
+    let pre = json!({"area":1,"orders":[1],"rewards":{"ledger":{"values":{"item":1}}}});
+    let mut post = pre.clone();
+    post["rewards"]["saved"] = pre["rewards"]["ledger"].clone();
+    assert_eq!(resume_check(&pre, &post)["equal"], true);
+    for (path, field, value) in [
+        ("/rewards/ledger/values/item", "rewards.ledger", json!(0)),
+        ("/area", "area", json!(2)),
+        ("/orders", "orders", json!([2])),
+    ] {
+        let mut changed = post.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let check = resume_check(&pre, &changed);
+        assert_eq!(check["equal"], false);
+        assert_eq!(check["differences"][0]["field"], field);
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct RunResult {
