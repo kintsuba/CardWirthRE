@@ -40,9 +40,40 @@ def replay(debug,case,mode="replay",**fields):
         return r
     finally:c.__exit__()
 
+def archive_compare(root, inn, path, area):
+    from zipfile import ZipFile
+    import hashlib
+    archive = root / "cases.zip"
+    debug = root / "archive-debug"
+    def pack(label):
+        with ZipFile(archive, "w") as z:
+            for file in path.parent.rglob("*"):
+                if file.is_file():
+                    data = file.read_bytes()
+                    if file == area:
+                        data = data.replace(b"Chest", label)
+                    z.writestr("Treasure/" + file.relative_to(path.parent).as_posix(), data)
+    pack(b"Chest")
+    revision = hashlib.sha256(archive.read_bytes()).hexdigest()
+    with Client(debug) as c:
+        c.request("debug_environment", debug_action="create", source_path=str(inn), name="archive")
+        view = c.request("start", path=str(archive), archive_member="Treasure/Summary.xml",
+                         archive_revision=revision, scenario_version="poster:packed:" + revision)
+        by(c, view, "cards", "Chest")
+        case = c.request("debug_case", debug_action="save", name="archive")["id"]
+    result = replay(debug, case, "compare")
+    assert result["status"] == "passed_prefix", result
+    pack(b"New Chest")
+    with Client(debug) as c:
+        c.request("debug_run", debug_action="start", case_id=case, error="debug_case.rejected")
+    result = replay(debug, case, "compare")
+    assert result["status"] == "different" and result["step"] == 0, result
+    assert any(d["field"] == "cards" for d in result["first_difference"]["fields"]), result
+
 def main(root):
     inn=setup(root);original=inn.read_bytes()
     path,area=treasure(root/"Treasure");debug=root/"debug"
+    archive_compare(root, inn, path, area)
     with Client(debug) as c:
         c.request("debug_environment",debug_action="create",source_path=str(inn),name="treasure")
         r=c.request("start",path=str(path))

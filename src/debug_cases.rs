@@ -1003,9 +1003,11 @@ impl Runner {
         request["inn_path"] = json!(run.work);
         request["command"] = json!("start");
         request["version"] = json!(crate::protocol::VERSION);
-        for field in ["scenario_version", "archive_revision"] {
-            if mode == "compare" {
-                request.as_object_mut().unwrap().remove(field);
+        if mode == "compare" {
+            request.as_object_mut().unwrap().remove("scenario_version");
+            if request.get("archive_member").is_some() {
+                let path = Path::new(request["path"].as_str().ok_or("missing archive path")?);
+                request["archive_revision"] = json!(crate::scenario_archive::revision(path)?);
             }
         }
         crate::REBOOT_AUTO_SELECTION.set(request["experimental_auto_selection"] == "reboot");
