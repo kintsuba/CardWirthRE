@@ -176,7 +176,7 @@ Create, list or open an isolated debug environment.
 Configure scenario stepping, inspect a paused event, or continue a one-use token.
 - 区分: 試験的 / Scenario debug
 - 利用条件: Dedicated debug connection
-- データへの影響: Live debug trial only.
+- データへの影響: Live debug trial only. Status is read-only; enabling stepping invalidates automatic case recording.
 - 必須: `debug_action`, `environment_id`, `debug_generation`
 - 任意（条件によって必要）: `enabled`, `pause`, `conditions`, `continuation_id`, `mode`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_step)

@@ -281,8 +281,14 @@ struct Case {
     definition_unknown: usize,
 }
 impl Case {
+    fn requires_rerecord(&self) -> bool {
+        let has_identity = |v: &Value| v.get("speaker").is_some() && v.get("selected").is_some();
+        self.observed_finished.is_none()
+            || !has_identity(&self.initial)
+            || self.steps.iter().any(|s| !has_identity(&s.expected))
+    }
     fn summary(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"fingerprint":self.fingerprint,"engine":self.engine,"path":self.request["path"],"steps":self.steps.len(),"coverage_incomplete":self.coverage_incomplete,"external_dependencies":"unverified","observed_finished":self.observed_finished,"requires_rerecord":self.observed_finished.is_none()})
+        json!({"id":self.id,"name":self.name,"fingerprint":self.fingerprint,"engine":self.engine,"path":self.request["path"],"steps":self.steps.len(),"coverage_incomplete":self.coverage_incomplete,"external_dependencies":"unverified","observed_finished":self.observed_finished,"requires_rerecord":self.requires_rerecord()})
     }
 }
 pub(crate) struct Recording {
@@ -595,6 +601,43 @@ fn live_members(session: &Option<Session>) -> Value {
         None => Value::Null,
     }
 }
+// A visible speaker and the event interpreter's selected character are
+// independent: ??Random, dialogue and selected coupons need not agree.
+fn speaker(view: &Value, session: &Option<Session>) -> Value {
+    use crate::event::talk_portraits::Source;
+    use crate::scenario_runtime::Selected;
+    if view["phase"] != "message" {
+        return Value::Null;
+    }
+    let card = || json!({"kind":"card","name":view["speaker_card_name"]});
+    if let Some(Session::Area(s)) = session.as_ref().filter(|s| matches!(s, Session::Area(a) if a.battle.is_none())) {
+        // Layered WSN portraits may not expose a companion ID in the view.
+        match s.conversation.message_first_talker() {
+            Some(Source::Character(actor)) => return crate::debug_trace::target_id(Some(actor)),
+            Some(Source::Card) => return card(),
+            _ => (),
+        }
+    }
+    if view.get("speaker_card_name").is_some() {
+        return card();
+    }
+    let actor = view["speaker_slot"].as_u64().and_then(|n| u8::try_from(n).ok()).map(Selected::Party)
+        .or_else(|| view["speaker_enemy_id"].as_u64().and_then(|n| usize::try_from(n).ok()).map(Selected::Enemy))
+        .or_else(|| view["speaker_companion_id"].as_u64().and_then(|n| u32::try_from(n).ok()).map(Selected::Companion));
+    crate::debug_trace::target_id(actor)
+}
+
+fn selected(session: &Option<Session>) -> Value {
+    match session.as_ref() {
+        Some(Session::Area(s)) => s.battle.as_ref().map_or_else(
+            || crate::debug_trace::target_id(s.conversation.selection()),
+            |b| b.debug_case_selected(),
+        ),
+        Some(Session::Next { session, .. }) => session.debug_case_selected(),
+        None => Value::Null,
+    }
+}
+
 fn snapshot(view: &Value, session: &Option<Session>) -> Value {
     let choices = view["choices"]
         .as_array()
@@ -612,7 +655,7 @@ fn snapshot(view: &Value, session: &Option<Session>) -> Value {
             })
             .collect::<Vec<_>>()
     });
-    json!({"phase":view["phase"],"finished":view["finished"]==true,"message":view["message"],"choices":choices,"cards":cards,
+    json!({"phase":view["phase"],"finished":view["finished"]==true,"message":view["message"],"speaker":speaker(view,session),"selected":selected(session),"choices":choices,"cards":cards,
         "area":match session.as_ref(){Some(Session::Area(s))=>Some(i64::from(s.scene.area_id)),Some(Session::Next{session,..})=>Some(i64::from(session.debug_area_id())),None=>None},
         "round":view["battle_round"],"orders":view["battle_orders"],"hands":hands,"money":view["money"],"members":live_members(session),"battle_result":view["battle_result"],"variables":variables(session),"rewards":debug_diagnostics::case_values(),
         "rng":debug_rng::get(),"resume_check":view["case_resume_check"]})
@@ -711,6 +754,8 @@ fn cycle_resume(
     let fields = [
         "phase",
         "message",
+        "speaker",
+        "selected",
         "choices",
         "cards",
         "round",
@@ -841,7 +886,7 @@ impl Runner {
         ) {
             return Err("debug case: invalid run mode".into());
         }
-        if matches!(mode, "replay" | "compare") && case.observed_finished.is_none() {
+        if matches!(mode, "replay" | "compare") && case.requires_rerecord() {
             return Err("debug case: legacy observations incomplete; record a new case".into());
         }
         if mode == "replay" && (fp != case.fingerprint || engine != case.engine) {

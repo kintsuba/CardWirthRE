@@ -886,7 +886,8 @@ impl DebugEnvironment {
         let p = self.fresh_work(&prep)?;
         let rng = debug_rng::initial();
         crate::debug_cases::reset_coverage();
-        let recorder = crate::debug_cases::Recording::new(req.clone(),run.fingerprint.clone(),run.engine.clone(),prep,rng);
+        let mut recorder = crate::debug_cases::Recording::new(req.clone(),run.fingerprint.clone(),run.engine.clone(),prep,rng);
+        if crate::debug_step::enabled(){recorder.invalidate("step_debugging");}
         let result=self.run_candidate(req,p,run,rng,None,None,session,audio);
         if let Ok(view)=&result {
             self.recording=Some(recorder);
@@ -1164,9 +1165,13 @@ pub(crate) fn dispatch(
             };
         }
         if cmd == "debug_step" {
-            if let Some(recording)=&mut e.recording{recording.invalidate("step_debugging");}
             let result=crate::debug_step::command(&req);
-            if result.is_ok() && crate::debug_step::enabled(){crate::debug_trace::enable();}
+            // Status and rejected requests do not change the recording. A
+            // successful enable is a debugging intervention even without a stop.
+            if result.is_ok() && req["debug_action"]=="configure" && crate::debug_step::enabled(){
+                if let Some(recording)=&mut e.recording{recording.invalidate("step_debugging");}
+                crate::debug_trace::enable();
+            }
             return result;
         }
         if cmd == "debug_trace_set" && req["enabled"]==false && crate::debug_step::enabled(){

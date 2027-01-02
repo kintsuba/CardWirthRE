@@ -14,6 +14,14 @@ def treasure(root):
     (root/"ItemCard"/"1.xml").write_text('<ItemCard><Property><Id>1</Id><Name>Treasure</Name><Target>None</Target><EffectType>None</EffectType><ResistType>Unfail</ResistType><UseLimit max="0">0</UseLimit></Property></ItemCard>',encoding="utf8")
     return summary,area
 
+def speaker_treasure(root):
+    path,area=treasure(root)
+    (root/"Package").mkdir()
+    pack=root/"Package"/"2.xml"
+    area.write_text(area.read_text(encoding="utf8").replace('<Get type="Item"','<Call type="Package" call="2"/><Get type="Item"').replace('<Talk type="Message"><Text>Got treasure','<Talk type="Message" path="??Selected"><Text>Got treasure'),encoding="utf8")
+    pack.write_text('<Package><Property><Id>2</Id><Name>Speaker</Name></Property><Events><Event><Contents><ContentsLine><Start/><Branch type="Coupon" coupon="Warrior" targets="Random"><Contents><Start name="&#9675;"/><Start name="&#215;"/></Contents></Branch></ContentsLine></Contents></Event></Events></Package>',encoding="utf8")
+    return path,area,pack
+
 def by(c,v,field,label):
     key="label"
     return c.request("choose" if field=="choices" else "click",id=next(x["id"] for x in v[field] if x[key]==label))
@@ -222,6 +230,124 @@ def review_regressions(root):
     assert inn.read_bytes()==original
     print("PASS review: member HP comparison, source taint, immutable completion, capacity and scoped deletion",flush=True)
 
+def speaker_and_step_regressions(root):
+    root.mkdir()
+    inn=setup(root);debug=root/"debug"
+    raw=json.loads(inn.read_bytes())
+    for i,label in enumerate(("Thief","Warrior","Mage")):raw["party"]["members"][i]["coupons"]={label:1}
+    inn.write_text(json.dumps(raw),encoding="utf8");original=inn.read_bytes()
+    path,area,pack=speaker_treasure(root/"game")
+    source=pack.read_text(encoding="utf8");authored=area.read_text(encoding="utf8")
+    def open_chest(c):
+        c.request("debug_environment",debug_action="create",source_path=str(inn),name="author")
+        r=c.request("start",path=str(path));r=by(c,r,"cards","Chest")
+        return by(c,r,"choices","Open")
+    def record(name,expected_slot):
+        with Client(debug) as c:
+            r=open_chest(c)
+            assert r.get("speaker_slot")==expected_slot,r
+            before=c.request("debug_case",debug_action="status")
+            assert before["available"]
+            assert not c.request("debug_step",debug_action="status")["enabled"]
+            c.request("debug_step",debug_action="configure",enabled=False)
+            c.request("debug_step",debug_action="configure",enabled=True,conditions=[{}],error="debug_step.rejected")
+            c.request("debug_step",debug_action="continue",error="debug_step.stale_continuation")
+            assert c.request("debug_case",debug_action="status")==before
+            saved=c.request("debug_case",debug_action="save",name=name)
+            with Client(debug) as manager:
+                data=manager.request("debug_case",debug_action="read",case_id=saved["id"])
+            assert not data["case"]["requires_rerecord"]
+            expected=data["operations"][1]["expected"]
+            assert expected["selected"]=={"kind":"party","slot":1},expected
+            assert expected["speaker"]==({"kind":"party","slot":expected_slot} if expected_slot is not None else None),expected
+            # Ordinary conversation suspend/resume preserves independent identities.
+            r=c.request("debug_case",debug_action="cycle")
+            assert r["case_resume_check"]["equal"],r["case_resume_check"]
+            saved=c.request("debug_case",debug_action="save",name=name+" after cycle")
+            return saved["id"]
+    case=record("warrior",1)
+    r=replay(debug,case);assert r["status"]=="passed_prefix" and r["reconnected"],r
+    pack.write_text(source.replace("Warrior","Thief"),encoding="utf8")
+    r=replay(debug,case,"compare")
+    assert r["status"]=="different" and r["step"]==2,r
+    fields={v["field"]:v for v in r["first_difference"]["fields"]}
+    for field in ("speaker","selected"):
+        assert fields[field]["expected"]=={"kind":"party","slot":1} and fields[field]["actual"]=={"kind":"party","slot":0},fields
+    # Same speaker text and same selection, change the portrait speaker alone.
+    pack.write_text(source,encoding="utf8")
+    area.write_text(authored.replace('path="??Selected"','path="??Unselected"'),encoding="utf8")
+    r=replay(debug,case,"compare")
+    assert r["status"]=="different" and r["step"]==2,r
+    fields={v["field"]:v for v in r["first_difference"]["fields"]}
+    assert "speaker" in fields and "selected" not in fields,fields
+    # A selection change without a character speaker is also observable.
+    area.write_text(authored.replace(' path="??Selected"',''),encoding="utf8")
+    silent=record("selection without speaker",None)
+    pack.write_text(source.replace("Warrior","Thief"),encoding="utf8")
+    r=replay(debug,silent,"compare")
+    assert r["status"]=="different" and r["step"]==2,r
+    fields={v["field"]:v for v in r["first_difference"]["fields"]}
+    assert "selected" in fields and "speaker" not in fields,fields
+    # Cases from the previous schema preserve observed coverage but cannot
+    # claim strict equality of speaker/selection, even if completion exists.
+    with Client(debug) as c:
+        legacy=c.request("debug_case",debug_action="duplicate",case_id=case,name="old schema")["id"]
+        p=debug/"cases"/(legacy+".case");row=json.loads(p.read_bytes())
+        row["steps"][1]["expected"].pop("speaker")
+        p.write_text(json.dumps(row),encoding="utf8")
+        assert c.request("debug_case",debug_action="read",case_id=legacy)["case"]["requires_rerecord"]
+        c.request("debug_run",debug_action="start",case_id=legacy,mode="compare",error="debug_case.rejected")
+    # A real debugger enable invalidates the recording, even if disabled later.
+    pack.write_text(source,encoding="utf8");area.write_text(authored,encoding="utf8")
+    with Client(debug) as c:
+        open_chest(c)
+        c.request("debug_step",debug_action="configure",enabled=True,pause=False,conditions=[])
+        assert not c.request("debug_case",debug_action="status")["available"]
+        c.request("debug_step",debug_action="configure",enabled=False)
+        c.request("debug_case",debug_action="save",name="stepped",error="debug_case.rejected")
+    with Client(debug) as c:
+        c.request("debug_environment",debug_action="create",source_path=str(inn),name="already stepping")
+        c.request("debug_step",debug_action="configure",enabled=True,pause=False,conditions=[])
+        r=c.request("start",path=str(path));r=by(c,r,"cards","Chest")
+        assert not c.request("debug_case",debug_action="status")["available"]
+    # Both binary interpreters also preserve speaker and selection independently.
+    from dialogue import field,node
+    from coupon_roundtrip import write_summary,write_classic_area,write_next_area,next_node,next_text,next_message
+    for fmt in ("Classic","NEXT"):
+        folder=root/fmt
+        write_summary(folder,40000 if fmt=="Classic" else 70000,fmt)
+        if fmt=="Classic":
+            tail=node(6,"",[],field("")+field("End"))
+            other=lambda token:node(6,"",[tail],field(token)+field("Same words"))
+            write=lambda token:write_classic_area(folder,node(6,"",[other(token)],field("??Selected")+field("First")))
+            before,after="??Unselected","??Selected"
+        else:
+            tail=next_message("End")
+            def talk(n,line,child,select=False):
+                return next_node(40,children=[child],payload=bytes([n,1])+next_text("")+next_text(line)+bytes([select]))
+            write=lambda token:write_next_area(folder,talk(1,"First",talk(token,"Same words",tail),True))
+            before,after=2,0
+        write(before)
+        with Client(debug) as c:
+            c.request("debug_environment",debug_action="create",source_path=str(inn),name=fmt)
+            start=c.request("start",path=str(folder/"Summary.wsm"))
+            other_view=c.request("choose",id=start["choices"][0]["id"])
+            assert start["speaker_slot"]!=other_view["speaker_slot"],(fmt,start,other_view)
+            case=c.request("debug_case",debug_action="save",name=fmt)["id"]
+        with Client(debug) as manager:
+            data=manager.request("debug_case",debug_action="read",case_id=case)
+        initial=data["case"]["initial"];actual=data["operations"][0]["expected"]
+        assert initial["speaker"]==initial["selected"]==actual["selected"],(fmt,initial,actual)
+        assert actual["speaker"]=={"kind":"party","slot":other_view["speaker_slot"]},actual
+        assert replay(debug,case)["status"]=="passed_prefix"
+        write(after)
+        result=replay(debug,case,"compare")
+        assert result["status"]=="different" and result["step"]==1,result
+        fields={v["field"] for v in result["first_difference"]["fields"]}
+        assert "speaker" in fields and "selected" not in fields,(fmt,fields)
+    assert inn.read_bytes()==original
+    print("PASS review: independent speaker/selected comparison (WSN, Classic, NEXT), ordinary resume, legacy case protection and read-only step status",flush=True)
+
 if __name__=="__main__":
     with TemporaryDirectory() as tmp:
-        main(Path(tmp));review_regressions(Path(tmp)/"review")
+        main(Path(tmp));review_regressions(Path(tmp)/"review");speaker_and_step_regressions(Path(tmp)/"author")

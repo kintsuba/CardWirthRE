@@ -165,7 +165,7 @@
       ],
       "group": "Scenario debug",
       "state": "Dedicated debug connection",
-      "side_effect": "Live debug trial only."
+      "side_effect": "Live debug trial only. Status is read-only; enabling stepping invalidates automatic case recording."
     },
     {
       "command": "debug_trace_location",
