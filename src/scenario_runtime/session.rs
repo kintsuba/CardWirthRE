@@ -1146,6 +1146,7 @@ impl Session {
             finished && !matches!(view["phase"].as_str(), Some("battle_defeat" | "game_over")),
             &self.inn,
         ) {
+            state.inn_state.record_adventure_return(&state.summary);
             inn.save(&state.inn_state)?;
             view["inn_saved"] = json!(true);
             if let Some(rows) = return_members { view["return_members"] = json!(rows); }

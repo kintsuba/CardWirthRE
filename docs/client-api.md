@@ -869,7 +869,7 @@ WSNのSummary.xml に Type / skinname が指定されていれば、`list` で `
 実際の応答例
 
 ```json
-{"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":14,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
+{"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":15,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
 ```
 
 成功時の `result` には `compatible:true`、`inn_format`、`save_version`（宿の版）、`max_read_version`、`revision`、`checkpoint`（なしならnull、あればformat/version）、`editing`、slot指定時は `snapshot`（slot/save_version）が含まれます。未知の宿形式や中断データのバージョン、破損データ、存在しない宿・編集中の宿・保存枠、revisionの不一致にはerrorを返します。保存、スキンの読み込み、シナリオの開始や移行は行いません。保存データの構造とバージョンを読み取れるかどうかを確認するものであり、シナリオ変更後の冒険の再開、別の旧エンジンでの書き込み互換性、競合が起きないことまでは保証しません。
@@ -1807,3 +1807,13 @@ Read observed committed coverage, separated by work fingerprint; optional finger
 {"version":1,"command":"debug_coverage","case_id":"0123456789abcdef0123456789abcdef","offset":0,"limit":100}
 {"result":{"known":0,"visited":0,"unknown":1,"ratio":null,"rows":[],"has_more":false},"version":1}
 ```
+
+### シナリオ内部検索の解禁状態（scenario_content_access）
+
+`hello` の `client_capabilities` で `scenario_content_access` を提示し、選択された場合に使用できます。`scenario_scan_begin`（cache_kinds 指定）、`scenario_card_definitions`、`scenario_search_terms` に `inn_path`（必要に応じて `edit_id`）および `content_access: "normal"` または `"debug"` を渡します。省略時は従来の契約を維持します。
+
+- `normal` は宿の済印と正常終了履歴のいずれかで解禁します。済印はタイトルのみ、正常終了履歴はタイトル・作者の組で完全一致します。
+- `debug` はこの制限を解除しますが、既存の出現条件やスキンの条件は維持します。解禁履歴を書き換えません。
+- ページ内の各 record の `content_unlocked` は宿の記録による解禁を示す真偽値です（debug でも実際の履歴だけを反映）。ロック作品も公開 poster は返しますが normal では definitions、terms、list_rows を返しません。直接取得は error になります。
+- リクエスト例: `{"command":"scenario_scan_begin","directory":"Scenario","inn_path":"Inn.json","cache_kinds":["poster","list_rows"],"content_access":"normal"}`。ポスターのみが必要な場合は cache_kinds を ["poster"] とします。
+- 版 15 の宿保存には、正常終了した作品のタイトルと作者の組の配列 `adventure_history` が追加されます。過去の宿（済印のみ）の読み込みは可能です。旧エンジンでは版 15 の宿を開けません。従来形式への出力では履歴は含まれません。

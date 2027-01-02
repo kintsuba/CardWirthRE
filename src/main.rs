@@ -716,6 +716,7 @@ fn advance_area_inner(
                 .change_completion_stamp(&session.title, true);
         }
         if let Some(inn) = &session.inn {
+            session.inn_state.record_adventure_return(&session.summary_path);
             inn.save(&session.inn_state)?;
             result["inn_saved"] = json!(true);
             if let Some(rows) = return_members { result["return_members"] = json!(rows); }
@@ -774,7 +775,7 @@ fn finish_area_action_inner(
                 result["can_accept_defeat"] = json!(true);
             }
         }
-        let (inn_state, status, rows) = battle.into_finished_area_party(!matches!(
+        let (mut inn_state, status, rows) = battle.into_finished_area_party(!matches!(
             result["phase"].as_str(),
             Some("battle_defeat" | "game_over")
         ))?;
@@ -785,6 +786,7 @@ fn finish_area_action_inner(
             inn_state.party.write_view(&mut result);
             inn_state.party.write_inspector_conditions(&mut result, &status);
             if let Some(inn) = &session.inn {
+                inn_state.record_adventure_return(&session.summary_path);
                 inn.save(&inn_state)?;
                 result["inn_saved"] = json!(true);
                 result["return_members"] = json!(rows);
@@ -1766,7 +1768,7 @@ fn dispatch(
         Some("scenario_search_terms") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             scenario_catalog::validate_version(path, &req)?;
-            if req.get("scenario_version").is_some() {
+            if req.get("scenario_version").is_some() || req.get("content_access").is_some() {
                 let inn = req.get("inn_path").map(|value| {
                     let path = value.as_str().ok_or("invalid inn_path")?;
                     let (inn,state) = inn::Inn::open(Path::new(path),None)?;
@@ -2126,6 +2128,9 @@ fn dispatch(
                         }
                     }
                 }
+            }
+            if command == "start" {
+                inn_state.adventure_identity = Some((summary.title.clone(), summary.author.clone()));
             }
             if summary.format == Format::Next {
                 let size = req

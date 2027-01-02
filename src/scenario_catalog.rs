@@ -73,10 +73,14 @@ struct CachedFile {
 struct Party {
     skin: Option<String>,
     coupons: HashSet<String>,
+    stamps: std::collections::BTreeSet<String>,
+    history: std::collections::BTreeSet<(String,String)>,
 }
 impl From<&inn::InnState> for Party {
     fn from(s: &inn::InnState) -> Self {
         Self {
+            stamps: s.completion_stamps.clone(),
+            history: s.adventure_history.clone(),
             skin: s.skin.as_ref().map(|skin| skin.world.clone()),
             coupons: s
                 .party
@@ -86,6 +90,26 @@ impl From<&inn::InnState> for Party {
                 .flat_map(|m| m.coupons.keys().cloned())
                 .collect(),
         }
+    }
+}
+impl Party {
+    fn content_unlocked(&self, p: &Poster) -> bool {
+        !p.title.is_empty() && (self.stamps.contains(&p.title) || self.history.contains(&(p.title.clone(),p.author.clone())))
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum ContentAccess { Legacy, Normal, Debug }
+impl ContentAccess {
+    fn parse(req: &Value, has_inn: bool) -> Result<Self,String> {
+        match req.get("content_access") {
+            None => Ok(Self::Legacy),
+            Some(v) if v == "normal" && has_inn => Ok(Self::Normal),
+            Some(v) if v == "debug" && has_inn => Ok(Self::Debug),
+            _ => Err("content_access requires a selected inn and normal or debug mode".into())
+        }
+    }
+    fn permits(self, work: &Work, party: Option<&Party>) -> bool {
+        self != Self::Normal || work.poster.as_ref().is_ok_and(|p|party.is_some_and(|party|party.content_unlocked(p)))
     }
 }
 fn row(path: &str, work: &Work, party: Option<&Party>) -> Value {
@@ -936,10 +960,12 @@ pub(crate) fn cancel(req: &Value) -> Result<Value, String> {
 // The informant cache is separate from poster metadata and stores no
 // inn-specific values or images. It can always be recreated from sources.
 pub(crate) fn validate_index_access(path: &Path, req: &Value, inn: Option<&inn::InnState>) -> Result<(),String> {
-    if req.get("scenario_version").is_none() { return Ok(()); } // Legacy request.
+    let access = ContentAccess::parse(req, inn.is_some())?;
+    if req.get("scenario_version").is_none() && access == ContentAccess::Legacy { return Ok(()); } // Legacy request.
     let archive = scenario_archive::request(path,req)?;
     let summary = scenario::inspect(archive.as_ref().map_or(path,|w|w.path()))?;
     if let Some(inn) = inn {
+        if access == ContentAccess::Normal && !inn.content_unlocked(&summary.title,&summary.author) { return Err("scenario content is locked".into()); }
         if !summary.skin_matches(inn.skin.as_ref()) { return Err("scenario skin type does not match the selected inn".into()); }
         if !summary.requirements_met(inn.party.members.iter().flatten().flat_map(|m|m.coupons.keys()).map(String::as_str)) {
             return Err("scenario required coupons are not met".into());

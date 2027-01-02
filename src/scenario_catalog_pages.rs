@@ -195,6 +195,7 @@ fn write_indexes(store: &Store, path: &str, source_stamp: &str,
 /// A bounded page writer. No page is more than 32 work records or about 1 MiB.
 pub(super) struct Pages {
     kinds: Vec<String>,
+    access: ContentAccess,
     inn: Option<search::SearchParty>,
     tx: mpsc::SyncSender<Page>,
     cancel: Arc<AtomicBool>,
@@ -270,12 +271,15 @@ impl Pages {
                 poster.required_coupons.iter().filter(|c|party.coupons.contains(*c)).count() >= poster.required_coupon_count as usize)
         } else { poster.required_coupon_count <= 0 || poster.required_coupons.is_empty() }
     }
-    fn record_base(path: &str, work: &Work, file: &CachedFile, party: Option<&Party>, version: &str) -> Value {
+    fn record_base(&self, path: &str, work: &Work, file: &CachedFile, party: Option<&Party>, version: &str) -> Value {
         let mut value = identity(path, work);
         if let Some(revision) = &work.revision { value["archive_revision"] = json!(revision); }
         value["version"] = json!(version);
         value["poster_version"] = json!(poster_version(file));
         value["poster"] = row(path, work, party);
+        if self.access != ContentAccess::Legacy {
+            value["content_unlocked"] = json!(work.poster.as_ref().is_ok_and(|p|party.is_some_and(|party|party.content_unlocked(p))));
+        }
         if work.poster.is_ok() && !Self::allowed(work,party) { value["denied"] = json!(true); }
         value
     }
@@ -286,7 +290,7 @@ impl Pages {
             for work in &file.works {
                 if !self.live() { return false; }
                 if !self.selected(path, work.member.as_deref()) { continue; }
-                let eligible = Self::allowed(work,party);
+                let eligible = Self::allowed(work,party) && (self.kinds.is_empty() || self.access.permits(work,party));
                 let mut indexes = Vec::new();
                 for kind in self.kinds.iter().filter(|_|eligible) {
                     let mut saved = store.and_then(|s| read_index(s, kind, path, work.member.as_deref(), None, Some(&file.stamp)));
@@ -313,7 +317,7 @@ impl Pages {
                 // Never combine internal fields from different editions.
                 let version = indexes.first().map(|(_,v)| v.stamp.clone())
                     .unwrap_or_else(|| poster_version(file));
-                let mut record = Self::record_base(path, work, file, party, &version);
+                let mut record = self.record_base(path, work, file, party, &version);
                 let mut kinds = HashSet::new();
                 for (kind, saved) in indexes {
                     if saved.stamp != version { continue; }
@@ -342,7 +346,7 @@ impl Pages {
     pub(super) fn indexes(&mut self, store: Option<&Store>, path: &str, file: &CachedFile, party: Option<&Party>, force: bool, poster_changed: bool) {
         // The source stamp for expanded resources is shared across both kinds.
         let target = Path::new(path);
-        let first = file.works.iter().find(|w| self.selected(path,w.member.as_deref()) && Self::allowed(w,party));
+        let first = file.works.iter().find(|w| self.selected(path,w.member.as_deref()) && Self::allowed(w,party) && self.access.permits(w,party));
         let first_req = first.map(|w| row(path,w,party)).unwrap_or_default();
         let stamp = if self.kinds.is_empty() || first.is_none() { None }
                     else if let Some(revision) = &file.source_revision { Some(Ok(format!("informant-2:{revision}"))) }
@@ -365,7 +369,7 @@ impl Pages {
             let mut parsed = false;
             let mut reused = false;
             let mut unconfirmed = false;
-            if !self.kinds.is_empty() && (Self::allowed(work,party) || work.poster.is_err()) {
+            if !self.kinds.is_empty() && self.access.permits(work,party) && (Self::allowed(work,party) || work.poster.is_err()) {
                 if let (Ok(_), Some(Ok(s))) = (&work.poster, &stamp) {
                     version = s.clone();
                     let req = row(path,work,party);
@@ -470,7 +474,7 @@ impl Pages {
             else if reused && !unconfirmed { self.counts.index_reused += 1; }
             if unconfirmed { self.counts.unconfirmed += 1; }
             let changed = force || poster_changed || old.as_ref().is_none_or(|o| o.poster_version != poster_version || o.version != version);
-            let mut record = Self::record_base(path,work,file,party,&version);
+            let mut record = self.record_base(path,work,file,party,&version);
             let invalidated: Vec<_> = old.iter().flat_map(|o| o.kinds.iter())
                 .filter(|kind| !desired.contains(*kind)).cloned().collect();
             if !invalidated.is_empty() { record["invalidated"] = json!(invalidated); }
@@ -490,7 +494,7 @@ impl Pages {
             writes.clear();
             for work in &file.works {
                 if !self.selected(path,work.member.as_deref()) { continue; }
-                let mut record = Self::record_base(path,work,file,party,&poster_version(file));
+                let mut record = self.record_base(path,work,file,party,&poster_version(file));
                 record["invalidated"] = json!(self.kinds);
                 record["errors"] = json!(["scenario changed during indexing; retry"]);
                 results.push_back(record);
@@ -515,7 +519,7 @@ impl Pages {
             if !self.selected(path,work.member.as_deref()) { continue; }
             self.warm.remove(&(path.to_owned(),work.member.clone()));
             self.counts.unconfirmed += 1;
-            let mut record = Self::record_base(path,work,file,party,&poster_version(file));
+            let mut record = self.record_base(path,work,file,party,&poster_version(file));
             record["invalidated"] = json!(self.kinds);
             record["errors"] = json!([error]);
             if !self.record(record) { return; }
@@ -573,7 +577,8 @@ pub(super) fn begin(req: &Value, id: u64, store: Option<Store>, root: Option<Str
     let (tx, rx) = mpsc::sync_channel(4);
     let cancel = Arc::new(AtomicBool::new(false));
     let persistent = store.is_some();
-    let pages = Pages { kinds, inn: inn.map(search::SearchParty::new), tx, cancel: cancel.clone(), page: Page::default(), bytes:0,
+    let access = ContentAccess::parse(req,inn.is_some())?;
+    let pages = Pages { kinds, access, inn: inn.map(search::SearchParty::new), tx, cancel: cancel.clone(), page: Page::default(), bytes:0,
         next_fragment:0,warm:HashMap::new(),counts:Counts::default(),persistent,list_first,candidates };
     // The legacy fields remain unchanged; expanded output goes only to the bounded page channel.
     let (legacy_tx, _) = mpsc::channel();

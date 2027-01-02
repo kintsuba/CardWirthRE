@@ -26,7 +26,7 @@ use adventurer::{make_adventurer, Profile};
 const FORMAT: &str = "reiwa-cardwirth-inn";
 const LEGACY_WRITE_VERSION: u32 = 7;
 const STORAGE_WRITE_VERSION: u32 = 8;
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 const SKIN_WRITE_VERSION: u32 = 13;
 const ARCHIVE_WRITE_VERSION: u32 = 12;
 const FORMATION_ALLOWANCE: u32 = 4000;
@@ -592,6 +592,8 @@ struct Save<T, C, A> {
     gossips: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     completion_stamps: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    adventure_history: BTreeSet<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     wsn_scenario_variables: ScenarioVariables,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -628,6 +630,11 @@ pub(crate) struct InnState {
     pub name: Option<String>,
     pub gossips: Vec<String>,
     pub completion_stamps: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) adventure_history: BTreeSet<(String, String)>,
+    // Pinned at departure; carried only by an adventure checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) adventure_identity: Option<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) wsn_scenario_variables: ScenarioVariables,
     #[serde(default)]
@@ -812,6 +819,19 @@ impl InnState {
     pub(crate) fn diagnostic_observe_live(&self,stage:&str,node:Option<u64>,beasts:&crate::scenario_runtime::PartyBeasts){
         if crate::debug_diagnostics::active(){crate::debug_diagnostics::observe_rewards(self.diagnostic_ledger_with_beasts(Some(beasts)),stage,node);}
     }
+    pub(crate) fn record_adventure_return(&mut self, summary_path: &Path) {
+        let identity = self.adventure_identity.take().or_else(|| {
+            // Older suspended adventures did not store the departure identity.
+            crate::scenario::inspect(summary_path).ok().map(|s| (s.title, s.author))
+        });
+        if let Some(identity) = identity.filter(|(title, _)| !title.is_empty()) {
+            self.adventure_history.insert(identity);
+        }
+    }
+    pub(crate) fn content_unlocked(&self, title: &str, author: &str) -> bool {
+        !title.is_empty() && (self.completion_stamps.contains(title) ||
+            self.adventure_history.contains(&(title.to_owned(), author.to_owned())))
+    }
     /// Return to the inn once, after the scenario's final event. Original
     /// slots are captured before permanent losses compact the roster.
     pub(crate) fn finish_party_return(&mut self, status: &mut Vec<crate::skill::MemberStatus>,
@@ -917,6 +937,8 @@ impl InnState {
             name: None,
             gossips: Vec::new(),
             completion_stamps: BTreeSet::new(),
+            adventure_history: BTreeSet::new(),
+            adventure_identity: None,
             wsn_scenario_variables: Default::default(),
             last_adventurer_id: 0,
             adventurers: Vec::new(),
@@ -1260,6 +1282,8 @@ impl Inn {
             name: save.name,
             gossips: save.gossips,
             completion_stamps: save.completion_stamps,
+            adventure_history: save.adventure_history,
+            adventure_identity: None,
             wsn_scenario_variables: save.wsn_scenario_variables,
             last_adventurer_id: save.last_adventurer_id,
             adventurers: save.adventurers,
@@ -1333,8 +1357,10 @@ impl Inn {
             // Older engines ignore the new growth field when opening v11/12
             // saves. Require v13 for every nonstandard coefficient, even in
             // a Py inn without an explicit skin (all three roster locations).
-            version: if state.party.levelup_suspended || state.waiting_parties.iter().any(|p| p.levelup_suspended) {
+            version: if !state.adventure_history.is_empty() {
                 VERSION
+            } else if state.party.levelup_suspended || state.waiting_parties.iter().any(|p| p.levelup_suspended) {
+                14
             } else if state.skin.is_some() || state.skin_variables_xml.is_some()
                 || state.adventurers.iter()
                     .chain(state.party.members.iter().flatten())
@@ -1384,6 +1410,7 @@ impl Inn {
             import_archive: state.import_archive.clone(),
             gossips: state.gossips.clone(),
             completion_stamps: state.completion_stamps.clone(),
+            adventure_history: state.adventure_history.clone(),
             wsn_scenario_variables: state.wsn_scenario_variables.clone(),
             name: state.name.clone(),
             next_checkpoint,
