@@ -561,7 +561,10 @@ def check_storage(path, view, directory):
     restored = move(state, "storage", (0, "item", 2), (1, "skill", 1), (2, "beast", 1))["result"]
     assert restored["storage"] == moved["backpack"]
     data = json.loads(path.read_bytes())
-    assert data["version"] == 8 and data["storage"] == stored["party"]["backpack"]
+    # The successful return records completion history even without a stamp.
+    # Subsequent inventory and roster edits must preserve that history.
+    assert data["version"] == 15 and data["storage"] == stored["party"]["backpack"]
+    assert data["adventure_history"] == [[folder.name, "令和版CardWirth"]]
     assert data["party"]["backpack"][-3:] == stored["storage"]
     assert request("inn_inventory")["result"] == restored
 
