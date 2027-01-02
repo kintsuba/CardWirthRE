@@ -1810,10 +1810,10 @@ Read observed committed coverage, separated by work fingerprint; optional finger
 
 ### シナリオ内部検索の解禁状態（scenario_content_access）
 
-`hello` の `client_capabilities` で `scenario_content_access` を提示し、選択された場合に使用できます。`scenario_scan_begin`（cache_kinds 指定）、`scenario_card_definitions`、`scenario_search_terms` に `inn_path`（必要に応じて `edit_id`）および `content_access: "normal"` または `"debug"` を渡します。省略時は従来の契約を維持します。
+`hello` の `client_capabilities` で `scenario_content_access` を提示し、選択された場合に使用できます。`list`、`scenario_scan_begin`（cache_kinds 指定）、`scenario_card_definitions`、`scenario_search_terms` に `inn_path`（必要に応じて `edit_id`）および `content_access: "normal"` または `"debug"` を渡します。省略時は従来の契約を維持します。
 
 - `normal` は宿の済印と正常終了履歴のいずれかで解禁します。済印はタイトルのみ、正常終了履歴はタイトル・作者の組で完全一致します。
 - `debug` はこの制限を解除しますが、既存の出現条件やスキンの条件は維持します。解禁履歴を書き換えません。
-- ページ内の各 record の `content_unlocked` は宿の記録による解禁を示す真偽値です（debug でも実際の履歴だけを反映）。ロック作品も公開 poster は返しますが normal では definitions、terms、list_rows を返しません。直接取得は error になります。
+- ページ内の各 record の `content_unlocked` は宿の記録による解禁を示す真偽値です（debug でも実際の履歴だけを反映）。ロック作品も公開 poster は返しますが normal では definitions、terms、list_rows を返しません。直接取得は error になります。list の各行および許可された直接取得の result にも同じ真偽値を返します。
 - リクエスト例: `{"command":"scenario_scan_begin","directory":"Scenario","inn_path":"Inn.json","cache_kinds":["poster","list_rows"],"content_access":"normal"}`。ポスターのみが必要な場合は cache_kinds を ["poster"] とします。
 - 版 15 の宿保存には、正常終了した作品のタイトルと作者の組の配列 `adventure_history` が追加されます。過去の宿（済印のみ）の読み込みは可能です。旧エンジンでは版 15 の宿を開けません。従来形式への出力では履歴は含まれません。

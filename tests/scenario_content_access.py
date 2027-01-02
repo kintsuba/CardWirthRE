@@ -44,10 +44,12 @@ def test(root):
         for cmd in ("scenario_search_terms","scenario_card_definitions"):
             assert "error" in e.raw(cmd,path=str(b),inn_path=str(left),content_access="normal")
             assert "error" in e.raw(cmd,path=str(a),inn_path=str(right),content_access="normal")
-            e.req(cmd,path=str(a),inn_path=str(left),content_access="normal")
-            e.req(cmd,path=str(b),inn_path=str(left),content_access="debug")
+            assert e.req(cmd,path=str(a),inn_path=str(left),content_access="normal")["content_unlocked"] is True
+            assert e.req(cmd,path=str(b),inn_path=str(left),content_access="debug")["content_unlocked"] is False
         rows,_=scan(e,left,"normal",["poster"])
         assert sum(r["content_unlocked"] for r in rows.values())==2
+        listed=e.req("list",directory=str(scenarios),inn_path=str(left),content_access="normal")["scenarios"]
+        assert len(listed)==3 and sum(r["content_unlocked"] for r in listed)==1
     # Legacy stamps retain name matching, including different authors.
     state=json.loads(right.read_text(encoding="utf8"));state["completion_stamps"]=["Public A"]
     right.write_text(json.dumps(state),encoding="utf8")

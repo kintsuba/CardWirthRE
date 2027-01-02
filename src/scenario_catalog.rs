@@ -887,6 +887,7 @@ pub(crate) fn begin(req: &Value, inn: Option<&inn::InnState>) -> Result<Value, S
     let force = req["force"] == true;
     let store = Store::open();
     let extended = req.get("cache_kinds").is_some();
+    if !extended && req.get("content_access").is_some() { return Err("content_access requires cache_kinds for scenario_scan_begin".into()); }
     if extended {
         if let Some(store) = &store { let _ = store.0.execute_batch("BEGIN"); }
     }
@@ -959,9 +960,9 @@ pub(crate) fn cancel(req: &Value) -> Result<Value, String> {
 
 // The informant cache is separate from poster metadata and stores no
 // inn-specific values or images. It can always be recreated from sources.
-pub(crate) fn validate_index_access(path: &Path, req: &Value, inn: Option<&inn::InnState>) -> Result<(),String> {
+pub(crate) fn validate_index_access(path: &Path, req: &Value, inn: Option<&inn::InnState>) -> Result<Option<bool>,String> {
     let access = ContentAccess::parse(req, inn.is_some())?;
-    if req.get("scenario_version").is_none() && access == ContentAccess::Legacy { return Ok(()); } // Legacy request.
+    if req.get("scenario_version").is_none() && access == ContentAccess::Legacy { return Ok(None); } // Legacy request.
     let archive = scenario_archive::request(path,req)?;
     let summary = scenario::inspect(archive.as_ref().map_or(path,|w|w.path()))?;
     if let Some(inn) = inn {
@@ -972,6 +973,17 @@ pub(crate) fn validate_index_access(path: &Path, req: &Value, inn: Option<&inn::
         }
     } else if summary.required_coupon_count > 0 && !summary.required_coupons.is_empty() {
         return Err("scenario required coupons are not met".into());
+    }
+    Ok((access != ContentAccess::Legacy).then(|| inn.is_some_and(|inn|inn.content_unlocked(&summary.title,&summary.author))))
+}
+
+pub(crate) fn annotate_list_access(req: &Value, inn: Option<&inn::InnState>, value: &mut Value) -> Result<(),String> {
+    if ContentAccess::parse(req,inn.is_some())? == ContentAccess::Legacy { return Ok(()); }
+    if let Some(rows) = value["scenarios"].as_array_mut() {
+        for row in rows {
+            let unlocked = row["title"].as_str().is_some_and(|title| inn.is_some_and(|inn|inn.content_unlocked(title,row["author"].as_str().unwrap_or(""))));
+            row["content_unlocked"] = json!(unlocked);
+        }
     }
     Ok(())
 }

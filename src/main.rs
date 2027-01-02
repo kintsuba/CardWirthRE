@@ -1619,7 +1619,9 @@ fn dispatch(
                 if !inn.exists() { return Err("inn does not exist".to_owned()); }
                 Ok(state)
             }).transpose()?;
-            scan(directory, additional, inn.as_ref())
+            let mut result = scan(directory, additional, inn.as_ref())?;
+            scenario_catalog::annotate_list_access(&req,inn.as_ref(),&mut result)?;
+            Ok(result)
         },
         Some("export_py_inn") => inn::migration::export::handle(&req),
         Some("inspect_next_transfer_inn") => {
@@ -1752,7 +1754,7 @@ fn dispatch(
                 if !inn.exists() { return Err("inn does not exist".to_owned()); }
                 Ok(state)
             }).transpose()?;
-            scenario_catalog::validate_index_access(path, &req, inn.as_ref())?;
+            let unlocked = scenario_catalog::validate_index_access(path, &req, inn.as_ref())?;
             let definition = req.get("definition_id").map(|value| value.as_str().ok_or("invalid definition_id")).transpose()?;
             let parse = || {
                 let archive = scenario_archive::request(path, &req)?;
@@ -1763,24 +1765,27 @@ fn dispatch(
             };
             scenario_runtime::search::compare_members(&mut value, inn.as_ref().and_then(|state| state.party.members.as_deref()));
             if let Some(state) = &inn { scenario_runtime::search::mark_owned(&mut value, path, state); }
+            if let Some(unlocked) = unlocked { value["content_unlocked"] = json!(unlocked); }
             Ok(value)
         }
         Some("scenario_search_terms") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
             scenario_catalog::validate_version(path, &req)?;
-            if req.get("scenario_version").is_some() || req.get("content_access").is_some() {
+            let unlocked = if req.get("scenario_version").is_some() || req.get("content_access").is_some() {
                 let inn = req.get("inn_path").map(|value| {
                     let path = value.as_str().ok_or("invalid inn_path")?;
                     let (inn,state) = inn::Inn::open(Path::new(path),None)?;
                     if !inn.exists() { return Err("inn does not exist".to_owned()); }
                     Ok(state)
                 }).transpose()?;
-                scenario_catalog::validate_index_access(path, &req, inn.as_ref())?;
-            }
-            scenario_catalog::informant_cached(path, &req, "terms", || {
+                scenario_catalog::validate_index_access(path, &req, inn.as_ref())?
+            } else { None };
+            let mut value = scenario_catalog::informant_cached(path, &req, "terms", || {
                 let archive = scenario_archive::request(path, &req)?;
                 scenario_runtime::search::terms(archive.as_ref().map_or(path, |work| work.path()))
-            })
+            })?;
+            if let Some(unlocked) = unlocked { value["content_unlocked"] = json!(unlocked); }
+            Ok(value)
         }
         Some("scenario_image") => {
             let path = Path::new(req["path"].as_str().ok_or("missing path")?);
