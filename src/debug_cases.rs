@@ -13,6 +13,7 @@ use std::{
 };
 const MAX_STEPS: usize = 512;
 const MAX_KEYS: usize = 8192;
+const MAX_RESULTS: usize = 256;
 const MAX_CASE_BYTES: usize = 16 * 1024 * 1024;
 type Counts = BTreeMap<String, u64>;
 #[derive(Default)]
@@ -270,6 +271,9 @@ struct Case {
     initial: Value,
     steps: Vec<Step>,
     observed: Counts,
+    // Immutable observed completion, independent of editable expectations.
+    #[serde(default)]
+    observed_finished: Option<bool>,
     coverage_incomplete: bool,
     #[serde(default)]
     definitions: BTreeSet<String>,
@@ -278,7 +282,7 @@ struct Case {
 }
 impl Case {
     fn summary(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"fingerprint":self.fingerprint,"engine":self.engine,"path":self.request["path"],"steps":self.steps.len(),"coverage_incomplete":self.coverage_incomplete,"external_dependencies":"unverified"})
+        json!({"id":self.id,"name":self.name,"fingerprint":self.fingerprint,"engine":self.engine,"path":self.request["path"],"steps":self.steps.len(),"coverage_incomplete":self.coverage_incomplete,"external_dependencies":"unverified","observed_finished":self.observed_finished,"requires_rerecord":self.observed_finished.is_none()})
     }
 }
 pub(crate) struct Recording {
@@ -314,6 +318,7 @@ impl Recording {
                 initial: Value::Null,
                 steps: vec![],
                 observed: Counts::new(),
+                observed_finished: None,
                 coverage_incomplete: false,
                 definitions: BTreeSet::new(),
                 definition_unknown: 0,
@@ -377,6 +382,7 @@ impl Recording {
             self.invalidate("snapshot_limit");
             return;
         }
+        self.case.observed_finished = Some(expected["finished"] == true);
         self.case.steps.push(Step {
             command: req["command"].as_str().unwrap_or("").to_owned(),
             input,
@@ -387,7 +393,7 @@ impl Recording {
         self.check(after);
     }
     pub(crate) fn status(&self) -> Value {
-        json!({"available":self.invalid.is_none(),"steps":self.case.steps.len(),"reason":self.invalid,"initial":self.case.initial["phase"],"finished":self.case.steps.last().map(|s|s.expected["finished"].clone())})
+        json!({"available":self.invalid.is_none(),"steps":self.case.steps.len(),"reason":self.invalid,"initial":self.case.initial["phase"],"finished":self.case.observed_finished})
     }
     pub(crate) fn save(&self, req: &Value, valid: bool) -> Result<Value, String> {
         if self.invalid.is_some() || !valid || self.case.steps.is_empty() {
@@ -568,6 +574,27 @@ fn variables(session: &Option<Session>) -> Value {
     }
     variables
 }
+// Do not read presentation-only member rows: they omit or conceal numeric status.
+pub(crate) fn party_snapshot(
+    party: &crate::event::Party,
+    status: &[crate::skill::MemberStatus],
+) -> Value {
+    let members = party.members.as_deref().unwrap_or_default();
+    json!((0..members.len().max(status.len())).map(|slot| {
+        let m=members.get(slot);
+        json!({"slot":slot,"name":m.and_then(|m|m.name.as_deref()),"level":m.map(|m|m.level),"status":status.get(slot)})
+    }).collect::<Vec<_>>())
+}
+fn live_members(session: &Option<Session>) -> Value {
+    match session.as_ref() {
+        Some(Session::Area(s)) => s.battle.as_ref().map_or_else(
+            || party_snapshot(&s.inn_state.party, &s.status),
+            |b| b.debug_case_members(),
+        ),
+        Some(Session::Next { session, .. }) => session.debug_case_members(),
+        None => Value::Null,
+    }
+}
 fn snapshot(view: &Value, session: &Option<Session>) -> Value {
     let choices = view["choices"]
         .as_array()
@@ -587,7 +614,7 @@ fn snapshot(view: &Value, session: &Option<Session>) -> Value {
     });
     json!({"phase":view["phase"],"finished":view["finished"]==true,"message":view["message"],"choices":choices,"cards":cards,
         "area":match session.as_ref(){Some(Session::Area(s))=>Some(i64::from(s.scene.area_id)),Some(Session::Next{session,..})=>Some(i64::from(session.debug_area_id())),None=>None},
-        "round":view["battle_round"],"orders":view["battle_orders"],"hands":hands,"money":view["money"],"members":view["members"].as_array().map(|m|m.iter().map(|v|json!({"slot":v["slot"],"hp":v["hp"],"max_hp":v["max_hp"],"status":v["status"],"level":v["level"]})).collect::<Vec<_>>()),"battle_result":view["battle_result"],"variables":variables(session),"rewards":debug_diagnostics::case_values(),
+        "round":view["battle_round"],"orders":view["battle_orders"],"hands":hands,"money":view["money"],"members":live_members(session),"battle_result":view["battle_result"],"variables":variables(session),"rewards":debug_diagnostics::case_values(),
         "rng":debug_rng::get(),"resume_check":view["case_resume_check"]})
 }
 fn differences(expected: &Value, actual: &Value) -> Vec<Value> {
@@ -689,6 +716,7 @@ fn cycle_resume(
         "round",
         "hands",
         "money",
+        "members",
         "variables",
         "rng",
     ];
@@ -801,6 +829,9 @@ impl Drop for Runner {
 }
 impl Runner {
     fn start(case: Case, req: &Value) -> Result<Self, String> {
+        if result_count()? >= MAX_RESULTS {
+            return Err("debug case: result limit; delete retained results first".into());
+        }
         let fp = storage::fingerprint(&case.request)?;
         let engine = storage::engine_revision()?;
         let mode = req["mode"].as_str().unwrap_or("replay");
@@ -809,6 +840,9 @@ impl Runner {
             "replay" | "compare" | "statistics" | "condition" | "sample_replay"
         ) {
             return Err("debug case: invalid run mode".into());
+        }
+        if matches!(mode, "replay" | "compare") && case.observed_finished.is_none() {
+            return Err("debug case: legacy observations incomplete; record a new case".into());
         }
         if mode == "replay" && (fp != case.fingerprint || engine != case.engine) {
             return Err("debug case: version changed; select compare".into());
@@ -918,10 +952,14 @@ impl Runner {
         Ok(run)
     }
     fn compare(&mut self, expected: &Value, step: usize) {
+        let actual = snapshot(&self.view, &self.session);
         if !self.strict {
+            if actual["rewards"]["incomplete"] == true || actual["resume_check"]["equal"] == false {
+                self.result.status = "indeterminate".into();
+                self.result.first_difference = json!({"step":step,"reason":"incomplete_ledger_or_resume","actual":actual,"origin":origin()});
+            }
             return;
         }
-        let actual = snapshot(&self.view, &self.session);
         let diff = differences(expected, &actual);
         if !diff.is_empty() {
             self.result.status = "different".into();
@@ -945,12 +983,10 @@ impl Runner {
         (self.result.coverage, self.result.coverage_incomplete) = coverage();
         self.result.outcome = json!({"phase":self.view["phase"],"finished":self.view["finished"]==true,"battle_result":self.view["battle_result"],"battle_outcomes":debug_diagnostics::case_values()["battle_outcomes"],"random_checks":self.result.coverage.iter().filter(|(k,_)|k.starts_with("[\"random\",")).map(|(k,n)|json!({"key":serde_json::from_str::<Value>(k).unwrap_or(Value::Null),"count":n})).collect::<Vec<_>>(),"rounds":self.result.coverage.iter().filter(|(k,_)|k.starts_with("[\"round\",")).map(|(_,n)|*n).sum::<u64>(),"rewards":debug_diagnostics::case_values()});
         let p = root()?.join(format!("{}.result", self.result.run_id));
-        let count = fs::read_dir(root()?)
-            .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .filter(|e| e.path().extension().is_some_and(|x| x == "result"))
-            .count();
-        if count >= 256 {
+        let _lock = run_lock("result-store")?;
+        // A case removed from another management connection cannot produce orphan results.
+        load(&self.result.case_id)?;
+        if result_count()? >= MAX_RESULTS {
             return Err("debug case: result limit".into());
         }
         let bytes = serde_json::to_vec(&self.result).map_err(|e| e.to_string())?;
@@ -967,6 +1003,10 @@ impl Runner {
             &mut self.session,
             &mut self.audio,
         )?;
+        if storage::fingerprint(&self.case.request).ok().as_ref() != Some(&self.result.fingerprint)
+        {
+            return self.finish("source_changed", Value::Null);
+        }
         if self.session.is_some() {
             return self.finish("error", json!({"reason":"suspend_not_closed"}));
         }
@@ -1069,6 +1109,10 @@ impl Runner {
             &mut run.audio,
         );
         fs::remove_file(path).map_err(|e| e.to_string())?;
+        if storage::fingerprint(&run.case.request).ok().as_ref() != Some(&run.result.fingerprint) {
+            run.finish("source_changed", Value::Null)?;
+            return Ok(run);
+        }
         match result {
             Ok(v) => {
                 run.view = v;
@@ -1199,6 +1243,96 @@ fn cases() -> Result<Vec<Case>, String> {
     cases.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     Ok(cases)
 }
+fn result_paths() -> Result<Vec<PathBuf>, String> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(root()?).map_err(|e| e.to_string())? {
+        let p = entry.map_err(|e| e.to_string())?.path();
+        if p.extension().is_some_and(|x| x == "result") {
+            paths.push(p);
+        }
+    }
+    Ok(paths)
+}
+fn result_count() -> Result<usize, String> {
+    Ok(result_paths()?.len())
+}
+fn result_capacity() -> Result<Value, String> {
+    let count = result_count()?;
+    Ok(json!({"limit":MAX_RESULTS,"used":count,"remaining":MAX_RESULTS.saturating_sub(count)}))
+}
+// A global cleanup also reclaims orphaned/corrupt managed result files;
+// never follow a reparse point or an arbitrary request-supplied path.
+fn delete_result_path(p: &Path) -> Result<(), String> {
+    if !p
+        .file_stem()
+        .and_then(|x| x.to_str())
+        .is_some_and(storage::valid_id)
+    {
+        return Err("debug case: invalid result filename".into());
+    }
+    if !storage::safe_meta(p)?.is_file() {
+        return Err("debug case: invalid result file".into());
+    }
+    fs::remove_file(p).map_err(|e| e.to_string())
+}
+fn delete_results(case_id: Option<&str>, run_id: Option<&str>) -> Result<usize, String> {
+    let paths = if let Some(case_id) = case_id {
+        result_headers()?
+            .into_iter()
+            .filter(|r| r.case_id == case_id && run_id.is_none_or(|id| r.run_id == id))
+            .map(|r| root().map(|p| p.join(format!("{}.result", r.run_id))))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        result_paths()?
+    };
+    if run_id.is_some() && paths.is_empty() {
+        return Err("debug case: result not found".into());
+    }
+    // Validate all paths before removing any.
+    for p in &paths {
+        if !p
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .is_some_and(storage::valid_id)
+        {
+            return Err("debug case: invalid result filename".into());
+        }
+        if !storage::safe_meta(p)?.is_file() {
+            return Err("debug case: invalid result file".into());
+        }
+    }
+    for p in &paths {
+        delete_result_path(p)?;
+    }
+    Ok(paths.len())
+}
+#[derive(Serialize, Deserialize)]
+struct RunHeader {
+    version: u32,
+    run_id: String,
+    case_id: String,
+    #[serde(default)]
+    created: u128,
+    status: String,
+}
+// The management picker needs only metadata, not up to 256 full traces.
+fn result_headers() -> Result<Vec<RunHeader>, String> {
+    let mut rows = Vec::new();
+    for p in result_paths()? {
+        if let Ok(bytes) = storage::read(&p) {
+            if let Ok(r) = serde_json::from_slice::<RunHeader>(&bytes) {
+                if r.version == 1
+                    && p.file_stem().and_then(|x| x.to_str()) == Some(&r.run_id)
+                    && storage::valid_id(&r.run_id)
+                {
+                    rows.push(r);
+                }
+            }
+        }
+    }
+    rows.sort_by(|a, b| a.created.cmp(&b.created).then(a.run_id.cmp(&b.run_id)));
+    Ok(rows)
+}
 fn results() -> Result<Vec<RunResult>, String> {
     let mut rows = Vec::new();
     for e in fs::read_dir(root()?)
@@ -1216,6 +1350,7 @@ fn results() -> Result<Vec<RunResult>, String> {
             }
         }
     }
+    rows.sort_by(|a, b| a.created.cmp(&b.created).then(a.run_id.cmp(&b.run_id)));
     Ok(rows)
 }
 
@@ -1310,6 +1445,7 @@ fn coverage_read(req: &Value) -> Result<Value, String> {
     let work = work_key(&c.request);
     let mut completed = 0;
     let mut partial = 0;
+    let mut unknown_trials = 0;
     let mut captures = BTreeMap::<String, Case>::new();
     for case in cases()?
         .into_iter()
@@ -1328,14 +1464,10 @@ fn coverage_read(req: &Value) -> Result<Value, String> {
         }
     }
     for case in captures.into_values() {
-        if case
-            .steps
-            .last()
-            .is_some_and(|s| s.expected["finished"] == true)
-        {
-            completed += 1;
-        } else {
-            partial += 1;
+        match case.observed_finished {
+            Some(true) => completed += 1,
+            Some(false) => partial += 1,
+            None => unknown_trials += 1,
         }
         incomplete |= case.coverage_incomplete;
         for (k, n) in case.observed {
@@ -1352,10 +1484,10 @@ fn coverage_read(req: &Value) -> Result<Value, String> {
             && r.status != "source_changed"
             && matches!(r.trial_kind.as_str(), "replay" | "compare")
     }) {
-        if r.status == "passed" {
-            completed += 1;
-        } else {
-            partial += 1;
+        match r.outcome["finished"].as_bool() {
+            Some(true) => completed += 1,
+            Some(false) => partial += 1,
+            None => unknown_trials += 1,
         }
         incomplete |= r.coverage_incomplete;
         for (k, n) in r.coverage {
@@ -1414,7 +1546,7 @@ fn coverage_read(req: &Value) -> Result<Value, String> {
         let n=counts.get(*k).copied().unwrap_or(0);json!({"key":serde_json::from_str::<Value>(k).unwrap_or(Value::Null),"count":n,"state":if n>0{"visited"}else if incomplete{"unknown"}else{"unvisited"},"enumerated":known.contains(*k)})
     }).collect::<Vec<_>>();
     Ok(
-        json!({"fingerprint":fp,"known":known_count,"visited":visited,"unknown":unknown,"partial":incomplete,"complete_trials":completed,"partial_trials":partial,"ratio":if known_count>0&&!incomplete{Some(visited as f64/known_count as f64)}else{None},"rows":rows,"total":all.len(),"has_more":offset.saturating_add(limit)<all.len()}),
+        json!({"fingerprint":fp,"known":known_count,"visited":visited,"unknown":unknown,"partial":incomplete,"complete_trials":completed,"partial_trials":partial,"unknown_trials":unknown_trials,"ratio":if known_count>0&&!incomplete{Some(visited as f64/known_count as f64)}else{None},"rows":rows,"total":all.len(),"has_more":offset.saturating_add(limit)<all.len()}),
     )
 }
 pub(crate) fn dispatch(
@@ -1448,9 +1580,9 @@ pub(crate) fn dispatch(
         }
         if cmd == "debug_case" {
             return match action {
-                "list" => {
-                    Ok(json!({"cases":cases()?.iter().map(Case::summary).collect::<Vec<_>>()}))
-                }
+                "list" => Ok(
+                    json!({"cases":cases()?.iter().map(Case::summary).collect::<Vec<_>>(),"result_capacity":result_capacity()?}),
+                ),
                 "read" => {
                     let c = load(valid_id(&req["case_id"])?)?;
                     {
@@ -1473,8 +1605,12 @@ pub(crate) fn dispatch(
                     if req["name"] != c.name {
                         return Err("debug case: case changed".into());
                     }
+                    let _lock = run_lock("result-store")?;
+                    let removed = delete_results(Some(id), None)?;
                     fs::remove_file(case_path(id)?).map_err(|e| e.to_string())?;
-                    Ok(json!({"deleted":true}))
+                    Ok(
+                        json!({"deleted":true,"deleted_results":removed,"result_capacity":result_capacity()?}),
+                    )
                 }
                 "expect" => {
                     let mut c = load(valid_id(&req["case_id"])?)?;
@@ -1505,10 +1641,38 @@ pub(crate) fn dispatch(
         }
         match action {
             "list" => {
+                if req["all"] == true {
+                    return Ok(
+                        json!({"result_capacity":result_capacity()?,"runs":result_headers()?}),
+                    );
+                }
                 let id = valid_id(&req["case_id"])?;
                 Ok(
-                    json!({"runs":results()?.into_iter().filter(|r|r.case_id==id).map(|r|json!({"run_id":r.run_id,"created":r.created,"status":r.status,"step":r.step,"mode":r.trial_kind,"fingerprint":r.fingerprint,"seed":r.seed,"condition_case":r.condition_case,"first_difference":r.first_difference,"outcome":r.outcome})).collect::<Vec<_>>()}),
+                    json!({"result_capacity":result_capacity()?,"runs":results()?.into_iter().filter(|r|r.case_id==id).map(|r|json!({"run_id":r.run_id,"case_id":r.case_id,"created":r.created,"status":r.status,"step":r.step,"mode":r.trial_kind,"fingerprint":r.fingerprint,"seed":r.seed,"condition_case":r.condition_case,"first_difference":r.first_difference,"outcome":r.outcome})).collect::<Vec<_>>()}),
                 )
+            }
+            "delete" | "delete_all" => {
+                if runner
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.result.status.as_str(), "running" | "reconnect"))
+                {
+                    return Err("debug case: use management connection".into());
+                }
+                let _lock = run_lock("result-store")?;
+                let case_id =
+                    if action == "delete_all" && req["all"] == true && req.get("case_id").is_none()
+                    {
+                        None
+                    } else {
+                        Some(valid_id(&req["case_id"])?)
+                    };
+                let run_id = if action == "delete" {
+                    Some(valid_id(&req["run_id"])?)
+                } else {
+                    None
+                };
+                let removed = delete_results(case_id, run_id)?;
+                Ok(json!({"deleted_results":removed,"result_capacity":result_capacity()?}))
             }
             "start" => {
                 if busy

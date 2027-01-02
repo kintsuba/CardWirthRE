@@ -6081,6 +6081,9 @@
             "reboot"
           ]
         },
+        "all": {
+          "type": "boolean"
+        },
         "case_id": {
           "type": "string"
         },

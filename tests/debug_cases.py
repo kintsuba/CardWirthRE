@@ -139,5 +139,89 @@ def main(root):
     battle=replay(debug,rcase);assert battle["status"] in ("passed","passed_prefix") and battle["outcome"]["rounds"]>=1,battle
     assert inn.read_bytes()==original
     print("PASS WSN treasure, separate RE process resume, modified edition, independent samples, random checks, battle and Classic/NEXT replay")
+
+def review_regressions(root):
+    root.mkdir()
+    inn=setup(root);original=inn.read_bytes();debug=root/"debug"
+    path,area=treasure(root/"Damage")
+    grant='<Get type="Item" id="1" targets="Backpack"/>'
+    effect='<Effect targetm="Party" resisttype="Unfail" effecttype="None" visual="None"><Motions><Motion type="Damage" damagetype="Fixed" value="1"/></Motions></Effect>'
+    old=area.read_text(encoding="utf8").replace(grant,effect)
+    area.write_text(old,encoding="utf8")
+    with Client(debug) as c:
+        c.request("debug_environment",debug_action="create",source_path=str(inn),name="damage")
+        r=c.request("start",path=str(path))
+        r=by(c,r,"cards","Chest");r=by(c,r,"choices","Open")
+        r=by(c,r,"choices",r["choices"][0]["label"])
+        r=c.request("debug_case",debug_action="cycle")
+        assert r["case_resume_check"]["equal"],r["case_resume_check"]
+        saved=c.request("debug_case",debug_action="save",name="damage");case=saved["id"]
+    with Client(debug) as c:
+        data=c.request("debug_case",debug_action="read",case_id=case)
+        assert data["case"]["observed_finished"] is False
+        assert data["case"]["initial"]["members"][0]["status"]["hp"]>data["operations"][1]["expected"]["members"][0]["status"]["hp"]
+        oldcov=c.request("debug_coverage",case_id=case)
+        step=len(data["operations"])
+        c.request("debug_case",debug_action="expect",case_id=case,step=step,field="finished",previous=False,value=True)
+        newcov=c.request("debug_coverage",case_id=case)
+        assert oldcov["complete_trials"]==newcov["complete_trials"]==0 and oldcov["partial_trials"]==newcov["partial_trials"]==1,(oldcov,newcov)
+        c.request("debug_case",debug_action="expect",case_id=case,step=step,field="finished",previous=True,value=False)
+    r=replay(debug,case);assert r["status"]=="passed_prefix",r
+    area.write_text(old.replace('value="1"/>','value="8"/>'),encoding="utf8")
+    r=replay(debug,case,"compare");assert r["status"]=="different",r
+    diff=next(x for x in r["first_difference"]["fields"] if x["field"]=="members")
+    assert diff["expected"][0]["status"]["hp"]!=diff["actual"][0]["status"]["hp"],diff
+    area.write_text(old,encoding="utf8")
+    # A source edit before ordinary resume is permanently latched even when reverted.
+    with Client(debug) as c:
+        c.request("debug_environment",debug_action="create",source_path=str(inn),name="source")
+        r=c.request("start",path=str(path));r=by(c,r,"cards","Chest")
+        area.write_text(old.replace("Chest","Edited"),encoding="utf8")
+        c.request("debug_case",debug_action="cycle",error="debug_checkpoint.source_changed")
+        area.write_text(old,encoding="utf8")
+        assert c.request("debug_case",debug_action="status")["available"] is False
+        c.request("debug_case",debug_action="save",name="mixed",error="debug_case.rejected")
+        assert c.cp("list")["source_verified"] is False
+    # Fill the managed store without running 256 scenarios. Capacity is global,
+    # an individual deletion belongs to its case, and deleting a case cascades.
+    folder=debug/"cases"
+    with Client(debug) as c:
+        dup=c.request("debug_case",debug_action="duplicate",case_id=case,name="Copy")["id"]
+        current=c.request("debug_run",debug_action="list",case_id=case)["runs"]
+        template=json.loads((folder/(current[0]["run_id"]+".result")).read_bytes())
+        n=len(list(folder.glob("*.result")))
+        for i in range(256-n):
+            data=dict(template,run_id=f"{i:032x}",case_id=case)
+            (folder/(data["run_id"]+".result")).write_text(json.dumps(data),encoding="utf8")
+        cap=c.request("debug_case",debug_action="list")["result_capacity"];assert cap==dict(limit=256,used=256,remaining=0),cap
+        c.request("debug_run",debug_action="start",case_id=dup,error="debug_case.rejected")
+        c.request("debug_run",debug_action="delete",case_id=dup,run_id=current[0]["run_id"],error="debug_case.rejected")
+        out=c.request("debug_run",debug_action="delete",case_id=case,run_id=current[0]["run_id"])
+        assert out["deleted_results"]==1 and out["result_capacity"]["remaining"]==1,out
+        r=replay(debug,dup);assert r["status"]=="passed_prefix",r
+        d=c.request("debug_case",debug_action="delete",case_id=case,name="damage")
+        assert d["deleted_results"]==255 and d["result_capacity"]["used"]==1,d
+        r=replay(debug,dup,"statistics");assert r["status"]=="sample_completed",r
+        d=c.request("debug_run",debug_action="delete_all",case_id=dup)
+        assert d["deleted_results"]==2 and d["result_capacity"]["remaining"]==256,d
+        # Legacy orphan with no case can be reclaimed globally.
+        orphan=dict(template,run_id="f"*32)
+        (folder/(orphan["run_id"]+".result")).write_text(json.dumps(orphan),encoding="utf8")
+        header=c.request("debug_run",debug_action="list",all=True)["runs"][0]
+        assert header["case_id"]==case and "outcome" not in header and "first_difference" not in header,header
+        d=c.request("debug_run",debug_action="delete_all",all=True)
+        assert d["deleted_results"]==1 and d["result_capacity"]["used"]==0,d
+    # Older records cannot claim reliable member comparisons or observed completion.
+    p=folder/(dup+".case");old_case=json.loads(p.read_bytes());old_case.pop("observed_finished")
+    old_case["observed"]={json.dumps(["area",1],separators=(",",":")):1}
+    p.write_text(json.dumps(old_case),encoding="utf8")
+    with Client(debug) as c:
+        assert c.request("debug_case",debug_action="read",case_id=dup)["case"]["requires_rerecord"]
+        cov=c.request("debug_coverage",case_id=dup);assert cov["unknown_trials"]==1 and cov["complete_trials"]==0,cov
+        c.request("debug_run",debug_action="start",case_id=dup,mode="compare",error="debug_case.rejected")
+    assert inn.read_bytes()==original
+    print("PASS review: member HP comparison, source taint, immutable completion, capacity and scoped deletion",flush=True)
+
 if __name__=="__main__":
-    with TemporaryDirectory() as tmp:main(Path(tmp))
+    with TemporaryDirectory() as tmp:
+        main(Path(tmp));review_regressions(Path(tmp)/"review")

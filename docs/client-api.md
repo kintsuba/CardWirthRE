@@ -1765,7 +1765,7 @@ The read action lists actual already-dealt cards and legal targets for active en
 
 ### debug_case
 
-Experimental capability debug_cases. On an isolated verification connection, status reads the automatic recording since the last fresh start. save requires environment_id, debug_generation and name, saves private local case including initial preparation, exact RNG seed, accepted input selectors, observations and editable expectations; rejects unsupported input and manual interventions. cycle executes ordinary suspend and resume using only the isolated work inn, not a debug checkpoint. On a separate connection list, read, duplicate, delete and expect manage cases by case_id, with name validation for delete and previous expectation for expect. Limit: 512 operations, 16 MiB per case, 64 cases. There is no export or remote send.
+Experimental capability debug_cases. On an isolated verification connection, status reads the automatic recording since the last fresh start. save requires environment_id, debug_generation and name, saves private local case including initial preparation, exact RNG seed, accepted input selectors, observations and editable expectations; rejects unsupported input and manual interventions. cycle executes ordinary suspend and resume using only the isolated work inn, not a debug checkpoint. On a separate connection list, read, duplicate, delete and expect manage cases by case_id, with name validation for delete and previous expectation for expect. Deleting a case also deletes its retained runs. list returns result_capacity (limit, used, remaining). observed_finished is the immutable recorded completion, independent of expected.finished; older cases lack this value and must be recorded again before strict replay/compare (requires_rerecord). cycle verifies the source before and after ordinary suspend/resume, latching detected changes even if the files are later reverted. Limit: 512 operations, 16 MiB per case, 64 cases. There is no export or remote send.
 
 ```json
 {"version":1,"command":"debug_case","debug_action":"list"}
@@ -1778,7 +1778,7 @@ Experimental capability debug_cases. On an isolated verification connection, sta
 
 ### debug_run
 
-Start on a dedicated, inactive connection with case_id and mode replay (exact engine and work fingerprints), compare (edited work/engine) statistics (independent seed, no pass assertion), condition (condition_case_id selects another prepared inn, original input sequence and seed), or sample_replay (sample_run_id selects a recorded statistical/condition run's seed and preparation). Each step processes at most one recorded input; status and cancel require run_id. At a recorded ordinary suspend boundary status reconnect requires closing the current process and asking debug_run reconnect with that run_id on a fresh connection. The continuation validates the work file, engine and scenario version before normal resume. A passed_prefix result is not a completed scenario. Failed input, difference, source change, cancellation, timeout and error are distinct from passed. Replays do not read or modify the author's inn, checkpoints or authored scenario. Limits: 512 operations, 180 seconds checked between operations, 256 result files. list reads retained runs for case_id.
+Start on a dedicated, inactive connection with case_id and mode replay (exact engine and work fingerprints), compare (edited work/engine) statistics (independent seed, no pass assertion), condition (condition_case_id selects another prepared inn, original input sequence and seed), or sample_replay (sample_run_id selects a recorded statistical/condition run's seed and preparation). Each step processes at most one recorded input; status and cancel require run_id. At a recorded ordinary suspend boundary status reconnect requires closing the current process and asking debug_run reconnect with that run_id on a fresh connection. The continuation validates the work file, engine and scenario version before normal resume. A passed_prefix result is not a completed scenario. Failed input, difference, source change, cancellation, timeout and error are distinct from passed. Replays do not read or modify the author's inn, checkpoints or authored scenario. Limits: 512 operations, 180 seconds checked between operations, 256 result files. list reads retained runs for case_id (full details) or all:true (compact management metadata only), sorted by creation time, and reports result_capacity (limit, used, remaining). delete requires case_id and run_id; delete_all requires case_id, or all:true without case_id to clear all retained results, including orphaned results. These actions return deleted_results and the updated result_capacity. The limit is shared across cases; a full store rejects start before opening a trial. Deleting results removes their coverage contribution and sample replay data, not the recorded case or normal inn. Only sample_completed trials with complete reward diagnostics are included in statistical battle counts; other outcomes are displayed separately.
 
 ```json
 {"version":1,"command":"debug_run","debug_action":"start","case_id":"0123456789abcdef0123456789abcdef","mode":"replay"}
@@ -1789,7 +1789,17 @@ Start on a dedicated, inactive connection with case_id and mode replay (exact en
 {"version":1,"command":"debug_run","debug_action":"step","run_id":"abcdef0123456789abcdef0123456789"}
 ```
 
+```json
+{"version":1,"command":"debug_run","debug_action":"delete","case_id":"0123456789abcdef0123456789abcdef","run_id":"abcdef0123456789abcdef0123456789"}
+```
+
+```json
+{"version":1,"command":"debug_run","debug_action":"delete_all","all":true}
+```
+
 ### debug_coverage
+
+Recorded completion is counted from immutable observations; legacy recordings without a reliable completion field are reported as unknown_trials, not complete or partial. Strict snapshots and ordinary resume comparison use live member status, including HP and timed conditions, rather than the public display rows.
 
 Read observed committed coverage, separated by work fingerprint; optional fingerprint selects other version, offset and limit 1–200 paginate. Untaken known paths are unvisited, not a defect. Unsupported or incomplete enumeration is unknown; no ratio if no known paths or incomplete observations. Static coverage uses parsed WSN and Classic/NEXT area, menu, package, battle and enemy trees where readable; unsupported/dynamic sources remain unknown. Coverage is scoped to the work identity and its fingerprint, and complete and partial trials are counted separately. Statistical samples are excluded from replay totals.
 

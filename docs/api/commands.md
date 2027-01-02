@@ -1543,7 +1543,7 @@ Start and advance an isolated test replay or sample.
 - 利用条件: Local debug case or dedicated replay connection
 - データへの影響: Writes local test files only; never the normal inn.
 - 必須: `debug_action`
-- 任意（条件によって必要）: `case_id`, `run_id`, `mode`, `condition_case_id`, `sample_run_id`
+- 任意（条件によって必要）: `case_id`, `run_id`, `mode`, `condition_case_id`, `sample_run_id`, `all`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_run)
 
 ```json
@@ -1552,6 +1552,14 @@ Start and advance an isolated test replay or sample.
 
 ```json
 {"version":1,"command":"debug_run","debug_action":"step","run_id":"abcdef0123456789abcdef0123456789"}
+```
+
+```json
+{"version":1,"command":"debug_run","debug_action":"delete","case_id":"0123456789abcdef0123456789abcdef","run_id":"abcdef0123456789abcdef0123456789"}
+```
+
+```json
+{"version":1,"command":"debug_run","debug_action":"delete_all","all":true}
 ```
 
 ## debug_coverage

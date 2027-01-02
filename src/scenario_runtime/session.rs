@@ -296,6 +296,7 @@ impl Session {
 
     pub(crate) fn diagnostic_observe(&self){if self.finished {self.state.inn_state.diagnostic_observe("operation",None);}else{self.state.inn_state.diagnostic_observe_live("operation",None,&self.state.party_beasts);}}
     pub(crate) fn debug_area_id(&self) -> u32 { self.area.id }
+    pub(crate) fn debug_case_members(&self) -> Value { crate::debug_cases::party_snapshot(&self.state.inn_state.party,&self.state.status) }
     pub(crate) fn uses_active_inn(&self, path: &Path) -> bool {
         !self.finished && self.inn.as_ref().is_some_and(|inn| inn.matches_path(path))
     }

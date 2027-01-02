@@ -4036,7 +4036,7 @@ The origin action accepts diagnostic_seq from a retained diagnostic row and retu
   },
   &quot;version&quot;: 1
 }</pre></div>
-<details><summary>詳しい仕様：debug_case</summary><pre class="detail">Experimental capability debug_cases. On an isolated verification connection, status reads the automatic recording since the last fresh start. save requires environment_id, debug_generation and name, saves private local case including initial preparation, exact RNG seed, accepted input selectors, observations and editable expectations; rejects unsupported input and manual interventions. cycle executes ordinary suspend and resume using only the isolated work inn, not a debug checkpoint. On a separate connection list, read, duplicate, delete and expect manage cases by case_id, with name validation for delete and previous expectation for expect. Limit: 512 operations, 16 MiB per case, 64 cases. There is no export or remote send.
+<details><summary>詳しい仕様：debug_case</summary><pre class="detail">Experimental capability debug_cases. On an isolated verification connection, status reads the automatic recording since the last fresh start. save requires environment_id, debug_generation and name, saves private local case including initial preparation, exact RNG seed, accepted input selectors, observations and editable expectations; rejects unsupported input and manual interventions. cycle executes ordinary suspend and resume using only the isolated work inn, not a debug checkpoint. On a separate connection list, read, duplicate, delete and expect manage cases by case_id, with name validation for delete and previous expectation for expect. Deleting a case also deletes its retained runs. list returns result_capacity (limit, used, remaining). observed_finished is the immutable recorded completion, independent of expected.finished; older cases lack this value and must be recorded again before strict replay/compare (requires_rerecord). cycle verifies the source before and after ordinary suspend/resume, latching detected changes even if the files are later reverted. Limit: 512 operations, 16 MiB per case, 64 cases. There is no export or remote send.
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;debug_case&quot;,&quot;debug_action&quot;:&quot;list&quot;}
@@ -4049,7 +4049,7 @@ The origin action accepts diagnostic_seq from a retained diagnostic row and retu
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_case">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="debug_run" data-stability="experimental">
 <h2><code>debug_run</code> <span class="badge experimental">試験的</span></h2>
 <p>Start and advance an isolated test replay or sample.</p><p class="quiet">分類：Scenario debug<br>利用条件：Local debug case or dedicated replay connection<br>データへの影響：Writes local test files only; never the normal inn.</p>
-<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>debug_run</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>case_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>condition_case_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>debug_action</code></td><td>string</td><td>必須</td></tr><tr><td><code>mode</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>run_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>sample_run_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr></tbody></table>
+<h3>要求</h3><table><thead><tr><th>フィールド</th><th>型</th><th>条件</th></tr></thead><tbody><tr><td>version</td><td>1</td><td>必須</td></tr><tr><td>command</td><td>debug_run</td><td>必須</td></tr><tr><td><code>experimental_auto_selection</code></td><td>legacy / reboot</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>all</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>case_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>condition_case_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>debug_action</code></td><td>string</td><td>必須</td></tr><tr><td><code>mode</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>numeric_display</code></td><td>standard / numeric / debug</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>progress_events</code></td><td>boolean</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>run_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr><tr><td><code>sample_run_id</code></td><td>string</td><td>任意（条件は詳細参照）</td></tr></tbody></table>
 
 <div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;version&quot;: 1,
@@ -4062,6 +4062,17 @@ The origin action accepts diagnostic_seq from a retained diagnostic row and retu
   &quot;command&quot;: &quot;debug_run&quot;,
   &quot;debug_action&quot;: &quot;step&quot;,
   &quot;run_id&quot;: &quot;abcdef0123456789abcdef0123456789&quot;
+}</pre></div><div class="sample"><button type="button" class="copy">コピー</button><pre>{
+  &quot;version&quot;: 1,
+  &quot;command&quot;: &quot;debug_run&quot;,
+  &quot;debug_action&quot;: &quot;delete&quot;,
+  &quot;case_id&quot;: &quot;0123456789abcdef0123456789abcdef&quot;,
+  &quot;run_id&quot;: &quot;abcdef0123456789abcdef0123456789&quot;
+}</pre></div><div class="sample"><button type="button" class="copy">コピー</button><pre>{
+  &quot;version&quot;: 1,
+  &quot;command&quot;: &quot;debug_run&quot;,
+  &quot;debug_action&quot;: &quot;delete_all&quot;,
+  &quot;all&quot;: true
 }</pre></div><h3>応答</h3><div class="sample"><button type="button" class="copy">コピー</button><pre>{
   &quot;result&quot;: {
     &quot;run_id&quot;: &quot;abcdef0123456789abcdef0123456789&quot;,
@@ -4071,7 +4082,7 @@ The origin action accepts diagnostic_seq from a retained diagnostic row and retu
   },
   &quot;version&quot;: 1
 }</pre></div>
-<details><summary>詳しい仕様：debug_run</summary><pre class="detail">Start on a dedicated, inactive connection with case_id and mode replay (exact engine and work fingerprints), compare (edited work/engine) statistics (independent seed, no pass assertion), condition (condition_case_id selects another prepared inn, original input sequence and seed), or sample_replay (sample_run_id selects a recorded statistical/condition run&#x27;s seed and preparation). Each step processes at most one recorded input; status and cancel require run_id. At a recorded ordinary suspend boundary status reconnect requires closing the current process and asking debug_run reconnect with that run_id on a fresh connection. The continuation validates the work file, engine and scenario version before normal resume. A passed_prefix result is not a completed scenario. Failed input, difference, source change, cancellation, timeout and error are distinct from passed. Replays do not read or modify the author&#x27;s inn, checkpoints or authored scenario. Limits: 512 operations, 180 seconds checked between operations, 256 result files. list reads retained runs for case_id.
+<details><summary>詳しい仕様：debug_run</summary><pre class="detail">Start on a dedicated, inactive connection with case_id and mode replay (exact engine and work fingerprints), compare (edited work/engine) statistics (independent seed, no pass assertion), condition (condition_case_id selects another prepared inn, original input sequence and seed), or sample_replay (sample_run_id selects a recorded statistical/condition run&#x27;s seed and preparation). Each step processes at most one recorded input; status and cancel require run_id. At a recorded ordinary suspend boundary status reconnect requires closing the current process and asking debug_run reconnect with that run_id on a fresh connection. The continuation validates the work file, engine and scenario version before normal resume. A passed_prefix result is not a completed scenario. Failed input, difference, source change, cancellation, timeout and error are distinct from passed. Replays do not read or modify the author&#x27;s inn, checkpoints or authored scenario. Limits: 512 operations, 180 seconds checked between operations, 256 result files. list reads retained runs for case_id (full details) or all:true (compact management metadata only), sorted by creation time, and reports result_capacity (limit, used, remaining). delete requires case_id and run_id; delete_all requires case_id, or all:true without case_id to clear all retained results, including orphaned results. These actions return deleted_results and the updated result_capacity. The limit is shared across cases; a full store rejects start before opening a trial. Deleting results removes their coverage contribution and sample replay data, not the recorded case or normal inn. Only sample_completed trials with complete reward diagnostics are included in statistical battle counts; other outcomes are displayed separately.
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;debug_run&quot;,&quot;debug_action&quot;:&quot;start&quot;,&quot;case_id&quot;:&quot;0123456789abcdef0123456789abcdef&quot;,&quot;mode&quot;:&quot;replay&quot;}
@@ -4080,6 +4091,14 @@ The origin action accepts diagnostic_seq from a retained diagnostic row and retu
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;debug_run&quot;,&quot;debug_action&quot;:&quot;step&quot;,&quot;run_id&quot;:&quot;abcdef0123456789abcdef0123456789&quot;}
+```
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;debug_run&quot;,&quot;debug_action&quot;:&quot;delete&quot;,&quot;case_id&quot;:&quot;0123456789abcdef0123456789abcdef&quot;,&quot;run_id&quot;:&quot;abcdef0123456789abcdef0123456789&quot;}
+```
+
+```json
+{&quot;version&quot;:1,&quot;command&quot;:&quot;debug_run&quot;,&quot;debug_action&quot;:&quot;delete_all&quot;,&quot;all&quot;:true}
 ```</pre></details>
 <p><a href="https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#debug_run">詳しい仕様を見る</a> · <a href="protocol-v1.schema.json">JSON Schema</a></p></article><article id="debug_coverage" data-stability="experimental">
 <h2><code>debug_coverage</code> <span class="badge experimental">試験的</span></h2>
@@ -4103,7 +4122,9 @@ The origin action accepts diagnostic_seq from a retained diagnostic row and retu
   },
   &quot;version&quot;: 1
 }</pre></div>
-<details><summary>詳しい仕様：debug_coverage</summary><pre class="detail">Read observed committed coverage, separated by work fingerprint; optional fingerprint selects other version, offset and limit 1–200 paginate. Untaken known paths are unvisited, not a defect. Unsupported or incomplete enumeration is unknown; no ratio if no known paths or incomplete observations. Static coverage uses parsed WSN and Classic/NEXT area, menu, package, battle and enemy trees where readable; unsupported/dynamic sources remain unknown. Coverage is scoped to the work identity and its fingerprint, and complete and partial trials are counted separately. Statistical samples are excluded from replay totals.
+<details><summary>詳しい仕様：debug_coverage</summary><pre class="detail">Recorded completion is counted from immutable observations; legacy recordings without a reliable completion field are reported as unknown_trials, not complete or partial. Strict snapshots and ordinary resume comparison use live member status, including HP and timed conditions, rather than the public display rows.
+
+Read observed committed coverage, separated by work fingerprint; optional fingerprint selects other version, offset and limit 1–200 paginate. Untaken known paths are unvisited, not a defect. Unsupported or incomplete enumeration is unknown; no ratio if no known paths or incomplete observations. Static coverage uses parsed WSN and Classic/NEXT area, menu, package, battle and enemy trees where readable; unsupported/dynamic sources remain unknown. Coverage is scoped to the work identity and its fingerprint, and complete and partial trials are counted separately. Statistical samples are excluded from replay totals.
 
 ```json
 {&quot;version&quot;:1,&quot;command&quot;:&quot;debug_coverage&quot;,&quot;case_id&quot;:&quot;0123456789abcdef0123456789abcdef&quot;,&quot;offset&quot;:0,&quot;limit&quot;:100}

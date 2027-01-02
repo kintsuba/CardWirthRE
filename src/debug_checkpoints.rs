@@ -1095,13 +1095,23 @@ pub(crate) fn dispatch(
                 Some("status")=>Ok(e.recording.as_ref().map_or(json!({"available":false}),|r|r.status())),
                 Some("save")=>{let valid=e.check_source();e.recording.as_ref().ok_or("debug case: no recording")?.save(&req,valid)},
                 Some("cycle")=>{
+                    if !e.check_source(){
+                        if let Some(recording)=&mut e.recording{recording.invalidate("source_changed");}
+                        return Err(err("source changed"));
+                    }
                     if !e.can_save(session)||crate::debug_step::enabled(){return Err(err("current interaction cannot be saved"));}
                     let run=e.meta.run.clone().ok_or("debug case: no trial")?;
                     let work=e.work.clone().ok_or("debug case: no working inn")?;
                     let before=e.view.clone();
-                    let r=crate::debug_cases::cycle(&run.request,&work,&before,session,audio)?;
-                    if let Some(recording)=&mut e.recording{recording.record(&json!({"command":"cycle"}),&before,&r,session);}
-                    let mut r=r;e.auto(session,&mut r);Ok(r)
+                    let result=crate::debug_cases::cycle(&run.request,&work,&before,session,audio);
+                    let verified=e.check_source()&&!crate::debug_trace::source_invalid()&&!crate::debug_step::is_tainted();
+                    if !verified{e.source_tainted=true;}
+                    if let Some(recording)=&mut e.recording{
+                        if !verified{recording.invalidate("source_changed");}
+                        else if result.is_err(){recording.invalidate("resume_failed");}
+                        else if let Ok(r)=&result{recording.record(&json!({"command":"cycle"}),&before,r,session);}
+                    }
+                    let mut r=result?;e.auto(session,&mut r);Ok(r)
                 }
                 _=>Err("debug case: invalid recording action".into())
             };

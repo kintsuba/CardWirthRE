@@ -1638,7 +1638,8 @@
         "run_id",
         "mode",
         "condition_case_id",
-        "sample_run_id"
+        "sample_run_id",
+        "all"
       ],
       "group": "Scenario debug",
       "state": "Local debug case or dedicated replay connection",
