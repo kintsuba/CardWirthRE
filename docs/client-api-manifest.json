@@ -1117,7 +1117,8 @@
         "directory",
         "inn_path",
         "edit_id",
-        "additional_paths"
+        "additional_paths",
+        "content_access"
       ],
       "group": "シナリオ・冒険",
       "state": "シナリオの一覧を取得するとき",
@@ -1146,7 +1147,8 @@
         "cache_kinds",
         "priority_kind",
         "list_first",
-        "candidate_works"
+        "candidate_works",
+        "content_access"
       ],
       "group": "シナリオ・冒険",
       "state": "貼紙を開く時または再検査時",
@@ -1310,7 +1312,8 @@
         "definition_id",
         "inn_path",
         "edit_id",
-        "scenario_version"
+        "scenario_version",
+        "content_access"
       ],
       "group": "シナリオ・冒険",
       "state": "出発前",
@@ -1328,7 +1331,8 @@
         "archive_revision",
         "scenario_version",
         "inn_path",
-        "edit_id"
+        "edit_id",
+        "content_access"
       ],
       "group": "シナリオ・冒険",
       "state": "出発前",

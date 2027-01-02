@@ -92,7 +92,7 @@ PROPS = {
     "member_names":{"type":"array","items":STR},"additional_paths":{"type":"array","items":STR},"changed_paths":{"type":"array","items":STR},"cache_kinds":{"type":"array","items":{"enum":["poster","definitions","terms","list_rows"]}},
     "candidate_works":{"type":"array","items":{"type":"object","required":["path"],"properties":{"path":STR,"archive_member":STR},"additionalProperties":False}},
     "supported_versions":{"type":"array","items":UINT},"client_capabilities":{"type":"array","items":STR},
-    "directory":STR,"classic_party_profiles_path":STR,
+    "directory":STR,"classic_party_profiles_path":STR,"content_access":{"enum":["normal","debug"]},
     "numeric_display":{"enum":["standard","numeric","debug"]},"progress_events":BOOL,
 }
 # A common response envelope is enforced for every command; selected concrete
@@ -113,8 +113,8 @@ RESULTS = {
     "scenario_scan_cancel":{"required":["scan_id","cancelled"],"properties":{"scan_id":UINT,"cancelled":BOOL}},
     "scenario_documents":{"required":["documents"],"properties":{"documents":{"type":"array","items":STR}}},
     "scenario_document":{"required":["text"],"properties":{"text":STR}},
-    "scenario_card_definitions":{"required":["cards","partial"],"properties":{"cards":ARRAY,"people":ARRAY,"partial":BOOL,"cached":BOOL}},
-    "scenario_search_terms":{"required":["fields","partial"],"properties":{"fields":{"type":"object","additionalProperties":STR},"relations":{"type":"object","additionalProperties":STR},"partial":{"type":"boolean"},"cached":BOOL}},
+    "scenario_card_definitions":{"required":["cards","partial"],"properties":{"cards":ARRAY,"people":ARRAY,"partial":BOOL,"cached":BOOL,"content_unlocked":BOOL}},
+    "scenario_search_terms":{"required":["fields","partial"],"properties":{"fields":{"type":"object","additionalProperties":STR},"relations":{"type":"object","additionalProperties":STR},"partial":{"type":"boolean"},"cached":BOOL,"content_unlocked":BOOL}},
     "scenario_image":{"required":["image"],"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}}}},
     "scenario_material":{"properties":{"image":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}},"data_base64":STR,"file_path":STR,"extension":STR}},
     "inn_utility_stamp_status":{"required":["title","present","revision"],"properties":{"title":STR,"present":BOOL,"revision":STR}},

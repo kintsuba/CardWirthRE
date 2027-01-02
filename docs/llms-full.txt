@@ -1107,7 +1107,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: シナリオの一覧を取得するとき
 - データへの影響: 読み取り専用
 - 必須: なし
-- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`
+- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `content_access`
 - いずれかの組み合わせが必要: `directory` / `additional_paths`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#list)
 
@@ -1122,7 +1122,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 貼紙を開く時または再検査時
 - データへの影響: 再生成可能なキャッシュの更新
 - 必須: なし
-- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `force`, `changed_paths`, `cache_kinds`, `priority_kind`, `list_first`, `candidate_works`
+- 任意（条件によって必要）: `directory`, `inn_path`, `edit_id`, `additional_paths`, `force`, `changed_paths`, `cache_kinds`, `priority_kind`, `list_first`, `candidate_works`, `content_access`
 - いずれかの組み合わせが必要: `directory` / `additional_paths`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_scan_begin)
 
@@ -1271,7 +1271,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 出発前
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: `archive_member`, `archive_revision`, `definition_id`, `inn_path`, `edit_id`, `scenario_version`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `definition_id`, `inn_path`, `edit_id`, `scenario_version`, `content_access`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_card_definitions)
 
 ```json
@@ -1285,7 +1285,7 @@ Py・Classic・NEXT形式の宿を取り込めるか確認します。
 - 利用条件: 出発前
 - データへの影響: 読み取り専用
 - 必須: `path`
-- 任意（条件によって必要）: `archive_member`, `archive_revision`, `scenario_version`, `inn_path`, `edit_id`
+- 任意（条件によって必要）: `archive_member`, `archive_revision`, `scenario_version`, `inn_path`, `edit_id`, `content_access`
 - [詳しい仕様](https://github.com/kintsuba/CardWirthRE/blob/main/docs/client-api.md#scenario_search_terms)
 
 ```json
@@ -1707,7 +1707,7 @@ IWAや独自UIからCardWirthREを呼び出すための通信リファレンス�
 実際の応答例
 
 ```json
-{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace","debug_trace_decisions","debug_checkpoints","debug_stepping","debug_diagnostics","debug_cases"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_checkpoint","debug_environment","debug_step","debug_diagnostics","debug_battle","debug_case","debug_run","debug_coverage","debug_trace_location","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
+{"result":{"capabilities":["visual_playback","yield_waits","capture_stage","scenario_catalog","scenario_cache_pages","scenario_list_rows","scenario_content_access","effect_booster_playback","effect_booster_blend_capture","effect_booster_checkpoint","effect_booster_live_overlay","effect_booster_screen_overlay","numeric_display","experimental_auto_selection","field_card_menu_target","spend_noeffect_card","debug_trace","debug_trace_decisions","debug_checkpoints","debug_stepping","debug_diagnostics","debug_cases"],"commands":["accept_defeat","ack_capture","ack_effect_booster_frame","ack_wait","adventure_inventory","adventure_rename_party","choose","click","close_camp","debug_checkpoint","debug_environment","debug_step","debug_diagnostics","debug_battle","debug_case","debug_run","debug_coverage","debug_trace_location","debug_trace_read","debug_trace_set","discard_adventure","effect_booster_image","equip_item","equip_skill","escape_battle","export_next_transfer_inn","export_py_inn","finish_skill_moves","hello","import_inn","import_scenario","import_scenario_archive","import_skin","inn_add_member","inn_adjust_level","inn_album","inn_coupon_list","inn_create","inn_delete","inn_dismiss_adventurer","inn_dispose_card","inn_dissolve_party","inn_duplicate","inn_edit_begin","inn_edit_commit","inn_edit_coupon","inn_edit_discard","inn_edit_status","inn_enlist_adventurer","inn_get","inn_grow_adventurer","inn_inspect_member","inn_inventory","inn_move_card","inn_move_cards","inn_move_storage_cards","inn_park_party","inn_preflight","inn_register_adventurer","inn_reorder","inn_restore_snapshot","inn_save_snapshot","inn_set_description","inn_set_levelup_suspended","inn_set_party_money","inn_set_skin","inn_snapshot_list","inn_snapshot_status","inn_switch_party","inn_utility_funds","inn_utility_stamp_set","inn_utility_stamp_status","inspect_inn_import","inspect_member","inspect_next_transfer_inn","inspect_scenario_import","inspect_skin_import","list","numeric_snapshot","open_camp","preview","resume","save_adventure","scenario_card_definitions","scenario_document","scenario_documents","scenario_image","scenario_material","scenario_scan_begin","scenario_scan_cancel","scenario_scan_poll","scenario_search_terms","set_battle_action","skin_background","skin_list","skin_system_cancel","skin_system_close","skin_system_open","start","start_battle_round","suspend","unequip_item","unequip_skill","use_item","use_skill"],"engine_version":"0.1.0","protocol_versions":[1],"scenario_formats":["Classic","NEXT","WSN"],"selected_capabilities":["visual_playback","yield_waits"],"selected_version":1},"version":1}
 ```
 
 応答の `result` には `protocol_versions`（整数配列）、`selected_version`（整数）、`engine_version`（文字列）、`commands`（文字列の配列）、`scenario_formats`、`capabilities`（エンジンが対応する機能）、`selected_capabilities`（クライアントが提示し、エンジンが対応している機能のうち、依存条件を満たすもの）が入る。コマンド一覧は [コマンド一覧のJSONファイル](https://kintsuba.github.io/CardWirthRE/client-api-manifest.json) と一致します。シナリオ一覧の検索機能は `scenario_catalog`、保存済み一覧・定義・検索語のページ取得は `scenario_cache_pages` です。描画などに関わる機能は `visual_playback`、`yield_waits`、`capture_stage`、`effect_booster_playback`、`effect_booster_blend_capture`、`effect_booster_checkpoint`、`effect_booster_live_overlay`、`effect_booster_screen_overlay`、`numeric_display`。試験的な戦闘自動選択は `experimental_auto_selection`、探索中のメニューカードへの使用と無効果時の消費設定は `field_card_menu_target`、`spend_noeffect_card` です。blend captureを使うにはcaptureとplaybackの両方に対応している必要があります。クライアントは `selected_capabilities` に含まれる機能についてのみ、開始時のフラグを送ってください。Classic/NEXT/WSNの個々のイベントへの対応は、これらの機能に対応しているかどうかとは別です。
@@ -2490,7 +2490,7 @@ WSNのSummary.xml に Type / skinname が指定されていれば、`list` で `
 実際の応答例
 
 ```json
-{"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":14,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
+{"result":{"checkpoint":null,"compatible":true,"editing":false,"inn_format":"reiwa-cardwirth-inn","max_read_version":15,"revision":"e0ba20ca38ccb194","save_version":7},"version":1}
 ```
 
 成功時の `result` には `compatible:true`、`inn_format`、`save_version`（宿の版）、`max_read_version`、`revision`、`checkpoint`（なしならnull、あればformat/version）、`editing`、slot指定時は `snapshot`（slot/save_version）が含まれます。未知の宿形式や中断データのバージョン、破損データ、存在しない宿・編集中の宿・保存枠、revisionの不一致にはerrorを返します。保存、スキンの読み込み、シナリオの開始や移行は行いません。保存データの構造とバージョンを読み取れるかどうかを確認するものであり、シナリオ変更後の冒険の再開、別の旧エンジンでの書き込み互換性、競合が起きないことまでは保証しません。
@@ -3428,6 +3428,16 @@ Read observed committed coverage, separated by work fingerprint; optional finger
 {"version":1,"command":"debug_coverage","case_id":"0123456789abcdef0123456789abcdef","offset":0,"limit":100}
 {"result":{"known":0,"visited":0,"unknown":1,"ratio":null,"rows":[],"has_more":false},"version":1}
 ```
+
+### シナリオ内部検索の解禁状態（scenario_content_access）
+
+`hello` の `client_capabilities` で `scenario_content_access` を提示し、選択された場合に使用できます。`list`、`scenario_scan_begin`（cache_kinds 指定）、`scenario_card_definitions`、`scenario_search_terms` に `inn_path`（必要に応じて `edit_id`）および `content_access: "normal"` または `"debug"` を渡します。省略時は従来の契約を維持します。
+
+- `normal` は宿の済印と正常終了履歴のいずれかで解禁します。済印はタイトルのみ、正常終了履歴はタイトル・作者の組で完全一致します。
+- `debug` はこの制限を解除しますが、既存の出現条件やスキンの条件は維持します。解禁履歴を書き換えません。
+- ページ内の各 record の `content_unlocked` は宿の記録による解禁を示す真偽値です（debug でも実際の履歴だけを反映）。ロック作品も公開 poster は返しますが normal では definitions、terms、list_rows を返しません。直接取得は error になります。list の各行および許可された直接取得の result にも同じ真偽値を返します。
+- リクエスト例: `{"command":"scenario_scan_begin","directory":"Scenario","inn_path":"Inn.json","cache_kinds":["poster","list_rows"],"content_access":"normal"}`。ポスターのみが必要な場合は cache_kinds を ["poster"] とします。
+- 版 15 の宿保存には、正常終了した作品のタイトルと作者の組の配列 `adventure_history` が追加されます。過去の宿（済印のみ）の読み込みは可能です。旧エンジンでは版 15 の宿を開けません。従来形式への出力では履歴は含まれません。
 
 ---
 Source: https://kintsuba.github.io/CardWirthRE/client-api-compatibility.md
